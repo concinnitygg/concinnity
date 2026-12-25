@@ -27,7 +27,7 @@ export function AskPanel({
   return (
     <section className="ask" data-k="ask" aria-label="Question">
       <p className="ask-who" role="status">
-        {asker.id === run.id ? "The planner" : asker.title} asks.
+        {asker.id === run.id ? "The coordinator" : asker.title} asks.
         {others > 0 && ` The other ${others === 1 ? "agent keeps" : "agents keep"} working.`}
       </p>
       <p className="ask-question">{asked.question}</p>

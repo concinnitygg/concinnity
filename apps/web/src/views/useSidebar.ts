@@ -4,10 +4,11 @@
 // open, and as a drawer starts put away.
 
 import { useCallback, useEffect, useState, type PointerEvent } from "react";
+import { isKept, keep } from "../state/kept";
 import { useDrawer } from "./useDrawer";
 
-const KEPT = "concinnity.sidebar";
-const HIDDEN = "hidden";
+// Kept while it is hidden.
+const HIDDEN = "concinnity.sidebar";
 
 export interface SidebarView {
   // Kept open beside the page.
@@ -33,7 +34,7 @@ export interface SidebarView {
 // says a dialog is over the page.
 export function useSidebar(id: string, button: string, covered: boolean): SidebarView {
   const { shown: drawer, narrow, toggle: toggleDrawer, close } = useDrawer(id, button, covered);
-  const [beside, setBeside] = useState(keptOpen);
+  const [beside, setBeside] = useState(() => !isKept(HIDDEN));
   const [hovered, setHovered] = useState(false);
   const [typing, setTyping] = useState(false);
   const docked = !narrow && beside;
@@ -60,7 +61,7 @@ export function useSidebar(id: string, button: string, covered: boolean): Sideba
     }
     unpeek();
     setBeside(!docked);
-    keep(!docked);
+    keep(HIDDEN, docked);
   };
 
   return {
@@ -85,21 +86,4 @@ export function useSidebar(id: string, button: string, covered: boolean): Sideba
     onLeave: () => setHovered(false),
     onTyping: setTyping,
   };
-}
-
-function keptOpen(): boolean {
-  try {
-    return localStorage.getItem(KEPT) !== HIDDEN;
-  } catch {
-    return true;
-  }
-}
-
-function keep(open: boolean) {
-  try {
-    if (open) localStorage.removeItem(KEPT);
-    else localStorage.setItem(KEPT, HIDDEN);
-  } catch {
-    // Without storage it starts open.
-  }
 }

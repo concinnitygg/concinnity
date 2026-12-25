@@ -1,10 +1,13 @@
-// The agents of a run going on: how many work and how far they are, a card for
-// each one, the tasks that wait as chips, and those that are over in a line
-// each. A full card is always an agent, so the cards can be counted.
+// The agents of a run going on: how many work and how far they are, the
+// coordinator, a card for each agent at work on a branch from it, the tasks that
+// wait in a line that opens, and those that are over in a line each. A full card
+// is always an agent, so the cards can be counted.
 
 import { useState } from "react";
-import { claimText, stateLabel, tallyText, taskFailureText, type RunView, type TaskView } from "../state/agent";
-import { crewOf, headline, plural, seated } from "../state/crew";
+import { claimText, isLive, stateLabel, tallyText, taskFailureText, type RunView, type TaskView } from "../state/agent";
+import { crewOf, headline, plannedText, plural, seated } from "../state/crew";
+import { isKept, keep } from "../state/kept";
+import { Caret } from "./Caret";
 import { TaskLines, TaskMark, TaskMore } from "./TaskLines";
 
 export function CrewView({
@@ -16,7 +19,7 @@ export function CrewView({
   places: number;
 }) {
   const crew = crewOf(run);
-  const { planner, cards, waiting, over, counted } = crew;
+  const { cards, waiting, over, counted } = crew;
   const { says, rest } = headline(run, crew);
   const [had, setSeats] = useState<(string | null)[]>([]);
   const seats = seated(
@@ -26,8 +29,6 @@ export function CrewView({
     Math.min(places, cards.length + waiting.length),
   );
   if (seats !== had) setSeats(seats);
-  // Once a task fails nothing starts until the rest is planned again.
-  const filling = waiting.length > 0 && cards.length > 0 && !cards.some((task) => task.state === "failed");
   return (
     <>
       <div className="crew-sum">
@@ -45,85 +46,130 @@ export function CrewView({
           </span>
         )}
       </div>
-      <div className="agents">
-        {planner ? (
-          <AgentCard
-            task={planner}
-            title="Planner"
-            where="Splits the work into tasks"
-            thing="planner"
-            says={planner.state === "asking" ? undefined : stateLabel("planning")}
-          />
-        ) : (
-          seats.map((id, i) => {
+      {run.coordinator && <CoordinatorCard task={run.coordinator} planned={plannedText(crew)} />}
+      {cards.length > 0 && (
+        <ul className="agents" aria-label="Agents at work">
+          {seats.map((id, i) => {
             const task = cards.find((task) => task.id === id);
-            if (task) return <AgentCard key={task.id} task={task} title={task.title} where={claimText(task.claim)} />;
-            return filling ? (
-              <p key={i} className="agent-free">
-                Free until the next task is ready
-              </p>
-            ) : null;
-          })
-        )}
-      </div>
-      {waiting.length > 0 && (
-        <div className="crew-next">
-          <span id="crew-next">Up next</span>
-          <ul aria-labelledby="crew-next">
-            {waiting.map((task) => (
-              <li key={task.id} data-k={task.id} data-spawn="">
-                <TaskMark state={task.state} />
-                {task.title}
+            return task ? (
+              <li key={task.id}>
+                <AgentCard task={task} />
               </li>
-            ))}
-          </ul>
-        </div>
+            ) : (
+              <li key={`free ${i}`} className="is-free" aria-hidden="true" />
+            );
+          })}
+        </ul>
       )}
+      {waiting.length > 0 && <UpNext tasks={waiting} />}
       {over.length > 0 && <TaskLines label={plural(over.length, "ended task")} tasks={over} />}
     </>
   );
 }
 
+// Kept while the tasks that wait are listed.
+const LISTED = "concinnity.up-next";
+
+// The tasks that wait: how many, in a line that opens to a list of them. It
+// stays open or closed from one prompt to the next.
+function UpNext({ tasks }: { tasks: TaskView[] }) {
+  const [open, setOpen] = useState(() => isKept(LISTED));
+  const toggle = () => {
+    setOpen(!open);
+    keep(LISTED, !open);
+  };
+  return (
+    <div className="crew-next" data-k="next">
+      <button type="button" aria-expanded={open} onClick={toggle}>
+        Up next: {plural(tasks.length, "task")}
+        <Caret />
+      </button>
+      {open && (
+        <ul aria-label="Up next">
+          {tasks.map((task) => (
+            <li key={task.id}>
+              <TaskMark state={task.state} />
+              {task.title}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// The agent that plans the tasks, which the others branch from: what it does
+// while it plans, and then how many it planned. It is as tall either way, so
+// nothing under it moves. It opens as an agent's card does.
+function CoordinatorCard({ task, planned }: { task: TaskView; planned: string }) {
+  const [open, setOpen] = useState(false);
+  const planning = isLive(task.state);
+  const now = planning ? (task.steps.at(-1) ?? task.said ?? "Reading your request") : planned;
+  return (
+    <article className={`agent is-coordinator is-${task.state}`} data-k="coordinator" data-spawn="">
+      <CardHead
+        task={task}
+        title="Coordinator"
+        says={planning && task.state !== "asking" ? stateLabel("planning") : stateLabel(task.state)}
+        open={open}
+        onOpen={setOpen}
+      />
+      <p className="agent-row">
+        {/* A new step fades in, in place. */}
+        <span key={now} className="agent-now" title={now}>
+          {now}
+        </span>
+        <span>{tallyText(task)}</span>
+      </p>
+      {open && <TaskMore task={task} brief />}
+    </article>
+  );
+}
+
 // One agent at work: what it does now and just did, where, and what it has
 // used. It opens to its earlier steps, what it said and the files it changed.
-function AgentCard({
-  task,
-  title,
-  where,
-  thing = task.id,
-  says = stateLabel(task.state),
-}: {
-  task: TaskView;
-  title: string;
-  where: string | null;
-  // What the page's motion knows it by.
-  thing?: string;
-  // How it stands, in a word.
-  says?: string;
-}) {
+function AgentCard({ task }: { task: TaskView }) {
   const [open, setOpen] = useState(false);
   const failed = task.state === "failed";
   const now = failed ? taskFailureText(task.error) : (task.steps.at(-1) ?? task.said ?? "Starting");
   return (
-    <article className={`agent is-${task.state}`} data-k={thing} data-spawn="">
-      <header>
-        <TaskMark state={task.state} />
-        <h3>
-          <button type="button" aria-expanded={open} title={title} onClick={() => setOpen(!open)}>
-            {title}
-          </button>
-        </h3>
-        <span className="agent-state">{says}</span>
-      </header>
-      {/* A new step fades in, in place. */}
+    <article className={`agent is-${task.state}`} data-k={task.id} data-spawn="">
+      <CardHead task={task} title={task.title} says={stateLabel(task.state)} open={open} onOpen={setOpen} />
       <p key={now} className="agent-now" title={now}>
         {now}
       </p>
       {open ? <TaskMore task={task} brief /> : <p className="agent-prev">{task.steps.at(-2)}</p>}
       <p className="agent-meta">
-        <span className="agent-where">{where}</span>
+        <span className="agent-where">{claimText(task.claim)}</span>
         <span>{tallyText(task)}</span>
       </p>
     </article>
+  );
+}
+
+// An agent's name and how it stands. All of the card opens it.
+function CardHead({
+  task,
+  title,
+  says,
+  open,
+  onOpen,
+}: {
+  task: TaskView;
+  title: string;
+  says: string;
+  open: boolean;
+  onOpen: (open: boolean) => void;
+}) {
+  return (
+    <header>
+      <TaskMark state={task.state} />
+      <h3>
+        <button type="button" aria-expanded={open} title={title} onClick={() => onOpen(!open)}>
+          {title}
+        </button>
+      </h3>
+      <span className="agent-state">{says}</span>
+    </header>
   );
 }

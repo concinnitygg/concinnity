@@ -688,23 +688,28 @@ was cut short left to be put back.
 The page folds `agent` feed events in `apps/web/src/state/agent.ts`, keyed by
 prompt and revision, and draws a run in `RunSection.tsx`:
 
-- The prompt's text at the head (`RunMessage.tsx`), with Stop while it runs. It
-  stays in view as the page scrolls, and a long one is cut to two lines until
-  opened.
-- While it runs, its agents under that (`CrewView.tsx`, from
-  `state/crew.ts`). A line counts the agents, tasks done and tokens used, with
-  a mark for each task. The coordinator has a card while it plans. Then each
-  running task has one: its title, its state, its latest two steps, the areas
-  it writes, the files it changed and the tokens it used. There are as many
-  places as `workers` in `agent/status`, or as tasks running and waiting when
-  those are fewer. The cards keep their order while their tasks run. When there
-  are more free places than that, the last ones go first and the cards after
-  them move up; a row left with fewer cards is centered, which can move those
-  before the place that went too. A task that failed keeps its card until the
-  rest is planned again, with why in a few plain words (`taskFailureText`). The
-  tasks that wait are named under the cards, and those that are over have a line
-  each (`TaskLines.tsx`). A card and a line open to the task's steps, said text
-  and changed files, and a line to all the server said of a failure.
+- The prompt's text at the head (`RunMessage.tsx`), with the time since it was
+  sent (`RunTime.tsx`), counted from the run's `started`, and Stop while it
+  runs. Once it has ended the time is how long it took. The head stays in view
+  as the page scrolls, and a long prompt is cut to two lines until opened.
+- While it runs, its agents under that (`CrewView.tsx`, from `state/crew.ts`). A
+  line counts the agents, tasks done and tokens used, with a mark for each task.
+  The coordinator has a card under that for as long as the prompt runs: what it
+  does while it plans, and then how many tasks it planned. Each running task has
+  a card on a branch from it: its title, its state, its latest two steps, the
+  areas it writes, the files it changed and the tokens it used. The cards are
+  two in a row, on either side of a trunk, or one in a row where the page is
+  narrow. A card takes the first free place, else a new one at the end, and
+  keeps it while its task runs (`seated`). A place left free stays empty for the
+  next task, as long as there are no more places than `workers` in
+  `agent/status`, or than tasks running and waiting when those are fewer. Past
+  that the last free ones go first and the cards after them move up. A task that
+  failed keeps its card until the rest is planned again, with why in a few plain
+  words (`taskFailureText`). The tasks that wait are counted in a line under the
+  cards, which opens to name them and stays as it was left (`state/kept.ts`),
+  and those that are over have a line each (`TaskLines.tsx`). A card and a line
+  open to the task's steps, said text and changed files, and a line to all the
+  server said of a failure.
 - A question from any agent is asked over the cards (`AskPanel.tsx`), naming the
   task that asks, with the answers it offers and a field for another;
   `agent/answer` names it by `task`.
@@ -722,7 +727,8 @@ prompt and revision, and draws a run in `RunSection.tsx`:
   it again.
 - The moves between these (`views/useMoves.ts`): a prompt sent from a bar goes
   from there to the head of its run (`state/flight.ts`), each agent comes out
-  of the prompt with a line drawn to it, and what stays slides to its new place.
+  of the coordinator as its branch is drawn, and what stays slides to its new
+  place.
   Where the person asks for less motion, what is new fades in and nothing
   travels.
 - In the prompt bar, a button that names the model and opens a menu

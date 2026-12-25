@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunState, RunView, TaskView } from "./agent";
-import { crewOf, headline, seated } from "./crew";
+import { crewOf, headline, plannedText, seated } from "./crew";
 
 const task = (id: string, state: RunState, plan = 1): TaskView => ({
   id,
@@ -95,7 +95,29 @@ describe("a run's crew", () => {
   });
 });
 
+describe("plannedText", () => {
+  const planned = (tasks: TaskView[]) => plannedText(crewOf(run("working", "done", tasks)));
+
+  it("counts the plan's own tasks", () => {
+    const polish = { ...task("p", "pending"), polish: true };
+    expect(planned([task("a", "working")])).toBe("Planned 1 task");
+    expect(planned([task("a", "done"), task("b", "skipped"), task("c", "done"), polish])).toBe("Planned 2 tasks");
+  });
+
+  it("leaves out a failed task that a later plan makes up for", () => {
+    const failed = [task("a", "done"), task("b", "failed"), task("c", "skipped")];
+    expect(planned(failed)).toBe("Planned 2 tasks");
+    expect(planned([...failed, task("d", "working", 2), task("e", "pending", 2)])).toBe("Planned 3 tasks");
+  });
+});
+
 describe("seated", () => {
+  it("has no place before a task takes it, and keeps one left free for the next", () => {
+    expect(seated([], [], 4)).toEqual([]);
+    expect(seated([], ["a"], 4)).toEqual(["a"]);
+    expect(seated(["a", "b", "c"], ["a"], 4)).toEqual(["a", null, null]);
+  });
+
   it("keeps each card in its place and gives a freed one to the next", () => {
     const two = seated([], ["a", "b"], 2);
     expect(two).toEqual(["a", "b"]);

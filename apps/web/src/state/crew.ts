@@ -67,11 +67,20 @@ export function headline(run: RunView, crew: Crew): { says: string; rest: string
   };
 }
 
+// What the coordinator's card says it did once the tasks are planned: those that
+// count toward the whole, but for the look at the whole at the end, which is not
+// of its plan.
+export function plannedText({ counted }: Crew): string {
+  const planned = counted.filter((task) => !task.polish);
+  return `Planned ${plural(planned.length, "task")}`;
+}
+
 // The places the cards are in, by task id or null for a free one, now that
-// `ids` have a card and `places` agents may run at once. A card stays in its
-// place while it lasts, and a new one takes the first that is free. Free places
-// past `places` go from the last one back, so the fewest cards move up. The
-// same array when nothing changed.
+// `ids` have a card. A card stays in its place while it lasts, and a new one
+// takes the first that is free, else one more at the end. A place left free is
+// kept while no more than `places` are there, for the next task to take; past
+// that they go from the last one back, so the fewest cards move up. The same
+// array when nothing changed.
 export function seated(had: (string | null)[], ids: string[], places: number): (string | null)[] {
   const next = had.map((id) => (id !== null && ids.includes(id) ? id : null));
   for (const id of ids) {
@@ -80,7 +89,6 @@ export function seated(had: (string | null)[], ids: string[], places: number): (
     if (free < 0) next.push(id);
     else next[free] = id;
   }
-  while (next.length < places) next.push(null);
   for (let i = next.length - 1; i >= 0 && next.length > places; i--) {
     if (next[i] === null) next.splice(i, 1);
   }
