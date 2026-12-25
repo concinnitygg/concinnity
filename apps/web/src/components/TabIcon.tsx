@@ -12,6 +12,8 @@ const PATHS: Record<string, string> = {
   export: "M8 10V2M5 5l3-3 3 3M2 10v4h12v-4",
   // A box.
   tools: "M8 2l6 3v6l-6 3-6-3V5zM2 5l6 3 6-3M8 8v6",
+  // A magnifying glass.
+  search: "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.6 10.6L14 14",
   // A plus.
   new: "M8 3v10M3 8h10",
   // A cog.

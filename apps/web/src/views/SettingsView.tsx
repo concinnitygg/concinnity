@@ -14,18 +14,22 @@ import { VendorSection } from "../components/VendorSection";
 import type { Provider } from "../state/agent";
 import { useFeed } from "../state/context";
 import type { Folder } from "../state/folders";
-import { COMPUTER_TAB } from "../state/routes";
-import { ALL_PROJECTS, heldNote, sectionsOf, standingOf, type Field, type Tab } from "../state/settings";
+import {
+  ALL_PROJECTS,
+  COMPUTER,
+  FOLDERS_TAB,
+  OWN_TABS,
+  heldNote,
+  sectionsOf,
+  standingOf,
+  type Field,
+  type Tab,
+} from "../state/settings";
 import type { AgentRead } from "./useAgentStatus";
 import { useSettings } from "./useSettings";
 
 const NO_TABS: Tab[] = [];
 const NO_PROVIDERS: Provider[] = [];
-
-// The page's own tabs, after the server's. Neither is a form of settings.
-const FOLDERS: Tab = { id: "folders", title: "Folders" };
-const COMPUTER: Tab = { id: COMPUTER_TAB, title: "This computer" };
-const OWN = [FOLDERS, COMPUTER];
 
 // `tab` is the tab to open on, as the address names it. `agents` is the page's
 // read of the agent programs.
@@ -51,7 +55,7 @@ export function SettingsView({
   // does not.
   const [served, setServed] = useState(NO_TABS);
   if (described && served === NO_TABS) setServed(described.tabs);
-  const tabs = [...served, ...OWN];
+  const tabs = [...served, ...OWN_TABS];
   const [picked, setPicked] = useState<string | null>(opening);
   // Asked for by the address again while open.
   const [opened, setOpened] = useState(opening);
@@ -60,7 +64,7 @@ export function SettingsView({
     if (opening) setPicked(opening);
   }
   const tab = picked ?? served[0]?.id ?? null;
-  const form = !OWN.some(({ id }) => id === tab);
+  const form = !OWN_TABS.some(({ id }) => id === tab);
   const providers = agents.status?.providers ?? NO_PROVIDERS;
 
   const rows = (fields: Field[]) =>
@@ -105,7 +109,7 @@ export function SettingsView({
           {tab === "apps" && (
             <p className="muted">These apply to apps you run from here. Exported apps don't read them.</p>
           )}
-          {tab === FOLDERS.id ? (
+          {tab === FOLDERS_TAB.id ? (
             <FoldersTab />
           ) : tab === COMPUTER.id ? (
             <HostPanel />

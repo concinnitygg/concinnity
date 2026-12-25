@@ -1,6 +1,8 @@
 // The tool's settings as the server describes them: the fields and the tabs
 // they are on, and how a form for all projects or for one shows each.
 
+import { COMPUTER_TAB } from "./routes";
+
 // The scope of the settings that hold for all projects, beside a project's
 // folder.
 export const ALL_PROJECTS = "all";
@@ -43,6 +45,11 @@ export interface Tab {
   id: string;
   title: string;
 }
+
+// The page's own tabs, after the server's. Neither is a form of settings.
+export const FOLDERS_TAB: Tab = { id: "folders", title: "Folders" };
+export const COMPUTER: Tab = { id: COMPUTER_TAB, title: "This computer" };
+export const OWN_TABS = [FOLDERS_TAB, COMPUTER];
 
 export interface Described {
   // The file they are kept in, or null when there is nowhere to keep them.

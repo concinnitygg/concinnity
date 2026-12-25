@@ -3030,3 +3030,159 @@ p.strip.is-failed {
     grid-column: 1 / -1;
   }
 }
+
+/* The search: a box over what it finds, in a dialog near the top of the page. */
+
+.modal.is-search {
+  --search-top: min(16dvh, 110px);
+  width: min(600px, calc(100vw - 32px));
+  /* A modal dialog is held to every edge of the page, so `auto` would fill it. */
+  height: fit-content;
+  margin-top: var(--search-top);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  font-size: 13.5px;
+}
+
+.modal.is-search .modal-content {
+  flex-direction: column;
+  height: auto;
+  max-height: calc(100dvh - var(--search-top) - 16px);
+}
+
+.search-top {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 10px;
+  height: 52px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-dim);
+}
+
+.search-top svg,
+.search-hit svg {
+  flex-shrink: 0;
+}
+
+.search-box,
+.search-box:focus {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  font-size: 15px;
+}
+
+/* A key's name, as a hint. */
+.search-key,
+button.search-key:hover:not(:disabled) {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.sidebar-link .search-key {
+  margin-left: auto;
+}
+
+.search-list {
+  min-height: 0;
+  padding: 6px 8px 8px;
+  overflow-y: auto;
+}
+
+.search-group {
+  padding: 10px 8px 4px;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.search-hit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: var(--radius-small);
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.search-hit.is-on {
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+}
+
+.search-name {
+  flex-shrink: 0;
+  max-width: 70%;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The letters typed, on a tint, which tells them apart in either theme. */
+.search-name b {
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+  font-weight: 600;
+}
+
+.search-more {
+  padding: 4px 8px 4px 34px;
+  color: var(--text-faint);
+  font-size: 12.5px;
+}
+
+.search-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-none {
+  margin: 0;
+  padding: 10px 16px 24px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.search-none:empty {
+  display: none;
+}
+
+.search-foot {
+  display: flex;
+  flex-shrink: 0;
+  gap: 16px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.search-foot > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

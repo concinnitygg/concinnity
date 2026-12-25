@@ -18,12 +18,14 @@ export interface SidebarView {
   drawer: boolean;
   // The button's click.
   toggle: () => void;
+  // Bring it out for what the cursor is put in, without keeping it open.
+  show: () => void;
   // Put it away if it is over the page.
   leave: () => void;
   // The mouse coming to and leaving the sidebar and its button.
   onEnter: (e: PointerEvent) => void;
   onLeave: () => void;
-  // Whether the cursor is in its search, which keeps it out.
+  // Whether the cursor is in its filter, which keeps it out.
   onTyping: (typing: boolean) => void;
 }
 
@@ -66,6 +68,14 @@ export function useSidebar(id: string, button: string, covered: boolean): Sideba
     over: drawer || peeking,
     drawer,
     toggle,
+    show: () => {
+      if (narrow) {
+        if (!drawer) toggleDrawer();
+      } else if (!docked) {
+        // Out while the cursor is in it, as its filter has it.
+        setTyping(true);
+      }
+    },
     leave: () => {
       unpeek();
       if (drawer) close();

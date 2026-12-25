@@ -1,8 +1,9 @@
-// The sidebar: a way to a new application and to the page of them all, the
-// assets of the open application, then a cog for Settings. A dot on the cog
-// says the server or the agent needs attention, and it opens the tab that deals
-// with it. The button that hides the sidebar stays where it is while the
-// sidebar comes and goes, and has the dot while the cog is out of sight.
+// The sidebar: a way to a new application, to the search and to the page of
+// all the applications, the assets of the open application, then a cog for
+// Settings. A dot on the cog says the server or the agent needs attention, and
+// it opens the tab that deals with it. The button that hides the sidebar stays
+// where it is while the sidebar comes and goes, and has the dot while the cog is
+// out of sight.
 
 import { useRouter } from "../router";
 import { namedAgent, type AgentStatus } from "../state/agent";
@@ -10,9 +11,11 @@ import type { App } from "../state/apps";
 import { attention } from "../state/attention";
 import { useFeed } from "../state/context";
 import { HOME, SETTINGS, within } from "../state/routes";
-import { useAssets } from "../views/useAssets";
+import { searchKeyHint } from "../state/search";
+import type { Assets } from "../views/useAssets";
+import { isMac } from "../views/useSearchKey";
 import type { SidebarView } from "../views/useSidebar";
-import { AssetList } from "./AssetList";
+import { AssetList, type Sought } from "./AssetList";
 import { TabIcon } from "./TabIcon";
 
 export const SIDEBAR_ID = "sidebar";
@@ -21,29 +24,33 @@ export const SIDEBAR_BUTTON_ID = "sidebar-button";
 export function Sidebar({
   view,
   status,
-  folder,
   app,
+  assets,
+  sought,
   inApp,
   on,
   onNew,
+  onSearch,
 }: {
   view: SidebarView;
   // The agent programs, or null until they are read.
   status: AgentStatus | null;
-  // The open folder's path.
-  folder: string | null;
-  // The application whose page is open, or null.
+  // The application whose page is open, or null, and its assets.
   app: App | null;
+  assets: Assets;
+  // What the search asks the assets' filter to hold.
+  sought: Sought;
   // Whether an application's page is open, if one not read yet.
   inApp: boolean;
   // Which of its own pages is shown: a new application's or the home page.
   on: "new" | "home" | null;
   // Ask for a new application.
   onNew: () => void;
+  // Open the search.
+  onSearch: () => void;
 }) {
   const { state, link } = useFeed();
   const { path } = useRouter();
-  const assets = useAssets(folder, app);
   const settings = within(path, SETTINGS);
   const trouble = attention(link, status, namedAgent(state.settings));
   const { docked, over, drawer } = view;
@@ -90,14 +97,19 @@ export function Sidebar({
             <TabIcon tab="new" />
             Create
           </button>
+          <button type="button" className="sidebar-link" aria-haspopup="dialog" onClick={onSearch}>
+            <TabIcon tab="search" />
+            Search
+            <span className="search-key">{searchKeyHint(isMac())}</span>
+          </button>
           <a className="sidebar-link" href={HOME} aria-current={on === "home" ? "page" : undefined}>
             <TabIcon tab="apps" />
             Apps
           </a>
         </nav>
         {app ? (
-          // One application's search and open groups are not another's.
-          <AssetList key={app.file} assets={assets} onTyping={view.onTyping} />
+          // One application's filter and open groups are not another's.
+          <AssetList key={app.file} assets={assets} sought={sought} onTyping={view.onTyping} />
         ) : (
           <p className="assets assets-note">{!inApp && "Open an app to see its assets"}</p>
         )}

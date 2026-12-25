@@ -30,7 +30,11 @@ export function useDrawer(id: string, button: string, covered: boolean): Drawer 
 
   useEffect(() => {
     if (shown) {
-      document.getElementById(id)?.querySelector<HTMLElement>("a[href], button, input")?.focus();
+      // One brought out for something in it leaves the cursor there.
+      const drawer = document.getElementById(id);
+      if (!drawer?.contains(document.activeElement)) {
+        drawer?.querySelector<HTMLElement>("a[href], button, input")?.focus();
+      }
     } else if (was.current && lost(id)) {
       document.getElementById(button)?.focus();
     }
