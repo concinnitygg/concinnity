@@ -223,6 +223,7 @@ fn an_open_waits_for_a_closed_sessions_child_to_exit() {
     let step = host.send("session-step", &json!({}));
     let status = host.call("session-status").expect("status answers at once");
     assert_eq!(status["open"], false);
+    assert_eq!(status["opening"], true, "it says an open is waiting");
     outcome(&open).expect("another opens");
     assert!(
         closing.elapsed() >= lingers,

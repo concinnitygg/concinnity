@@ -941,6 +941,13 @@ select:disabled {
   flex-shrink: 0;
 }
 
+/* Said above whichever view is shown. */
+.view > .notice {
+  align-self: center;
+  width: min(760px, 100% - 48px);
+  margin: 16px 24px 0;
+}
+
 .stage {
   display: flex;
   flex: 1 0 auto;
@@ -1691,6 +1698,11 @@ select:disabled {
 }
 
 @media (max-width: 640px) {
+  .view > .notice {
+    width: calc(100% - 20px);
+    margin-inline: 10px;
+  }
+
   .stage {
     padding: 16px 10px;
   }

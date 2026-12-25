@@ -20,7 +20,8 @@ use crate::command::stays_under;
 /// in which `folders`, how many of them were `edited` since, how many more
 /// stay as others use them (`shared`), and what to give `apps/delete` for them
 /// to go (`seen`). `blocked` says why none can go, when what others use is not
-/// known.
+/// known. `saves` says whether saves go with it: those its runs kept, unless
+/// its other copy shares them.
 ///
 /// # Errors
 ///
@@ -32,10 +33,15 @@ pub(in crate::api::console) fn deletable(
     let root = projects.admitted(folder(params)?)?;
     let assets = assets_in(&root)?;
     let deleting = Deleting::asked(&root, &assets, file(params)?, params)?;
-    Ok(found(&deleting).map_or_else(
-        |why| json!({ "blocked": why }),
-        |(_, going)| shown(&deleting, &going),
-    ))
+    Ok(found_for(&deleting))
+}
+
+// What [`deletable`] answers of `deleting`.
+pub(super) fn found_for(deleting: &Deleting<'_>) -> Value {
+    found(deleting).map_or_else(
+        |why| json!({ "blocked": why, "saves": deleting.saves().is_some() }),
+        |(_, going)| shown(deleting, &going),
+    )
 }
 
 /// Put the files of applications that were on their way to the trash, or were
@@ -139,6 +145,7 @@ fn shown(deleting: &Deleting<'_>, going: &Going) -> Value {
             .collect::<Vec<_>>(),
         "seen": token(going),
         "blocked": null,
+        "saves": deleting.saves().is_some(),
     })
 }
 

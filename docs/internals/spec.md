@@ -790,7 +790,9 @@ folder, which no link may lead a run's screenshots out of; the **build**
 root holds what a build produces (`data/`, with `data/shaders` in an exported
 app, and `cook-lock.json`); the **writable** root holds what a run writes
 (`saves/`, `settings`, `crash.log`, `crash.dmp`); the **cache** root holds the
-regenerable segments. Each of the last three defaults to the content root and
+regenerable segments. A host that runs several applications over one writable
+root, as the tools do in a project (8.1), keeps each one's saves in a folder of
+its own in `saves/`. Each of the last three defaults to the content root and
 may be split away on its own. The tools split all three from a project (8.1),
 and refuse to build or run one in which a link leads one of these names out of
 its root.
@@ -823,7 +825,11 @@ each time. Whatever else was left (`data/`, `cache/`, `cook-lock.json`, the
 crash files) is named once, when the record is written, as no longer used, and
 is not touched. The folder also holds the worlds the tools write for
 [an agent's looks](agent.md#look), in `preview/`, and the list of
-[the files agents made](agent.md#the-files-agents-made), `generated.json`. Only what reads as the tools' own is moved or named: `settings` as one
+[the files agents made](agent.md#the-files-agents-made), `generated.json`. A
+run keeps its saves in `saves/<file>/`, `<file>` being the file it runs as the
+assets folder names it (`saves/app.jsonl/`), so every application has its own;
+a run of blobs alone, or of a file outside the assets folder, keeps them in
+`saves/` itself. Settings are the project's, whichever file runs. Only what reads as the tools' own is moved or named: `settings` as one
 file, `saves/` as files with no extension and the temporary files of writes
 that did not finish, `data/` as numbered files and `shaders`, `cache/` as `0`
 and `1`; a link never is. A `saves/` or `settings` that stays in such a project
@@ -3187,8 +3193,20 @@ page lists those apart (`apps/archived`) and puts one back (`apps/restore`).
 Beside an open application the page lists what it is made of (`apps/assets`):
 every asset its file and the files it includes declare, by type.
 The menu also moves the file, from the project or the archive, to the system's
-trash (`apps/delete`), and removes the picture taken of it unless an application
-at that path in the project or its archive still uses it. The page can have the
+trash (`apps/delete`), and then the folder its runs kept their saves in (8.1),
+as a second item there, and removes the picture taken of it. The saves and the
+picture stay when any file is where its other copy would be, in the project for
+an archived one and in the archive for one in the project: that file shares
+them, whether or not it reads as an application just then. The saves folder
+goes only when it and `saves/` are folders of the tools' own and no links.
+When the trash does not take it the application is there already, and
+`apps/delete` says where the saves still are (`saves_kept`), which the page
+shows until the next one goes; a server that stops between the two leaves the
+saves in place the same way, where an application later put at that file would
+read them. `apps/deletable` says whether saves go (`saves`). Nothing is deleted
+while a session is open in the project, whatever it runs, or while one waits
+to open, which `session-status` reports as `opening`: its run may be writing
+the saves. The page can have the
 files agents made for the application go with it
 ([Deleting an app's assets](agent.md#deleting-an-apps-assets)). Each change is
 refused while a prompt runs in the project or an upload lands. A session's status

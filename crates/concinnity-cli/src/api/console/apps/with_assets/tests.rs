@@ -55,7 +55,7 @@ impl Fixture {
             projects.clone(),
             0,
             None,
-            Sessions::none(),
+            Sessions::idle(),
         );
         let fixture = Self {
             tree,
@@ -96,7 +96,7 @@ impl Fixture {
         &self,
         file: &str,
         seen: &Value,
-        discard: impl FnOnce(&Path) -> Result<(), String>,
+        discard: impl FnMut(&Path) -> Result<(), String>,
     ) -> Result<Value, String> {
         let mut params = self.params(file);
         params["seen"] = seen["seen"].clone();

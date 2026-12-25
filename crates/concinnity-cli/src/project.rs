@@ -25,9 +25,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 mod outputs;
+mod saves;
 
 pub(crate) use outputs::{clear_build_apart, tree_building_apart, tree_kept_in};
 pub use outputs::{tree_apart, tree_for};
+pub(crate) use saves::{kept as saves_kept, tree_running};
 
 /// The name of the folder of a project that holds what a person authors,
 /// its `.jsonl` files and the files they name, unless the project's settings
@@ -184,17 +186,6 @@ pub(crate) fn folder_or_cwd() -> PathBuf {
     folder().unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// A runtime that reads and writes under the open project: its blobs, settings,
-/// saves and the caches it warms. Without a project it still runs a world, and
-/// everything it would persist does nothing.
-pub(crate) fn runtime() -> concinnity_runtime::Runtime {
-    let runtime = concinnity_runtime::Runtime::new();
-    match tree() {
-        Some(tree) => runtime.in_project(tree),
-        None => runtime,
-    }
-}
-
 // The open project, or the error a command reports when the session has none:
 // every build writes into a tree, so there is nothing sensible to do without
 // one.
@@ -272,8 +263,5 @@ mod tests {
         assert_eq!(data_dir(), Some(dir.path().join("data")));
         assert_eq!(content_root(), Some(assets));
         assert!(require_open().is_ok());
-
-        // An app built for the session runs against that same tree.
-        assert_eq!(runtime().state_tree(), tree().as_ref());
     }
 }

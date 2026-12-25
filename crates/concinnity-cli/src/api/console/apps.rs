@@ -142,19 +142,45 @@ impl<'a> Deleting<'a> {
         within_assets(self.assets, self.file).unwrap_or(self.file)
     }
 
-    // It is gone: forget what is kept about it. An application archived from
-    // the same path, or one now at the path an archived one came from, shares
-    // that, and it stays for that one.
-    fn forget(&self) {
+    // Whether a file is where its other copy would be: in the project for an
+    // archived one, in the archive for one in the project. That one shares
+    // what is kept about this one, whether or not it reads as an application.
+    fn shared(&self) -> bool {
         let other = if self.archived {
-            app_in(self.root, self.assets, self.file)
+            under(self.root, self.file)
         } else {
-            archived_in(self.root, self.assets, self.file)
+            under(&archive_dir(self.root), self.inside())
         };
-        if other.is_none() {
+        crate::per_user::present(&other)
+    }
+
+    // The folder its runs kept their saves in, when they kept any that its
+    // other copy does not share.
+    fn saves(&self) -> Option<PathBuf> {
+        if self.shared() {
+            return None;
+        }
+        crate::project::saves_kept(self.root, self.inside())
+    }
+
+    // It is gone: forget what is kept about it, unless its other copy shares
+    // that.
+    fn forget(&self) {
+        if !self.shared() {
             forget_picture(self.root, self.inside());
             Generated::of(self.root).change(|files| leave_behind(files, self.inside()));
         }
+    }
+
+    // Hand its `saves` to `discard` once it is gone. Says where they are when
+    // they did not go.
+    fn discard_saves(
+        saves: Option<PathBuf>,
+        discard: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Option<String> {
+        let saves = saves?;
+        let why = discard(&saves).err()?;
+        Some(format!("{}: {why}", saves.display()))
     }
 }
 
@@ -165,18 +191,23 @@ impl<'a> Deleting<'a> {
 /// include them too, unless `params` give as `seen` what [`deletable`] said of
 /// those agents made for it: they then go with it, in one folder. When they are
 /// not the same any more nothing goes, and what would now is answered as
-/// `changed`.
+/// `changed`, as it is when `params` give as `saves` what [`deletable`] said of
+/// its saves and that is no longer so. The folder its runs kept their saves in
+/// goes to `discard` after it, unless its other copy, in the project or the
+/// archive, shares them; `saves_kept` says where they are when they did not
+/// go.
 ///
 /// # Errors
 ///
 /// When there is no such application, a link leads it out of the project, a
-/// prompt in the project or an upload is changing its files, an application in
-/// the project is being exported, or `discard` fails.
+/// session is open or opening in the project, a prompt in the project or an
+/// upload is changing its files, an application in the project is being
+/// exported, or `discard` fails for its file.
 pub(super) fn delete(
     projects: &Projects,
     agents: &Agents,
     params: &Value,
-    discard: impl FnOnce(&Path) -> Result<(), String>,
+    mut discard: impl FnMut(&Path) -> Result<(), String>,
 ) -> Result<Value, String> {
     let root = projects.admitted(folder(params)?)?;
     let assets = &assets_in(&root)?;
@@ -186,29 +217,45 @@ pub(super) fn delete(
         let deleting = Deleting::asked(&root, assets, file, params)?;
         stays_under(&root, &deleting.app.path)
             .map_err(|e| format!("{file} is not deleted: {e}"))?;
+        // A session there may be writing saves, or about to.
+        if in_session(agents.sessions(), &root)? {
+            return Err(format!(
+                "{file} is not deleted while a session is open in its project; stop it first"
+            ));
+        }
         Ok::<_, String>(deleting)
     };
     let failed = |e: String| format!("{file} could not be moved to the trash: {e}");
     let changed = if let Some(seen) = params["seen"].as_str() {
         agents.between_settled_runs(&root, || {
             let deleting = found()?;
-            let changed = with_assets::delete(&deleting, seen, discard).map_err(failed)?;
-            if changed.is_none() {
-                deleting.forget();
+            let saves = deleting.saves();
+            if saves_differ(params, saves.as_deref()) {
+                return Ok((Some(with_assets::found_for(&deleting)), None));
             }
-            Ok(changed)
+            let changed = with_assets::delete(&deleting, seen, &mut discard).map_err(failed)?;
+            if changed.is_some() {
+                return Ok((changed, None));
+            }
+            deleting.forget();
+            Ok((None, Deleting::discard_saves(saves, &mut discard)))
         })?
     } else {
         agents.between_runs(&root, || {
             let deleting = found()?;
+            let saves = deleting.saves();
+            if saves_differ(params, saves.as_deref()) {
+                return Ok((Some(with_assets::found_for(&deleting)), None));
+            }
             discard(&deleting.app.path).map_err(failed)?;
             deleting.forget();
-            Ok(None)
+            Ok((None, Deleting::discard_saves(saves, &mut discard)))
         })?
     };
     Ok(match changed {
-        Some(changed) => json!({ "changed": changed }),
-        None => json!({ "file": file }),
+        (Some(changed), _) => json!({ "changed": changed }),
+        (None, None) => json!({ "file": file }),
+        (None, Some(why)) => json!({ "file": file, "saves_kept": why }),
     })
 }
 
@@ -364,6 +411,14 @@ fn shift(root: &Path, from: &Path, to: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
+// Whether `params` say what the person was shown of the saves, as `saves`, and
+// it is not whether `saves` go now.
+fn saves_differ(params: &Value, saves: Option<&Path>) -> bool {
+    params["saves"]
+        .as_bool()
+        .is_some_and(|shown| shown != saves.is_some())
+}
+
 /// Move the file at `path` to the system's trash, where its user can restore
 /// it.
 ///
@@ -371,7 +426,22 @@ fn shift(root: &Path, from: &Path, to: &Path) -> io::Result<bool> {
 ///
 /// Why it could not be moved there.
 pub(super) fn to_trash(path: &Path) -> Result<(), String> {
-    trash_context().delete(path).map_err(|e| e.to_string())
+    trash_context().delete(path).map_err(|e| match e {
+        trash::Error::Unknown { description } | trash::Error::Os { description, .. } => {
+            system_said(&description).to_string()
+        }
+        other => other.to_string(),
+    })
+}
+
+// What the system said in the trash library's `description` of a failure:
+// what follows the library's own words on macOS, which name the path and the
+// call, and all of it where it has none.
+fn system_said(description: &str) -> &str {
+    const CALL: &str = "`trashItemAtURL` failed: ";
+    description
+        .split_once(CALL)
+        .map_or(description, |(_, said)| said)
 }
 
 // On macOS the file manager moves it at once, where the default asks Finder,
@@ -454,6 +524,21 @@ fn folder(params: &Value) -> Result<&str, &'static str> {
 
 fn file(params: &Value) -> Result<&str, &'static str> {
     params["file"].as_str().ok_or("a file is needed")
+}
+
+/// Whether a session is open in the project at `root`, whatever it runs, or
+/// one is waiting to open anywhere.
+///
+/// # Errors
+///
+/// When the session's status cannot be read, so one may be.
+pub(super) fn in_session(sessions: &Sessions, root: &Path) -> Result<bool, String> {
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let status = sessions
+        .ask("session-status", json!({}))
+        .map_err(|e| format!("whether a session of this project is open is not known: {e}"))?;
+    let here = status["project"].as_str().map(|path| real(Path::new(path)));
+    Ok(status["opening"] == true || status["open"] == true && here == Some(real(root)))
 }
 
 // Whether `status` is of a session the page opened to play the application in
@@ -795,7 +880,7 @@ mod tests {
             projects.clone(),
             0,
             None,
-            Sessions::none(),
+            Sessions::idle(),
         )
     }
 
@@ -1233,5 +1318,258 @@ mod tests {
         );
         trash(&asked(&tree, "assets/arena.jsonl")).unwrap();
         assert!(kept(&root, "arena.jsonl").is_none());
+    }
+    // An application's saves stay with it in the archive, and go to the trash
+    // after it. One the trash did not take keeps them.
+    #[test]
+    fn saves_stay_with_an_archived_application_and_go_with_a_trashed_one() {
+        let tree = TempTree::new();
+        tree.write("assets/arena.jsonl", app("Arena", ""));
+        tree.write("assets/garden.jsonl", app("Garden", ""));
+        let projects = Projects::new([tree.path().to_path_buf()]);
+        let agents = agents(&projects);
+        let root = tree.path().canonicalize().unwrap();
+        let saves = |file: &str| saves_of(&root, file);
+        for file in ["arena.jsonl", "garden.jsonl"] {
+            save(&root, file);
+        }
+        let discarded = RefCell::new(Vec::<PathBuf>::new());
+        let trash = |params: &Value| {
+            delete(&projects, &agents, params, |path| {
+                discarded.borrow_mut().push(path.to_path_buf());
+                remove(path)
+            })
+        };
+        let go = |params: &Value| deletable(&projects, params).unwrap()["saves"].clone();
+
+        let full = |_: &Path| Err("the trash is full".to_string());
+        delete(
+            &projects,
+            &agents,
+            &asked(&tree, "assets/garden.jsonl"),
+            full,
+        )
+        .unwrap_err();
+        assert!(saves("garden.jsonl").join("auto").is_file());
+
+        archive(&projects, &agents, &asked(&tree, "assets/arena.jsonl")).unwrap();
+        assert_eq!(go(&asked(&tree, "assets/garden.jsonl")), json!(true));
+        assert_eq!(
+            trash(&asked(&tree, "assets/garden.jsonl")).unwrap(),
+            json!({ "file": "assets/garden.jsonl" })
+        );
+        assert_eq!(
+            discarded.borrow().as_slice(),
+            [root.join("assets/garden.jsonl"), saves("garden.jsonl")],
+            "the application first, then its saves"
+        );
+        assert!(
+            saves("arena.jsonl").join("auto").is_file(),
+            "the archived one keeps them"
+        );
+        let mut archived = asked(&tree, "assets/arena.jsonl");
+        archived["archived"] = json!(true);
+        trash(&archived).unwrap();
+        assert!(!saves("arena.jsonl").exists());
+        // With none kept there is nothing to say goes.
+        tree.write("assets/arena.jsonl", app("Arena", ""));
+        assert_eq!(go(&asked(&tree, "assets/arena.jsonl")), json!(false));
+        std::fs::remove_dir_all(saves("")).unwrap();
+    }
+
+    // The library's words on macOS, as a read-only saves directory gave them.
+    #[test]
+    fn a_trash_failure_is_told_in_the_systems_words() {
+        let said = "\u{201c}arena.jsonl\u{201d} couldn\u{2019}t be moved to the trash because \
+                    you don\u{2019}t have permission to access it.";
+        let wrapped = format!(
+            "While deleting '\"/Users/me/.concinnity/projects/proj-dbd530451c3a/saves/arena.jsonl\"', \
+             `trashItemAtURL` failed: {said}"
+        );
+        assert_eq!(system_said(&wrapped), said);
+        assert_eq!(system_said("Access is denied."), "Access is denied.");
+    }
+
+    // Saves kept, or gone, since the person was told what goes: nothing does,
+    // and they are told again.
+    #[test]
+    fn nothing_goes_when_the_saves_are_not_as_the_person_saw() {
+        let tree = TempTree::new();
+        tree.write("assets/arena.jsonl", app("Arena", ""));
+        let projects = Projects::new([tree.path().to_path_buf()]);
+        let agents = agents(&projects);
+        let root = tree.path().canonicalize().unwrap();
+        let trash = |saves: bool| {
+            let mut params = asked(&tree, "assets/arena.jsonl");
+            params["saves"] = json!(saves);
+            delete(&projects, &agents, &params, remove).unwrap()
+        };
+
+        let shown = deletable(&projects, &asked(&tree, "assets/arena.jsonl")).unwrap();
+        assert_eq!(shown["saves"], false);
+        save(&root, "arena.jsonl");
+        let now = trash(false);
+        assert_eq!(now["changed"]["saves"], true);
+        assert!(tree.join("assets/arena.jsonl").is_file());
+        assert!(saves_of(&root, "arena.jsonl").join("auto").is_file());
+
+        assert_eq!(trash(true), json!({ "file": "assets/arena.jsonl" }));
+        assert!(!saves_of(&root, "arena.jsonl").exists());
+        std::fs::remove_dir_all(saves_of(&root, "")).unwrap();
+    }
+
+    // The application is in the trash by then, so the page is told where its
+    // saves still are.
+    #[test]
+    fn saves_the_trash_does_not_take_are_named() {
+        let tree = TempTree::new();
+        tree.write("assets/arena.jsonl", app("Arena", ""));
+        let projects = Projects::new([tree.path().to_path_buf()]);
+        let agents = agents(&projects);
+        let root = tree.path().canonicalize().unwrap();
+        save(&root, "arena.jsonl");
+        let saves = saves_of(&root, "arena.jsonl");
+
+        let answer = delete(
+            &projects,
+            &agents,
+            &asked(&tree, "assets/arena.jsonl"),
+            |path| {
+                if path.is_dir() {
+                    Err("the trash is full".to_string())
+                } else {
+                    remove(path)
+                }
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            answer["saves_kept"],
+            json!(format!("{}: the trash is full", saves.display()))
+        );
+        assert!(!tree.join("assets/arena.jsonl").exists());
+        assert!(saves.join("auto").is_file());
+        std::fs::remove_dir_all(saves_of(&root, "")).unwrap();
+    }
+
+    // A file at the other copy's place keeps the saves for it, even one that
+    // does not read as an application just now.
+    #[test]
+    fn saves_stay_while_any_file_is_where_the_other_copy_would_be() {
+        let tree = TempTree::new();
+        let projects = Projects::new([tree.path().to_path_buf()]);
+        let agents = agents(&projects);
+        let root = tree.path().canonicalize().unwrap();
+        let trash = |params: &Value| delete(&projects, &agents, params, remove);
+        let go = |params: &Value| deletable(&projects, params).unwrap()["saves"].clone();
+        let in_project = asked(&tree, "assets/arena.jsonl");
+        let mut archived = in_project.clone();
+        archived["archived"] = json!(true);
+        let half_edited = "[\"AppConfig\", {\"name\": ";
+
+        // The archived one goes while the project's is half edited.
+        tree.write("assets/arena.jsonl", app("Arena", ""));
+        archive(&projects, &agents, &in_project).unwrap();
+        tree.write("assets/arena.jsonl", half_edited);
+        save(&root, "arena.jsonl");
+        assert_eq!(go(&archived), json!(false));
+        trash(&archived).unwrap();
+        assert!(saves_of(&root, "arena.jsonl").join("auto").is_file());
+
+        // The project's goes while the archived one is half edited.
+        tree.write("assets/arena.jsonl", app("Arena", ""));
+        tree.write(".concinnity/archive/arena.jsonl", half_edited);
+        assert_eq!(go(&in_project), json!(false));
+        trash(&in_project).unwrap();
+        assert!(saves_of(&root, "arena.jsonl").join("auto").is_file());
+        std::fs::remove_dir_all(saves_of(&root, "")).unwrap();
+    }
+
+    // A session in the project may be writing saves, or about to: one still
+    // opening, one opened to look and not to play, and one waiting to open.
+    #[test]
+    fn nothing_is_deleted_while_a_session_is_open_or_opening_in_the_project() {
+        let tree = TempTree::new();
+        let other = TempTree::new();
+        tree.write("assets/arena.jsonl", app("Arena", ""));
+        tree.write("assets/garden.jsonl", app("Garden", ""));
+        let projects = Projects::new([tree.path().to_path_buf()]);
+        let host = Host::default();
+        let settings = Arc::new(LiveSettings::new(ToolSettings::default(), None));
+        let agents = Agents::new(
+            Feed::default(),
+            settings,
+            projects.clone(),
+            0,
+            None,
+            Sessions::new(host.clone(), host.clone()),
+        );
+        archive(&projects, &agents, &asked(&tree, "assets/garden.jsonl")).unwrap();
+        let mut archived = asked(&tree, "assets/garden.jsonl");
+        archived["archived"] = json!(true);
+        let trash = |params: &Value| delete(&projects, &agents, params, remove);
+
+        for status in [
+            json!({ "open": true, "state": "opening", "project": tree.path() }),
+            json!({ "open": true, "play": false, "look": true, "project": tree.path() }),
+            json!({ "open": false, "opening": true }),
+        ] {
+            host.set(status.clone());
+            for params in [&asked(&tree, "assets/arena.jsonl"), &archived] {
+                let refused = trash(params).unwrap_err();
+                assert!(
+                    refused.contains("while a session is open"),
+                    "{status}: {refused}"
+                );
+            }
+        }
+        assert!(tree.join("assets/arena.jsonl").is_file());
+
+        // A host that cannot say may have one.
+        let gone = Agents::new(
+            Feed::default(),
+            Arc::new(LiveSettings::new(ToolSettings::default(), None)),
+            projects.clone(),
+            0,
+            None,
+            Sessions::none(),
+        );
+        let refused = delete(
+            &projects,
+            &gone,
+            &asked(&tree, "assets/arena.jsonl"),
+            remove,
+        );
+        assert!(refused.unwrap_err().contains("is not known"));
+        assert!(tree.join("assets/arena.jsonl").is_file());
+
+        host.set(json!({ "open": true, "play": true, "project": other.path() }));
+        trash(&asked(&tree, "assets/arena.jsonl")).unwrap();
+        host.set(json!({ "open": false }));
+        trash(&archived).unwrap();
+    }
+
+    // What a test's trash does with the file or folder handed to it.
+    fn remove(path: &Path) -> Result<(), String> {
+        if path.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
+        }
+        .map_err(|e| e.to_string())
+    }
+
+    // Where the runs of `file`, in the assets folder of the project at `root`,
+    // keep their saves.
+    fn saves_of(root: &Path, file: &str) -> PathBuf {
+        let project = crate::project::tree_for(root).unwrap();
+        let file = project.content_root().join(file);
+        crate::project::tree_running(&project, Some(&file)).saves_dir()
+    }
+
+    fn save(root: &Path, file: &str) {
+        std::fs::create_dir_all(saves_of(root, file)).unwrap();
+        std::fs::write(saves_of(root, file).join("auto"), "saved").unwrap();
     }
 }

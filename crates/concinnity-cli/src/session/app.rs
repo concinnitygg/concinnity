@@ -115,6 +115,7 @@ fn bare(
     shown: Shown<'_>,
 ) -> io::Result<BuiltApp> {
     let source = RunSource::find(target, tree)?;
+    let tree = &source.tree(tree);
     let runtime = if shown.loading && matches!(source, RunSource::CookFirst(_)) {
         super::loading::load(&source, launch, tree, shown.status)?
     } else {

@@ -128,7 +128,7 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
     Tool {
         name: "session-status",
         topic: Topic::Session,
-        description: "Report whether a session is open, with its state (starting, running, not_responding, stopping), the process it runs in, its world, graphics API, frames drawn and the errors it has logged, and the limits of the tool's settings that hold it under what it asks for as `capped`; or how the last one ended, when it ended by itself or crashed, with the process's exit and the end of its stderr.",
+        description: "Report whether a session is open, with its state (starting, running, not_responding, stopping), the process it runs in, its world, graphics API, frames drawn and the errors it has logged, and the limits of the tool's settings that hold it under what it asks for as `capped`; or how the last one ended, when it ended by itself or crashed, with the process's exit and the end of its stderr. With none open, `opening` says one is waiting to open.",
         access: Access::ReadOnly,
         params: &[],
         run: SessionCall::Status,

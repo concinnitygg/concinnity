@@ -137,7 +137,7 @@ impl Console {
                 return change();
             }
             return self.agents.between_runs(&folder, || {
-                if self.session_open_in(&folder)? {
+                if apps::in_session(self.agents.sessions(), &folder)? {
                     return Err(
                         "a session of this project is open; close it to change its assets folder"
                             .to_string(),
@@ -160,22 +160,6 @@ impl Console {
             "values": serde_json::to_value(&settings).map_err(|e| e.to_string())?,
             "inactive": inactive,
         }))
-    }
-
-    // Whether the open session is of the project at `folder`.
-    //
-    // # Errors
-    //
-    // When the session's status cannot be read, so it may be.
-    fn session_open_in(&self, folder: &Path) -> Result<bool, String> {
-        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        let status = self
-            .agents
-            .sessions()
-            .ask("session-status", json!({}))
-            .map_err(|e| format!("whether a session of this project is open is not known: {e}"))?;
-        Ok(status["open"] == true
-            && status["project"].as_str().map(|path| real(Path::new(path))) == Some(real(folder)))
     }
 
     // Take one folder out of the settings' projects, as they are now, so

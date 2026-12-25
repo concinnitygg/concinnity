@@ -69,6 +69,8 @@ pub struct StateTree {
     build: Option<PathBuf>,
     writable: Option<PathBuf>,
     cache: Option<PathBuf>,
+    // The folder in the saves directory that holds this run's.
+    saves: Option<PathBuf>,
 }
 
 impl StateTree {
@@ -80,6 +82,7 @@ impl StateTree {
             build: None,
             writable: None,
             cache: None,
+            saves: None,
         }
     }
 
@@ -124,6 +127,14 @@ impl StateTree {
     #[must_use]
     pub fn with_cache<P: Into<PathBuf>>(mut self, dir: P) -> Self {
         self.cache = Some(dir.into());
+        self
+    }
+
+    /// Keep the saves in the folder `within` the saves directory, for a host
+    /// whose writable root several applications share.
+    #[must_use]
+    pub fn with_saves_in<P: Into<PathBuf>>(mut self, within: P) -> Self {
+        self.saves = Some(within.into());
         self
     }
 
@@ -182,7 +193,11 @@ impl StateTree {
     /// Directory holding the runtime save files. Created on first write by the
     /// running application, never by a build.
     pub fn saves_dir(&self) -> PathBuf {
-        self.writable_root().join(SAVES_DIR)
+        let saves = self.writable_root().join(SAVES_DIR);
+        match &self.saves {
+            Some(within) => saves.join(within),
+            None => saves,
+        }
     }
 
     /// The mutable settings file, written by the in-engine settings menu and
@@ -285,6 +300,19 @@ mod tests {
         assert_eq!(tree.crash_log_path(), root.join("crash.log"));
         assert_eq!(tree.runtime_cache_path(), root.join("cache").join("0"));
         assert_eq!(tree.build_cache_path(), root.join("cache").join("1"));
+    }
+
+    // A host that runs several applications over one writable root gives each
+    // a folder among the saves, which moves with that root.
+    #[test]
+    fn saves_kept_in_a_folder_of_their_own_follow_the_writable_root() {
+        let tree = StateTree::at("/work/assets").with_saves_in("app.jsonl");
+        assert_eq!(tree.saves_dir(), Path::new("/work/assets/saves/app.jsonl"));
+        assert_eq!(tree.settings_path(), Path::new("/work/assets/settings"));
+        assert_eq!(
+            tree.with_writable("/out").saves_dir(),
+            Path::new("/out/saves/app.jsonl")
+        );
     }
 
     #[test]

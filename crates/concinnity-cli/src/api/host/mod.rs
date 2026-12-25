@@ -625,10 +625,15 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
     }
 
     fn status(&self) -> Value {
-        match &self.live {
-            Some(live) => live.status((self.clock)()),
-            None => self.idle_status(),
-        }
+        let Some(live) = &self.live else {
+            let mut status = self.idle_status();
+            // Only an open waits with no session live, and calls behind it.
+            if !self.queued.is_empty() {
+                status["opening"] = json!(true);
+            }
+            return status;
+        };
+        live.status((self.clock)())
     }
 
     fn idle_status(&self) -> Value {

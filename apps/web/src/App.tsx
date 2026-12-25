@@ -215,6 +215,12 @@ function Shell() {
             </nav>
           </header>
           <main className="view">
+            {/* Above every view, as the page shows another once its last app is gone. */}
+            {listed.savesKept && (
+              <p className="notice notice-warn" role="alert">
+                {listed.savesKept}
+              </p>
+            )}
             {asksNew ? (
               <NewView
                 homeless={homeless}
