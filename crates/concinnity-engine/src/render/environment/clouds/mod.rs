@@ -84,6 +84,16 @@ pub fn cloud_target_size(width: u32, height: u32) -> [u32; 2] {
 /// An [`Atmosphere`](#atmosphere) draws the layers its `clouds` names, at most
 /// two, one wholly above the other; a layer nothing names is not drawn.
 ///
+/// A sea of clouds under a camera above the layer wants broken cover and
+/// tall clouds, since an overcast layer seen from above is a flat white
+/// sheet. Sunlit cloud tops are far brighter than the ground, so under an
+/// automatic [`Exposure`](#exposure) the view also wants a darker one, an
+/// `ev` around -3.
+///
+/// ```json
+/// ["Cloud",{"$id":"sea","base":1000.0,"thickness":1200.0,"coverage":0.6,"towering":1.0,"feature_size":1200.0,"density":0.02}]
+/// ```
+///
 /// ```rust
 /// # use concinnity_engine::components::Cloud;
 /// Cloud {

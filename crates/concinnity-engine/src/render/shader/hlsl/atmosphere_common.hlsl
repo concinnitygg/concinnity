@@ -38,7 +38,8 @@ Medium atmo_medium(float height)
     Medium m;
     m.rayleigh = ATMO.rayleigh.xyz * rayleigh_density;
     m.mie = ATMO.mie_scattering.xyz * mie_density;
-    m.extinction = m.rayleigh + ATMO.mie_extinction.xyz * mie_density
+    m.extinction = m.rayleigh + ATMO.rayleigh_absorption.xyz * rayleigh_density
+                 + ATMO.mie_extinction.xyz * mie_density
                  + ATMO.ozone.xyz * ozone_density;
     return m;
 }

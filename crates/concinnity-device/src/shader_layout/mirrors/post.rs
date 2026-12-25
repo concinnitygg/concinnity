@@ -49,6 +49,7 @@ pub(in crate::shader_layout) fn atmosphere() -> Vec<Case> {
         surface_share,
         clouds,
         eye,
+        rayleigh_absorption,
     }))]
 }
 

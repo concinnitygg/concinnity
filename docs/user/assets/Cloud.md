@@ -21,6 +21,16 @@ places them.
 An [`Atmosphere`](Atmosphere.md) draws the layers its `clouds` names, at most
 two, one wholly above the other; a layer nothing names is not drawn.
 
+A sea of clouds under a camera above the layer wants broken cover and
+tall clouds, since an overcast layer seen from above is a flat white
+sheet. Sunlit cloud tops are far brighter than the ground, so under an
+automatic [`Exposure`](Exposure.md) the view also wants a darker one, an
+`ev` around -3.
+
+```json
+["Cloud",{"$id":"sea","base":1000.0,"thickness":1200.0,"coverage":0.6,"towering":1.0,"feature_size":1200.0,"density":0.02}]
+```
+
 ## Parameters
 
 - `base`: A float. Height of the layer's bottom over the ground, in meters. At least 0. Defaults to `1500.0`.

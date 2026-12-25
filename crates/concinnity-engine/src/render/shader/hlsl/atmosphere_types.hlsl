@@ -4,7 +4,7 @@
 // kilometers. `render::atmosphere` mirrors the sizes, and its tests lock the
 // constants below to the Rust ones.
 //
-// AtmosphereParams (1184 B) mirrors `render::atmosphere::AtmosphereParams`;
+// AtmosphereParams (1216 B) mirrors `render::atmosphere::AtmosphereParams`;
 // every member is a float4 lane so the three targets lay it out alike.
 
 {HDR_STORE}
@@ -77,6 +77,8 @@ struct AtmosphereParams
     // x = how many times brighter than the exposure shows it the eye sees the
     // night sky behind the air.
     float4 eye;
+    // xyz = absorption per km spread with height as the Rayleigh scattering.
+    float4 rayleigh_absorption;
 };
 
 static const uint NIGHT_MAX_GALAXIES = 16u;

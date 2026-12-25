@@ -309,6 +309,9 @@ pub fn atmosphere(mut args: Atmosphere) -> Atmosphere {
     for c in args
         .rayleigh_scattering
         .iter_mut()
+        .chain(args.sky_color.iter_mut().flatten())
+        .chain(args.sunset_color.iter_mut().flatten())
+        .chain(args.haze_color.iter_mut().flatten())
         .chain(args.mie_scattering.iter_mut())
         .chain(args.mie_absorption.iter_mut())
         .chain(args.ozone_absorption.iter_mut())
