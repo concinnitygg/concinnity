@@ -108,6 +108,10 @@ impl GlfwWindow {
         // X11/Wayland draw their controls in the title bar, unlike macOS where
         // the traffic lights float over the content and survive.
         glfw.window_hint(glfw::WindowHint::Decorated(title_bar));
+        // A run in the background leaves the focus with the active window.
+        let focus = !concinnity_engine::window::policy::opens_in_background();
+        glfw.window_hint(glfw::WindowHint::Focused(focus));
+        glfw.window_hint(glfw::WindowHint::FocusOnShow(focus));
 
         // The Resolution row's mode list, the desktop mode and the area a
         // window may take. Queried before the window exists so a fullscreen

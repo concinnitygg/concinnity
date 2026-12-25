@@ -181,6 +181,13 @@ pub const LAUNCH_FLAGS: &[LaunchFlag] = &[
         negatable: false,
         ..switch("quiet", "Do not print log messages")
     },
+    LaunchFlag {
+        negatable: false,
+        ..switch(
+            "background",
+            "Open the window without asking to be in front or to have focus",
+        )
+    },
     valued(
         "graphics-quality",
         "PRESET",

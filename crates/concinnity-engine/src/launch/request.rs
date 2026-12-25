@@ -33,6 +33,8 @@ impl LaunchRequest {
             self.args = args;
         }
         world.insert_resource(self.clone());
+        // The world's own arguments are known only here.
+        self.args.apply_window_policy();
         if self.args.benchmarks() {
             crate::benchmark::arm(world, self.args.stop_at());
         }
@@ -152,6 +154,21 @@ mod tests {
         assert_eq!(world.resource::<LaunchRequest>(), Some(&request));
         assert!(world.resource::<LaunchArgs>().is_none());
         assert!(world.resource::<ViewOverrides>().is_none());
+    }
+
+    // Only a launch in the background moves the process's windows back, and it
+    // does so without a world, since the first window can open before one.
+    #[test]
+    fn a_background_launch_opens_the_process_windows_in_the_background() {
+        use crate::window::policy::opens_in_background;
+        LaunchArgs::NONE.apply_window_policy();
+        assert!(!opens_in_background());
+        LaunchArgs {
+            background: true,
+            ..LaunchArgs::NONE
+        }
+        .apply_window_policy();
+        assert!(opens_in_background());
     }
 
     // Only `bench` arms a benchmark, stopped where the launch stops it.

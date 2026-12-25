@@ -191,7 +191,10 @@ fn restyle(window: &NSWindow, mode: WindowMode, title_bar: bool) {
         }
     }
     // Re-acquire key + front so keyboard input keeps flowing after a restyle.
-    window.makeKeyAndOrderFront(None);
+    // A window in the background stays where it is.
+    if !concinnity_engine::window::policy::opens_in_background() {
+        window.makeKeyAndOrderFront(None);
+    }
 }
 
 #[cfg(test)]

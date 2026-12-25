@@ -111,6 +111,7 @@ impl Runtime {
     /// render settings, or frame capture. Every world this runtime starts sees it.
     #[must_use]
     pub fn with_launch(mut self, launch: LaunchRequest) -> Self {
+        launch.args.apply_window_policy();
         self.launch = launch;
         self
     }

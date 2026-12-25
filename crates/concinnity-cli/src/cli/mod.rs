@@ -77,6 +77,8 @@ impl Invocation {
             std::process::exit(1)
         });
         if let Some(args) = cli.command.launch_args(cli.quiet) {
+            // Before any window, the one a cook is shown in included.
+            args.apply_window_policy();
             concinnity_runtime::reexec_with_metal_validation(args.graphics_validation);
             // SAFETY: the caller guarantees no other thread is running.
             unsafe { crate::vendor::use_vendored_layers() };

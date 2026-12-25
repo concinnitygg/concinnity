@@ -83,6 +83,8 @@ pub fn gpu_lease() -> GpuLease {
     if let Err(message) = check_group(std::env::var(NEXTEST_GROUP_VAR).ok().as_deref()) {
         panic!("{message}");
     }
+    // A test's window never takes the focus from whoever is at the machine.
+    concinnity_engine::window::policy::open_in_background();
     lock()
 }
 

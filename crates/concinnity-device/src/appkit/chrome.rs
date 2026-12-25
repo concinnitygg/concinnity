@@ -110,7 +110,15 @@ pub(crate) fn create_window(
 // another app is active, as when the run started from a browser or a terminal,
 // macOS keeps it active, so the window shows on top and takes focus once
 // clicked.
+//
+// A run that opens in the background puts its window behind every app's and
+// asks for nothing: it stays on screen, so it draws as one in front does, and
+// the active app keeps the focus.
 pub(crate) fn show_window(mtm: objc2::MainThreadMarker, window: &NSWindow) {
+    if concinnity_engine::window::policy::opens_in_background() {
+        window.orderBack(None);
+        return;
+    }
     NSApplication::sharedApplication(mtm).activate();
     window.makeKeyAndOrderFront(None);
     window.orderFrontRegardless();

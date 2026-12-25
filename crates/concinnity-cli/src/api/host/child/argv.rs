@@ -76,6 +76,7 @@ mod tests {
             window_size: Some([640, 360]),
             launch: LaunchArgs {
                 quiet: true,
+                background: true,
                 graphics_quality: Some(QualityPreset::High),
                 graphics_api: Some(Platform::Vulkan),
                 window_mode: Some(WindowMode::Borderless),

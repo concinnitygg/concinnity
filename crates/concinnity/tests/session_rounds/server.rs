@@ -48,7 +48,7 @@ impl Spawned {
         let settings = TempTree::new();
         settings.write("settings.json", b"{}");
         let mut child = Command::new(BIN)
-            .args(["mcp", "--standalone", "--settings"])
+            .args(["mcp", "--standalone", "--background", "--settings"])
             .arg(settings.join("settings.json"))
             // Every variable `cn` finds its own folder by, on any platform.
             .envs(["HOME", "USERPROFILE", "XDG_DATA_HOME"].map(|key| (key, home)))

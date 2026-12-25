@@ -26,9 +26,13 @@ pub(crate) struct RunArgs {
     /// Stop a run that has not ended after this many seconds
     #[arg(long, value_name = "SECONDS", default_value = "900")]
     timeout: u64,
+    /// Open each run's window in front with focus, as a run of your own does,
+    /// and as a `cn` from before it took `--background` must
+    #[arg(long)]
+    pub(crate) foreground: bool,
     /// More flags for `cn bench`, after `--`
     #[arg(last = true, value_name = "FLAGS")]
-    pub(crate) flags: Vec<String>,
+    flags: Vec<String>,
 }
 
 /// A moment of a run, as a command line gives it.
@@ -43,6 +47,16 @@ pub(crate) fn seconds(value: &str) -> Result<f32, String> {
 impl RunArgs {
     pub(crate) fn app(&self, root: &Path) -> io::Result<App> {
         App::at(root, self.file.as_deref())
+    }
+
+    /// The flags each run takes: the person's, and the one that keeps its
+    /// window in the background unless they asked for it in front.
+    pub(crate) fn flags(&self) -> Vec<String> {
+        let mut flags = self.flags.clone();
+        if !self.foreground {
+            flags.push("--background".to_string());
+        }
+        flags
     }
 
     pub(crate) fn timeout(&self) -> Duration {
