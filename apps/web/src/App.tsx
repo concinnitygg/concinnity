@@ -13,11 +13,13 @@ import { RouterProvider, useRouter } from "./router";
 import { AppPicker } from "./components/AppPicker";
 import { FolderMenu } from "./components/FolderMenu";
 import { PromptDock, type Asking } from "./components/PromptDock";
+import { SearchModal } from "./components/SearchModal";
 import { SetupDialog } from "./components/SetupDialog";
 import { SIDEBAR_BUTTON_ID, SIDEBAR_ID, Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { earlierRuns, isLive } from "./state/agent";
 import { onOf, phaseOf, placesKey } from "./state/apps";
+import type { Asset } from "./state/assets";
 import { useFeed } from "./state/context";
 import { draftKey } from "./state/drafts";
 import { FeedProvider } from "./state/FeedProvider";
@@ -33,10 +35,12 @@ import { NewView } from "./views/NewView";
 import { SettingsView } from "./views/SettingsView";
 import { useAgentStatus } from "./views/useAgentStatus";
 import { useApps } from "./views/useApps";
+import { useAssets } from "./views/useAssets";
 import { pictureKey, useCaptures } from "./views/useCaptures";
 import { useDrafts } from "./views/useDrafts";
 import { usePictures } from "./views/usePictures";
 import { usePrompt } from "./views/usePrompt";
+import { useSearchKey } from "./views/useSearchKey";
 import { useSentPrompt } from "./views/useSentPrompt";
 import { useSession } from "./views/useSession";
 import { useSetup } from "./views/useSetup";
@@ -45,6 +49,8 @@ import { useTheme } from "./views/useTheme";
 import "./App.css";
 import "./styles/run.css";
 import "./styles/wizard.css";
+
+const NO_ASSETS: Asset[] = [];
 
 export default function App() {
   if (!pageToken()) return <Locked />;
@@ -73,6 +79,9 @@ function Shell() {
   // Which prompt was last asked for, by its draft's key, and how many times one
   // was: the bar takes the cursor for each.
   const [cue, setCue] = useState({ key: "", n: 0 });
+  // Whether the search is open, and what it last asked the assets' filter for.
+  const [searching, setSearching] = useState(false);
+  const [sought, setSought] = useState({ text: "", n: 0 });
   // What the prompt bar was last about, by its draft's key.
   const [lastAbout, setLastAbout] = useState<string | null>(null);
   if (!settings && path !== under) setUnder(path);
@@ -110,7 +119,17 @@ function Shell() {
     runsTried: agents.tried,
     runsCurrent: agents.current,
   });
-  const sidebar = useSidebar(SIDEBAR_ID, SIDEBAR_BUTTON_ID, settings || setup.step !== null);
+  const covered = settings || setup.step !== null;
+  const sidebar = useSidebar(SIDEBAR_ID, SIDEBAR_BUTTON_ID, covered || searching);
+  const assets = useAssets(at, app);
+  // A dialog that comes up over the search takes its place.
+  if (covered && searching) setSearching(false);
+  const openSearch = () => {
+    // The drawer covers the page the search is over.
+    sidebar.leave();
+    setSearching(true);
+  };
+  useSearchKey(() => (searching ? setSearching(false) : openSearch()), searching);
   if (link === "unauthorized") return <Locked />;
 
   // Where closing the settings leads.
@@ -146,11 +165,13 @@ function Shell() {
       <Sidebar
         view={sidebar}
         status={agents.status}
-        folder={at}
         app={app}
+        assets={assets}
+        sought={sought}
         inApp={inApp}
         on={asksNew ? "new" : page === HOME ? "home" : null}
         onNew={askNew}
+        onSearch={openSearch}
       />
       <div className="app-rest" inert={sidebar.drawer}>
         <div className="page">
@@ -253,6 +274,23 @@ function Shell() {
             navigate(back);
             setup.ask("agent");
           }}
+        />
+      )}
+      {searching && (
+        <SearchModal
+          folder={folder}
+          apps={listed.apps}
+          app={app}
+          assets={assets.assets ?? NO_ASSETS}
+          onOpen={(target) => {
+            if ("go" in target) {
+              navigate(target.go);
+            } else {
+              setSought((sought) => ({ text: target.filter, n: sought.n + 1 }));
+              sidebar.show();
+            }
+          }}
+          onClose={() => setSearching(false)}
         />
       )}
       {setup.step && (

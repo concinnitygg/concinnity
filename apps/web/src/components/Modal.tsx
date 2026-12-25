@@ -2,7 +2,7 @@
 // the dialog closes: by its button, Escape, or a click outside it. `className`
 // sizes it for what it shows; without one it takes most of the page. A `sticky`
 // one is closed by its button alone: Escape and a click outside do nothing, so
-// it is not lost by accident.
+// it is not lost by accident. A `plain` one has no close button of its own.
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { CloseButton } from "./CloseButton";
@@ -11,12 +11,14 @@ export function Modal({
   title,
   className,
   sticky = false,
+  plain = false,
   onClose,
   children,
 }: {
   title: string;
   className?: string;
   sticky?: boolean;
+  plain?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -72,7 +74,7 @@ export function Modal({
       }}
     >
       <div className="modal-content">
-        <CloseButton className="modal-close" onClick={onClose} />
+        {!plain && <CloseButton className="modal-close" onClick={onClose} />}
         {children}
       </div>
     </dialog>

@@ -1,20 +1,41 @@
-// The assets of the open application in the sidebar: a search over groups by
-// what each is, closed until opened. A search opens every group it finds
+// The assets of the open application in the sidebar: a filter over groups by
+// what each is, closed until opened. A filter opens every group it finds
 // something in.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { groupsOf, type Group } from "../state/assets";
 import type { Assets } from "../views/useAssets";
 
+export interface Sought {
+  text: string;
+  n: number;
+}
+
 export function AssetList({
   assets: { assets, problems, failed },
+  sought,
   onTyping,
 }: {
   assets: Assets;
-  // Told when the search takes the cursor and when it loses it.
+  // What the page's search last asked the filter to hold, and how many times
+  // it has asked.
+  sought: Sought;
+  // Told when the filter takes the cursor and when it loses it.
   onTyping: (typing: boolean) => void;
 }) {
   const [search, setSearch] = useState("");
+  // One asked for before this application's page was open is another's.
+  const [took, setTook] = useState(sought.n);
+  const [first] = useState(sought.n);
+  const box = useRef<HTMLInputElement>(null);
+  if (sought.n !== took) {
+    setTook(sought.n);
+    setSearch(sought.text);
+  }
+  // What the search asked for is shown with the cursor in the filter.
+  useEffect(() => {
+    if (sought.n !== first) box.current?.focus();
+  }, [sought.n, first]);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const searching = search.trim() !== "";
   const groups = groupsOf(assets ?? [], search);
@@ -32,7 +53,7 @@ export function AssetList({
   return (
     <>
       {assets && assets.length > 0 && (
-        <SearchBox count={assets.length} search={search} onSearch={setSearch} onTyping={onTyping} />
+        <SearchBox box={box} count={assets.length} search={search} onSearch={setSearch} onTyping={onTyping} />
       )}
       <nav className="assets" aria-label="Assets by type">
         {failed && (
@@ -62,11 +83,13 @@ export function AssetList({
 }
 
 function SearchBox({
+  box,
   count,
   search,
   onSearch,
   onTyping,
 }: {
+  box: RefObject<HTMLInputElement | null>;
   count: number;
   search: string;
   onSearch: (search: string) => void;
@@ -77,10 +100,11 @@ function SearchBox({
 
   return (
     <input
+      ref={box}
       type="search"
       className="assets-search"
-      aria-label="Search assets"
-      placeholder={`Search ${count} ${count === 1 ? "asset" : "assets"}`}
+      aria-label="Filter assets"
+      placeholder={`Filter ${count} ${count === 1 ? "asset" : "assets"}`}
       value={search}
       onChange={(e) => onSearch(e.target.value)}
       onFocus={() => onTyping(true)}
