@@ -69,6 +69,12 @@ pub(crate) struct AgentSettings {
     /// How hard it thinks, as the program names it, or its own default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) effort: Option<String>,
+    /// How fast it runs, as the program names it, or its own default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) speed: Option<String>,
+    /// Whether it thinks, for a model that can go without, or its own default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) thinking: Option<bool>,
 }
 
 impl ToolSettings {
@@ -85,7 +91,7 @@ impl ToolSettings {
     }
 
     /// Check that each setting is within what it may hold, taking a blank
-    /// program, path, folder, model or effort as none.
+    /// program, path, folder, model, effort or speed as none.
     ///
     /// # Errors
     ///
@@ -106,6 +112,7 @@ impl ToolSettings {
                 .filter(|path| !path.as_os_str().is_empty());
             settings.model = settings.model.as_deref().and_then(unblank);
             settings.effort = settings.effort.as_deref().and_then(unblank);
+            settings.speed = settings.speed.as_deref().and_then(unblank);
         }
         let values = serde_json::to_value(&*self).map_err(|e| e.to_string())?;
         for field in FIELDS {

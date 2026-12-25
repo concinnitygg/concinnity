@@ -8,7 +8,7 @@ function provider(id: string, over: Partial<Provider> = {}): Provider {
     id,
     name: id,
     setup: [],
-    models: [],
+    offers: { models: [], default_model: null },
     efforts: [],
     found: { path: `/bin/${id}`, version: "1" },
     login: { state: "in", method: "account" },

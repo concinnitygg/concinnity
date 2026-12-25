@@ -4,6 +4,8 @@
 // coordinator that plans its tasks, and the tasks, several at once where the
 // plan lets them.
 
+import type { Offers } from "./models";
+
 export type RunState =
   | "starting"
   | "pending"
@@ -127,9 +129,9 @@ export interface Provider {
   // What the user does to set it up, in order; signing in is theirs, with
   // the program's own command.
   setup: SetupStep[];
-  // The models offered beside the program's own default.
-  models: string[];
-  // The efforts it takes, least first, beside its own default.
+  // Its models, as the program lists them; none when it could not say.
+  offers: Offers;
+  // The efforts a model it does not list may take, least first.
   efforts: string[];
   found: { path: string; version: string } | null;
   login: { state: "in"; method: string } | { state: "out" } | { state: "unknown"; why: string } | null;
@@ -172,6 +174,8 @@ export interface AgentSettings {
   path?: string;
   model?: string;
   effort?: string;
+  speed?: string;
+  thinking?: boolean;
 }
 
 // Each program's settings, by its id.
@@ -179,15 +183,15 @@ export type ProgramSettings = Record<string, AgentSettings>;
 
 // `settings` with program `id`'s `key` set to `value`, or cleared for its
 // default when there is none.
-export function withSetting(
+export function withSetting<K extends keyof AgentSettings>(
   settings: ProgramSettings,
   id: string,
-  key: keyof AgentSettings,
-  value: string | null,
+  key: K,
+  value: AgentSettings[K] | null,
 ): ProgramSettings {
   const next: AgentSettings = { ...settings[id] };
-  if (value) next[key] = value;
-  else delete next[key];
+  if (value === null || value === "") delete next[key];
+  else next[key] = value;
   return { ...settings, [id]: next };
 }
 
@@ -470,13 +474,12 @@ export function resultDetail(run: RunView): string | undefined {
 // Why no prompt can be sent while another runs, which is nothing gone wrong.
 export const WAIT_FOR_RUN = "A prompt is running. This one can be sent once it ends.";
 
-// Why no prompt can be sent with `provider` at `effort`, or null when one can:
+// Why no prompt can be sent with `provider`, or null when one can:
 // all the server would refuse it for, said before it is sent.
 export function blocked(
   status: AgentStatus | null,
   provider: Provider | null,
   live: boolean,
-  effort: string | null = null,
 ): string | null {
   if (!status) return "Looking for the agent programs";
   if (status.problem) return `The agent settings are wrong: ${status.problem}. Fix them in Settings.`;
@@ -486,9 +489,6 @@ export function blocked(
   if (next) return `${provider.name} is not set up. Next: ${next.title}, with ${next.how}. Settings walks you through it.`;
   if (provider.login?.state === "unknown") {
     return `${provider.name}'s sign-in could not be read: ${provider.login.why}`;
-  }
-  if (effort && !provider.efforts.includes(effort)) {
-    return `${provider.name} has no effort called ${effort}. Pick another under Advanced in the agent menu.`;
   }
   if (live) return WAIT_FOR_RUN;
   return null;

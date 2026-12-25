@@ -6,7 +6,7 @@ const provider = (id: string, found: boolean): Provider => ({
   id,
   name: id,
   setup: [{ title: "Install it", how: "its installer", done: "found" }],
-  models: [],
+  offers: { models: [], default_model: null },
   efforts: [],
   found: found ? { path: `/bin/${id}`, version: "1" } : null,
   login: found ? { state: "in", method: "key" } : null,

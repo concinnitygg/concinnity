@@ -31,7 +31,9 @@ use super::left::Left;
 use super::plan::{self, Plan, Task};
 use super::process::{Agent, Output};
 use super::prompt::{Prompt, RunView, Who};
-use super::provider::{Activity, Adapter, Brief, Permit, Provider, Read, Wants, others_keys};
+use super::provider::{
+    Activity, Adapter, Brief, Choice, Permit, Provider, Read, Wants, others_keys,
+};
 use super::run::{AfterCheck, Run, State, TurnEnd};
 use super::scope::Scope;
 use super::tools::{Role, Told};
@@ -124,8 +126,8 @@ pub(super) struct Context {
     pub(super) passes: Arc<Mutex<Passes>>,
     /// The tokens all its agents may use together, none for no limit.
     pub(super) token_limit: Option<u64>,
-    pub(super) model: Option<String>,
-    pub(super) effort: Option<String>,
+    /// The model its agents run, and how.
+    pub(super) choice: Choice,
     /// How many workers may run at once.
     pub(super) workers: usize,
     /// How many days a prompt that has ended can still be undone, zero for
@@ -819,8 +821,7 @@ impl Drive<'_> {
             system,
             tools_url: self.context.tools_url.clone(),
             token: token.as_str().to_string(),
-            model: self.context.model.clone(),
-            effort: self.context.effort.clone(),
+            choice: self.context.choice.clone(),
             folder: self.context.folder.clone(),
         };
         let context = &self.context;
@@ -2362,8 +2363,7 @@ done
                 tools_url: "http://127.0.0.1:1/agent".into(),
                 passes: Arc::clone(&self.passes),
                 token_limit: self.token_limit,
-                model: None,
-                effort: None,
+                choice: Choice::default(),
                 workers: self.workers,
                 undo_keep_days: 0,
                 coordinator_system: Box::new(String::new),

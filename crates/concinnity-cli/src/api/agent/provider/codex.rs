@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
+use super::offers::{Level, Model, Offers};
 use super::{
     Activity, Adapter, Brief, Done, Files, Launch, Provider, Read, SERVER_NAME, Setup, step,
 };
@@ -56,7 +57,7 @@ pub(super) const PROVIDER: Provider = Provider {
         },
     ],
     keys: &["OPENAI_API_KEY", "CODEX_API_KEY"],
-    models: &["gpt-6.3-astra", "gpt-6.2-sol"],
+    offers,
     efforts: &["low", "medium", "high", "xhigh"],
     files: Files::Server,
     adapter: |folder| Box::new(Codex::new(folder)),
@@ -66,6 +67,7 @@ pub(super) const PROVIDER: Provider = Provider {
 const INITIALIZE: u64 = 1;
 const CONFIG: u64 = 2;
 const THREAD: u64 = 3;
+const MODELS: u64 = 4;
 // Turns, and anything after, count on from here.
 const FIRST_TURN: u64 = 10;
 
@@ -110,6 +112,101 @@ fn parse_login(ok: bool, text: &str) -> Login {
     Login::In {
         method: method.to_string(),
     }
+}
+
+// The efforts it lists that are not offered to pick: they differ from `max` by
+// handing work to agents of its own, which are off here, and by working on past
+// the end of a turn, which the server waits for.
+const LEFT_OUT: &[&str] = &["ultra", "persistent"];
+
+// What the `codex` at `path` offers, which its app server lists without
+// starting a thread, so nothing is spent.
+fn offers(path: &Path) -> io::Result<Offers> {
+    let asks = [
+        hello(),
+        json!({ "method": "initialized" }).to_string(),
+        request(CONFIG, "config/read", &json!({ "includeLayers": false })),
+        request(MODELS, "model/list", &json!({ "limit": 100 })),
+    ];
+    let mut config = None;
+    let mut models = None;
+    locate::converse(path, &["app-server"], &asks, |line| {
+        answered(line, &mut config, &mut models)
+    })
+}
+
+// What it offers, once `line` or those before it answered both requests. An
+// answer without what was asked for counts as an empty one.
+fn answered(line: &str, config: &mut Option<Value>, models: &mut Option<Value>) -> Option<Offers> {
+    let mut line: Value = serde_json::from_str(line).ok()?;
+    let id = line["id"].as_u64();
+    let mut part = |at: &str| line.pointer_mut(at).map_or(Value::Null, Value::take);
+    match id {
+        Some(CONFIG) => *config = Some(part("/result/config")),
+        Some(MODELS) => *models = Some(part("/result/data")),
+        _ => {}
+    }
+    Some(parse_offers(config.as_ref()?, models.as_ref()?))
+}
+
+// The models it lists, with the defaults the user's `config` sets.
+fn parse_offers(config: &Value, models: &Value) -> Offers {
+    let listed = models.as_array().map_or(&[][..], Vec::as_slice);
+    let own = listed.iter().find(|model| model["isDefault"] == true);
+    let default = config["model"]
+        .as_str()
+        .or_else(|| own.and_then(|model| model["model"].as_str()));
+    Offers {
+        models: listed
+            .iter()
+            .filter(|model| model["hidden"] != true)
+            .filter_map(|model| parse_model(model, config))
+            .collect(),
+        default_model: default.map(str::to_string),
+    }
+}
+
+fn parse_model(model: &Value, config: &Value) -> Option<Model> {
+    let text = |value: &Value| value.as_str().map(str::to_string);
+    let levels = |field: &str, id: &str| -> Vec<Level> {
+        let listed = model[field].as_array().into_iter().flatten();
+        listed
+            .filter_map(|level| {
+                Some(Level {
+                    id: text(&level[id])?,
+                    name: text(&level["name"]),
+                    about: text(&level["description"]),
+                })
+            })
+            .filter(|level| !LEFT_OUT.contains(&level.id.as_str()))
+            .collect()
+    };
+    let id = text(&model["model"])?;
+    let efforts = levels("supportedReasoningEfforts", "reasoningEffort");
+    let speeds = levels("serviceTiers", "id");
+    // The speed the user's config sets, by either of its names, else the
+    // model's own; none, for the standard one, when the model lacks it.
+    let speed = match config["service_tier"].as_str() {
+        Some("fast") => Some("priority"),
+        Some(set) => Some(set),
+        None => model["defaultServiceTier"].as_str(),
+    }
+    .filter(|id| speeds.iter().any(|speed| speed.id == *id))
+    .map(str::to_string);
+    Some(Model {
+        name: text(&model["displayName"]).unwrap_or_else(|| id.clone()),
+        about: text(&model["description"]).unwrap_or_default(),
+        older: model["upgrade"].is_string(),
+        // It runs what the user's config sets with any model, even an effort
+        // that is not offered here.
+        effort: text(&config["model_reasoning_effort"])
+            .or_else(|| text(&model["defaultReasoningEffort"])),
+        speed,
+        efforts,
+        speeds,
+        id,
+        ..Model::default()
+    })
 }
 
 /// Codex's adapter, for an agent working in `folder`.
@@ -344,7 +441,7 @@ impl Adapter for Codex {
                 },
             },
         });
-        if let Some(effort) = &brief.effort {
+        if let Some(effort) = &brief.choice.effort {
             config["model_reasoning_effort"] = json!(effort);
         }
         let mut start = json!({
@@ -355,25 +452,17 @@ impl Adapter for Codex {
             "developerInstructions": brief.system,
             "config": config,
         });
-        if let Some(model) = &brief.model {
+        if let Some(model) = &brief.choice.model {
             start["model"] = json!(model);
+        }
+        if let Some(speed) = &brief.choice.speed {
+            start["serviceTier"] = json!(speed);
         }
         // Sent once the user's config is read.
         self.start = Some(start);
         Ok(Launch {
             args: vec!["app-server".into()],
-            lines: vec![request(
-                INITIALIZE,
-                "initialize",
-                &json!({
-                    "clientInfo": {
-                        "name": "concinnity",
-                        "title": "Concinnity",
-                        "version": env!("CARGO_PKG_VERSION"),
-                    },
-                    "capabilities": null,
-                }),
-            )],
+            lines: vec![hello()],
         })
     }
 
@@ -419,6 +508,22 @@ impl Adapter for Codex {
             &json!({ "threadId": thread, "turnId": turn }),
         )]
     }
+}
+
+// The line that shakes hands with it, before any other.
+fn hello() -> String {
+    request(
+        INITIALIZE,
+        "initialize",
+        &json!({
+            "clientInfo": {
+                "name": "concinnity",
+                "title": "Concinnity",
+                "version": env!("CARGO_PKG_VERSION"),
+            },
+            "capabilities": null,
+        }),
+    )
 }
 
 // A request line.
@@ -483,6 +588,7 @@ fn used(total: &Value) -> u64 {
 mod tests {
     use concinnity_testing::TempTree;
 
+    use super::super::Choice;
     use super::*;
     use crate::api::agent::tools::Role;
 
@@ -492,10 +598,85 @@ mod tests {
             system: "be brief".into(),
             tools_url: "http://127.0.0.1:8777/agent".into(),
             token: "t0k".into(),
-            model: Some("gpt-6.2-sol".into()),
-            effort: Some("high".into()),
+            choice: Choice {
+                model: Some("gpt-6.2-sol".into()),
+                effort: Some("high".into()),
+                speed: Some("priority".into()),
+                thinking: None,
+            },
             folder: PathBuf::from("/p"),
         }
+    }
+
+    #[test]
+    fn a_malformed_answer_offers_nothing() {
+        let hear = |lines: &[&str]| {
+            let (mut config, mut models) = (None, None);
+            lines
+                .iter()
+                .find_map(|line| answered(line, &mut config, &mut models))
+        };
+        for result in [
+            "\"text\"",
+            "7",
+            "[1]",
+            "null",
+            r#"{"config":"a","data":"b"}"#,
+        ] {
+            let answer = |id: u64| format!(r#"{{"id":{id},"result":{result}}}"#);
+            assert!(hear(&[&answer(CONFIG)]).is_none(), "{result}");
+            let offers = hear(&[&answer(CONFIG), &answer(MODELS)]).unwrap();
+            assert!(offers.models.is_empty() && offers.default_model.is_none());
+        }
+        assert!(hear(&["[]", "3", "\"id\"", "not json", "{}"]).is_none());
+        let good = [
+            format!(r#"{{"id":{MODELS},"result":{{"data":[{{"model":"astra"}}]}}}}"#),
+            format!(r#"{{"id":{CONFIG},"error":{{"message":"no"}}}}"#),
+        ];
+        assert_eq!(hear(&[&good[0], &good[1]]).unwrap().models[0].id, "astra");
+    }
+
+    // As Codex 0.179.0 answers, cut to three models.
+    #[test]
+    fn it_offers_the_models_it_lists_and_what_each_takes() {
+        let effort = |id: &str| json!({ "reasoningEffort": id, "description": "How hard" });
+        let fast = json!([{ "id": "priority", "name": "Fast", "description": "2x speed" }]);
+        let models = json!([
+            { "model": "astra", "displayName": "Astra", "description": "Capable",
+              "hidden": false, "upgrade": null, "isDefault": true,
+              "supportedReasoningEfforts": [effort("low"), effort("max"), effort("ultra")],
+              "defaultReasoningEffort": "low", "serviceTiers": fast },
+            { "model": "old", "displayName": "Old", "upgrade": "astra", "isDefault": false,
+              "supportedReasoningEfforts": [effort("low")], "defaultReasoningEffort": "low",
+              "serviceTiers": fast, "defaultServiceTier": "priority" },
+            { "model": "inner", "hidden": true },
+        ]);
+        let offers = parse_offers(&json!({}), &models);
+        assert_eq!(offers.default_model.as_deref(), Some("astra"));
+        let [astra, old] = &offers.models[..] else {
+            panic!("{offers:?}");
+        };
+        let efforts: Vec<&str> = astra.efforts.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(efforts, ["low", "max"]);
+        assert_eq!(astra.effort.as_deref(), Some("low"));
+        assert_eq!(astra.speeds[0].name.as_deref(), Some("Fast"));
+        assert!(!astra.older && astra.speed.is_none());
+        assert!(old.older);
+        assert_eq!(old.speed.as_deref(), Some("priority"));
+
+        // The user's own config sets the defaults, as Codex runs them: an
+        // effort whatever the model, and a speed by its other name.
+        let config = json!({
+            "model": "old", "model_reasoning_effort": "ultra", "service_tier": "fast",
+        });
+        let offers = parse_offers(&config, &models);
+        assert_eq!(offers.default_model.as_deref(), Some("old"));
+        for model in &offers.models {
+            assert_eq!(model.effort.as_deref(), Some("ultra"));
+            assert_eq!(model.speed.as_deref(), Some("priority"));
+        }
+        let standard = parse_offers(&json!({ "service_tier": "default" }), &models);
+        assert!(standard.models[1].speed.is_none());
     }
 
     fn parsed(line: &str) -> Value {
@@ -541,6 +722,7 @@ mod tests {
         assert_eq!(params["approvalPolicy"], "never");
         assert_eq!(params["developerInstructions"], "be brief");
         assert_eq!(params["model"], "gpt-6.2-sol");
+        assert_eq!(params["serviceTier"], "priority");
         let config = &params["config"];
         assert_eq!(config["model_reasoning_effort"], "high");
         assert_eq!(config["features"]["shell_tool"], false);

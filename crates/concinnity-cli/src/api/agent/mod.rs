@@ -60,6 +60,7 @@ pub(crate) mod tools;
 mod used;
 
 use std::ffi::OsStr;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
@@ -77,14 +78,14 @@ use super::host::projects::Projects;
 use super::transport::server::Server;
 use crate::command::{WebRole, apps_under};
 use crate::project::{assets_name, assets_of, within_assets};
-use crate::settings::{ToolSettings, unblank};
+use crate::settings::ToolSettings;
 use check::Routing;
 use claim::{Ask, Claim, Claims};
 use history::{History, project_dir};
 use journal::Journal;
 use look::{Look, Looker, Looks, View};
 use prompt::{Prompt, RunView};
-use provider::{Files, PROVIDERS, Provider};
+use provider::{Choice, Files, Offers, PROVIDERS, Provider};
 use recover::Wait;
 use run::TaskView;
 use runner::{Context, Pass, Passes, RunEvent};
@@ -160,11 +161,13 @@ struct Shared {
     cooking: Arc<check::Cooking>,
 }
 
-// How a provider's program is found and asked whether it is signed in.
+// How a provider's program is found, and asked whether it is signed in and
+// what it offers.
 #[derive(Clone, Copy)]
 struct Finder {
     find: fn(&Provider, Option<&Path>) -> Option<locate::Found>,
     login: fn(&Provider, &Path) -> locate::Login,
+    offers: fn(&Provider, &Path) -> io::Result<Offers>,
 }
 
 impl Finder {
@@ -177,11 +180,12 @@ impl Finder {
             )
         },
         login: |provider, path| (provider.login)(path),
+        offers: |provider, path| (provider.offers)(path),
     };
 
-    // Where each provider's program is and whether it is signed in, in the
-    // order of `PROVIDERS`, each asked on a thread of its own since each
-    // answer may take a while.
+    // Where each provider's program is, whether it is signed in and what it
+    // offers, in the order of `PROVIDERS`, each asked on a thread of its own
+    // since each answer may take a while.
     fn survey(self, settings: &ToolSettings) -> Vec<Surveyed> {
         std::thread::scope(|scope| {
             #[expect(
@@ -192,31 +196,49 @@ impl Finder {
                 .iter()
                 .map(|provider| {
                     let path = settings.agent_settings(provider.id).path;
-                    scope.spawn(move || {
-                        let found = (self.find)(provider, path.as_deref());
-                        let login = found
-                            .as_ref()
-                            .map(|found| (self.login)(provider, &found.path));
-                        Surveyed {
-                            provider,
-                            found,
-                            login,
-                        }
-                    })
+                    scope.spawn(move || self.one(provider, path.as_deref()))
                 })
                 .collect();
             asked
                 .into_iter()
                 .zip(PROVIDERS)
                 .map(|(asked, provider)| {
-                    asked.join().unwrap_or(Surveyed {
+                    asked.join().unwrap_or_else(|_| Surveyed {
                         provider,
                         found: None,
                         login: None,
+                        offers: Offers::default(),
                     })
                 })
                 .collect()
         })
+    }
+
+    // What `provider`'s program is, at the `configured` path if there is one.
+    // Its sign-in and its models are asked for at the same time.
+    fn one(self, provider: &'static Provider, configured: Option<&Path>) -> Surveyed {
+        let found = (self.find)(provider, configured);
+        let (login, offers) = match &found {
+            None => (None, Offers::default()),
+            Some(found) => std::thread::scope(|scope| {
+                let offers = scope.spawn(|| (self.offers)(provider, &found.path));
+                let login = (self.login)(provider, &found.path);
+                let offers = offers
+                    .join()
+                    .unwrap_or_else(|_| Err(io::Error::other("asking for them failed")))
+                    .unwrap_or_else(|e| {
+                        tracing::warn!("{}'s models could not be read: {e}", provider.name);
+                        Offers::default()
+                    });
+                (Some(login), offers)
+            }),
+        };
+        Surveyed {
+            provider,
+            found,
+            login,
+            offers,
+        }
     }
 }
 
@@ -225,6 +247,8 @@ struct Surveyed {
     provider: &'static Provider,
     found: Option<locate::Found>,
     login: Option<locate::Login>,
+    // Empty when it could not say.
+    offers: Offers,
 }
 
 impl Surveyed {
@@ -239,7 +263,7 @@ impl Surveyed {
             "id": provider.id,
             "name": provider.name,
             "setup": provider.setup,
-            "models": provider.models,
+            "offers": self.offers,
             "efforts": provider.efforts,
             "found": self.found,
             "login": self.login,
@@ -261,13 +285,11 @@ struct Subject<'a> {
     starter: Option<&'a str>,
 }
 
-// What a prompt runs: the provider, its program, and the model and effort,
-// each unset for the program's own default.
+// What a prompt runs: the provider, its program, and the model and how it runs.
 struct Picked {
     provider: &'static Provider,
     program: PathBuf,
-    model: Option<String>,
-    effort: Option<String>,
+    choice: Choice,
 }
 
 // The prompt going on now.
@@ -552,8 +574,8 @@ impl Agents {
             starter: Option<String>,
             text: String,
             provider: Option<String>,
-            model: Option<String>,
-            effort: Option<String>,
+            #[serde(flatten)]
+            choice: Choice,
         }
         let Asked {
             folder,
@@ -562,8 +584,7 @@ impl Agents {
             starter,
             text,
             provider,
-            model,
-            effort,
+            choice,
         } = parse(params)?;
         let text = text.trim();
         if text.is_empty() {
@@ -591,12 +612,7 @@ impl Agents {
         let store = self.0.store.clone().ok_or(NO_STORE)?;
         let mut settings = self.0.settings.current();
         settings.check()?;
-        let picked = self.pick(
-            &settings,
-            provider.as_deref(),
-            model.as_deref(),
-            effort.as_deref(),
-        )?;
+        let picked = self.pick(&settings, provider.as_deref(), choice)?;
         let mut live = self.live();
         if live.is_some() {
             return Err("a prompt is already running; stop it first".to_string());
@@ -695,13 +711,12 @@ impl Agents {
     }
 
     // The provider a prompt runs, `named` or the settings' or the first ready,
-    // with `model` and `effort` or the settings' for it.
+    // with the model and options `asked` for, or the settings' for it.
     fn pick(
         &self,
         settings: &ToolSettings,
         named: Option<&str>,
-        model: Option<&str>,
-        effort: Option<&str>,
+        asked: Choice,
     ) -> Result<Picked, String> {
         let surveyed = self.0.finder.survey(settings);
         let named = named.or(settings.agent.as_deref());
@@ -733,23 +748,13 @@ impl Agents {
                 ));
             }
         }
-        let own = settings.agent_settings(provider.id);
-        let model = model.and_then(unblank).or(own.model);
-        let effort = effort.and_then(unblank).or(own.effort);
-        if let Some(effort) = &effort
-            && !provider.efforts.contains(&effort.as_str())
-        {
-            return Err(format!(
-                "{} takes an effort of {}, not {effort}",
-                provider.name,
-                provider.efforts.join(", ")
-            ));
-        }
+        let choice = picked
+            .offers
+            .settle(provider, asked, settings.agent_settings(provider.id))?;
         Ok(Picked {
             provider,
             program: found.path,
-            model,
-            effort,
+            choice,
         })
     }
 
@@ -840,8 +845,7 @@ impl Agents {
             token_limit: settings
                 .agent_token_limit
                 .map(|limit| u64::from(limit.get())),
-            model: picked.model,
-            effort: picked.effort,
+            choice: picked.choice,
             workers: usize::from(settings.agent_workers),
             undo_keep_days: settings.undo_keep_days,
             worker_system: brief::system(
@@ -1325,6 +1329,7 @@ mod tests {
     const NOWHERE: Finder = Finder {
         find: |_, _| None,
         login: |_, _| locate::Login::Out,
+        offers: |_, _| Ok(Offers::default()),
     };
 
     // Every program, where the settings say or at a made-up path, signed in
@@ -1345,6 +1350,7 @@ mod tests {
                 }
             }
         },
+        offers: |_, _| Ok(Offers::only("Sol", "low")),
     };
 
     fn fixture() -> Fixture {
@@ -1392,8 +1398,7 @@ mod tests {
         let picked = Picked {
             provider: provider::provider("claude").unwrap(),
             program: PathBuf::from("claude"),
-            model: None,
-            effort: None,
+            choice: Choice::default(),
         };
         let dir = fixture.store.path().to_path_buf();
         let context = fixture
@@ -1424,8 +1429,7 @@ mod tests {
             let picked = Picked {
                 provider: provider::provider("claude").unwrap(),
                 program: PathBuf::from("claude"),
-                model: None,
-                effort: None,
+                choice: Choice::default(),
             };
             let dir = fixture.store.path().to_path_buf();
             let name = assets_name(&folder).unwrap();
@@ -1522,6 +1526,7 @@ mod tests {
                 login: |_, _| locate::Login::In {
                     method: "test".into(),
                 },
+                offers: |_, _| Ok(Offers::default()),
             },
             ..Arc::into_inner(agents.0).unwrap()
         }))
@@ -1953,7 +1958,7 @@ mod tests {
         );
         assert_eq!(
             prompt(json!({ "provider": "codex", "effort": "max" })),
-            "Codex takes an effort of low, medium, high, xhigh, not max"
+            "Sol takes an effort of low, not max"
         );
     }
 
@@ -2167,6 +2172,7 @@ while read more; do :; done
                 login: |_, _| locate::Login::In {
                     method: "test".into(),
                 },
+                offers: |_, _| Ok(Offers::default()),
             },
             ..Arc::into_inner(fixture.agents.0).unwrap()
         }));

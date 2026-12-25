@@ -9,7 +9,7 @@ the [API reference](../user/api.md#page-agent) lists the agents' tools.
 
 The agents are programs the user installed and signed in to, each a
 **provider**: Claude Code (`claude`) and Codex (`codex`) today. The user picks
-the provider, its model and its effort by the prompt bar. The server starts,
+the provider, its model and how that runs by the prompt bar. The server starts,
 feeds and stops them; it runs no model loop of its own. Anything that is not judgment, such as scheduling, write
 checks, check and cook, undo, budget and the summary, is server code.
 
@@ -725,10 +725,12 @@ prompt and revision, and draws a run in `RunSection.tsx`:
   of the prompt with a line drawn to it, and what stays slides to its new place.
   Where the person asks for less motion, what is new fades in and nothing
   travels.
-- In the prompt bar, a button that names the provider and opens a menu of them.
-  Its model (its own default, one it offers, or one named) and its effort are
-  under Advanced in that menu, closed until asked for (`AgentPicker.tsx`). Each
-  is kept in the settings per provider. Settings shows
+- In the prompt bar, a button that names the model and opens a menu
+  (`AgentPicker.tsx`): the providers, the picked one's models (its own default,
+  one it lists, or one named) with a search when there are more than 8, and the
+  options the picked model takes: its effort, its speed and whether it thinks.
+  Each is kept in the settings per provider, and one the model does not take is
+  left out. Settings shows
   each provider's path, whether it is found and signed in, and a Check again
   button.
 
@@ -836,13 +838,23 @@ outline, the system text, the plan's JSON or any `.jsonl` text.
 A program is a module under `provider/` and an entry in `PROVIDERS`; nothing
 outside `provider/` names one. Its `Provider` says what the page shows (name,
 its setup steps, each with the one command that does it on this machine,
-models, efforts), the environment variables its sign-in
+what its program offers), the environment variables its sign-in
 reads, where it is looked for, how its sign-in is read, which file tools it
 uses, and its `Adapter`, which turns a `Brief` into a `Launch` (arguments and
 first lines), a message into lines and each line it writes into a `Read`
 (`Activity` values, replies and `Permit` requests), answers those requests and
 interrupts its turn. A coordinator and a worker are two briefs to the same
 adapter.
+
+What a program offers (`Offers`) is asked of the program itself with each
+`agent/status`, so the page lists what is installed: Claude Code answers an
+`initialize` request, and Codex its app server's `model/list` and `config/read`.
+Neither starts a turn, so nothing is spent. Codex's `ultra` and `persistent`
+efforts are not offered to pick, as they rely on agents of its own and on working
+past the end of a turn, but one the user's own config sets is run and shown as the
+default. A program that cannot say within 10 seconds is offered with its default
+and a model named by hand, with the efforts its `Provider` names, and the options
+already set go to it as they are.
 
 The adapter speaks the server's terms, not the program's. A permission request
 is a `Permit` in its `Read`, whose `Wants` says what it asks: a read outside the

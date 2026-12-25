@@ -1,15 +1,18 @@
-//! Finding an agent program and whether it is signed in. The user installs
-//! and signs in to it themselves; the server only runs it and never handles
-//! its credentials. What differs per program is its provider's.
+//! Finding an agent program, whether it is signed in and what it says of
+//! itself. The user installs and signs in to it themselves; the server only
+//! runs it and never handles its credentials. What differs per program is its
+//! provider's.
 
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 use super::provider::Provider;
+use crate::api::host::group::{end_group, start_group};
 use crate::release_files::program_file;
 
 // How long the program has to say its version or its sign-in, since the page
@@ -18,6 +21,13 @@ const ANSWER: Duration = Duration::from_secs(10);
 
 // How often a wait for its answer looks again.
 const POLL: Duration = Duration::from_millis(20);
+
+// The most a program may write in one line, or in a whole answer. What they
+// list of themselves is some tens of kilobytes.
+const LONGEST: u64 = 4 << 20;
+
+// How many lines may wait to be read before the program is held up.
+const WAITING: usize = 16;
 
 /// Where the agent program is, and which version.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -96,6 +106,109 @@ pub(super) fn ask(path: &Path, args: &[&str]) -> io::Result<Answer> {
     answer(quiet(path).args(args), ANSWER)
 }
 
+/// Start the program at `path` with `args`, write it `lines`, and give `read`
+/// each line it writes back until that makes something of one. Its input stays
+/// open until then, since a program may end without answering once it closes.
+///
+/// # Errors
+///
+/// When it does not start, ends without the answer, or does not give it in time.
+pub(super) fn converse<T>(
+    path: &Path,
+    args: &[&str],
+    lines: &[String],
+    read: impl FnMut(&str) -> Option<T>,
+) -> io::Result<T> {
+    let mut command = Command::new(path);
+    command.args(args);
+    heard(command, lines, read, ANSWER)
+}
+
+// The first thing `read` makes of what `command` writes within `limit`, once
+// told `lines`. It is ended either way.
+fn heard<T>(
+    command: Command,
+    lines: &[String],
+    mut read: impl FnMut(&str) -> Option<T>,
+    limit: Duration,
+) -> io::Result<T> {
+    let deadline = Instant::now() + limit;
+    let spawned = start_group(command, |input| {
+        for line in lines {
+            writeln!(input, "{line}")?;
+        }
+        input.flush()
+    })?;
+    let (output, mut errors) = (spawned.output, spawned.errors);
+    let (sender, written) = sync_channel(WAITING);
+    // Each ends once the program does, or once nothing listens.
+    let threads = [
+        std::thread::Builder::new()
+            .name("agent-answer".to_string())
+            .spawn(move || {
+                let mut output = BufReader::new(output);
+                while let Some(line) = next_line(&mut output).transpose() {
+                    let failed = line.is_err();
+                    if sender.send(line).is_err() || failed {
+                        break;
+                    }
+                }
+            }),
+        std::thread::Builder::new()
+            .name("agent-errors".to_string())
+            .spawn(move || drop(io::copy(&mut errors, &mut io::sink()))),
+    ];
+    let listen = || {
+        for thread in threads {
+            thread?;
+        }
+        loop {
+            // Checked each time, as a line that waits is given even when no
+            // time is left.
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(late(limit));
+            }
+            match written.recv_timeout(left) {
+                Ok(line) => {
+                    if let Some(answer) = read(&line?) {
+                        return Ok(answer);
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => return Err(late(limit)),
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(io::Error::other("it ended without an answer"));
+                }
+            }
+        }
+    };
+    let answer = listen();
+    // With what it started, which a wrapper leaves running otherwise.
+    end_group(spawned.pid);
+    spawned.process.kill();
+    spawned.process.wait();
+    answer
+}
+
+// The next line of `output`, or none at its end.
+fn next_line(output: &mut impl BufRead) -> io::Result<Option<String>> {
+    let mut line = Vec::new();
+    if output.take(LONGEST).read_until(b'\n', &mut line)? == 0 {
+        return Ok(None);
+    }
+    if line.len() as u64 == LONGEST && line.last() != Some(&b'\n') {
+        return Err(io::Error::other("it wrote a line too long to read"));
+    }
+    Ok(Some(String::from_utf8_lossy(&line).trim_end().to_string()))
+}
+
+fn late(limit: Duration) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        format!("it did not answer within {} s", limit.as_secs()),
+    )
+}
+
 // Run `command` and read what it writes, ending it when it has not ended
 // within `limit`.
 fn answer(command: &mut Command, limit: Duration) -> io::Result<Answer> {
@@ -108,8 +221,8 @@ fn answer(command: &mut Command, limit: Duration) -> io::Result<Answer> {
             .name("agent-answer".to_string())
             .spawn(move || {
                 let mut bytes = Vec::new();
-                if let Some(mut pipe) = pipe {
-                    drop(pipe.read_to_end(&mut bytes));
+                if let Some(pipe) = pipe {
+                    drop(pipe.take(LONGEST).read_to_end(&mut bytes));
                 }
                 String::from_utf8_lossy(&bytes).into_owned()
             })
@@ -134,10 +247,7 @@ fn answer(command: &mut Command, limit: Duration) -> io::Result<Answer> {
         if Instant::now() >= deadline {
             drop(child.kill());
             drop(child.wait());
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!("it did not answer within {} s", limit.as_secs()),
-            ));
+            return Err(late(limit));
         }
         std::thread::sleep(POLL);
     };
@@ -194,6 +304,51 @@ mod tests {
     #[cfg(unix)]
     fn answer_of(script: &str) -> Answer {
         answer(quiet(Path::new("sh")).args(["-c", script]), ANSWER).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_is_listened_to_until_it_answers() {
+        let talk = |script: &str, limit: Duration| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            heard(
+                command,
+                &["one".to_string(), "two".to_string()],
+                |line| line.strip_prefix("got ").map(str::to_string),
+                limit,
+            )
+        };
+        // It is still heard while it waits for more input.
+        let echo = "read a; read b; echo hello; echo got $a $b; read c";
+        assert_eq!(talk(echo, ANSWER).unwrap(), "one two");
+        let ended = talk("read a; read b; echo hello", ANSWER).unwrap_err();
+        assert_eq!(ended.to_string(), "it ended without an answer");
+        let hung = talk("read a; read b; read c", Duration::from_millis(100));
+        assert_eq!(hung.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        // What it started ends with it.
+        let child = talk("sleep 30 & echo got $!; wait", ANSWER).unwrap();
+        let alive = || {
+            let mut look = Command::new("kill");
+            look.args(["-0", &child]).stderr(Stdio::null());
+            look.status().unwrap().success()
+        };
+        let started = Instant::now();
+        while alive() {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(POLL);
+        }
+        // One that never stops writing lines is ended on time all the same.
+        let started = Instant::now();
+        let endless = talk("exec yes", Duration::from_millis(300));
+        assert_eq!(endless.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // One that fills its errors is still heard, and one endless line is not
+        // waited out.
+        let noisy = talk("head -c 1000000 /dev/zero >&2; echo got it", ANSWER);
+        assert_eq!(noisy.unwrap(), "it");
+        let unbroken = talk("exec cat /dev/zero", ANSWER).unwrap_err();
+        assert_eq!(unbroken.to_string(), "it wrote a line too long to read");
     }
 
     #[test]
