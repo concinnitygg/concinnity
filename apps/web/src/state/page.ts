@@ -5,7 +5,7 @@
 
 import { goneRunOf, ownRunOf, shownRun, shownRunOf, type RunView } from "./agent";
 import type { App } from "./apps";
-import { NEW, appRoute, type AppRoute } from "./routes";
+import { appRoute, folderOf, folderRoute, type AppRoute } from "./routes";
 
 // What it is judged by.
 export interface PageRead {
@@ -40,8 +40,8 @@ export interface Page {
   run: RunView | null;
   // Whether it is an application's page, or is taken to be until that is known.
   inApp: boolean;
-  // Whether its address names an application that is not there.
-  missing: boolean;
+  // What its address names that is not there.
+  missing: "app" | "project" | null;
   // Whether it is the page a new application is asked for on.
   making: boolean;
   // The run the home page shows.
@@ -50,8 +50,8 @@ export interface Page {
 
 export function pageOf(read: PageRead): Page {
   const { folder, runs, known, had } = read;
-  // An application's page is the open folder's. Under the settings, where
-  // another folder may have been opened, another's gives way to home.
+  // The page is the open folder's. Under the settings, where another
+  // folder may have been opened, another's gives way to home.
   const asked = appRoute(read.at);
   const route = asked && asked.folder === folder ? asked : null;
   const app = route ? (read.apps.find((one) => one.file === route.file) ?? null) : null;
@@ -62,13 +62,15 @@ export function pageOf(read: PageRead): Page {
   // not listed, before it is and after it went.
   const runOf = app ? shownRunOf : known ? goneRunOf : ownRunOf;
   const run = route && runOf(runs, route.file);
-  const left = read.covering && !route;
-  const missing = !app && !run && asked !== null && !left && known && read.runsKnown;
+  const named = folderOf(read.at);
+  const elsewhere = named !== null && named !== folder;
+  const gone = !app && !run && (asked !== null || elsewhere) && !(read.covering && elsewhere);
+  const missing = gone && known && read.runsKnown ? (asked ? "app" : "project") : null;
   // Shown once the folder's applications and runs were both asked for.
   const latest = read.tried && read.runsTried ? shownRun(runs, known ? had : null, read.runsCurrent) : null;
   // A folder with no application, there or archived, and no run to show has,
   // for its home page, the one a new application is asked for on.
   const empty = known && had.length === 0 && !latest && !read.homeless;
-  const making = read.at === NEW || (!route && !missing && folder !== null && empty);
+  const making = (!elsewhere && folderRoute(read.at)?.asksNew === true) || (!route && !missing && folder !== null && empty);
   return { route, app, run, inApp, missing, making, latest };
 }

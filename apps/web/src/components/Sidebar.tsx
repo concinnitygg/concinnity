@@ -10,7 +10,8 @@ import { namedAgent, type AgentStatus } from "../state/agent";
 import type { App } from "../state/apps";
 import { attention } from "../state/attention";
 import { useFeed } from "../state/context";
-import { HOME, SETTINGS, within } from "../state/routes";
+import { useFolders } from "../state/folderContext";
+import { SETTINGS, homePath, within } from "../state/routes";
 import { searchKeyHint } from "../state/search";
 import type { Assets } from "../views/useAssets";
 import { isMac } from "../views/useSearchKey";
@@ -51,6 +52,7 @@ export function Sidebar({
 }) {
   const { state, link } = useFeed();
   const { path } = useRouter();
+  const home = homePath(useFolders().open?.id ?? null);
   const settings = within(path, SETTINGS);
   const trouble = attention(link, status, namedAgent(state.settings));
   const { docked, over, drawer } = view;
@@ -102,7 +104,7 @@ export function Sidebar({
             Search
             <span className="search-key">{searchKeyHint(isMac())}</span>
           </button>
-          <a className="sidebar-link" href={HOME} aria-current={on === "home" ? "page" : undefined}>
+          <a className="sidebar-link" href={home} aria-current={on === "home" ? "page" : undefined}>
             <TabIcon tab="apps" />
             Apps
           </a>

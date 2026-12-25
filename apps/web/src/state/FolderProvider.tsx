@@ -1,40 +1,53 @@
 // Holds which project folder the page has open, kept across reloads by the id
 // the server gives it, and adds and removes folders through the server, folding
-// the list each answers with into the feed's. An application's address opens
-// the folder it names.
+// the list each answers with into the feed's. A page's address opens the folder
+// it names, and one that names none is given the open one's. The settings load
+// over the folder of the page they were opened over, whatever another tab has
+// opened since.
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { rpc } from "../api/client";
 import { useRouter } from "../router";
 import { useFeed } from "./context";
+import { pageAt } from "./entry";
 import { FolderContext } from "./folderContext";
 import { OPEN_FOLDER_KEY, openFolder, type Added, type Folder, type Picked } from "./folders";
-import { HOME, appRoute } from "./routes";
+import { SETTINGS, folderOf, folderRoute, homePath, newPath, settled, within } from "./routes";
 
 export function FolderProvider({ children }: { children: ReactNode }) {
   const { state, know } = useFeed();
   const folders = state.projects ?? [];
-  const [asked, setAsked] = useState(readOpen);
+  const { path, entry, navigate, replace } = useRouter();
+  const [asked, setAsked] = useState(() => folderOf(pageAt({ path, entry })) ?? readOpen());
   const [noDialog, setNoDialog] = useState<string | null>(null);
-  const { path, navigate } = useRouter();
 
-  // The folder of the application the address names, while it is listed.
-  const named = appRoute(path)?.folder ?? null;
+  // The folder the address names, while it is listed.
+  const named = folderOf(path);
   const routed = folders.some((folder) => folder.id === named) ? named : null;
   if (routed && routed !== asked) setAsked(routed);
   useEffect(() => {
     if (routed) keepOpen(routed);
   }, [routed]);
 
-  // Choosing another folder leaves an application's page, which is the open
-  // folder's.
+  const open = openFolder(folders, asked);
+  const read = state.projects !== null;
+  const shown = settled(path, open?.id ?? null);
+  useEffect(() => {
+    if (read && shown !== path) replace(shown);
+  }, [read, shown, path, replace]);
+
+  // Choosing another folder leads to the same page of it, or from an
+  // application's to its home page. The settings stay open.
   const choose = useCallback(
     (id: string) => {
       setAsked(id);
       keepOpen(id);
-      if (named && named !== id) navigate(HOME);
+      // The page may have moved on while the folder dialog was open.
+      const now = window.location.pathname;
+      if (within(now, SETTINGS) || folderOf(now) === id) return;
+      navigate(folderRoute(now)?.asksNew ? newPath(id) : homePath(id));
     },
-    [named, navigate],
+    [navigate],
   );
 
   // Call `method`, fold the list it answers with in, and open what it added.
@@ -53,7 +66,7 @@ export function FolderProvider({ children }: { children: ReactNode }) {
 
   const value = {
     folders,
-    open: openFolder(folders, asked),
+    open,
     choose,
     pick: () => adding<Picked>("projects/pick"),
     add: (path: string) => adding<Added>("projects/add", { folder: path }),

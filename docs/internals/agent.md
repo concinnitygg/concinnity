@@ -808,25 +808,26 @@ applications and its runs have both been asked for.
 "Change..." in an application's menu on its card opens its page with the cursor
 in the bar.
 
-The New card, and "New app..." in the header's app menu, open the page at `/new`
-(`NewView.tsx`), which holds one group: the question, the bar, and under the bar
-what to make in two steps (`Wizard.tsx`). The bar stands in the page there and
-not at its bottom, without its label and its hint, with its lines under it, and
-is held at the top while the steps scroll under it. The first step has a pill
-for each kind in `state/starters.ts`, whose `hue` colors its icon. Once a kind
-is picked the second takes the pills' place, with the modifiers that kind
-offers, in groups such as where, when and mood; a group takes one or any number
-of them. A modifier is listed once there and each kind names those it offers, so
-one picked stays picked when the kind changes to another that offers it. Picking
-a kind puts its sentence in the bar and a modifier joins it ("A racing app in a
-desert at sunset with a timer and obstacles"); letting one go takes it out.
-`retold` there rewrites only the sentence the picks made: what the person typed
-after it stays, and in a prompt they made their own a modifier is added at the
-end, unless the end says it already, and only one added so is taken out again.
-The prompt is sent with `new` and the kind's label as `starter`; the modifiers
-reach the agents in the prompt's text alone. Once its run names the application,
-the page goes to that one's, if the person has not left it meanwhile. With no
-folder open, the page asks for one first.
+The New card, and "New app..." in the header's app menu, open the page at
+`/project/<id>/new` (`NewView.tsx`), `<id>` being the open folder's, which holds
+one group: the question, the bar, and under the bar what to make in two steps
+(`Wizard.tsx`). The bar stands in the page there and not at its bottom, without
+its label and its hint, with its lines under it, and is held at the top while
+the steps scroll under it. The first step has a pill for each kind in
+`state/starters.ts`, whose `hue` colors its icon. Once a kind is picked the
+second takes the pills' place, with the modifiers that kind offers, in groups
+such as where, when and mood; a group takes one or any number of them. A
+modifier is listed once there and each kind names those it offers, so one picked
+stays picked when the kind changes to another that offers it. Picking a kind
+puts its sentence in the bar and a modifier joins it ("A racing app in a desert
+at sunset with a timer and obstacles"); letting one go takes it out. `retold`
+there rewrites only the sentence the picks made: what the person typed after it
+stays, and in a prompt they made their own a modifier is added at the end,
+unless the end says it already, and only one added so is taken out again. The
+prompt is sent with `new` and the kind's label as `starter`; the modifiers reach
+the agents in the prompt's text alone. Once its run names the application, the
+page goes to that one's, if the person has not left it meanwhile. With no folder
+open, the page asks for one first.
 
 While no provider can run a prompt, a setup dialog opens over the page
 (`SetupDialog.tsx`, with `state/setup.ts`). It holds only what is the person's
@@ -866,7 +867,7 @@ setup dialog keeps it.
 What is typed in a prompt bar and not sent is kept (`state/drafts.ts`), by
 folder and by what the bar is about, with what was picked for a new
 application, until it is sent, the application is gone from the folder and its
-archive with no prompt running, or the page is loaded again.
+archive with no prompt running, or the tab is closed.
 
 An application's own page (`AppView.tsx`) is its picture beside its name and
 the buttons that play, restart and stop it, over the prompt it shows. While a

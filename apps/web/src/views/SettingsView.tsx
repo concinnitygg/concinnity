@@ -32,16 +32,18 @@ import { useSettings } from "./useSettings";
 const NO_TABS: Tab[] = [];
 const NO_PROVIDERS: Provider[] = [];
 
-// `tab` is the tab to open on, as the address names it. `agents` is the page's
-// read of the agent programs.
+// `tab` is the tab the address names, if it does, and `onTab` goes to another.
+// `agents` is the page's read of the agent programs.
 export function SettingsView({
-  tab: opening,
+  tab: asks,
   agents,
+  onTab,
   onClose,
   onSetup,
 }: {
   tab: string | null;
   agents: AgentRead;
+  onTab: (id: string) => void;
   onClose: () => void;
   // Close the settings and open the setup.
   onSetup: () => void;
@@ -57,14 +59,9 @@ export function SettingsView({
   const [served, setServed] = useState(NO_TABS);
   if (described && served === NO_TABS) setServed(described.tabs);
   const tabs = [...served, ...OWN_TABS];
-  const [picked, setPicked] = useState<string | null>(opening);
-  // Asked for by the address again while open.
-  const [opened, setOpened] = useState(opening);
-  if (opening !== opened) {
-    setOpened(opening);
-    if (opening) setPicked(opening);
-  }
-  const tab = picked ?? served[0]?.id ?? null;
+  // The first in place of one there is not, once the server's are read.
+  const found = served === NO_TABS || tabs.some(({ id }) => id === asks);
+  const tab = (found ? asks : null) ?? served[0]?.id ?? null;
   const form = !OWN_TABS.some(({ id }) => id === tab);
   const providers = agents.status?.providers ?? NO_PROVIDERS;
 
@@ -93,7 +90,7 @@ export function SettingsView({
     <Modal title="Settings" onClose={onClose}>
       <div className="settings-side">
         <h1>Settings</h1>
-        <Tabs tabs={tabs} tab={tab} onTab={setPicked} />
+        <Tabs tabs={tabs} tab={tab} onTab={onTab} />
         <button type="button" className="settings-setup" onClick={onSetup}>
           <TabIcon tab="setup" />
           Run setup again

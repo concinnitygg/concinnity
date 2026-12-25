@@ -1,9 +1,10 @@
 // The sidebar as a drawer, on a screen too narrow to keep it beside the page:
-// whether it is out, and the keyboard's part in it. Escape puts it away, the
-// cursor moves into it as it comes out, and after to its button, unless what
-// put it away took the cursor elsewhere.
+// whether it is out, and the keyboard's part in it. Escape puts it away, as do
+// the browser's Back and Forward. The cursor moves into it as it comes out, and
+// after to its button, unless what put it away took the cursor elsewhere.
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useBack } from "./useBack";
 
 // The width the stylesheet turns the sidebar into a drawer at.
 const NARROW = "(max-width: 640px)";
@@ -27,6 +28,8 @@ export function useDrawer(id: string, button: string, covered: boolean): Drawer 
   const shown = asked && narrow;
   const was = useRef(false);
   const wasCovered = useRef(false);
+  const close = useCallback(() => setAsked(false), []);
+  useBack(shown, close);
 
   useEffect(() => {
     if (shown) {
@@ -60,7 +63,7 @@ export function useDrawer(id: string, button: string, covered: boolean): Drawer 
   // A window made wide puts it away for good.
   if (asked && !narrow) setAsked(false);
 
-  return { shown, narrow, toggle: () => setAsked(!shown), close: () => setAsked(false) };
+  return { shown, narrow, toggle: () => setAsked(!shown), close };
 }
 
 // Whether the cursor is nowhere, or in the drawer `id` names.
