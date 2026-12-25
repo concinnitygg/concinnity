@@ -6,8 +6,7 @@
 import { useState } from "react";
 import { claimText, isLive, stateLabel, tallyText, taskFailureText, type RunView, type TaskView } from "../state/agent";
 import { crewOf, headline, plannedText, plural, seated } from "../state/crew";
-import { isKept, keep } from "../state/kept";
-import { Caret } from "./Caret";
+import { Fold } from "./Fold";
 import { TaskLines, TaskMark, TaskMore } from "./TaskLines";
 
 export function CrewView({
@@ -67,34 +66,19 @@ export function CrewView({
   );
 }
 
-// Kept while the tasks that wait are listed.
-const LISTED = "concinnity.up-next";
-
-// The tasks that wait: how many, in a line that opens to a list of them. It
-// stays open or closed from one prompt to the next.
+// The tasks that wait: how many, in a line that opens to a list of them.
 function UpNext({ tasks }: { tasks: TaskView[] }) {
-  const [open, setOpen] = useState(() => isKept(LISTED));
-  const toggle = () => {
-    setOpen(!open);
-    keep(LISTED, !open);
-  };
   return (
-    <div className="crew-next" data-k="next">
-      <button type="button" aria-expanded={open} onClick={toggle}>
-        Up next: {plural(tasks.length, "task")}
-        <Caret />
-      </button>
-      {open && (
-        <ul aria-label="Up next">
-          {tasks.map((task) => (
-            <li key={task.id}>
-              <TaskMark state={task.state} />
-              {task.title}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <Fold name="next" kept="concinnity.up-next" label={`Up next: ${plural(tasks.length, "task")}`}>
+      <ul className="crew-next" aria-label="Up next">
+        {tasks.map((task) => (
+          <li key={task.id}>
+            <TaskMark state={task.state} />
+            {task.title}
+          </li>
+        ))}
+      </ul>
+    </Fold>
   );
 }
 

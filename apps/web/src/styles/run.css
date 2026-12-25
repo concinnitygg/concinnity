@@ -32,9 +32,13 @@
 
 /* A prompt's run: the prompt, then what is going on, then the agents. */
 
-/* What the page scrolls to stops short of the prompt held at its top too. */
-.run-message ~ * :is(a, button, input, textarea) {
-  scroll-margin-top: 84px;
+/* What the page scrolls to stops short of what is held at its top too. */
+.run-message.is-held ~ * :is(a, button, input, textarea) {
+  scroll-margin-top: calc(var(--app-height, 0px) + var(--message-height, 0px) + 8px);
+}
+
+.run-app.is-held ~ .fold :is(a, button) {
+  scroll-margin-top: calc(var(--app-height, 0px) + 8px);
 }
 
 .run {
@@ -50,12 +54,9 @@
   gap: 14px;
 }
 
-/* Over the prompt bar, as it leaves that. */
 .run-message {
-  position: sticky;
-  top: 0;
-  z-index: 4;
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 12px;
   padding: 12px 14px 12px 16px;
@@ -63,6 +64,14 @@
   border-radius: 16px;
   background: var(--surface-raised);
   box-shadow: 0 14px 30px -22px var(--shadow);
+}
+
+/* Held at the top of the page while its agents work, under the application where
+   that is over it. */
+.run-message.is-held {
+  position: sticky;
+  top: var(--app-height, 0px);
+  z-index: 1;
 }
 
 .run-message h2 {
@@ -88,6 +97,11 @@
   overflow-y: auto;
 }
 
+/* Leaves a short window room for the agents under it. */
+.run-message.is-held.is-all h2 {
+  max-height: min(180px, 20vh);
+}
+
 /* As tall as Stop beside it, or as the words' first line, and as wide as an
    hour takes, so the words stay as they are cut while it counts. */
 .run-time {
@@ -105,9 +119,37 @@
   font-size: 13px;
 }
 
-/* The application itself. */
+/* What came of the prompt, under it. */
+.run-ended {
+  display: flex;
+  flex-basis: 100%;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+/* All of it is read, on a second line where the page is narrow. */
+.run-ended .strip-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* The application itself, with room round it that hides what scrolls under it
+   while it is held. */
 .run-app {
-  margin-top: 6px;
+  margin-block: -8px;
+  padding-block: 8px;
+}
+
+.run-app.is-held {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg);
 }
 
 .crew-sum {
@@ -418,14 +460,14 @@
   white-space: nowrap;
 }
 
-/* The tasks that wait, in a line that opens to a list of them. */
+/* A line that opens to a list: the tasks that wait, or the earlier prompts. */
 
-.crew-next {
+.fold {
   color: var(--text-dim);
   font-size: 13px;
 }
 
-.crew-next button {
+.fold-line {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -437,16 +479,16 @@
   font-weight: 400;
 }
 
-.crew-next button:hover:not(:disabled) {
+.fold-line:hover:not(:disabled) {
   background: none;
   color: var(--text);
 }
 
-.crew-next button[aria-expanded="false"] svg {
+.fold-line[aria-expanded="false"] svg {
   transform: rotate(-90deg);
 }
 
-.crew-next ul {
+.crew-next {
   display: grid;
   gap: 6px;
   margin: 0;
@@ -477,8 +519,7 @@
   border-top: 1px solid var(--border);
 }
 
-.task-lines li > button,
-.run-earlier li {
+.task-lines li > button {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -486,9 +527,6 @@
   min-height: 36px;
   padding: 6px 2px;
   text-align: left;
-}
-
-.task-lines li > button {
   border: 0;
   border-radius: 0;
   background: none;
@@ -509,16 +547,23 @@
   white-space: nowrap;
 }
 
-.run-earlier {
-  color: var(--text-dim);
-  font-size: 13px;
+/* An earlier prompt opened: all of it, and what came of it. */
+.run-earlier button[aria-expanded="true"] {
+  align-items: baseline;
 }
 
-.run-earlier h3 {
-  margin-bottom: 4px;
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: 0;
+.run-earlier button[aria-expanded="true"] .task-line-title {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.run-said {
+  max-height: 40vh;
+  margin-bottom: 12px;
+  padding: 0 2px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 .task-more {
@@ -552,6 +597,9 @@
 
 .ask {
   position: relative;
+  /* Brought into sight clear of what is held over it and under it. */
+  scroll-margin: calc(var(--app-height, 0px) + var(--message-height, 0px) + 14px) 0
+    calc(var(--dock-height, 0px) + 14px);
   display: grid;
   gap: 10px;
   padding: 14px 16px;
@@ -604,6 +652,16 @@
 @container view (max-width: 600px) {
   .dock {
     padding: 26px 10px 10px;
+  }
+
+  /* What came of a prompt, over what can be done with it. */
+  .run-ended .strip-row {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .run-ended .strip-row > .strip-text {
+    flex-basis: 100%;
   }
 
   /* One in a row, with the trunk down their left. */

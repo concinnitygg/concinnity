@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { rpc } from "../api/client";
+import { runWait } from "../state/agent";
 import { changeBlocked, type App, type Phase } from "../state/apps";
 import { useFeed } from "../state/context";
 import { exportWait } from "../state/export";
@@ -42,7 +43,7 @@ export function AppMenu({
   onChanged: () => void;
 }) {
   const { state } = useFeed();
-  const blocked = changeBlocked(phase) ?? exportWait(state.export, folder);
+  const blocked = changeBlocked(phase) ?? runWait(state.runs, folder) ?? exportWait(state.export, folder);
   const [at, setAt] = useState<MenuPlace | null>(null);
   const [asking, setAsking] = useState(false);
   const [exporting, setExporting] = useState(false);

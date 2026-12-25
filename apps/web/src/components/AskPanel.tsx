@@ -1,15 +1,18 @@
 // The question a run's agent waits on: a big button for each answer it offers,
 // and a line for another.
 
-import { useState } from "react";
+import { useState, type Ref } from "react";
 import { runningTasks, type RunView, type TaskView } from "../state/agent";
 
 export function AskPanel({
+  ref,
   run,
   asker,
   busy,
   onAnswer,
 }: {
+  // The panel itself, for a page that brings it into sight.
+  ref?: Ref<HTMLElement>;
   run: RunView;
   // The coordinator or the task that asks.
   asker: TaskView;
@@ -25,7 +28,7 @@ export function AskPanel({
     if (text.trim()) onAnswer(text.trim());
   };
   return (
-    <section className="ask" data-k="ask" aria-label="Question">
+    <section ref={ref} className="ask" data-k="ask" aria-label="Question">
       <p className="ask-who" role="status">
         {asker.id === run.id ? "The coordinator" : asker.title} asks.
         {others > 0 && ` The other ${others === 1 ? "agent keeps" : "agents keep"} working.`}

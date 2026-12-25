@@ -1,8 +1,9 @@
-// An application's own page: the prompt going on now, with its agents, or its
-// own latest and how that ended, with the application itself: its picture,
-// large, beside its name, how its session goes and the button that plays it,
-// or while it is open those that restart and stop it. The prompt that changes
-// it is at the bottom of the page.
+// An application's own page: the application itself first, its picture, large,
+// beside its name, how its session goes and the button that plays it, or while it
+// is open those that restart and stop it. All that is one slim row while a prompt
+// goes on, to leave the page to its agents. Under it are the prompts: the one
+// going on now, with its agents, or its own latest and how that ended. The
+// prompt that changes it is at the bottom of the page.
 // A session on another application is shown over these, to be stopped.
 
 import { useEffect, useRef } from "react";
@@ -64,7 +65,7 @@ export function AppView({
   const other = app && run?.app && run.app !== app.file ? run.app : null;
   // A question asked while the page is open is brought into sight. What the
   // page opened with, once the runs are read, is left where it is.
-  const shown = useRef<HTMLElement>(null);
+  const question = useRef<HTMLElement>(null);
   const asker = run && askingAgent(run);
   const asking = run && asker?.asked ? `${run.id}\n${asker.id}\n${asker.asked.question}` : null;
   const { known } = prompt.agent;
@@ -73,7 +74,7 @@ export function AppView({
     if (!known) return;
     const had = seen.current;
     seen.current = asking;
-    if (had !== undefined && asking !== null && asking !== had) shown.current?.scrollIntoView({ block: "start" });
+    if (had !== undefined && asking !== null && asking !== had) question.current?.scrollIntoView({ block: "nearest" });
   }, [known, asking]);
 
   // One still being made has nothing to show or play yet.
@@ -83,6 +84,7 @@ export function AppView({
       folder={folder}
       app={app}
       run={other ? null : run}
+      slim={run !== null && isLive(run.state)}
       apps={apps}
       picture={picture}
       on={on}
@@ -97,7 +99,7 @@ export function AppView({
       {run ? (
         <RunSection
           key={run.id}
-          ref={shown}
+          question={question}
           prompt={prompt}
           run={run}
           about={
@@ -126,6 +128,7 @@ function AppHead({
   folder,
   app,
   run,
+  slim,
   apps,
   picture,
   on,
@@ -136,6 +139,8 @@ function AppHead({
   app: App;
   // The prompt about it that the page shows, or null.
   run: RunView | null;
+  // Whether it is one row, over the agents at work.
+  slim: boolean;
   apps: App[];
   picture: string | undefined;
   on: string | null;
@@ -146,16 +151,18 @@ function AppHead({
   const controls = useRef<HTMLDivElement>(null);
   const pressed = useKeptFocus(controls);
   return (
-    <article className={`appview is-${state.phase}`} aria-label={app.name}>
-      <div className="appview-art" aria-hidden="true">
+    <article className={`appview is-${state.phase}${slim ? " is-slim" : ""}`} aria-label={app.name}>
+      <div className="appview-art" aria-hidden="true" data-k="art">
         <Picture shot={picture} />
       </div>
       <div className="appview-side">
-        <h1 title={app.name}>{app.name}</h1>
-        <p className="appview-caption" role="status">
-          {state.says ?? (run && outcome(run))}
-        </p>
-        {state.open && <CappedChip control={control} />}
+        <div className="appview-text">
+          <h1 title={app.name}>{app.name}</h1>
+          <p className="appview-caption" role="status">
+            {state.says ?? (run && outcome(run))}
+          </p>
+        </div>
+        {state.open && !slim && <CappedChip control={control} />}
         <div className="appview-controls" ref={controls} onClick={pressed}>
           {state.open ? (
             <>

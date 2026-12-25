@@ -1497,7 +1497,8 @@ select:disabled {
 }
 
 /* An application's own page: its picture, large, beside its name and the
-   buttons that drive its session, over the latest prompt. */
+   buttons that drive its session, over its prompts. While one goes on it is a
+   slim row of the same. */
 
 .appview {
   align-self: center;
@@ -1523,8 +1524,13 @@ select:disabled {
   min-width: 0;
 }
 
-.appview-side h1 {
+.appview-text {
+  display: grid;
+  gap: 6px;
   max-width: 100%;
+}
+
+.appview-side h1 {
   font-size: 24px;
   overflow-wrap: anywhere;
 }
@@ -1562,6 +1568,50 @@ select:disabled {
 @container view (max-width: 760px) {
   .appview {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.appview.is-slim {
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.appview.is-slim .appview-art {
+  border-radius: 8px;
+}
+
+.appview.is-slim .appview-side {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.appview.is-slim .appview-text {
+  flex: 1;
+  gap: 0;
+  min-width: 0;
+}
+
+.appview.is-slim :is(h1, .appview-caption) {
+  min-height: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.appview.is-slim h1 {
+  font-size: 15px;
+}
+
+/* Its buttons are in the row itself, and why one failed is on a line under. */
+.appview.is-slim .appview-controls {
+  display: contents;
+}
+
+@container view (max-width: 600px) {
+  .appview.is-slim .session-restart {
+    display: none;
   }
 }
 
@@ -2503,8 +2553,8 @@ button.is-danger:hover:not(:disabled) {
   }
 }
 
-/* Lines by the prompt bar, such as the files on their way into the project,
-   and the one of a run that ended. Each is a strip of the bar's glass. */
+/* Lines by the prompt bar, such as the files on their way into the project.
+   Each is a strip of the bar's glass. */
 
 .strip {
   display: flex;
@@ -2532,18 +2582,6 @@ button.is-danger:hover:not(:disabled) {
 p.strip.is-failed {
   border-color: color-mix(in srgb, var(--warn) 35%, transparent);
   color: var(--text);
-}
-
-/* A run that has ended is one quiet line, however it ended. */
-.strip.is-ended .strip-text {
-  color: var(--text);
-  /* All of it is read, on a second line where the page is narrow. */
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.strip.is-ended {
-  padding: 7px 8px 7px 14px;
 }
 
 .strip-link {

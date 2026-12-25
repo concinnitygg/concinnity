@@ -11,6 +11,7 @@ import {
   pickedProvider,
   resultDetail,
   resultLine,
+  runWait,
   runsOf,
   shownRun,
   shownRunOf,
@@ -215,8 +216,8 @@ describe("earlierRuns of a file used again", () => {
     const about = (id: string, more: Partial<RunView> = {}) => run(id, 1, { app: "app-2.jsonl", state: "done", ...more });
     const made = about("3", { new_app: "", dismissed: true });
     const runs = [about("5"), about("4"), made, about("2", { state: "undone", new_app: "" }), about("1")];
-    expect(earlierRuns(runs, runs[0], "app-2.jsonl").map((one) => one.id)).toEqual(["4"]);
-    expect(earlierRuns([{ ...made, dismissed: false }, runs[3]], null, "app-2.jsonl").map((one) => one.id)).toEqual(["3"]);
+    expect(earlierRuns(runs, runs[0], "app-2.jsonl").map((one) => one.id)).toEqual(["4", "3"]);
+    expect(earlierRuns([made, runs[3]], null, "app-2.jsonl").map((one) => one.id)).toEqual(["3"]);
     expect(earlierRuns(runs.slice(2), made, "app-2.jsonl")).toEqual([]);
   });
 });
@@ -255,13 +256,21 @@ describe("tallyText", () => {
   });
 });
 
+describe("runWait", () => {
+  it("holds a folder's applications only while a prompt runs in that folder", () => {
+    expect(runWait({ "1": run("1", 1) }, "/work/arena")).not.toBeNull();
+    expect(runWait({ "1": run("1", 1) }, "/work/other")).toBeNull();
+    expect(runWait({ "1": run("1", 1, { state: "done" }) }, "/work/arena")).toBeNull();
+  });
+});
+
 describe("earlierRuns", () => {
-  it("lists what the application was asked before the run shown, but for what was closed", () => {
+  it("lists what the application was asked before the run shown, with what was closed", () => {
     const about = (id: string, more: Partial<RunView> = {}) => run(id, 1, { app: "app.jsonl", state: "done", ...more });
     const shown = about("5");
     const runs = [about("6"), shown, about("4", { app: "other.jsonl" }), about("3", { dismissed: true }), about("2")];
-    expect(earlierRuns(runs, shown, "app.jsonl").map((one) => one.id)).toEqual(["2"]);
-    expect(earlierRuns(runs, null, "app.jsonl").map((one) => one.id)).toEqual(["6", "5", "2"]);
+    expect(earlierRuns(runs, shown, "app.jsonl").map((one) => one.id)).toEqual(["3", "2"]);
+    expect(earlierRuns(runs, null, "app.jsonl").map((one) => one.id)).toEqual(["6", "5", "3", "2"]);
   });
 });
 

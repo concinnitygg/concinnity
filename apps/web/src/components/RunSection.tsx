@@ -1,13 +1,16 @@
-// A prompt's run as a page shows it: the prompt itself at the head, held at the
-// top while the page scrolls, then what its agents do while it goes on, or once
-// it ends the application and how it ended, with what the person does to it. The
-// prompt comes from the bar it was sent in, and the agents from the prompt.
+// A prompt's run as a page shows it: the application first, if the page has it,
+// then what was asked before, folded, and the prompt itself with what its agents
+// do under it, or once it ended what came of it and what the person does to that.
+// While it goes on the application and the prompt are held at the top as the page
+// scrolls. The prompt comes from the bar it was sent in, and the agents from the
+// prompt.
 
 import { useRef, useState, type ReactNode, type Ref } from "react";
 import { askingAgent, isLive, type RunView } from "../state/agent";
 import { crewOf } from "../state/crew";
 import { waitFor } from "../state/upload";
 import type { PromptOn } from "../views/useAgent";
+import { useHeldHeight } from "../views/useHeldHeight";
 import { useMoves } from "../views/useMoves";
 import type { Prompt } from "../views/usePrompt";
 import { AskPanel } from "./AskPanel";
@@ -19,7 +22,7 @@ import { RunTime } from "./RunTime";
 
 // Each run is shown by one of its own, keyed by the run's id.
 export function RunSection({
-  ref,
+  question,
   prompt,
   run,
   about,
@@ -28,8 +31,8 @@ export function RunSection({
   onDismissed,
   children,
 }: {
-  // The section itself, for a page that brings it into sight.
-  ref?: Ref<HTMLElement>;
+  // The question an agent asks, for a page that brings it into sight.
+  question?: Ref<HTMLElement>;
   prompt: Prompt;
   run: RunView;
   // The application it is about, or null to name none.
@@ -40,7 +43,7 @@ export function RunSection({
   onRetried?: (run: string) => void;
   // Told its line is being closed.
   onDismissed?: () => void;
-  // The application itself, under the agents or in their place.
+  // The application itself, over the prompts.
   children?: ReactNode;
 }) {
   const { agent, uploads, exporting } = prompt;
@@ -49,6 +52,10 @@ export function RunSection({
   const [details, setDetails] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useMoves(box, signature(run, details), run.prompt);
+  // What is held under one, and what the page scrolls to, stop short of them
+  // (`run.css`).
+  const heldApp = useHeldHeight("--app-height");
+  const heldMessage = useHeldHeight("--message-height");
   // Sent again about the application it was about, while that is still
   // there: one started for it went with it when nothing of the run is kept.
   const again: PromptOn = run.app && (!run.new_app || run.undoable) ? { app: run.app } : { starter: null };
@@ -58,18 +65,44 @@ export function RunSection({
   };
   const failed = agent.failedOn(run);
   return (
-    <section ref={ref} className="run" aria-label="Prompt">
+    <section className="run" aria-label="Prompt">
       <div ref={box} className="run-box">
+        {children && (
+          <div ref={heldApp} className={`run-app${live ? " is-held" : ""}`} data-k="app">
+            {children}
+          </div>
+        )}
+        <EarlierRuns runs={earlier} />
         <RunMessage
+          ref={heldMessage}
           text={run.prompt}
           time={<RunTime started={run.started} ended={run.ended} live={live} />}
           busy={agent.busy}
           onStop={live ? () => void agent.stop(run) : undefined}
-        />
+        >
+          {!live && (
+            <RunEnded
+              run={run}
+              open={details}
+              onOpen={setDetails}
+              busy={agent.busy}
+              undoBlocked={waitFor(exporting, uploads.busy)}
+              retryBlocked={agent.blocked ?? exporting}
+              failed={failed}
+              onUndo={() => void agent.undo(run)}
+              onRetry={() => void retry()}
+              onDismiss={() => {
+                onDismissed?.();
+                void agent.dismiss(run);
+              }}
+            />
+          )}
+        </RunMessage>
         {about && <p className="run-about">About {about}</p>}
         {live && failed && <p className="strip is-failed">{failed}</p>}
         {live && asker?.asked && (
           <AskPanel
+            ref={question}
             key={`${asker.id} ${asker.asked.question}`}
             run={run}
             asker={asker}
@@ -78,29 +111,6 @@ export function RunSection({
           />
         )}
         {live && <CrewView run={run} places={agent.workers} />}
-        {children && (
-          <div className="run-app" data-k="app">
-            {children}
-          </div>
-        )}
-        {!live && (
-          <RunEnded
-            run={run}
-            open={details}
-            onOpen={setDetails}
-            busy={agent.busy}
-            undoBlocked={waitFor(exporting, uploads.busy)}
-            retryBlocked={agent.blocked ?? exporting}
-            failed={failed}
-            onUndo={() => void agent.undo(run)}
-            onRetry={() => void retry()}
-            onDismiss={() => {
-              onDismissed?.();
-              void agent.dismiss(run);
-            }}
-          />
-        )}
-        <EarlierRuns runs={earlier} />
       </div>
     </section>
   );
