@@ -179,17 +179,19 @@ GPU, a display and the [vendored tools](#setup), and no check runs them.
 ```sh
 cargo xtask capture                          # save a frame, check the log
 cargo xtask diff before.png after.png        # score two images, or two folders
+cargo xtask noise                            # check that a still scene holds still
 cargo xtask ab                               # compare with origin/main
 cargo xtask ab --base HEAD app.jsonl         # compare with the last commit
 ```
 
-`capture` and `ab` build `cn` and run a `.jsonl` file under `cn bench`, the
-planet example when none is named. `--at` picks the moment of the run the frame
-is saved at, and flags after `--` go to `cn bench`, such as
-`-- --graphics-api vulkan`. Runs go through `cn bench --state-dir`, so your own
-settings and saves neither affect them nor change. Their windows open in
-the background (`cn bench --background`); `--foreground` opens them in front,
-which a `--base` from before `cn` took that flag needs.
+`capture`, `noise` and `ab` build `cn` and run a `.jsonl` file under
+`cn bench`: the planet example when none is named, or for `noise` a still room.
+`--at` picks the moment of the run the frame is saved at, and flags after `--`
+go to `cn bench`, such as `-- --graphics-api vulkan`. Runs go through
+`cn bench --state-dir`, so your own settings and saves neither affect them nor
+change. Their windows open in the background (`cn bench --background`);
+`--foreground` opens them in front, which a `--base` from before `cn` took that
+flag needs.
 
 A run that saves a frame steps its clock at a fixed 60 a second, so each run
 draws the same moment. A few pixels can still differ from one run to the next.
@@ -200,6 +202,17 @@ draws the same moment. A few pixels can still differ from one run to the next.
 - `diff` prints the root mean square difference (0 to 1), the share of pixels
   that differ by more than 2 levels of 255, and the largest difference. It
   ignores transparency.
+- `noise` saves frames in a row and prints how much of the picture drifts over
+  them: the share of its 8x8 pixel blocks whose brightness varies by more than
+  2 levels of 255. It fails when that is more than `--max` percent (4). It
+  draws on the high graphics quality; `-- --graphics-quality ultra` draws on
+  another. Anything that moves counts, so give it a file with nothing in view
+  that does. The frames and `drift.png`, which shows where the drift is, go to
+  `target/xtask/noise/`, or to `--out`. A small flickering object, or a change
+  slower than a few levels a second, can pass, so read the "levels at most"
+  figure and `drift.png` as well. The share grows with `--frames`, and `--max`
+  is set for 24. Compare runs of one machine only: a block covers less of a
+  larger frame.
 - `ab` runs this checkout, uncommitted changes included, and the ref in turn,
   each once for a frame and once for the times, `--repeats` times over (3). It
   prints how far apart the frames are beside how far apart runs of one side

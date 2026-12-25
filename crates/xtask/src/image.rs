@@ -1,7 +1,7 @@
 // Reading a PNG and scoring how far apart two are.
 
 use std::fs::File;
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, BufWriter};
 use std::path::Path;
 
 // How many of a channel's 256 levels two pixels may differ by and still count
@@ -20,6 +20,11 @@ impl Image {
         Self::decode(path).map_err(|e| {
             io::Error::new(e.kind(), format!("could not read {}: {e}", path.display()))
         })
+    }
+
+    /// Its rows of 8-bit RGB pixels, top first.
+    pub(crate) fn rows(&self) -> std::slice::ChunksExact<'_, [u8; 3]> {
+        self.rgb.chunks_exact(self.width.max(1) as usize)
     }
 
     fn decode(path: &Path) -> io::Result<Self> {
@@ -47,6 +52,16 @@ impl Image {
             rgb,
         })
     }
+}
+
+/// Write a `width` pixels wide image of 8-bit gray levels to `path`.
+pub(crate) fn write_gray(path: &Path, width: usize, levels: &[u8]) -> io::Result<()> {
+    let side = |pixels: usize| u32::try_from(pixels).map_err(io::Error::other);
+    let (width, height) = (side(width)?, side(levels.len() / width.max(1))?);
+    let mut encoder = png::Encoder::new(BufWriter::new(File::create(path)?), width, height);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.write_header()?.write_image_data(levels)?;
+    Ok(())
 }
 
 /// How far apart two images of one size are.

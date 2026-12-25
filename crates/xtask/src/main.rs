@@ -17,6 +17,7 @@ mod launch;
 mod links;
 mod log;
 mod manifest;
+mod noise;
 mod report;
 
 use std::path::{Path, PathBuf};
@@ -91,6 +92,20 @@ enum Task {
     /// that differ by more than 2 levels of 255, and the largest difference in
     /// levels. Transparency is ignored. Folders pair their .png files by name.
     Diff { before: PathBuf, after: PathBuf },
+    /// Check that a still picture holds still from one frame to the next
+    ///
+    /// Builds `cn` and runs FILE to save frames in a row, then prints how much
+    /// of the picture drifts over them: the share of its 8x8 pixel blocks whose
+    /// brightness varies by more than 2 levels of 255. Fails when that is more
+    /// than --max. Draws on the high graphics quality unless a flag after `--`
+    /// names another. Motion counts as drift, so FILE must hold nothing in view
+    /// that moves.
+    ///
+    /// A small flickering object, or a change slower than a few levels a
+    /// second, can pass, so read the "levels at most" figure and drift.png as
+    /// well. The share grows with --frames, and --max is set for 24. Compare
+    /// runs of one machine only: a block covers less of a larger frame.
+    Noise(noise::Args),
     /// Compare this checkout with a git ref: the frame each draws, and the
     /// time each takes
     ///
@@ -123,6 +138,7 @@ fn main() -> ExitCode {
         Task::Docs { check } => docs::run(&root, check),
         Task::Capture { run, out } => capture::run(&root, &run, out.as_deref()),
         Task::Diff { before, after } => diff::run(&before, &after),
+        Task::Noise(args) => noise::run(&root, &args),
         Task::Ab(args) => ab::run(&root, &args),
     };
     match result {

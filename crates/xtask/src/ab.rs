@@ -111,11 +111,11 @@ impl Side {
             .run()
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", self.name)))
         };
-        let frame = launch("frame", Purpose::Frame(args.run.at))?.file;
-        let times = launch("times", Purpose::Times(args.stop_at))?.file;
+        let frame = launch("frame", Purpose::Frame(args.run.at))?;
+        let times = launch("times", Purpose::Times(args.stop_at))?;
         Ok(Run {
-            frame,
-            report: Report::read(&times)?,
+            frame: frame.file().to_path_buf(),
+            report: Report::read(times.file())?,
         })
     }
 }
