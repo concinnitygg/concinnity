@@ -212,6 +212,7 @@ impl Halted<'_> {
         let befores: Vec<Snapshot> = tasks.iter().map(|(open, _)| open.before.clone()).collect();
         for (n, (open, decision)) in tasks.into_iter().enumerate() {
             let kept = Kept {
+                project: self.project,
                 app: self.app,
                 journal,
                 generated: &generated,
@@ -453,6 +454,7 @@ mod tests {
     use crate::api::agent::journal::{self, UndoError};
     use crate::api::agent::plan::Task;
     use crate::api::agent::prompt::Prompt;
+    use crate::api::console::apps::taken;
 
     const APP: &str = "[\"AppConfig\",{\"name\":\"arena\"}]\n";
 
@@ -635,7 +637,17 @@ mod tests {
     #[test]
     fn a_task_the_server_stopped_under_is_put_back_and_its_prompt_undoes() {
         for stopped in [Stopped::after_the_grant(), Stopped::midway()] {
+            // One picture from before the task, and one from while it ran.
+            let began = stopped.journal().began("1.2").unwrap();
+            for at in [began - 1, began] {
+                taken::keep(stopped.project.path(), "app.jsonl", at);
+            }
             let view = stopped.recovered();
+            assert_eq!(
+                taken::all(stopped.project.path(), "app.jsonl"),
+                [began - 1],
+                "the card goes back too"
+            );
             // The area is gone, its line with it, and what the finished task
             // did stays.
             assert_eq!(stopped.app(), NAMED);
@@ -694,10 +706,13 @@ mod tests {
     fn nothing_is_put_back_when_the_stop_cannot_be_timed() {
         let stopped = Stopped::midway();
         let with_area = stopped.app();
+        let began = stopped.journal().began("1.2").unwrap();
+        taken::keep(stopped.project.path(), "app.jsonl", began);
         stopped.journal().over("1");
         let view = stopped.recovered();
         let error = view.tasks[1].error.as_deref().unwrap();
         assert!(error.ends_with("; its changes stay, as when the server stopped is not known"));
+        assert_eq!(taken::all(stopped.project.path(), "app.jsonl"), [began]);
         assert_eq!(stopped.app(), with_area);
         assert!(stopped.has("areas/map/kit.jsonl"));
         assert!(stopped.journal().interrupted().is_empty());
@@ -1601,6 +1616,7 @@ mod tests {
         assert!(matches!(decision, Decision::PutBack(_)));
         fs::write(stopped.folder.join("areas/map/map.jsonl"), MINE).unwrap();
         let kept = Kept {
+            project: stopped.project.path(),
             app: Some("app.jsonl"),
             journal: &journal,
             generated: &Generated::of(stopped.project.path()),

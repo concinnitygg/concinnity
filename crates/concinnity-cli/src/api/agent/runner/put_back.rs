@@ -8,6 +8,7 @@ use crate::api::agent::area;
 use crate::api::agent::generated::Generated;
 use crate::api::agent::journal::{Journal, Snapshot, TaskRecord, UndoError};
 use crate::api::agent::run::Run;
+use crate::api::console::apps::forget_pictures;
 use crate::authoring::named;
 
 // What became of a failed task's areas as it was put back: those to take
@@ -34,6 +35,7 @@ pub(in crate::api::agent) enum Ended {
 // Where a prompt's tasks' changes are kept: the journal, the prompt, and
 // what the tasks still running began with, which they may yet put back.
 pub(in crate::api::agent) struct Kept<'a> {
+    pub(in crate::api::agent) project: &'a Path,
     // The file of the application the prompt is about, when it names one.
     pub(in crate::api::agent) app: Option<&'a str>,
     pub(in crate::api::agent) journal: &'a Journal,
@@ -47,6 +49,7 @@ impl<'a> Kept<'a> {
     // are kept.
     pub(super) fn of(context: &'a Context, prompt: &'a str, workers: &'a [Worker]) -> Self {
         Self {
+            project: &context.project,
             app: context.app.as_deref(),
             journal: &context.journal,
             generated: &context.generated,
@@ -117,7 +120,13 @@ impl<'a> Kept<'a> {
             }
             None => Ok(()),
         });
-        match ready.and_then(|()| self.journal.put_back(&record, folder)) {
+        // The pictures go first, so a server that stops meanwhile leaves none
+        // of what is put back.
+        let back = ready.and_then(|()| {
+            self.forget_pictures(&run.view().id, folder);
+            self.journal.put_back(&record, folder)
+        });
+        match back {
             Ok(_) => {
                 let mut back = PutBack::default();
                 if let Some((mut taken, indexes, app, ours)) = joined {
@@ -164,6 +173,16 @@ impl<'a> Kept<'a> {
                 self.kept_back(record, run, e);
                 PutBack::default()
             }
+        }
+    }
+
+    // Remove the pictures taken of the application since task `task` began,
+    // which show what is put back with it.
+    fn forget_pictures(&self, task: &str, folder: &Path) {
+        if let Some(began) = self.journal.began(task)
+            && let Ok(app) = area::application(folder, self.app)
+        {
+            forget_pictures(self.project, &named(folder, &app.path), began);
         }
     }
 

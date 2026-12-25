@@ -20,6 +20,10 @@ use crate::api::agent::plan::{Plan, Task};
 use crate::api::agent::provider;
 #[cfg(unix)]
 use crate::api::agent::run::{FileChange, Question, State};
+#[cfg(unix)]
+use crate::api::console::apps::taken;
+#[cfg(unix)]
+use crate::api::feed::now;
 
 // The first agent a prompt starts.
 #[cfg(unix)]
@@ -844,6 +848,11 @@ fn the_prompt_is_kept_after_each_task_and_reads_back_cut_short() {
 #[test]
 fn a_failed_task_is_put_back_before_a_coordinator_plans_again() {
     let fixture = Fixture::new(r#"["NotARealAssetType",{}]"#);
+    // Taken before the prompt, and after its task began.
+    let project = fixture.folder.parent().unwrap();
+    for at in [5, now() + 3_600_000] {
+        taken::keep(project, "app.jsonl", at);
+    }
     let asked = Question {
         question: "Which style?".into(),
         choices: Vec::new(),
@@ -880,6 +889,7 @@ fn a_failed_task_is_put_back_before_a_coordinator_plans_again() {
         assert!(replan.contains(told), "{told} in {replan}");
     }
     assert!(fixture.untouched());
+    assert_eq!(taken::all(project, "app.jsonl"), [5]);
     assert!(view.files.is_empty());
     assert!(!view.undoable);
 }

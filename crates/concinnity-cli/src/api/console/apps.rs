@@ -1,9 +1,9 @@
 //! The applications in a project folder, which the page shows a card for each,
 //! and the pictures on those cards: the preview an application names, else
-//! one the page took while the application played. An application's file is
-//! named from the top of its project, as a session is asked to open it, so one
-//! in the assets folder is `assets/app.jsonl`. The archive keeps each at the
-//! same path under it.
+//! one taken while the application played or as an agent looked at it. An
+//! application's file is named from the top of its project, as a session is
+//! asked to open it, so one in the assets folder is `assets/app.jsonl`. The
+//! archive keeps each at the same path under it.
 
 mod assets;
 mod going;
@@ -25,6 +25,7 @@ use sha2::{Digest, Sha256};
 
 use crate::api::agent::sessions::Sessions;
 use crate::api::agent::{Agents, Generated, hex, leave_behind};
+use crate::api::feed::now;
 use crate::api::host::projects::Projects;
 use crate::api::picture;
 use crate::authoring::named;
@@ -46,10 +47,15 @@ const DIGEST_BYTES: usize = 8;
 // a dense display.
 const CAPTURED_EDGE: u32 = 640;
 
+// How many pictures taken of one application are kept, the last of them its
+// card's: the rest are for when what an agent changed is put back, and the
+// card with it.
+const CAPTURES: usize = 12;
+
 /// Every application in the folder `params` names, in path order: its name,
 /// its file as the project names it, and where its card's picture comes from:
-/// `"named"` for the preview it names, `"captured"` for one taken while it
-/// played, or null for none. A new project has none.
+/// `"named"` for the preview it names, `"captured"` for one taken of it, with
+/// when as `taken`, or null for none. A new project has none.
 ///
 /// # Errors
 ///
@@ -61,21 +67,21 @@ pub(super) fn list(projects: &Projects, params: &Value) -> Result<Value, String>
         .iter()
         .map(|app| {
             let file = named(&root, &app.path);
-            let preview = if app.preview.is_some() {
-                json!("named")
-            } else if kept(&root, &pictured(&root, assets, &app.path)).is_some() {
-                json!("captured")
-            } else {
-                Value::Null
-            };
-            json!({ "name": app.name, "file": file, "preview": preview })
+            let mut listed = json!({ "name": app.name, "file": file, "preview": null });
+            if app.preview.is_some() {
+                listed["preview"] = json!("named");
+            } else if let Some((taken, _)) = kept(&root, &pictured(&root, assets, &app.path)) {
+                listed["preview"] = json!("captured");
+                listed["taken"] = json!(taken);
+            }
+            listed
         })
         .collect())
 }
 
 /// The picture on the card of the application in the `file` `params` names, a
-/// PNG in base64: the preview it names, else the one taken while it played, or
-/// null when there is neither.
+/// PNG in base64: the preview it names, else the one taken of it, or null when
+/// there is neither.
 ///
 /// # Errors
 ///
@@ -95,7 +101,7 @@ pub(super) fn preview(projects: &Projects, params: &Value) -> Result<Value, Stri
     } else {
         let failed = |why: &str| format!("the picture taken of {} {why}", app.name);
         kept(&root, &pictured(&root, assets, &app.path))
-            .map(|shot| read_png(&root, &shot, failed))
+            .map(|(_, shot)| read_png(&root, &shot, failed))
             .transpose()?
     };
     Ok(json!({ "png": png.map(|png| BASE64.encode(png)) }))
@@ -167,7 +173,7 @@ impl<'a> Deleting<'a> {
     // that.
     fn forget(&self) {
         if !self.shared() {
-            forget_picture(self.root, self.inside());
+            forget_pictures(self.root, self.inside(), 0);
             Generated::of(self.root).change(|files| leave_behind(files, self.inside()));
         }
     }
@@ -498,10 +504,32 @@ pub(super) fn capture(
     let png =
         std::fs::read(shot.path()).map_err(|e| format!("the picture could not be read: {e}"))?;
     let png = picture::shrink(&png, CAPTURED_EDGE)?;
-    keep(&root, &pictured(&root, assets, &app.path), &png)
-        .map_err(|e| format!("the picture of {} could not be kept: {e}", app.name))?;
+    keep_card(&root, assets, &app, &png)?;
     prune(&root);
     Ok(json!({ "png": BASE64.encode(png) }))
+}
+
+/// Keep `png`, which an agent's look drew of the whole application in `file` as
+/// it starts, as the picture on its card, made as small as a play's, in the
+/// project at `root`. An application that names a preview keeps that one.
+///
+/// # Errors
+///
+/// When no application is in that file, or the picture cannot be read or kept.
+pub(in crate::api) fn keep_look(root: &Path, file: &str, png: &[u8]) -> Result<(), String> {
+    let assets = &assets_in(root)?;
+    let app = app_in(root, assets, file).ok_or_else(|| format!("no application is in {file}"))?;
+    if app.preview.is_some() {
+        return Ok(());
+    }
+    keep_card(root, assets, &app, &picture::shrink(png, CAPTURED_EDGE)?)
+}
+
+// Keep `png` as the picture on the card of `app`, in the project at `root`,
+// whose assets folder is called `assets`.
+fn keep_card(root: &Path, assets: &str, app: &App, png: &[u8]) -> Result<(), String> {
+    keep(root, &pictured(root, assets, &app.path), png)
+        .map_err(|e| format!("the picture of {} could not be kept: {e}", app.name))
 }
 
 /// The application in the `file` `params` names and the folder of its project.
@@ -563,22 +591,29 @@ fn pictured(root: &Path, assets: &str, path: &Path) -> String {
     named(&root.join(assets), path)
 }
 
-// The name of the picture taken of the application in `file`, its path in the
-// assets folder: a hash of it, so any name the project gives one makes a name
-// a folder takes.
-fn picture_name(file: &str) -> String {
-    format!("{}.png", hex(&Sha256::digest(file)[..DIGEST_BYTES]))
+// What the names of the pictures taken of the application in `file`, its path
+// in the assets folder, begin with: a hash of it, so any name the project gives
+// one makes a name a folder takes.
+fn picture_key(file: &str) -> String {
+    hex(&Sha256::digest(file)[..DIGEST_BYTES])
 }
 
-// Whether `name` is one `picture_name` gives, which only a picture of the
-// tools' own has.
-fn is_picture_name(name: &str) -> bool {
-    name.strip_suffix(".png").is_some_and(|digest| {
-        digest.len() == DIGEST_BYTES * 2
-            && digest
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
+// The name of the picture taken at `taken`, in milliseconds since the Unix
+// epoch, of the application `key` is of.
+fn picture_name(key: &str, taken: u64) -> String {
+    format!("{key}-{taken}.png")
+}
+
+// The key and the time in `name`, when it is one `picture_name` gives, which
+// only a picture of the tools' own has.
+fn picture_parts(name: &str) -> Option<(&str, u64)> {
+    let (key, taken) = name.strip_suffix(".png")?.split_once('-')?;
+    let digest = key.len() == DIGEST_BYTES * 2
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    let taken = taken.parse().ok()?;
+    (digest && picture_name(key, taken) == name).then_some((key, taken))
 }
 
 // The folder of the project at `root` the pictures are kept in, made when
@@ -615,34 +650,76 @@ fn there(folder: &Path, make: bool) -> io::Result<bool> {
     }
 }
 
-// The picture kept of the application in `file`, as [`pictured`] gives it, in
-// the project at `root`, when there is one: a file of its own in the pictures'
-// folder.
-fn kept(root: &Path, file: &str) -> Option<PathBuf> {
-    let shot = pictures(root, false).ok()?.join(picture_name(file));
-    std::fs::symlink_metadata(&shot)
-        .is_ok_and(|meta| meta.is_file())
-        .then_some(shot)
+// Every picture of the tools' own in `folder`, the pictures' folder: its
+// application's key, when it was taken and its file. Links are left out.
+fn pictures_in(folder: &Path) -> Vec<(String, u64, PathBuf)> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    entries
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let (key, taken) = picture_parts(name.to_str()?)?;
+            Some((key.to_string(), taken, entry.path()))
+        })
+        .collect()
 }
 
-// Keep `png` as the picture of the application in `file` in the project at
-// `root`, in a folder the project's history leaves out. A link where either
-// file goes is replaced, not written through.
+// The pictures kept of the application in `file`, as [`pictured`] gives it, in
+// the project at `root`, and when each was taken, the last one last.
+fn all_kept(root: &Path, file: &str) -> Vec<(u64, PathBuf)> {
+    let Ok(folder) = pictures(root, false) else {
+        return Vec::new();
+    };
+    let of = picture_key(file);
+    let mut kept: Vec<_> = pictures_in(&folder)
+        .into_iter()
+        .filter(|(key, ..)| *key == of)
+        .map(|(_, taken, shot)| (taken, shot))
+        .collect();
+    kept.sort();
+    kept
+}
+
+// The last of [`all_kept`], which the card shows.
+fn kept(root: &Path, file: &str) -> Option<(u64, PathBuf)> {
+    all_kept(root, file).pop()
+}
+
+// Keep `png` as the last picture of the application in `file` in the project at
+// `root`, in a folder the project's history leaves out, and no more than
+// `CAPTURES` of it. A link where a file goes is replaced, not written through.
 fn keep(root: &Path, file: &str, png: &[u8]) -> io::Result<()> {
     let folder = pictures(root, true)?;
     let ignore = folder.join(".gitignore");
     if !std::fs::symlink_metadata(&ignore).is_ok_and(|meta| meta.is_file()) {
         atomic::replace(&ignore, |out| out.write_all(b"*\n"))?;
     }
-    atomic::replace(&folder.join(picture_name(file)), |out| out.write_all(png))
+    let had = all_kept(root, file);
+    // Past the last one's, should the clock have been set back.
+    let taken = had.last().map_or(0, |(last, _)| last + 1).max(now());
+    let name = picture_name(&picture_key(file), taken);
+    atomic::replace(&folder.join(name), |out| out.write_all(png))?;
+    let excess = (had.len() + 1).saturating_sub(CAPTURES);
+    for (_, shot) in &had[..excess] {
+        remove_picture(shot);
+    }
+    Ok(())
 }
 
-// Remove the picture kept of the application that was in `file` in the project
-// at `root`, once its file has gone to the trash.
-fn forget_picture(root: &Path, file: &str) {
-    if let Some(shot) = kept(root, file)
-        && let Err(e) = std::fs::remove_file(&shot)
-    {
+/// Remove the pictures taken since `since`, in milliseconds since the Unix
+/// epoch, of the application in `file`, named from the assets folder, in the
+/// project at `root`: all of them, given 0, once it is gone, or those that show
+/// what was put back since. Its card then shows the one taken before.
+pub(in crate::api) fn forget_pictures(root: &Path, file: &str, since: u64) {
+    for (taken, shot) in all_kept(root, file) {
+        if taken >= since {
+            remove_picture(&shot);
+        }
+    }
+}
+
+fn remove_picture(shot: &Path) {
+    if let Err(e) = std::fs::remove_file(shot) {
         tracing::debug!("{} was not removed: {e}", shot.display());
     }
 }
@@ -653,9 +730,6 @@ fn forget_picture(root: &Path, file: &str) {
 // give.
 fn prune(root: &Path) {
     let Ok(folder) = pictures(root, false) else {
-        return;
-    };
-    let Ok(entries) = std::fs::read_dir(&folder) else {
         return;
     };
     let Ok(assets) = assets_in(root) else {
@@ -669,21 +743,16 @@ fn prune(root: &Path) {
     };
     let current: Vec<String> = apps_in(root, &assets)
         .iter()
-        .map(|app| picture_name(&pictured(root, &assets, &app.path)))
+        .map(|app| picture_key(&pictured(root, &assets, &app.path)))
         .chain(
             archived
                 .iter()
-                .map(|app| picture_name(&named(&archive, &app.path))),
+                .map(|app| picture_key(&named(&archive, &app.path))),
         )
         .collect();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        let picture = entry.file_type().is_ok_and(|kind| kind.is_file())
-            && is_picture_name(&name)
-            && !current.iter().any(|kept| *kept == name);
-        if picture && let Err(e) = std::fs::remove_file(entry.path()) {
-            tracing::debug!("{} was not removed: {e}", entry.path().display());
+    for (key, _, shot) in pictures_in(&folder) {
+        if !current.contains(&key) {
+            remove_picture(&shot);
         }
     }
 }
@@ -709,6 +778,24 @@ fn read_png(root: &Path, path: &Path, failed: impl Fn(&str) -> String) -> Result
         Ok(png)
     } else {
         Err(failed("is not a PNG"))
+    }
+}
+
+/// Pictures for the tests of what forgets them.
+#[cfg(test)]
+pub(in crate::api) mod taken {
+    use super::*;
+
+    /// Keep a picture of the application in `file`, named from the assets
+    /// folder, as if taken at `at`.
+    pub(in crate::api) fn keep(root: &Path, file: &str, at: u64) {
+        let name = picture_name(&picture_key(file), at);
+        std::fs::write(pictures(root, true).unwrap().join(name), PNG_SIGNATURE).unwrap();
+    }
+
+    /// When each picture kept of it was taken.
+    pub(in crate::api) fn all(root: &Path, file: &str) -> Vec<u64> {
+        all_kept(root, file).into_iter().map(|(at, _)| at).collect()
     }
 }
 
@@ -1076,14 +1163,6 @@ mod tests {
         assert!(tree.join("outside/arena.jsonl").exists());
     }
 
-    // Where the picture taken of the application in `file` is kept, from the
-    // project's root.
-    fn captured(file: &str) -> PathBuf {
-        Path::new(LIBRARY_MARKER)
-            .join(TOOL_THUMBNAILS_DIR)
-            .join(picture_name(file))
-    }
-
     // A host whose session has the status it is given, and whose screenshot
     // draws a solid picture larger than a card's and gives it `next`.
     #[derive(Clone, Default)]
@@ -1142,12 +1221,14 @@ mod tests {
         let capture = |file: &str| capture(&projects, &sessions, &asked(&tree, file));
 
         // A picture of an application since renamed or deleted.
-        let stale = tree.path().join(captured("gone.jsonl"));
-        tree.write(&named(tree.path(), &stale), PNG);
+        taken::keep(tree.path(), "gone.jsonl", 7);
         host.set(playing("assets/arena.jsonl", json!({})));
-        let taken = capture("assets/arena.jsonl").unwrap();
-        assert!(!stale.exists(), "a capture clears what is left of others");
-        let png = BASE64.decode(taken["png"].as_str().unwrap()).unwrap();
+        let shot = capture("assets/arena.jsonl").unwrap();
+        assert!(
+            kept(tree.path(), "gone.jsonl").is_none(),
+            "a capture clears what is left of others"
+        );
+        let png = BASE64.decode(shot["png"].as_str().unwrap()).unwrap();
         let info = png::Decoder::new(io::Cursor::new(&png))
             .read_info()
             .unwrap()
@@ -1156,20 +1237,25 @@ mod tests {
         assert_eq!((info.width, info.height), (640, 360), "shrunk to a card's");
         assert_eq!(
             preview(&projects, &asked(&tree, "assets/arena.jsonl")).unwrap(),
-            taken,
+            shot,
             "kept for the next visit"
         );
+        let (at, picture) = kept(tree.path(), "arena.jsonl").unwrap();
         assert_eq!(
             list(&projects, &asked(&tree, "")).unwrap(),
             json!([
-                { "name": "Arena", "file": "assets/arena.jsonl", "preview": "captured" },
+                {
+                    "name": "Arena",
+                    "file": "assets/arena.jsonl",
+                    "preview": "captured",
+                    "taken": at,
+                },
                 { "name": "Garden", "file": "assets/garden.jsonl", "preview": null },
                 { "name": "Named", "file": "assets/named.jsonl", "preview": "named" },
             ])
         );
-        let kept = tree.path().join(captured("arena.jsonl"));
         assert_eq!(
-            std::fs::read_to_string(kept.with_file_name(".gitignore")).unwrap(),
+            std::fs::read_to_string(picture.with_file_name(".gitignore")).unwrap(),
             "*\n",
             "left out of the project's history"
         );
@@ -1215,16 +1301,19 @@ mod tests {
             let refused = capture(file).unwrap_err();
             assert!(refused.contains(why), "{file}: {refused}");
         }
-        assert!(!tree.path().join(captured("garden.jsonl")).exists());
+        assert!(kept(tree.path(), "garden.jsonl").is_none());
 
-        assert!(is_picture_name(&picture_name("arena.jsonl")));
+        let key = picture_key("arena.jsonl");
+        assert_eq!(picture_parts(&picture_name(&key, 7)), Some((&*key, 7)));
         for name in [
             "notes.png",
-            "0123456789ABCDEF.png",
-            "0123456789abcdef.jpg",
+            "0123456789abcdef.png",
+            "0123456789ABCDEF-7.png",
+            "0123456789abcdef-07.png",
+            "0123456789abcdef-7.jpg",
             ".gitignore",
         ] {
-            assert!(!is_picture_name(name), "{name}");
+            assert_eq!(picture_parts(name), None, "{name}");
         }
 
         // A session that moved on while the picture was taken may have drawn
@@ -1233,7 +1322,7 @@ mod tests {
         *host.next.lock().unwrap() = Some(playing("assets/arena.jsonl", json!({})));
         let refused = capture("assets/garden.jsonl").unwrap_err();
         assert!(refused.contains("is not playing"), "{refused}");
-        assert!(!tree.path().join(captured("garden.jsonl")).exists());
+        assert!(kept(tree.path(), "garden.jsonl").is_none());
     }
 
     // A pictures' folder that is a link may lead anywhere, the project's own
@@ -1245,7 +1334,10 @@ mod tests {
         tree.write("assets/arena.jsonl", app("Arena", ""));
         tree.write("art/notes.png", PNG);
         // Named as a picture of an application the project does not have.
-        let art = tree.path().join("art").join(picture_name("gone.jsonl"));
+        let art = tree
+            .path()
+            .join("art")
+            .join(picture_name(&picture_key("gone.jsonl"), 7));
         std::fs::write(&art, PNG).unwrap();
         std::fs::create_dir(tree.path().join(LIBRARY_MARKER)).unwrap();
         std::os::unix::fs::symlink(
@@ -1280,6 +1372,34 @@ mod tests {
             Value::Null,
             "nothing through the link is taken for a picture"
         );
+    }
+
+    // The card shows the last picture kept, and the one before once those taken
+    // since are forgotten, however the clock was set.
+    #[test]
+    fn a_card_goes_back_to_the_picture_taken_before() {
+        let tree = TempTree::new();
+        let root = tree.path();
+        tree.write("assets/arena.jsonl", app("Arena", ""));
+        let png = fixtures::png::solid(1536, 864, [40, 80, 120, 255]);
+        let ahead = now() + 60_000;
+        taken::keep(root, "arena.jsonl", 5);
+        taken::keep(root, "arena.jsonl", ahead);
+        taken::keep(root, "garden.jsonl", 9);
+        keep_look(root, "assets/arena.jsonl", &png).unwrap();
+        assert_eq!(taken::all(root, "arena.jsonl"), [5, ahead, ahead + 1]);
+        let (_, last) = kept(root, "arena.jsonl").unwrap();
+        let look = std::fs::read(last).unwrap();
+        assert_eq!(look, picture::shrink(&png, CAPTURED_EDGE).unwrap());
+        forget_pictures(root, "arena.jsonl", 6);
+        assert_eq!(taken::all(root, "arena.jsonl"), [5]);
+        assert_eq!(taken::all(root, "garden.jsonl"), [9], "another's stay");
+        for _ in 0..CAPTURES {
+            keep(root, "arena.jsonl", PNG).unwrap();
+        }
+        let all = taken::all(root, "arena.jsonl");
+        assert_eq!(all.len(), CAPTURES);
+        assert!(!all.contains(&5), "the oldest goes");
     }
 
     // An archived application keeps its picture for when it is restored; one

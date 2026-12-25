@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use super::claim::Claim;
 use super::run::{Change, FileChange};
 use super::scope::Scope;
+use crate::api::feed::now;
 use crate::authoring::slashed;
 
 // How many runs can be undone.
@@ -43,6 +44,8 @@ const LET: &str = "let";
 // The file, beside an open task's, of what the prompt's other tasks changed
 // as they ended while it ran.
 const BESIDE: &str = "beside";
+// The file, beside an open task's, that says when it began.
+const BEGAN: &str = "began";
 // The folder of files, one a run, of what something else changed during it.
 const STRAYED: &str = "strayed";
 
@@ -504,12 +507,21 @@ impl Journal {
     }
 
     /// Keep `open`, in place of an older copy of it, until its task is over.
+    /// The first copy says when the task began.
     ///
     /// # Errors
     ///
     /// When it cannot be written.
     pub(super) fn open(&self, open: &Open) -> io::Result<()> {
+        if self.began(&open.task).is_none() {
+            write_json(&self.began_path(&open.task), &now())?;
+        }
         write_json(&self.open_path(&open.task), open)
+    }
+
+    /// When open task `task` began, in milliseconds since the Unix epoch.
+    pub(super) fn began(&self, task: &str) -> Option<u64> {
+        read_json(&self.began_path(task))
     }
 
     /// Task `task` is over: what it changed is kept or put back.
@@ -517,6 +529,7 @@ impl Journal {
         drop(fs::remove_file(self.open_path(task)));
         drop(fs::remove_file(self.let_path(task)));
         drop(fs::remove_file(self.beside_path(task)));
+        drop(fs::remove_file(self.began_path(task)));
     }
 
     /// Note that the agent of open task `task` was let write the project's
@@ -851,6 +864,10 @@ impl Journal {
 
     fn beside_path(&self, task: &str) -> PathBuf {
         self.dir.join(OPEN).join(format!("{task}.{BESIDE}"))
+    }
+
+    fn began_path(&self, task: &str) -> PathBuf {
+        self.dir.join(OPEN).join(format!("{task}.{BEGAN}"))
     }
 
     fn strayed_path(&self, run: &str) -> PathBuf {

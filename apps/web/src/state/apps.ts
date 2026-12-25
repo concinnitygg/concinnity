@@ -13,9 +13,11 @@ export interface App {
   name: string;
   // The file that declares it, as the project names it.
   file: string;
-  // Where its card's picture comes from: the preview image it names, one the
-  // page took while it played, or neither.
+  // Where its card's picture comes from: the preview image it names, one taken
+  // while it played or as an agent looked at it, or neither.
   preview: "named" | "captured" | null;
+  // When a captured one was taken, which changes with each new one.
+  taken?: number;
 }
 
 // An application in the project's archive, as `apps/archived` reports it.
