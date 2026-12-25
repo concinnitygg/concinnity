@@ -19,6 +19,8 @@ pub(crate) fn play(args: &[String]) -> bool {
     match args.first().map(String::as_str) {
         Some("--version") => println!("2.1.347 (Claude Code)"),
         Some("auth") => println!(r#"{{"loggedIn":true,"authMethod":"claude.ai"}}"#),
+        // Asked what models it has, which it does not say.
+        Some("-p") if !args.iter().any(|arg| arg == "--mcp-config") => {}
         Some("-p") => Agent::start(args).run(),
         _ => return false,
     }

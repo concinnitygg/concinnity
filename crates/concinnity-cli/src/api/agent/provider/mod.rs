@@ -10,6 +10,7 @@
 
 mod claude;
 mod codex;
+mod offers;
 
 use std::ffi::OsString;
 use std::io;
@@ -21,6 +22,8 @@ use serde_json::Value;
 use super::locate::Login;
 use super::tools::Role;
 use crate::authoring::slashed;
+
+pub(super) use offers::{Choice, Offers};
 
 /// The name the agent knows the server's tools under.
 pub(super) const SERVER_NAME: &str = "concinnity";
@@ -66,11 +69,9 @@ pub(super) struct Provider {
     /// The environment variables its own sign-in may read, which are kept
     /// from every other provider's agents.
     pub(super) keys: &'static [&'static str],
-    /// The models the page offers beside the program's own default; the
-    /// user may name another.
-    pub(super) models: &'static [&'static str],
-    /// The efforts the program takes, least first, which the page offers
-    /// beside its own default.
+    /// What the program at a path offers to run, asked of the program itself.
+    pub(super) offers: fn(&Path) -> io::Result<Offers>,
+    /// The efforts a model it does not list may take, least first.
     pub(super) efforts: &'static [&'static str],
     pub(super) files: Files,
     /// The adapter for one agent working in a folder.
@@ -119,9 +120,8 @@ pub(super) struct Brief {
     /// Where it reaches the server's tools, and the token it presents there.
     pub(super) tools_url: String,
     pub(super) token: String,
-    pub(super) model: Option<String>,
-    /// How hard it thinks, one of its provider's efforts.
-    pub(super) effort: Option<String>,
+    /// The model it runs, and how.
+    pub(super) choice: Choice,
     /// The project it works in.
     pub(super) folder: PathBuf,
 }

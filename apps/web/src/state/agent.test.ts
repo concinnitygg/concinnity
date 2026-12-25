@@ -80,7 +80,7 @@ const found: Provider = {
     { title: "Install Codex", how: "npm install -g @openai/codex", done: "found" },
     { title: "Sign in", how: "codex login", done: "signed_in" },
   ],
-  models: ["gpt-6.3-astra"],
+  offers: { models: [], default_model: null },
   efforts: ["low", "high"],
   found: { path: "/bin/codex", version: "0.179.0" },
   login: { state: "in", method: "subscription" },
@@ -326,8 +326,6 @@ describe("blocked", () => {
     expect(blocked(status, { ...found, login: { state: "unknown", why: "timed out" } }, false)).toBe(
       "Codex's sign-in could not be read: timed out",
     );
-    expect(blocked(status, { ...found, efforts: ["low"] }, false, "max")).toMatch(/no effort called max/);
-    expect(blocked(status, { ...found, efforts: ["low"] }, false, "low")).toBeNull();
   });
 });
 
@@ -347,6 +345,7 @@ describe("withSetting", () => {
       claude: { model: "opus" },
     });
     expect(withSetting(settings, "claude", "model", null)).toEqual({ codex: settings.codex, claude: {} });
+    expect(withSetting({}, "claude", "thinking", false)).toEqual({ claude: { thinking: false } });
     expect(withSetting({}, "codex", "path", "/opt/codex")).toEqual({ codex: { path: "/opt/codex" } });
     expect(settings.codex.effort).toBe("low");
   });

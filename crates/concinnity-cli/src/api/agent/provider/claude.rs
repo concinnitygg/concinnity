@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use super::offers::{Level, Model, Offers};
 use super::{
     Activity, Adapter, Brief, Done, FileStep, Files, Launch, Permit, Provider, Read, SEARCHING,
     SERVER_NAME, Setup, Wants, file_step, step,
@@ -55,7 +56,7 @@ pub(super) const PROVIDER: Provider = Provider {
         "ANTHROPIC_AUTH_TOKEN",
         "CLAUDE_CODE_OAUTH_TOKEN",
     ],
-    models: &["opus", "sonnet", "haiku", "fable"],
+    offers,
     efforts: &["low", "medium", "high", "xhigh", "max"],
     files: Files::Own,
     adapter: |folder| Box::new(Claude::new(folder)),
@@ -84,6 +85,99 @@ fn parse_login(text: &str) -> Login {
         None => "unknown".to_string(),
     };
     Login::In { method }
+}
+
+// How it answers the page's questions: as a run's agent, but with no tools.
+// Fast mode is asked for so that it says when the account cannot have it.
+const ASKED: &[&str] = &[
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--restricted",
+    "--disable-slash-commands",
+    "--no-session-persistence",
+    "--strict-mcp-config",
+    "--tools",
+    "",
+    "--settings",
+    r#"{"fastMode":true}"#,
+];
+
+// What its settings call its faster speed, as the page's id for it.
+const FAST: &str = "fast";
+
+// What the `claude` at `path` offers. It says so as a session starts, before
+// any message, so nothing is spent.
+fn offers(path: &Path) -> io::Result<Offers> {
+    let ask = json!({
+        "type": "control_request",
+        "request_id": "offers",
+        "request": { "subtype": "initialize" },
+    });
+    locate::converse(path, ASKED, &[ask.to_string()], |line| {
+        let line: Value = serde_json::from_str(line).ok()?;
+        (line["type"] == "control_response").then(|| parse_offers(&line["response"]["response"]))
+    })
+}
+
+fn parse_offers(answer: &Value) -> Offers {
+    let listed = answer["models"].as_array().map_or(&[][..], Vec::as_slice);
+    // Its first entry stands for whichever model is its default.
+    let (default, listed): (Vec<_>, Vec<_>) =
+        listed.iter().partition(|model| model["value"] == "default");
+    let fast = answer["fast_mode_disabled_reason"].is_null();
+    let models: Vec<Model> = listed
+        .into_iter()
+        .filter_map(|model| parse_model(model, fast))
+        .collect();
+    let resolved = default
+        .first()
+        .and_then(|model| model["resolvedModel"].as_str());
+    Offers {
+        default_model: models
+            .iter()
+            .find(|model| resolved.is_some() && model.full.as_deref() == resolved)
+            .map(|model| model.id.clone()),
+        models,
+    }
+}
+
+// One model as it lists it. `fast` is whether the account may use fast mode.
+fn parse_model(model: &Value, fast: bool) -> Option<Model> {
+    let text = |field: &str| model[field].as_str().map(str::to_string);
+    let id = text("value")?;
+    let efforts = model["supportedEffortLevels"].as_array();
+    let fast = fast && model["supportsFastMode"] == true;
+    Some(Model {
+        full: text("resolvedModel"),
+        name: text("displayName").unwrap_or_else(|| id.clone()),
+        about: text("description").unwrap_or_default(),
+        older: model["overflow"] == true,
+        efforts: efforts
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|id| Level {
+                id: id.to_string(),
+                name: None,
+                about: None,
+            })
+            .collect(),
+        speeds: fast
+            .then(|| Level {
+                id: FAST.to_string(),
+                name: Some("Fast".to_string()),
+                about: Some("Costs more, paid from usage credits".to_string()),
+            })
+            .into_iter()
+            .collect(),
+        thinking: model["supportsThinkingOff"] == true,
+        id,
+        ..Model::default()
+    })
 }
 
 // The file tools of its own each role is given: the coordinator only reads.
@@ -214,7 +308,7 @@ impl Adapter for Claude {
         let system = dir.join(SYSTEM);
         write_private(&system, &brief.system)?;
         let settings = dir.join(SETTINGS);
-        write_private(&settings, &permissions(&brief.role.tools(Files::Own)))?;
+        write_private(&settings, &settings_file(brief))?;
         let mut args: Vec<OsString> = [
             "-p",
             "--input-format",
@@ -246,11 +340,11 @@ impl Adapter for Claude {
             args.push(flag.into());
             args.push(file.into());
         }
-        if let Some(model) = &brief.model {
+        if let Some(model) = &brief.choice.model {
             args.push("--model".into());
             args.push(model.into());
         }
-        if let Some(effort) = &brief.effort {
+        if let Some(effort) = &brief.choice.effort {
             args.push("--effort".into());
             args.push(effort.into());
         }
@@ -432,8 +526,18 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
 
 // The settings that hold what it may run and write, given the server's
 // `tools`.
-fn permissions(tools: &[&str]) -> String {
-    json!({ "permissions": { "allow": allowed(tools), "deny": denied() } }).to_string()
+fn settings_file(brief: &Brief) -> String {
+    let tools = brief.role.tools(Files::Own);
+    let mut settings = json!({
+        "permissions": { "allow": allowed(&tools), "deny": denied() },
+    });
+    if let Some(speed) = &brief.choice.speed {
+        settings["fastMode"] = json!(speed == FAST);
+    }
+    if let Some(thinking) = brief.choice.thinking {
+        settings["alwaysThinkingEnabled"] = json!(thinking);
+    }
+    settings.to_string()
 }
 
 // The tools the agent runs without asking: the server's. No rule allows a
@@ -497,6 +601,7 @@ mod tests {
 
     use concinnity_testing::TempTree;
 
+    use super::super::Choice;
     use super::*;
     use crate::api::agent::tools::Role;
 
@@ -521,8 +626,11 @@ mod tests {
             system: "be brief".into(),
             tools_url: "http://127.0.0.1:8777/agent".into(),
             token: "t0k".into(),
-            model: Some("haiku".into()),
-            effort: Some("high".into()),
+            choice: Choice {
+                model: Some("haiku".into()),
+                effort: Some("high".into()),
+                ..Choice::default()
+            },
             folder: PathBuf::from("/p"),
         }
     }
@@ -738,10 +846,60 @@ mod tests {
     }
 
     #[test]
+    fn its_speed_and_thinking_go_in_its_settings() {
+        let dir = TempTree::new();
+        let mut brief = brief();
+        let settings = |brief: &Brief| json_at(after(&args(brief, &dir), "--settings")[0]);
+        let unset = settings(&brief);
+        assert!(unset["fastMode"].is_null() && unset["alwaysThinkingEnabled"].is_null());
+        brief.choice.speed = Some("fast".into());
+        brief.choice.thinking = Some(false);
+        let set = settings(&brief);
+        assert_eq!(set["fastMode"], true);
+        assert_eq!(set["alwaysThinkingEnabled"], false);
+        brief.choice.speed = Some("default".into());
+        assert_eq!(settings(&brief)["fastMode"], false);
+    }
+
+    // As Claude Code 2.1.355 answers, cut to three models.
+    #[test]
+    fn it_offers_the_models_it_lists_and_what_each_takes() {
+        let answer = json!({ "models": [
+            { "value": "default", "resolvedModel": "claude-opus-5-6",
+              "displayName": "Default (recommended)", "supportedEffortLevels": ["low"] },
+            { "value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6",
+              "description": "For complex work", "supportedEffortLevels": ["low", "max"],
+              "supportsThinkingOff": false },
+            { "value": "claude-opus-5", "resolvedModel": "claude-opus-5",
+              "displayName": "Opus 5", "overflow": true, "supportsFastMode": true,
+              "supportsThinkingOff": true },
+        ] });
+        let offers = parse_offers(&answer);
+        assert_eq!(offers.default_model.as_deref(), Some("opus"));
+        let [opus, older] = &offers.models[..] else {
+            panic!("{offers:?}");
+        };
+        assert_eq!(
+            (&*opus.name, &*opus.about),
+            ("Opus 5.6", "For complex work")
+        );
+        let efforts: Vec<&str> = opus.efforts.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(efforts, ["low", "max"]);
+        assert!(!opus.older && !opus.thinking && opus.speeds.is_empty());
+        assert!(older.older && older.thinking && older.efforts.is_empty());
+        assert_eq!(older.speeds[0].id, "fast");
+
+        // An account that cannot use fast mode is offered none.
+        let mut barred = answer;
+        barred["fast_mode_disabled_reason"] = json!("extra_usage_disabled");
+        assert!(parse_offers(&barred).models[1].speeds.is_empty());
+        assert_eq!(parse_offers(&Value::Null), Offers::default());
+    }
+
+    #[test]
     fn no_model_leaves_the_agents_own() {
         let mut brief = brief();
-        brief.model = None;
-        brief.effort = None;
+        brief.choice = Choice::default();
         let dir = TempTree::new();
         let args = args(&brief, &dir);
         assert!(!args.iter().any(|a| a == "--model" || a == "--effort"));

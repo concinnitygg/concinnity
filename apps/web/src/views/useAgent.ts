@@ -11,11 +11,13 @@ import {
   pickedProvider,
   runsOf,
   withSetting,
+  type AgentSettings,
   type ProgramSettings,
   type Provider,
   type RunView,
   type TaskView,
 } from "../state/agent";
+import { choiceOf, type Choice } from "../state/models";
 import { useFeed } from "../state/context";
 import { why } from "../utils";
 import { useAction } from "./useAction";
@@ -25,18 +27,17 @@ import type { AgentRead } from "./useAgentStatus";
 // looking: a quick answer needs no word.
 const LOOKING_GRACE_MS = 400;
 
-// What the prompt runs: the agent program, and its model and effort, each
-// unset for the program's own default.
+// Sets one of the picked program's settings, or clears it for its default.
+export type SetOption = <K extends keyof Choice>(key: K, value: AgentSettings[K] | null) => void;
+
+// What the prompt runs: the agent program, its model and how that runs.
 export interface Pick {
   providers: Provider[];
   provider: Provider | null;
-  model: string | null;
-  effort: string | null;
-  // The model kept for program `id`, or null for its default.
-  modelOf: (id: string) => string | null;
-  // Run program `id` with `model`, or its default for null.
-  choose: (id: string, model: string | null) => void;
-  setEffort: (effort: string | null) => void;
+  choice: Choice;
+  // Run program `id`, as it was last set.
+  choose: (id: string) => void;
+  set: SetOption;
 }
 
 // What a prompt is sent about: an application, by its file, or a new one,
@@ -95,7 +96,7 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
   const runs = status && !read.own ? [] : runsOf(state.runs, status?.folder ?? null);
   const live = Object.values(state.runs).some((run) => isLive(run.state));
   const provider = pickedProvider(status, picked);
-  const chosen = provider ? (settings[provider.id] ?? {}) : {};
+  const choice = choiceOf(provider, provider ? (settings[provider.id] ?? {}) : {});
 
   // Keep `values` in the settings, showing why that failed.
   const keep = (values: Record<string, unknown>) => {
@@ -125,12 +126,11 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
     ...("app" in on ? { app: on.app } : { new: true, starter: on.starter ?? undefined }),
     text,
     provider: provider?.id,
-    model: chosen.model,
-    effort: chosen.effort,
+    ...choice,
   });
 
   return {
-    blocked: !status || folder ? blocked(status, provider, live, chosen.effort ?? null) : "No project folder is open",
+    blocked: !status || folder ? blocked(status, provider, live) : "No project folder is open",
     hushed: status === null && !slow,
     runs,
     known: read.own,
@@ -142,12 +142,10 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
     pick: {
       providers: status?.providers ?? [],
       provider,
-      model: chosen.model ?? null,
-      effort: chosen.effort ?? null,
-      modelOf: (id) => settings[id]?.model ?? null,
-      choose: (id, model) => keep({ agent: id, agents: withSetting(settings, id, "model", model) }),
-      setEffort: (effort) => {
-        if (provider) keep({ agents: withSetting(settings, provider.id, "effort", effort) });
+      choice,
+      choose: (id) => keep({ agent: id }),
+      set: (key, value) => {
+        if (provider) keep({ agents: withSetting(settings, provider.id, key, value) });
       },
     },
     workers: status?.workers ?? 1,

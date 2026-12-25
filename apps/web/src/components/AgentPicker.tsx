@@ -1,16 +1,18 @@
 // What the prompt runs, picked by the prompt bar: one button that names the
-// agent program and opens a menu of the programs. The picked program's model
-// and how hard it thinks are under Advanced there, closed until asked for: its
-// own models beside its own default, or another that is named, and its
-// efforts.
+// model and opens a menu of the agent programs, the picked one's models, and
+// the options the picked model takes. The menu stays open while they are set.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { nextStep, standing, type Provider } from "../state/agent";
+import { nextStep, standing } from "../state/agent";
+import { roundTo } from "../state/focus";
+import { pickedLabel } from "../state/models";
 import type { Pick } from "../views/useAgent";
+import { ModelList } from "./ModelList";
+import { ModelOptions } from "./ModelOptions";
 
 // The tallest the menu gets; past it, or the room there is, it scrolls.
-const TALLEST = 520;
+const TALLEST = 560;
 
 // The gap between the button, the menu and the page's edge.
 const GAP = 6;
@@ -44,35 +46,43 @@ export function AgentPicker({ pick }: { pick: Pick }) {
     setAt(on && from ? placeBy(from.getBoundingClientRect(), window.innerHeight) : null);
   };
 
-  // A click outside, Escape or a resize closes the menu.
+  // It opens with the keyboard in it: at the search over a long list, else at
+  // the picked model.
   useEffect(() => {
     if (!open) return;
-    const away = (e: PointerEvent) => {
+    const [first] = menu.current?.querySelectorAll<HTMLElement>(
+      '.agent-menu-search:has(+ .agent-menu-models), .agent-menu-models [aria-checked="true"]',
+    ) ?? [];
+    first?.focus({ preventScroll: true });
+  }, [open]);
+
+  // A click or the keyboard going outside, Escape or a resize closes the menu.
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => {
       const target = e.target as Node;
       if (!button.current?.contains(target) && !menu.current?.contains(target)) setAt(null);
     };
-    const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setAt(null);
+    const escape = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setAt(null);
+      button.current?.focus();
     };
     const resize = () => setAt(null);
     document.addEventListener("pointerdown", away);
+    document.addEventListener("focusin", away);
     document.addEventListener("keydown", escape);
     window.addEventListener("resize", resize);
     return () => {
       document.removeEventListener("pointerdown", away);
+      document.removeEventListener("focusin", away);
       document.removeEventListener("keydown", escape);
       window.removeEventListener("resize", resize);
     };
   }, [open]);
 
   if (!provider) return null;
-  const label = [provider.name, pick.model ?? "Default model", pick.effort && `${pick.effort} effort`]
-    .filter(Boolean)
-    .join(" \u00b7 ");
-  const choose = (id: string, model: string | null) => {
-    pick.choose(id, model);
-    setOpen(false);
-  };
+  const label = pickedLabel(provider, pick.choice);
 
   return (
     <>
@@ -82,10 +92,11 @@ export function AgentPicker({ pick }: { pick: Pick }) {
         className={`promptbar-folder agent-picker-button${open ? " is-open" : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={label}
+        title={[provider.name, label.model, label.options].filter(Boolean).join(" \u00b7 ")}
         onClick={() => setOpen(!open)}
       >
-        <span className="agent-picker-label">{provider.name}</span>
+        <span className="agent-picker-label">{label.model}</span>
+        {label.options && <span className="agent-picker-options">{label.options}</span>}
         <Caret />
       </button>
       {at &&
@@ -94,57 +105,38 @@ export function AgentPicker({ pick }: { pick: Pick }) {
             ref={menu}
             className="agent-menu"
             role="dialog"
-            aria-label="Agent"
-            // Held 8px inside a narrow page; 288px is the menu's width and that gap.
-            style={{ left: `max(8px, min(${at.left}px, 100vw - 288px))`, ...at.side }}
+            aria-label="Agent and model"
+            onKeyDown={step}
+            // Held 8px inside a narrow page; 472px is the menu's width and that gap.
+            style={{ left: `max(8px, min(${at.left}px, 100vw - 472px))`, ...at.side }}
           >
-            <div className="agent-menu-group" role="radiogroup" aria-label="Agent">
+            <div className="agent-menu-programs" role="radiogroup" aria-label="Agent">
               {pick.providers.map((p) => {
                 const on = p.id === provider.id;
-                const step = nextStep(p);
+                const next = nextStep(p);
                 return (
                   <button
                     key={p.id}
                     type="button"
                     role="radio"
                     aria-checked={on}
-                    className={`agent-menu-item${on ? " is-picked" : ""}`}
-                    onClick={() => choose(p.id, pick.modelOf(p.id))}
+                    className={`agent-menu-program${on ? " is-picked" : ""}`}
+                    title={next?.how}
+                    onClick={() => pick.choose(p.id)}
                   >
-                    <Check on={on} />
                     {p.name}
-                    {step && (
-                      <span className="agent-menu-standing" title={step.how}>
-                        {standing(p)}
-                      </span>
-                    )}
+                    {next && <span className="agent-menu-standing">{standing(p)}</span>}
                   </button>
                 );
               })}
             </div>
-            <details className="agent-menu-group agent-menu-advanced">
-              <summary>Advanced</summary>
-              <Models provider={provider} model={pick.model} onChoose={(model) => pick.choose(provider.id, model)} />
-              {provider.efforts.length > 0 && (
-                <>
-                  <div className="agent-menu-head">Effort</div>
-                  <div className="agent-menu-efforts" role="radiogroup" aria-label="Effort">
-                    {[null, ...provider.efforts].map((effort) => (
-                      <button
-                        key={effort ?? ""}
-                        type="button"
-                        role="radio"
-                        aria-checked={pick.effort === effort}
-                        className={`agent-menu-effort${pick.effort === effort ? " is-picked" : ""}`}
-                        onClick={() => pick.setEffort(effort)}
-                      >
-                        {effort ?? "Default"}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </details>
+            <ModelList
+              key={provider.id}
+              provider={provider}
+              model={pick.choice.model}
+              onPick={(model) => pick.set("model", model)}
+            />
+            <ModelOptions provider={provider} choice={pick.choice} onSet={pick.set} />
           </div>,
           document.body,
         )}
@@ -152,85 +144,24 @@ export function AgentPicker({ pick }: { pick: Pick }) {
   );
 }
 
-// The picked program's models: its default, those it offers, the one kept if
-// it offers it not, and a way to name another.
-function Models({
-  provider,
-  model,
-  onChoose,
-}: {
-  provider: Provider;
-  model: string | null;
-  onChoose: (model: string | null) => void;
-}) {
-  const [naming, setNaming] = useState(false);
-  const [text, setText] = useState("");
-  const offered = model && !provider.models.includes(model) ? [...provider.models, model] : provider.models;
-  const item = (value: string | null, name: string) => {
-    const on = model === value;
-    return (
-      <button
-        key={value ?? ""}
-        type="button"
-        role="radio"
-        aria-checked={on}
-        className={`agent-menu-item${on ? " is-picked" : ""}`}
-        onClick={() => onChoose(value)}
-      >
-        <Check on={on} />
-        {name}
-      </button>
-    );
-  };
-  const commit = () => {
-    setNaming(false);
-    if (text.trim()) onChoose(text.trim());
-  };
-  return (
-    <div role="radiogroup" aria-label={`${provider.name} model`}>
-      <div className="agent-menu-head">Model</div>
-      {item(null, "Default model")}
-      {offered.map((m) => item(m, m))}
-      {naming ? (
-        <input
-          className="agent-menu-name"
-          aria-label={`A ${provider.name} model`}
-          placeholder={`A ${provider.name} model`}
-          autoFocus
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") commit();
-            if (e.key === "Escape") {
-              e.stopPropagation();
-              setNaming(false);
-            }
-          }}
-        />
-      ) : (
-        <button
-          type="button"
-          className="agent-menu-item agent-menu-other"
-          onClick={() => {
-            setText("");
-            setNaming(true);
-          }}
-        >
-          <Check on={false} />
-          Other model...
-        </button>
-      )}
-    </div>
-  );
-}
-
-function Check({ on }: { on: boolean }) {
-  return (
-    <span className="agent-menu-check" aria-hidden="true">
-      {on ? "\u2713" : ""}
-    </span>
-  );
+// Move between the models and their search with the up and down arrows, and
+// round the whole menu with Tab.
+function step(e: KeyboardEvent<HTMLDivElement>) {
+  if (e.key === "Tab") {
+    const stops = [...e.currentTarget.querySelectorAll<HTMLElement>("button, input")];
+    const to = roundTo(stops.indexOf(e.target as HTMLElement), stops.length, e.shiftKey);
+    if (to === null) return;
+    e.preventDefault();
+    stops[to].focus();
+    return;
+  }
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  const stops = [...e.currentTarget.querySelectorAll<HTMLElement>(".agent-menu-search, .agent-menu-item")];
+  const at = stops.indexOf(e.target as HTMLElement);
+  const to = stops[at + (e.key === "ArrowDown" ? 1 : -1)];
+  if (at < 0 || !to) return;
+  e.preventDefault();
+  to.focus();
 }
 
 function Caret() {

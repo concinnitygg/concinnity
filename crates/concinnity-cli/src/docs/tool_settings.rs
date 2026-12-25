@@ -159,7 +159,8 @@ fn kind_of(kind: FieldKind) -> String {
         FieldKind::FolderName => "string, one folder name".to_string(),
         FieldKind::Folders => "array of strings".to_string(),
         FieldKind::Programs => {
-            "object of `{\"path\", \"model\", \"effort\"}` by program id".to_string()
+            "object of `{\"path\", \"model\", \"effort\", \"speed\", \"thinking\"}` by program id"
+                .to_string()
         }
     }
 }

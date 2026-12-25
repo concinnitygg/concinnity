@@ -3051,14 +3051,20 @@ p.strip.is-failed {
   transform: rotate(180deg);
 }
 
+.agent-picker-options {
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+
 .agent-menu {
   position: fixed;
   z-index: 50;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  width: 280px;
-  padding: 6px;
+  gap: 8px;
+  width: 464px;
+  max-width: calc(100vw - 16px);
+  padding: 8px;
   overflow-y: auto;
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-small);
@@ -3067,75 +3073,131 @@ p.strip.is-failed {
   font-size: 13px;
 }
 
-.agent-menu-group + .agent-menu-group {
-  padding-top: 4px;
-  border-top: 1px solid var(--border);
+.agent-menu button {
+  font: inherit;
+  cursor: pointer;
 }
 
-.agent-menu-head {
+.agent-menu-programs {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px 4px;
-  color: var(--text-faint);
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.agent-menu-program {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-dim);
+  text-align: left;
+}
+
+.agent-menu-program:hover {
+  border-color: var(--border-hover);
+  color: var(--text);
+}
+
+/* Named under the menu, so what is picked looks it under the pointer too: any
+   button's hover rule outweighs the class alone. */
+.agent-menu .agent-menu-program.is-picked {
+  border-color: var(--accent-deep);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.agent-menu-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .agent-menu-standing {
   color: var(--warn);
-  font-weight: 500;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.agent-menu-item .agent-menu-standing {
-  margin-left: auto;
   font-size: 11.5px;
 }
 
-/* The picked program's model and effort, closed until asked for. */
-.agent-menu-advanced > summary {
-  padding: 5px 8px;
-  border-radius: 6px;
-  color: var(--text-dim);
-  cursor: pointer;
+.agent-menu-search {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
 }
 
-.agent-menu-advanced > summary:hover,
-.agent-menu-advanced > summary:focus-visible {
-  background: var(--surface-hover);
-  color: var(--text);
-  outline: none;
+/* The models scroll by themselves, so the options under them stay in sight. */
+.agent-menu-models {
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow-y: auto;
+}
+
+.agent-menu-head {
+  padding: 8px 9px 4px;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 .agent-menu-item {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
-  padding: 5px 8px;
+  padding: 5px 9px;
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--text-dim);
-  font: inherit;
+  color: var(--text);
   text-align: left;
-  cursor: pointer;
 }
 
 .agent-menu-item:hover,
 .agent-menu-item:focus-visible {
   background: var(--surface-hover);
-  color: var(--text);
   outline: none;
 }
 
-.agent-menu-item.is-picked {
-  color: var(--text);
+/* What Enter in the search picks, while the keyboard is there. */
+.agent-menu:has(.agent-menu-search:focus) .agent-menu-item.is-next {
+  background: var(--surface-hover);
+  outline: 1px solid var(--border-hover);
+  outline-offset: -1px;
+}
+
+.agent-menu-enter {
+  display: none;
+  flex-shrink: 0;
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+
+.agent-menu:has(.agent-menu-search:focus) .agent-menu-enter {
+  display: inline;
+}
+
+.agent-menu .agent-menu-item.is-picked {
+  background: var(--accent-soft);
+}
+
+.agent-menu-model {
+  overflow-wrap: anywhere;
+}
+
+.agent-menu-about {
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-menu-check {
@@ -3144,47 +3206,59 @@ p.strip.is-failed {
   color: var(--accent);
 }
 
-.agent-menu-other {
-  color: var(--text-faint);
+.agent-menu-options {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 8px 4px 2px;
+  border-top: 1px solid var(--border);
 }
 
-.agent-menu-name {
-  margin: 2px 8px 4px 28px;
-  padding: 4px 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--text);
-  font: inherit;
+.agent-menu-option {
+  display: grid;
+  grid-template-columns: 58px 1fr;
+  align-items: baseline;
+  gap: 3px 8px;
 }
 
-.agent-menu-efforts {
+.agent-menu-label {
+  color: var(--text-dim);
+}
+
+.agent-menu-levels {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  padding: 0 6px 4px;
 }
 
-.agent-menu-effort {
-  padding: 3px 10px;
+.agent-menu-level {
+  padding: 2px 7px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: transparent;
   color: var(--text-dim);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
 }
 
-.agent-menu-effort:hover {
+.agent-menu .agent-menu-level {
+  font-size: 12px;
+}
+
+.agent-menu-level:hover {
   border-color: var(--border-hover);
   color: var(--text);
 }
 
-.agent-menu-effort.is-picked {
+.agent-menu .agent-menu-level.is-picked {
   border-color: var(--accent-deep);
   background: var(--accent-soft);
   color: var(--accent-bright);
+}
+
+.agent-menu-note {
+  grid-column: 2;
+  color: var(--text-faint);
+  font-size: 11.5px;
 }
 
 /* On a narrow screen the settings' categories are a list over the form. */

@@ -98,6 +98,8 @@ fn shape(kind: FieldKind) -> Value {
                     "path": { "type": ["string", "null"], "description": "Where the program is." },
                     "model": { "type": ["string", "null"], "description": "The model it runs." },
                     "effort": { "type": ["string", "null"], "description": "How hard it thinks." },
+                    "speed": { "type": ["string", "null"], "description": "How fast it runs." },
+                    "thinking": { "type": ["boolean", "null"], "description": "Whether it thinks, for a model that can go without." },
                 },
             },
         }),
