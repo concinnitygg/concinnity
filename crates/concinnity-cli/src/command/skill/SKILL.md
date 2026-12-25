@@ -142,10 +142,11 @@ none of what you write for the workers.
 3. Call `plan` once with every task, then end your turn. For each task give:
    - `title`: a few words the user sees, such as `Market stalls`.
    - `brief`: what the worker builds, in full. Beside it the worker sees only
-     the request, the plan's `direction`, what it holds, the titles of the
-     other tasks and what they write, what the finished ones did, and what
-     those in its `after` decided. Name the ids it makes or references, and
-     the look the user asked for.
+     the request, what the user asked for before and answered, the
+     application's decisions so far, the plan's `direction`, what it holds, the
+     titles of the other tasks and what they write, what the finished ones did,
+     and what those in its `after` decided. Name the ids it makes or
+     references, and the look the user asked for.
    - what it writes: `new_areas` to make, each a folder `areas/NAME/` named for
      what it holds, such as `market`; `areas` already there to change; and
      `files` outside `areas/`, such as the application's own, only to change

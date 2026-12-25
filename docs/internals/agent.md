@@ -39,6 +39,7 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `sessions` | The host's sessions, called as the page calls them.                                            |
 | `journal`  | Undo, by the files' contents.                                                                  |
 | `left`     | Each file a running prompt wrote as it last left it, to see a change something else made.      |
+| `past`     | What an application's earlier requests tell a new prompt's agents.                             |
 | `history`  | Each project's past prompts, and each application's decisions and look kept from them.         |
 | `generated` | The files agents made, and the application each was made for.                                 |
 
@@ -87,13 +88,12 @@ person picked to start from on the page; the agents are told it as the kind of
 application asked for.
 
 1. The server starts the **coordinator**. Its brief is the skill's coordinator
-   part, the application's [decisions so far](#what-carries-over), the last
-   five requests and how they ended, each about another application saying
-   which, and an outline of the project (`outline.rs`): each application, each
-   area, and per file its entries by type and its `$id`s, capped at 200 files
-   and 400 ids. The outline saves the reads it would otherwise make. Its first
-   message is the request, with the look the application has so far when it has
-   one.
+   part, the application's [decisions so far and earlier
+   requests](#what-carries-over), and an outline of the project
+   (`outline.rs`): each application, each area, and per file its entries by
+   type and its `$id`s, capped at 200 files and 400 ids. The outline saves the
+   reads it would otherwise make. Its first message is the request, with the
+   look the application has so far when it has one.
 2. The coordinator picks each task's reference pages from the list of topics,
    opening one only when the plan depends on it, and calls `plan` once, or
    `ask`s the user first. A plan with no tasks carries an `answer`, which ends
@@ -200,7 +200,8 @@ still follows.
 A worker sees none of the other agents' work as it happens, so its first
 message (`brief::task`) says what it needs of it, in this order:
 
-- the request and the direction;
+- the request, the user's answers to the prompt's questions so far, and the
+  direction;
 - its task and what it holds;
 - each finished task: its summary, the files it changed, the problems it left
   (`unsolved`), and, when this task's `after` names it or an earlier plan ran
@@ -212,9 +213,9 @@ A worker ends its task with `done`, which takes a `summary` for the user, the
 `decisions` later work must keep to, and `unsolved`, the problems it saw and
 did not fix. A coordinator planning again is told all three of every finished
 task, and so is the polish task, which waits for all of them. Summaries,
-answers and errors are told whole up to 3000 characters, and a decision, a
-problem, or how a request about another application went up to 300. Only the
-latest 50 decisions are told, and ten problems of a task.
+answers and errors are told whole up to 3000 characters, and a decision or a
+problem up to 300. Only the latest decisions that fit in 20,000 characters are
+told, and ten problems of a task.
 
 From one prompt to the next an application keeps its decisions and its look
 (`History::decisions` and `direction`): those of the prompts about it, or that
@@ -226,6 +227,26 @@ a new one starts with none. The look is the latest direction (`RunView`'s
 the prompt brings back the look before it. Every task is told the look, and
 that its own task wins over it. A look the prompt's own plan gave wins over the
 decisions from before the prompt, and they win over an older one.
+
+Its agents are also told the application's earlier requests (`past.rs`), from
+`History::past`, whatever became of them, and that a later one wins over an
+earlier one and the new request over them all:
+
+- A coordinator is told each request, the answers the user gave
+  (`RunView::answers`), what each finished task did, and, when it failed or was
+  stopped, which tasks of its last plan were not finished. The latest three
+  also tell the problems their tasks left. One the user undid is told as taken
+  back, without its answers. It is told the latest three requests about other
+  applications too, in a line each.
+- A worker is told the requests and the answers alone, as background: not to
+  carry them out again or undo what they made. One the user undid is left out.
+
+They get at most 24,000 and 8000 characters. When a coordinator's do not fit,
+what the tasks of older requests did is shortened and then left out, before
+that of the latest. When they still do not fit, the first is kept, which says
+what the application is, and the latest, and the oldest between them go. What
+is left out is said to be. An answer is kept as it is given once the prompt has
+a plan, so a server that stops keeps it.
 
 ## The polish task
 

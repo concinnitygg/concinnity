@@ -864,6 +864,7 @@ fn a_failed_task_is_put_back_before_a_coordinator_plans_again() {
         Some("the coordinator ended its turn without a plan")
     );
     assert_eq!(states(&view), [State::Failed, State::Skipped]);
+    assert_eq!(view.answers.len(), 1, "kept for later prompts");
     let error = view.tasks[0].error.as_deref().unwrap();
     assert!(error.ends_with("; its changes were put back"), "{error}");
     let woken = fixture.noted(WOKEN);

@@ -45,6 +45,7 @@ mod left;
 mod locate;
 mod look;
 mod outline;
+mod past;
 mod plan;
 mod problem;
 mod process;
@@ -84,6 +85,7 @@ use claim::{Ask, Claim, Claims};
 use history::{History, project_dir};
 use journal::Journal;
 use look::{Look, Looker, Looks, View};
+use past::Past;
 use prompt::{Prompt, RunView};
 use provider::{Choice, Files, Offers, PROVIDERS, Provider};
 use recover::Wait;
@@ -800,12 +802,18 @@ impl Agents {
             (app, None)
         };
         let fresh = started.is_some();
-        // A new application starts with nothing decided.
-        let decisions = if fresh {
-            Vec::new()
+        // A new application starts with nothing decided or asked of it.
+        let (decisions, past) = if fresh {
+            let others = history.runs();
+            let past = Past {
+                others,
+                ..Past::default()
+            };
+            (Vec::new(), past)
         } else {
             let app = app.as_ref().map(|file| format!("{name}/{file}"));
-            history.decisions(app.as_deref())
+            let app = app.as_deref();
+            (history.decisions(app), history.past(app))
         };
         let starter = subject.starter.map(str::to_string);
         let scope = Scope::of(&root);
@@ -851,7 +859,7 @@ impl Agents {
             worker_system: brief::system(
                 &crate::command::web_skill(WebRole::Worker),
                 &decisions,
-                &[],
+                &past::worker(&past),
                 brief::About {
                     app: app.as_deref(),
                     fresh,
@@ -860,7 +868,7 @@ impl Agents {
             ),
             coordinator_system: {
                 let skill = crate::command::web_skill(WebRole::Coordinator);
-                let recent = history.recent(brief::RECENT);
+                let earlier = past::coordinator(&past, app.as_deref());
                 Box::new(move || {
                     let outline = outline::outline(&root);
                     let about = brief::About {
@@ -868,7 +876,7 @@ impl Agents {
                         fresh,
                         starter: starter.as_deref(),
                     };
-                    brief::coordinator(&skill, &decisions, &recent, about, &outline)
+                    brief::coordinator(&skill, &decisions, &earlier, about, &outline)
                 })
             },
             files: dir.join(RUN_FILES),

@@ -1,6 +1,6 @@
 //! A project's past runs, kept in the per-user folder: the page lists them, and
-//! each new prompt's agent is told the latest requests, how they went, and the
-//! decisions and the look so far of the application it is about.
+//! each new prompt's agents are told the earlier requests, the decisions and the
+//! look so far of the application it is about.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::journal::{hex, read_json, write_json};
+use super::past::Past;
 use super::prompt::RunView;
 use super::run::State;
 
@@ -113,21 +114,30 @@ impl History {
     }
 
     // The runs whose changes stand, those that failed or were stopped once a
-    // task was done among them, and are about the application in the file
-    // `app`, or may be, as when either names none. A file may have held another
-    // application before one was started in it, whose runs do not count.
+    // task was done among them, and are about the application in the file `app`.
     fn standing(&self, app: Option<&str>) -> impl Iterator<Item = RunView> {
+        self.past(app).own.into_iter().filter(stands)
+    }
+
+    /// The runs about the application in the file `app`, or that may be, as
+    /// when either names none, and those about others. A file may have held
+    /// another application before one was started in it.
+    pub(super) fn past(&self, app: Option<&str>) -> Past {
         let runs = self.runs();
         let started = app.and_then(|app| {
             runs.iter()
                 .rposition(|run| run.new_app.is_some() && run.app.as_deref() == Some(app))
         });
-        let app = app.map(str::to_string);
-        runs.into_iter()
-            .skip(started.unwrap_or(0))
-            .filter(move |run| {
-                stands(run) && (app.is_none() || run.app.is_none() || run.app == app)
-            })
+        let (mut own, mut others) = (Vec::new(), Vec::new());
+        for (n, run) in runs.into_iter().enumerate() {
+            let its = app.is_none() || run.app.is_none() || run.app.as_deref() == app;
+            if its && n >= started.unwrap_or(0) {
+                own.push(run);
+            } else {
+                others.push(run);
+            }
+        }
+        Past { own, others }
     }
 
     /// The latest `count` runs, oldest first.
@@ -278,6 +288,10 @@ mod tests {
         assert_eq!(history.direction(a).as_deref(), Some("last look"));
         assert_eq!(history.decisions(b), ["racing", "any"]);
         assert_eq!(history.decisions(None).len(), 6);
+        let past = history.past(a);
+        let ids = |runs: Vec<RunView>| runs.into_iter().map(|run| run.id).collect::<Vec<_>>();
+        assert_eq!(ids(past.own), ["3", "5", "6"]);
+        assert_eq!(ids(past.others), ["1", "2", "4"]);
         assert_eq!(History::at(store.join("q")).direction(a), None);
     }
 

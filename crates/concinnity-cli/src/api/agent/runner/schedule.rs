@@ -45,7 +45,11 @@ impl Drive<'_> {
             if let Some(run) = self.prompt.run_of(&who) {
                 run.answered();
             }
-            self.prompt.heard(asked.question, text.to_string());
+            self.prompt.heard(&who, asked.question, text.to_string());
+            // One with no plan yet has changed nothing, and is not kept.
+            if !self.prompt.first_plan() {
+                self.keep_so_far();
+            }
         }
     }
 
@@ -263,6 +267,7 @@ impl Drive<'_> {
         self.keep_so_far();
         let message = brief::task(&brief::Work {
             request: self.prompt.text(),
+            heard: self.prompt.answers(),
             direction: self.prompt.direction(),
             redirected: self.prompt.redirected(),
             task,
