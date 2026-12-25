@@ -301,4 +301,12 @@ A change that touches only hand-written Markdown (the pages under `docs/`
 outside the generated ones, the root `.md` files, or the skills under
 `.agents/skills/`) needs only `cargo xtask ci links`.
 
+CI skips its Rust jobs, the build job and the coverage jobs, for a change
+whose files are all under `apps/`, `docs/development/`, `docs/internals/`,
+`.agents/` or `.claude/`, or are a root `.md` file or one of the root pnpm
+files. No Rust build, test or generated page reads those. A pull request is
+judged by its own files, and a push to `main` by every file changed since the
+last push whose CI run passed, so `main` is never green over an untested Rust
+change.
+
 See [Testing](testing.md) for the test lanes and what a test must be.
