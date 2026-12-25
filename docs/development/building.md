@@ -289,12 +289,13 @@ base of `origin/main` (`--base` picks another).
 naming steps (`cargo xtask ci clippy test`) runs just those.
 
 CI runs the same checks, though not all through this command. Its build job,
-on macOS, Linux and Windows, runs `cargo xtask ci clippy`, `build`, `doctest`
-and `test`, and `docs` on Linux, so one of those that fails there can be rerun
-alone here. The `build` step, every target and feature, is CI's own: the lane
-leaves it to clippy and the tests. Formatting, `links`, `cargo deny` and the
-web apps run in their own jobs on Linux, the suites run on Linux only, under
-coverage, and the vendored binaries come from a cached action.
+on macOS, Linux and Windows, runs `cargo xtask ci clippy`, `build` and
+`doctest`, then `test` on macOS and Windows and `docs` on Linux, so one of
+those that fails there can be rerun alone here. The `build` step, every target
+and feature, is CI's own: the lane leaves it to clippy and the tests.
+Formatting, `links`, `cargo deny` and the web apps run in their own jobs on
+Linux. The Linux tests run once, in the coverage job, which runs the suites
+with them, and the vendored binaries come from a cached action.
 
 A change that touches only hand-written Markdown (the pages under `docs/`
 outside the generated ones, the root `.md` files, or the skills under
