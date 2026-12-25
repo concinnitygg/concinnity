@@ -1,8 +1,8 @@
 use super::*;
 use crate::components::{
-    AaMode, AmbientOcclusion, AntiAliasing, Bloom, ColorLut, Culling, Display, Exposure,
-    FramePacing, IndirectLighting, IndirectTechnique, PassResolution, Reflections, Shadows,
-    TextureFiltering, Vignette,
+    AaMode, AmbientOcclusion, AntiAliasing, Bloom, ColorGrade, ColorLut, Culling, Display,
+    Exposure, FramePacing, IndirectLighting, IndirectTechnique, PassResolution, Reflections,
+    Shadows, TextureFiltering, Vignette,
 };
 use crate::ecs::asset_fields::AssetFields;
 use crate::settings::{
@@ -71,6 +71,7 @@ fn every_rebuild_field_names_a_feature() {
     check::<Shadows>("Shadows");
     check::<Bloom>("Bloom");
     check::<Vignette>("Vignette");
+    check::<ColorGrade>("ColorGrade");
     check::<Display>("Display");
     check::<Culling>("Culling");
     check::<crate::components::PlanetDetail>("PlanetDetail");
@@ -145,10 +146,18 @@ fn rebuilds_that_move_the_composite_push_it() {
 
 #[test]
 fn live_changes_never_rebuild() {
-    let cases: [Case<LiveChanges>; 7] = [
+    let cases: [Case<LiveChanges>; 8] = [
         (
             "bloom",
             |g| g.bloom.intensity = 0.0,
+            LiveChanges {
+                post_process: true,
+                ..LiveChanges::default()
+            },
+        ),
+        (
+            "grade",
+            |g| g.color_grade.warmth = 0.5,
             LiveChanges {
                 post_process: true,
                 ..LiveChanges::default()

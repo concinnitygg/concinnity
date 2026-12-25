@@ -145,23 +145,24 @@ fn fog_params_layout_matches_the_shader() {
     assert_eq!(offset_of!(FogParams, _pad3), 168);
 }
 
-// Sixteen scalars: the post tunables, the fade, the view selector, the
-// depth view's two distances, the reactive flag, and the night-vision weight
-// and luminance scale.
+// Twenty-one scalars: the post tunables with the grade, the fade, the view
+// selector, the depth view's two distances, the reactive flag, and the
+// night-vision weight and luminance scale.
 #[test]
 fn composite_params_layout_matches_shaders() {
-    assert_eq!(size_of::<CompositeParams>(), 64);
+    assert_eq!(size_of::<CompositeParams>(), 84);
     assert_eq!(offset_of!(CompositeParams, post), 0);
-    assert_eq!(size_of::<PostProcessParams>(), 36);
+    assert_eq!(size_of::<PostProcessParams>(), 56);
     assert_eq!(offset_of!(PostProcessParams, exposure), 12);
     assert_eq!(offset_of!(PostProcessParams, fxaa), 32);
-    assert_eq!(offset_of!(CompositeParams, fade), 36);
-    assert_eq!(offset_of!(CompositeParams, view_mode), 40);
-    assert_eq!(offset_of!(CompositeParams, depth_near), 44);
-    assert_eq!(offset_of!(CompositeParams, depth_far), 48);
-    assert_eq!(offset_of!(CompositeParams, reactive_valid), 52);
-    assert_eq!(offset_of!(CompositeParams, night_vision), 56);
-    assert_eq!(offset_of!(CompositeParams, night_nits), 60);
+    assert_eq!(offset_of!(PostProcessParams, grade), 36);
+    assert_eq!(offset_of!(CompositeParams, fade), 56);
+    assert_eq!(offset_of!(CompositeParams, view_mode), 60);
+    assert_eq!(offset_of!(CompositeParams, depth_near), 64);
+    assert_eq!(offset_of!(CompositeParams, depth_far), 68);
+    assert_eq!(offset_of!(CompositeParams, reactive_valid), 72);
+    assert_eq!(offset_of!(CompositeParams, night_vision), 76);
+    assert_eq!(offset_of!(CompositeParams, night_nits), 80);
 }
 
 #[test]
@@ -199,6 +200,7 @@ fn plain_composite_params_show_the_scene_as_it_is() {
         hdr_output: 0.0,
         pq_output: 0.0,
         fxaa: 0.0,
+        grade: ColorGradeParams::NEUTRAL,
     };
     let view = CompositeView {
         near: 0.05,

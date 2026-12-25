@@ -122,6 +122,7 @@ mod tests {
             hdr_output: 0.0,
             pq_output: 0.0,
             fxaa: 1.0,
+            grade: crate::gfx::render_types::ColorGradeParams::NEUTRAL,
         }
     }
 

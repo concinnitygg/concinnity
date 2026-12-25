@@ -34,6 +34,7 @@ where it sets none.
 - `exposure`: A [Exposure](Exposure.md) object. Fixed and automatic exposure.
 - `bloom`: A [Bloom](Bloom.md) object. Bloom.
 - `vignette`: A [Vignette](Vignette.md) object. Corner darkening.
+- `color_grade`: A [ColorGrade](ColorGrade.md) object. Saturation, contrast and warmth of the whole picture.
 - `display`: A [Display](Display.md) object. HDR and PQ output.
 - `culling`: A [Culling](Culling.md) object. Visibility culling.
 - `planet_detail`: A [PlanetDetail](PlanetDetail.md) object. Planet terrain tile detail.

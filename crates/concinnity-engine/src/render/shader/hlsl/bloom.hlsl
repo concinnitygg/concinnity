@@ -29,6 +29,12 @@ struct PostProcessParams
     float hdr_output;
     float pq_output;
     float fxaa;
+    // The color grade, which only the composite reads.
+    float saturation;
+    float contrast;
+    float balance_r;
+    float balance_g;
+    float balance_b;
 };
 
 CN_PUSH_CONSTANT ConstantBuffer<PostProcessParams> post : register(b0);

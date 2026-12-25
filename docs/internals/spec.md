@@ -2052,15 +2052,22 @@ downsample weights five overlapping 2 x 2 groups of its 13 taps by
 single bright pixel does not dominate the chain. The chain is sized from output
 resolution.
 
-**Composite (SDR).** Exposure times scene plus bloom, ACES filmic tonemapping,
-gamma encode, FXAA, a 3D color-grading LUT blended by strength, vignette, scene
-fade, then the UI overlay.
+**Color grade.** The `ColorGrade` section's saturation, contrast and warmth,
+applied to the exposed scene plus bloom in linear light ahead of the tonemap, so
+SDR and HDR output take the same grade. Warmth is a pair of opposite red and
+blue gains scaled to keep white's luminance; saturation scales each color's
+distance from its luminance; contrast is a power on each channel's ratio to
+middle gray (0.18). The neutral grade is skipped.
+
+**Composite (SDR).** Exposure times scene plus bloom, the color grade, ACES
+filmic tonemapping, gamma encode, FXAA, a 3D color-grading LUT blended by
+strength, vignette, scene fade, then the UI overlay.
 
 **HDR display output.** When the world asks for it and the display reports
 extended dynamic range, the composite skips tonemapping, gamma, FXAA, and the
-LUT, and presents either scRGB / extended-linear on a 16-bit float swapchain or
-PQ (ST 2084). SDR content is placed at a paper white of 203 nits for PQ and 80
-nits for scRGB.
+LUT, keeps the color grade, and presents either scRGB / extended-linear on a
+16-bit float swapchain or PQ (ST 2084). SDR content is placed at a paper white
+of 203 nits for PQ and 80 nits for scRGB.
 
 ### 12.16 Ray tracing
 

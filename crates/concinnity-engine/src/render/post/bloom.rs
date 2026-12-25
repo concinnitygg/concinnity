@@ -377,6 +377,7 @@ mod tests {
             hdr_output: 1.0,
             pq_output: 1.0,
             fxaa: 1.0,
+            grade: crate::gfx::render_types::ColorGradeParams::NEUTRAL,
         }
     }
 
@@ -529,7 +530,7 @@ mod tests {
             draws[0].constants,
             &bytemuck::bytes_of(&p)[..BLOOM_PREFILTER_CONSTANTS]
         );
-        assert_eq!(draws[0].constants.len(), 36);
+        assert_eq!(draws[0].constants.len(), 56);
         assert!(draws[1..].iter().all(|d| d.constants.is_empty()));
     }
 

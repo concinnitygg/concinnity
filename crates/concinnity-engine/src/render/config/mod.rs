@@ -9,6 +9,7 @@ pub(crate) mod anti_aliasing;
 pub mod apply;
 pub(crate) mod background;
 pub(crate) mod bloom;
+pub(crate) mod color_grade;
 pub(crate) mod culling;
 pub(crate) mod display;
 pub(crate) mod exposure;

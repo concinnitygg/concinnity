@@ -121,6 +121,9 @@ pub(in crate::shader_layout) fn bloom() -> Vec<Case> {
             hdr_output,
             pq_output,
             fxaa,
+            [grade.saturation] => ["saturation"],
+            [grade.contrast] => ["contrast"],
+            [grade.balance] => ["balance_r", "balance_g", "balance_b"],
         }),
     )]
 }
@@ -138,6 +141,9 @@ pub(in crate::shader_layout) fn composite() -> Vec<Case> {
         [post.hdr_output] => ["hdr_output"],
         [post.pq_output] => ["pq_output"],
         [post.fxaa] => ["fxaa"],
+        [post.grade.saturation] => ["saturation"],
+        [post.grade.contrast] => ["contrast"],
+        [post.grade.balance] => ["balance_r", "balance_g", "balance_b"],
         fade,
         view_mode,
         depth_near,

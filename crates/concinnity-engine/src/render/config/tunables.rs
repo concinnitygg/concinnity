@@ -1,6 +1,6 @@
 //! The composite's authored tunables, assembled from the assets that own them.
 
-use crate::components::{AaMode, Bloom, Exposure, Vignette};
+use crate::components::{AaMode, Bloom, ColorGrade, Exposure, Vignette};
 use crate::gfx::render_types::PostProcessTunables;
 
 /// Resolve the authored composite tunables into the GPU-facing
@@ -13,6 +13,7 @@ pub fn post_process_tunables(
     bloom: &Bloom,
     exposure: &Exposure,
     vignette: &Vignette,
+    color_grade: &ColorGrade,
     lut_strength: f32,
     aa_mode: AaMode,
 ) -> PostProcessTunables {
@@ -23,6 +24,7 @@ pub fn post_process_tunables(
         exposure: exposure.multiplier(),
         vignette: vignette.strength.clamp(0.0, 1.0),
         lut_strength: lut_strength.clamp(0.0, 1.0),
+        grade: color_grade.params(),
         fxaa: aa_mode.fxaa_flag(),
     }
 }
@@ -37,6 +39,7 @@ mod tests {
             bloom,
             &Exposure::default(),
             &Vignette { strength: vignette },
+            &ColorGrade::default(),
             lut,
             aa,
         )
@@ -49,6 +52,7 @@ mod tests {
             &Bloom::default(),
             &Exposure::default(),
             &Vignette::default(),
+            &ColorGrade::default(),
             0.0,
             AntiAliasing::default().mode,
         );

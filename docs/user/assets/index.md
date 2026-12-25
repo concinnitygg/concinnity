@@ -141,6 +141,7 @@
 - [CameraTravel](CameraTravel.md) - One straight run on a [`CameraTrack`](CameraTrack.md)'s travel track.
 - [CameraTurn](CameraTurn.md) - One turn on a [`CameraTrack`](CameraTrack.md)'s turn track.
 - [CharacterCapsule](CharacterCapsule.md) - A kinematic character capsule for a [`SkinnedMesh`](SkinnedMesh.md), in world units (after the mesh's `scale`).
+- [ColorGrade](ColorGrade.md) - The look of the whole picture: how vivid, how contrasty and how warm its colors are. The `color_grade` section of [`GraphicsConfig`](GraphicsConfig.md); left unset, the picture is unchanged.
 - [ColorRun](ColorRun.md) - A span of a [`TextLabel`](TextLabel.md)'s `content` drawn in a color of its own.
 - [CueKind](CueKind.md) - How an [`AudioCue`](AudioCue.md) plays its clip.
 - [Culling](Culling.md) - How the renderer culls objects the camera cannot see. The `culling` section of [`GraphicsConfig`](GraphicsConfig.md); a field left unset takes the default below.

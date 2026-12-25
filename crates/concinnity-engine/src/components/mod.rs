@@ -93,6 +93,7 @@ pub use crate::render::config::anti_aliasing::{
 };
 pub use crate::render::config::background::{Background, BackgroundOverrides};
 pub use crate::render::config::bloom::{Bloom, BloomOverrides};
+pub use crate::render::config::color_grade::{ColorGrade, ColorGradeOverrides};
 pub use crate::render::config::culling::{Culling, CullingOverrides};
 pub use crate::render::config::display::{Display, DisplayOverrides};
 pub use crate::render::config::exposure::{Exposure, ExposureOverrides};

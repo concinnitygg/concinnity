@@ -2,9 +2,9 @@
 //! set, which the settings menu shows and the renderer is built from.
 
 use crate::components::{
-    AaMode, AmbientOcclusion, AntiAliasing, Background, Bloom, Culling, Display, Exposure,
-    FramePacing, GraphicsConfig, IndirectLighting, IndirectTechnique, PlanetDetail, Reflections,
-    Relevance, Shadows, TextureFiltering, Vignette, hdr_sample_count,
+    AaMode, AmbientOcclusion, AntiAliasing, Background, Bloom, ColorGrade, Culling, Display,
+    Exposure, FramePacing, GraphicsConfig, IndirectLighting, IndirectTechnique, PlanetDetail,
+    Reflections, Relevance, Shadows, TextureFiltering, Vignette, hdr_sample_count,
 };
 use crate::gfx::auto_exposure::AutoExposureSettings;
 use crate::gfx::render_types::PostProcessTunables;
@@ -45,6 +45,8 @@ pub struct ResolvedGraphics {
     pub bloom: Bloom,
     /// Vignette.
     pub vignette: Vignette,
+    /// The color grade.
+    pub color_grade: ColorGrade,
     /// Display output.
     pub display: Display,
     /// Culling.
@@ -83,6 +85,7 @@ impl Default for ResolvedGraphics {
             exposure: Exposure::default(),
             bloom: Bloom::default(),
             vignette: Vignette::default(),
+            color_grade: ColorGrade::default(),
             display: Display::default(),
             culling: Culling::default(),
             planet_detail: PlanetDetail::default(),
@@ -115,6 +118,7 @@ impl ResolvedGraphics {
         graphics.exposure.apply_to(&mut self.exposure);
         graphics.bloom.apply_to(&mut self.bloom);
         graphics.vignette.apply_to(&mut self.vignette);
+        graphics.color_grade.apply_to(&mut self.color_grade);
         graphics.display.apply_to(&mut self.display);
         graphics.culling.apply_to(&mut self.culling);
         graphics.planet_detail.apply_to(&mut self.planet_detail);
@@ -193,6 +197,7 @@ impl ResolvedGraphics {
             &self.bloom,
             &self.exposure,
             &self.vignette,
+            &self.color_grade,
             self.lut_strength,
             self.anti_aliasing.mode,
         )

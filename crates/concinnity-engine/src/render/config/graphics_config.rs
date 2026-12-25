@@ -2,11 +2,12 @@
 
 use crate::components::{
     AmbientOcclusion, AmbientOcclusionOverrides, AntiAliasing, AntiAliasingOverrides, Background,
-    BackgroundOverrides, Bloom, BloomOverrides, Culling, CullingOverrides, Display,
-    DisplayOverrides, Exposure, ExposureOverrides, FramePacing, FramePacingOverrides,
-    IndirectLighting, IndirectLightingOverrides, PlanetDetail, PlanetDetailOverrides, Reflections,
-    ReflectionsOverrides, Relevance, RelevanceOverrides, Shadows, ShadowsOverrides,
-    TextureFiltering, TextureFilteringOverrides, Vignette, VignetteOverrides,
+    BackgroundOverrides, Bloom, BloomOverrides, ColorGrade, ColorGradeOverrides, Culling,
+    CullingOverrides, Display, DisplayOverrides, Exposure, ExposureOverrides, FramePacing,
+    FramePacingOverrides, IndirectLighting, IndirectLightingOverrides, PlanetDetail,
+    PlanetDetailOverrides, Reflections, ReflectionsOverrides, Relevance, RelevanceOverrides,
+    Shadows, ShadowsOverrides, TextureFiltering, TextureFilteringOverrides, Vignette,
+    VignetteOverrides,
 };
 
 /// The world's graphics settings, one section per feature. One per world; a
@@ -86,6 +87,9 @@ pub struct GraphicsConfig {
     /// Corner darkening.
     #[asset(section)]
     pub vignette: VignetteOverrides,
+    /// Saturation, contrast and warmth of the whole picture.
+    #[asset(section)]
+    pub color_grade: ColorGradeOverrides,
     /// HDR and PQ output.
     #[asset(section)]
     pub display: DisplayOverrides,
@@ -116,6 +120,7 @@ impl GraphicsConfig {
             exposure: Exposure::default().into(),
             bloom: Bloom::default().into(),
             vignette: Vignette::default().into(),
+            color_grade: ColorGrade::default().into(),
             display: Display::default().into(),
             culling: Culling::default().into(),
             planet_detail: PlanetDetail::default().into(),
@@ -152,6 +157,7 @@ impl serde::Serialize for GraphicsConfig {
             exposure,
             bloom,
             vignette,
+            color_grade,
             display,
             culling,
             planet_detail,
@@ -162,7 +168,7 @@ impl serde::Serialize for GraphicsConfig {
 }
 
 /// The type name of every section `GraphicsConfig` holds, with its key.
-pub const GRAPHICS_SECTIONS: [(&str, &str); 15] = [
+pub const GRAPHICS_SECTIONS: [(&str, &str); 16] = [
     ("FramePacing", "frame_pacing"),
     ("Shadows", "shadows"),
     ("TextureFiltering", "texture_filtering"),
@@ -174,6 +180,7 @@ pub const GRAPHICS_SECTIONS: [(&str, &str); 15] = [
     ("Exposure", "exposure"),
     ("Bloom", "bloom"),
     ("Vignette", "vignette"),
+    ("ColorGrade", "color_grade"),
     ("Display", "display"),
     ("Culling", "culling"),
     ("PlanetDetail", "planet_detail"),

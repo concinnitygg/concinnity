@@ -21,7 +21,7 @@ use crate::render::config::ResolvedGraphics;
     reason = "one flag per independently applied settings change"
 )]
 pub struct LiveChanges {
-    /// The composite tunables (bloom, exposure, vignette, LUT, FXAA).
+    /// The composite tunables (bloom, exposure, vignette, grade, LUT, FXAA).
     pub post_process: bool,
     /// The ambient (IBL) scale.
     pub ambient: bool,
