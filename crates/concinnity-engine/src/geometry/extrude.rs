@@ -72,7 +72,7 @@ pub fn build_extrude(
     // Bottom cap (y = -half_h, normal -Y). Original winding gives -Y face normal.
     let bot_base = u16::saturating_from(verts.len());
     for &[x, z] in &profile {
-        verts.push(([x, -half_h, z], [0.0, -1.0, 0.0], bot_color, [x, z]));
+        verts.push(([x, -half_h, z], [0.0, -1.0, 0.0], bot_color, [x, -z]));
     }
     for &[a, b, c] in &top_tris {
         idxs.extend_from_slice(&[

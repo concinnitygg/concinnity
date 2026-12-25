@@ -24,6 +24,7 @@ mod runtime;
 pub(crate) mod skinned_body;
 pub(crate) mod skinned_mesh;
 mod sources;
+pub(crate) mod surface_look;
 pub(crate) mod texture;
 mod world_add;
 

@@ -72,7 +72,7 @@ const GROUPS: [string, string[]][] = [
   ["Animations", ["Animation", "AnimationGraph"]],
   ["Models", ["Model", "SceneImport"]],
   ["Meshes", ["Mesh", "ProceduralMesh"]],
-  ["Materials", ["Material", "MaterialPalette"]],
+  ["Materials", ["Material", "MaterialPalette", "Surface"]],
   ["Textures", ["ColorLut", "CubemapTexture", "Texture"]],
   ["Shaders", ["SdfVolume", "Shader"]],
   ["Effects", ["Decal", "GlassPanel", "ParticleEmitter"]],

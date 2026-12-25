@@ -69,12 +69,12 @@ fn a_hole_removes_its_volume_and_shades_its_wall_inward() {
 #[test]
 fn an_untouched_face_keeps_its_texture_coordinates() {
     let holed = cut(&cube(1.0), &[drill(0.5)]).unwrap();
-    // The top of a box runs its texture from -X to +X and +Z to -Z, a unit a
+    // The top of a box runs its texture from -X to +X and -Z to +Z, a unit a
     // meter.
     for (pos, normal, _, uv) in holed.0 {
         if normal[1] > 0.99 {
             assert!((uv[0] - (pos[0] + 1.0)).abs() < 1e-4);
-            assert!((uv[1] - (1.0 - pos[2])).abs() < 1e-4);
+            assert!((uv[1] - (1.0 + pos[2])).abs() < 1e-4);
         }
     }
 }

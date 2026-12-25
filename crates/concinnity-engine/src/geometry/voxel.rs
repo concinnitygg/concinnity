@@ -101,8 +101,9 @@ pub fn build_voxel_mesh(
         }
         let base = u16::saturating_from(verts.len());
         let [u0, v0, u1, v1] = uv_rect;
-        // CCW from outside; UVs map a -> (u0,v0), b -> (u1,v0), c -> (u1,v1), d -> (u0,v1).
-        let uvs = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+        // CCW from outside; UVs map a -> (u0,v1), b -> (u1,v1), c -> (u1,v0), d -> (u0,v0),
+        // so the image stands upright.
+        let uvs = [[u0, v1], [u1, v1], [u1, v0], [u0, v0]];
         for (i, p) in corners.iter().enumerate() {
             verts.push((*p, normal, color, uvs[i]));
         }

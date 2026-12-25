@@ -181,7 +181,7 @@ pub(crate) fn build_chunk_impostor_mesh(
         }
         let base = u16::saturating_from(verts.len());
         let [u0, v0, u1, v1] = uv_rect;
-        let uvs = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+        let uvs = [[u0, v1], [u1, v1], [u1, v0], [u0, v0]];
         for (i, p) in corners.iter().enumerate() {
             verts.push((*p, normal, color, uvs[i]));
         }

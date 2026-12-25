@@ -136,7 +136,7 @@ pub use crate::resource::cubemap_texture::CubemapTexture;
 pub use crate::resource::environment_map::EnvironmentMap;
 pub use crate::resource::file::{File, FileKind};
 pub use crate::resource::font::Font;
-pub use crate::resource::ground_look::{DirtLook, GroundMap, SandLook};
+pub use crate::resource::ground_look::{DirtLook, SandLook};
 pub use crate::resource::material::Material;
 pub use crate::resource::material_params::MaterialParams;
 pub use crate::resource::mesh::{Mesh, VertexData};
@@ -144,6 +144,7 @@ pub use crate::resource::skinned_body::{BodyPart, BodyShape, SkinnedBody};
 pub use crate::resource::skinned_mesh::{
     CharacterCapsule, MorphDelta, SkeletonJoint, SkinSelector, SkinnedMesh, SkinnedVertexData,
 };
+pub use crate::resource::surface_look::{SurfaceKind, SurfaceLook, SurfaceMap};
 pub use crate::resource::texture::{Texture, TextureCompression};
 pub use crate::settings::command::{SettingCommand, SettingOp};
 pub use crate::simulation::animation::character_rig::{CharacterRig, RigSteer};

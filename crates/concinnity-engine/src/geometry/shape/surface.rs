@@ -12,6 +12,7 @@ use concinnity_core::math::{SaturatingFrom, acos, cos, sin_cos};
 use super::Piece;
 use super::build::{MAX_VERTICES, check_vertex_count};
 use crate::geometry::outline::{ear_clip, signed_area};
+use crate::geometry::primitives::repeats_around;
 
 const COLOR: [f32; 3] = [0.72, 0.70, 0.68];
 
@@ -49,12 +50,12 @@ impl Surface {
 
     // Skin each ring to the next, and the last to the first when `closed`.
     // `uv` takes a ring and a point, each running one past its last where the
-    // skin wraps around.
+    // skin wraps around, and the outline edge whose face the corner is on.
     pub(super) fn skin(
         &mut self,
         rings: &[Ring],
         closed: bool,
-        uv: impl Fn(usize, usize) -> [f32; 2],
+        uv: impl Fn(usize, usize, usize) -> [f32; 2],
     ) {
         let spans = if closed { rings.len() } else { rings.len() - 1 };
         for r in 0..spans {
@@ -64,19 +65,19 @@ impl Surface {
                 let q = (p + 1) % n;
                 let a = Corner {
                     pos: near[p],
-                    uv: uv(r, p),
+                    uv: uv(r, p, p),
                 };
                 let b = Corner {
                     pos: near[q],
-                    uv: uv(r, p + 1),
+                    uv: uv(r, p + 1, p),
                 };
                 let c = Corner {
                     pos: far[q],
-                    uv: uv(r + 1, p + 1),
+                    uv: uv(r + 1, p + 1, p),
                 };
                 let d = Corner {
                     pos: far[p],
-                    uv: uv(r + 1, p),
+                    uv: uv(r + 1, p, p),
                 };
                 self.push([a, b, c]);
                 self.push([a, c, d]);
@@ -130,6 +131,7 @@ impl Surface {
                 t.swap(1, 2);
             }
         }
+        self.turn_textures();
         if self.triangles.is_empty() {
             return Err("the outline encloses nothing".to_string());
         }
@@ -150,6 +152,22 @@ impl Surface {
         }
         check_vertex_count(vertices.len())?;
         Ok((vertices, indices))
+    }
+
+    // Run v back on the faces whose texture is seen from behind, so that every
+    // face reads a normal map the same way up. Faces wind counter-clockwise
+    // from outside by now, and v runs down an image, so the texture is seen
+    // from the front where it winds the other way.
+    fn turn_textures(&mut self) {
+        for t in &mut self.triangles {
+            let [a, b, c] = t.map(|c| c.uv);
+            let area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+            if area > 0.0 {
+                for corner in t {
+                    corner.uv[1] = 0.0 - corner.uv[1];
+                }
+            }
+        }
     }
 
     fn volume(&self) -> f32 {
@@ -252,9 +270,25 @@ pub(super) fn lathe(
         })
         .collect();
     let radius = outline.iter().map(|p| p[0]).fold(0.0, f32::max);
-    let around = core::f32::consts::TAU * radius / segments as f32;
+    let around = repeats_around(radius) / segments as f32;
     let along = lengths_around(outline);
     let mut surface = Surface::default();
-    surface.skin(&rings, true, |r, p| [r as f32 * around, along[p]]);
+    let n = outline.len();
+    // A face nearer level than upright takes the texture flat from above, as
+    // wrapping it would pinch the texture toward the axis.
+    let level: Vec<bool> = (0..n)
+        .map(|p| {
+            let (a, b) = (outline[p], outline[(p + 1) % n]);
+            (b[0] - a[0]).abs() > (b[1] - a[1]).abs()
+        })
+        .collect();
+    surface.skin(&rings, true, |r, p, edge| {
+        if level[edge] {
+            let [x, _, z] = rings[r % segments][p % n];
+            [x, z]
+        } else {
+            [r as f32 * around, along[p]]
+        }
+    });
     surface.finish(smooth_angle)
 }

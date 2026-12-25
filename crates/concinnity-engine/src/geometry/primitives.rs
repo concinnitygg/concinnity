@@ -6,7 +6,15 @@ use alloc::vec::Vec;
 use concinnity_core::math::SaturatingFrom;
 
 use super::Vert;
-use concinnity_core::math::{cos, sin, sin_cos};
+use concinnity_core::math::{cos, round, sin, sin_cos};
+
+/// Texture repeats around a ring of `radius`: one a meter, made a whole number
+/// so the texture meets itself. A ring too thin for one keeps its true length.
+pub(super) fn repeats_around(radius: f32) -> f32 {
+    let around = core::f32::consts::TAU * radius;
+    let whole = round(around);
+    if whole < 1.0 { around } else { whole }
+}
 
 // A box face: four corner positions, the outward normal, then the face width
 // and height (used to scale UV tiling).
@@ -91,10 +99,10 @@ pub fn build_box(half_extents: [f32; 3]) -> (Vec<Vert>, Vec<u16>) {
     for (a, b, c, d, normal, u_max, v_max) in faces {
         let base = u16::saturating_from(verts.len());
         verts.extend_from_slice(&[
-            (*a, *normal, color, [0.0, 0.0]),
-            (*b, *normal, color, [*u_max, 0.0]),
-            (*c, *normal, color, [*u_max, *v_max]),
-            (*d, *normal, color, [0.0, *v_max]),
+            (*a, *normal, color, [0.0, *v_max]),
+            (*b, *normal, color, [*u_max, *v_max]),
+            (*c, *normal, color, [*u_max, 0.0]),
+            (*d, *normal, color, [0.0, 0.0]),
         ]);
         idxs.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 3, base]);
     }
@@ -105,8 +113,9 @@ pub fn build_box(half_extents: [f32; 3]) -> (Vec<Vert>, Vec<u16>) {
 /// Build an upright cylinder from radius, height, and segment count.
 ///
 /// Centered on the origin: bottom cap at y = -height/2, top cap at y = +height/2.
-/// Sides use cylindrical UV projection; caps use planar UV. `segments` is
-/// clamped to at least 3; a tessellation past the u16 index limit is refused.
+/// The texture repeats once a meter: around the sides in whole repeats, and
+/// flat across the caps. `segments` is clamped to at least 3; a tessellation
+/// past the u16 index limit is refused.
 ///
 /// # Errors
 ///
@@ -117,7 +126,7 @@ pub fn build_cylinder(
     segments: u32,
 ) -> Result<(Vec<Vert>, Vec<u16>), String> {
     let segments = segments.max(3) as usize;
-    let vert_count = 4 * segments + 2;
+    let vert_count = 4 * (segments + 1);
     if vert_count > 65536 {
         return Err(format!(
             "cylinder segments={segments} produces {vert_count} vertices, exceeding the u16 limit"
@@ -132,15 +141,17 @@ pub fn build_cylinder(
     let mut idxs: Vec<u16> = Vec::new();
 
     // sides: two rings (bottom then top)
+    let around = repeats_around(radius);
     let side_base = u16::saturating_from(verts.len());
     for ring in 0..=1 {
         let y = if ring == 0 { -half_h } else { half_h };
-        for i in 0..segments {
+        // One past the last segment, where the texture ends on the first.
+        for i in 0..=segments {
             let t = i as f32 / segments as f32;
-            let angle = t * core::f32::consts::TAU;
+            let angle = (i % segments) as f32 / segments as f32 * core::f32::consts::TAU;
             let nx = cos(angle);
             let nz = sin(angle);
-            let u = t * core::f32::consts::TAU * radius;
+            let u = (1.0 - t) * around;
             let v = if ring == 0 { height } else { 0.0 };
             verts.push((
                 [nx * radius, y, nz * radius],
@@ -151,28 +162,22 @@ pub fn build_cylinder(
         }
     }
     for i in 0..segments {
-        let next = (i + 1) % segments;
         let b = side_base + u16::saturating_from(i);
-        let bn = side_base + u16::saturating_from(next);
-        let t = b + u16::saturating_from(segments);
-        let tn = bn + u16::saturating_from(segments);
+        let bn = b + 1;
+        let t = b + u16::saturating_from(segments + 1);
+        let tn = t + 1;
         idxs.extend_from_slice(&[b, bn, tn, tn, t, b]);
     }
 
     // top cap; normal = +Y
     let top_base = u16::saturating_from(verts.len());
-    verts.push(([0.0, half_h, 0.0], [0.0, 1.0, 0.0], cap_color, [0.5, 0.5]));
+    verts.push(([0.0, half_h, 0.0], [0.0, 1.0, 0.0], cap_color, [0.0, 0.0]));
     for i in 0..segments {
         let t = i as f32 / segments as f32;
         let angle = t * core::f32::consts::TAU;
         let x = cos(angle) * radius;
         let z = sin(angle) * radius;
-        verts.push((
-            [x, half_h, z],
-            [0.0, 1.0, 0.0],
-            cap_color,
-            [0.5 + x / (radius * 2.0), 0.5 + z / (radius * 2.0)],
-        ));
+        verts.push(([x, half_h, z], [0.0, 1.0, 0.0], cap_color, [x, z]));
     }
     for i in 0..segments {
         let next = (i + 1) % segments;
@@ -185,18 +190,13 @@ pub fn build_cylinder(
 
     // bottom cap; normal = -Y
     let bot_base = u16::saturating_from(verts.len());
-    verts.push(([0.0, -half_h, 0.0], [0.0, -1.0, 0.0], cap_color, [0.5, 0.5]));
+    verts.push(([0.0, -half_h, 0.0], [0.0, -1.0, 0.0], cap_color, [0.0, 0.0]));
     for i in 0..segments {
         let t = i as f32 / segments as f32;
         let angle = t * core::f32::consts::TAU;
         let x = cos(angle) * radius;
         let z = sin(angle) * radius;
-        verts.push((
-            [x, -half_h, z],
-            [0.0, -1.0, 0.0],
-            cap_color,
-            [0.5 + x / (radius * 2.0), 0.5 + z / (radius * 2.0)],
-        ));
+        verts.push(([x, -half_h, z], [0.0, -1.0, 0.0], cap_color, [x, -z]));
     }
     for i in 0..segments {
         let next = (i + 1) % segments;
@@ -232,10 +232,12 @@ pub fn build_plane(half_width: f32, half_depth: f32) -> (Vec<Vert>, Vec<u16>) {
 
 /// Build a UV sphere from radius, ring count, and segment count.
 ///
-/// Centered on the origin; poles at Y = ±radius. UV mapping is spherical, and
-/// the normal at every point equals `normalize(pos)`. `rings` is clamped to at
-/// least 2 and `segments` to at least 3; a tessellation past the u16 index
-/// limit is refused.
+/// Centered on the origin; poles at Y = +/-radius. The texture repeats once a
+/// meter, in whole repeats around the equator and drawn together toward the
+/// poles. The normal at every point equals `normalize(pos)`. `rings` is
+/// clamped to at least 2 and `segments` to at least 3; a tessellation past the
+/// u16 index limit is refused. `wrap_once` stretches one repeat over the whole
+/// ball instead, as a globe's map is drawn.
 ///
 /// # Errors
 ///
@@ -244,11 +246,12 @@ pub fn build_sphere(
     radius: f32,
     rings: u32,
     segments: u32,
+    wrap_once: bool,
 ) -> Result<(Vec<Vert>, Vec<u16>), String> {
     let rings = rings.max(2) as usize;
     let segments = segments.max(3) as usize;
 
-    let vert_count = (rings + 1) * (segments + 1) + 2;
+    let vert_count = (rings + 1) * (segments + 1) + 2 * segments;
     if vert_count > 65536 {
         return Err(format!(
             "sphere rings={rings} segments={segments} produces {vert_count} vertices, exceeding the u16 limit"
@@ -259,6 +262,12 @@ pub fn build_sphere(
     let mut verts: Vec<Vert> = Vec::new();
     let mut idxs: Vec<u16> = Vec::new();
 
+    // Texture repeats around the equator, and from pole to pole.
+    let (around, down) = if wrap_once {
+        (1.0, 1.0)
+    } else {
+        (repeats_around(radius), core::f32::consts::PI * radius)
+    };
     // theta depends only on the segment, so the ring loop would otherwise
     // recompute the same sin/cos pair once per ring.
     let ring_angles: Vec<(f32, f32)> = (0..=segments)
@@ -275,8 +284,8 @@ pub fn build_sphere(
             let nx = sin_phi * cos_theta;
             let ny = cos_phi;
             let nz = sin_phi * sin_theta;
-            let u = seg as f32 / segments as f32;
-            let v = (ring as f32 + 1.0) / (rings as f32 + 1.0);
+            let u = (1.0 - seg as f32 / segments as f32) * around;
+            let v = (ring as f32 + 1.0) / (rings as f32 + 1.0) * down;
             verts.push((
                 [nx * radius, ny * radius, nz * radius],
                 [nx, ny, nz],
@@ -286,27 +295,39 @@ pub fn build_sphere(
         }
     }
 
+    // Each triangle at a pole takes the pole at its own middle, so the texture
+    // is not swept around it.
+    let mid_u = |seg: usize| (1.0 - (seg as f32 + 0.5) / segments as f32) * around;
+
     // north pole cap
-    let pole_n = u16::saturating_from(verts.len());
-    verts.push(([0.0, radius, 0.0], [0.0, 1.0, 0.0], color, [0.5, 0.0]));
     for seg in 0..segments {
         idxs.extend_from_slice(&[
-            pole_n,
+            u16::saturating_from(verts.len()),
             u16::saturating_from(seg),
             u16::saturating_from(seg + 1),
         ]);
+        verts.push((
+            [0.0, radius, 0.0],
+            [0.0, 1.0, 0.0],
+            color,
+            [mid_u(seg), 0.0],
+        ));
     }
 
     // south pole cap
-    let pole_s = u16::saturating_from(verts.len());
-    verts.push(([0.0, -radius, 0.0], [0.0, -1.0, 0.0], color, [0.5, 1.0]));
     let last_ring_start = u16::saturating_from((rings - 1) * (segments + 1));
     for seg in 0..segments {
         idxs.extend_from_slice(&[
-            pole_s,
+            u16::saturating_from(verts.len()),
             last_ring_start + u16::saturating_from(seg + 1),
             last_ring_start + u16::saturating_from(seg),
         ]);
+        verts.push((
+            [0.0, -radius, 0.0],
+            [0.0, -1.0, 0.0],
+            color,
+            [mid_u(seg), down],
+        ));
     }
 
     // quads between adjacent rings
@@ -383,16 +404,63 @@ mod tests {
         assert!(err.contains("u16"), "{err}");
     }
 
+    // The texture meets itself around the side: no triangle spans more than its
+    // own share of it, and the far edge is a whole number of repeats along.
+    #[test]
+    fn a_texture_wraps_a_cylinder_and_a_sphere_without_a_smear() {
+        for (radius, repeats) in [(0.35, 2.0), (1.0, 6.0), (0.02, 0.125_663_7)] {
+            let segments = 16;
+            for (verts, idxs) in [
+                build_cylinder(radius, 1.0, segments).unwrap(),
+                build_sphere(radius, 8, segments, false).unwrap(),
+            ] {
+                let side = |i: u16| Some(verts[i as usize]).filter(|v| v.1[1].abs() < 0.999);
+                let mut widest = 0.0_f32;
+                for t in idxs.as_chunks::<3>().0 {
+                    if let [Some(a), Some(b), Some(c)] = t.map(side) {
+                        let u = [a.3[0], b.3[0], c.3[0]];
+                        let span = u.into_iter().fold(f32::MIN, f32::max)
+                            - u.into_iter().fold(f32::MAX, f32::min);
+                        assert!(span < repeats / segments as f32 + 1e-4, "{span}");
+                        widest = u.into_iter().fold(widest, f32::max);
+                    }
+                }
+                assert!((widest - repeats).abs() < 1e-4, "{widest} vs {repeats}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cylinders_caps_lie_flat_at_one_repeat_a_meter() {
+        let (verts, _) = build_cylinder(0.8, 1.0, 12).unwrap();
+        for (pos, _, _, uv) in verts.iter().filter(|v| v.1[1] != 0.0) {
+            // Seen from below, the texture's v runs the other way.
+            assert_eq!(*uv, [pos[0], pos[2] * pos[1].signum()]);
+        }
+    }
+
+    #[test]
+    fn a_picture_wraps_a_sphere_once_at_any_size() {
+        for radius in [0.1, 3.0] {
+            let (verts, _) = build_sphere(radius, 8, 16, true).unwrap();
+            for k in 0..2 {
+                let at = verts.iter().map(|v| v.3[k]);
+                assert_eq!(at.clone().fold(f32::MAX, f32::min), 0.0);
+                assert_eq!(at.fold(f32::MIN, f32::max), 1.0);
+            }
+        }
+    }
+
     #[test]
     fn sphere_past_the_u16_limit_is_refused() {
-        // (255 + 1) * (255 + 1) + 2 = 65538 vertices.
-        assert!(build_sphere(1.0, 255, 255).is_err());
+        // (255 + 1) * (255 + 1) + 2 * 255 = 66046 vertices.
+        assert!(build_sphere(1.0, 255, 255, false).is_err());
     }
 
     #[test]
     fn sphere_within_the_u16_limit_is_well_formed() {
-        let mesh = build_sphere(1.0, 16, 24).expect("within the limit");
-        assert_eq!(mesh.0.len(), 17 * 25 + 2);
+        let mesh = build_sphere(1.0, 16, 24, false).expect("within the limit");
+        assert_eq!(mesh.0.len(), 17 * 25 + 2 * 24);
         assert_well_formed(&mesh);
     }
 }

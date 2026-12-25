@@ -1,4 +1,4 @@
-// Fields a ground texture is drawn from, sampled over one tile in tile units
+// Fields a surface texture is drawn from, sampled over one tile in tile units
 // (u and v in [0, 1)) and wrapping at its edges, so the texture repeats
 // without a seam.
 
@@ -40,12 +40,13 @@ fn ease(t: f32) -> f32 {
     t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 }
 
-/// Value noise in [0, 1] with `cells` lattice cells across the tile.
-pub(super) fn value_noise(u: f32, v: f32, cells: u32, seed: u32) -> f32 {
-    let n = cells.max(1);
-    let (ix, fx) = split(u * n as f32);
-    let (iy, fy) = split(v * n as f32);
-    let at = |dx: i64, dy: i64| unit(hash(wrap(ix + dx, n), wrap(iy + dy, n), seed));
+/// Value noise in [0, 1] with `cells` lattice cells across the tile along u
+/// and v.
+fn value_noise(u: f32, v: f32, cells: [u32; 2], seed: u32) -> f32 {
+    let [nu, nv] = cells.map(|n| n.max(1));
+    let (ix, fx) = split(u * nu as f32);
+    let (iy, fy) = split(v * nv as f32);
+    let at = |dx: i64, dy: i64| unit(hash(wrap(ix + dx, nu), wrap(iy + dy, nv), seed));
     let (sx, sy) = (ease(fx), ease(fy));
     let top = at(0, 0) + (at(1, 0) - at(0, 0)) * sx;
     let bottom = at(0, 1) + (at(1, 1) - at(0, 1)) * sx;
@@ -55,16 +56,21 @@ pub(super) fn value_noise(u: f32, v: f32, cells: u32, seed: u32) -> f32 {
 /// Fractal value noise in [0, 1]: `octaves` layers from `cells` across, each
 /// twice as fine and half as strong as the last.
 pub(super) fn fbm(u: f32, v: f32, cells: u32, octaves: u32, seed: u32) -> f32 {
+    fbm_stretched(u, v, [cells, cells], octaves, seed)
+}
+
+/// [`fbm`] with its own `cells` along u and v, for streaks and grain.
+pub(super) fn fbm_stretched(u: f32, v: f32, cells: [u32; 2], octaves: u32, seed: u32) -> f32 {
     let mut sum = 0.0;
     let mut weight = 0.0;
     let mut amplitude = 1.0;
-    let mut n = cells.max(1);
+    let mut n = cells.map(|n| n.max(1));
     for octave in 0..octaves.max(1) {
         sum +=
             amplitude * value_noise(u, v, n, seed.wrapping_add(octave.wrapping_mul(0x9e37_79b9)));
         weight += amplitude;
         amplitude *= 0.5;
-        n = n.saturating_mul(2);
+        n = n.map(|n| n.saturating_mul(2));
     }
     sum / weight
 }
@@ -199,8 +205,8 @@ mod tests {
     fn value_noise_wraps_at_the_tile_edge() {
         for k in 0..16 {
             let v = k as f32 / 16.0;
-            let a = value_noise(0.0, v, 7, 3);
-            let b = value_noise(1.0, v, 7, 3);
+            let a = value_noise(0.0, v, [7, 3], 3);
+            let b = value_noise(1.0, v, [7, 3], 3);
             assert!((a - b).abs() < 1e-5, "{a} vs {b}");
         }
     }

@@ -21,7 +21,7 @@
 // `downscale_rgba` stay in concinnity-engine (no image-decode deps); the file ->
 // pixels decoders below live here in the build crate alongside the png / jpeg /
 // gltf crates.
-use super::ground_surface;
+use super::surface;
 use crate::compile::CompileError;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_core::math::noise::{lattice_hash, lattice_value, lcg_hash};
@@ -113,16 +113,23 @@ fn texture_image(
     max_size: u32,
 ) -> Result<TextureImage, CompileError> {
     if let Some(sand) = &tex.sand {
-        return Ok(rgba8_image(ground_surface::sand_texture(
+        return Ok(rgba8_image(surface::sand_texture(
             sand,
-            tex.ground_map,
+            tex.surface_map,
             tex.resolution,
         )));
     }
     if let Some(dirt) = &tex.dirt {
-        return Ok(rgba8_image(ground_surface::dirt_texture(
+        return Ok(rgba8_image(surface::dirt_texture(
             dirt,
-            tex.ground_map,
+            tex.surface_map,
+            tex.resolution,
+        )));
+    }
+    if let Some(look) = &tex.surface {
+        return Ok(rgba8_image(surface::look_texture(
+            look,
+            tex.surface_map,
             tex.resolution,
         )));
     }

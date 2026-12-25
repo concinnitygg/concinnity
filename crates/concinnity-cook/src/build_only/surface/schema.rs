@@ -1,6 +1,50 @@
-//! Sand and dirt surfaces drawn by the cook.
+//! Surfaces drawn by the cook.
 
-use concinnity_engine::components::{DirtLook, SandLook};
+use concinnity_engine::components::{DirtLook, SandLook, SurfaceLook};
+
+/// A ready-made surface with bumps, stains and varied shine, drawn by the cook
+/// into seamless one-meter textures.
+///
+/// Only `look` is required. Expands into a [Material](#material) of the same
+/// name, so anything with a `material` names it directly, and the three
+/// [Texture](#texture)s that material samples: `<name>_albedo` (base color),
+/// `<name>_normal` and `<name>_orm` (roughness and metalness).
+///
+/// The textures repeat every UV unit, which generated shapes map to a meter
+/// before a [Prop](#prop)'s own scale: size the shape rather than scaling the
+/// prop to keep the detail true.
+///
+/// ```rust
+/// # use concinnity_cook::authoring::registry::build_only::Surface;
+/// # use concinnity_engine::components::{SurfaceKind, SurfaceLook};
+/// Surface {
+///     look: SurfaceLook {
+///         look: SurfaceKind::Wood,
+///         color: Some([0.24, 0.15, 0.08]),
+///         wear: 0.6,
+///         ..Default::default()
+///     },
+///     ..Default::default()
+/// };
+/// ```
+#[derive(
+    Debug,
+    Clone,
+    serde::Serialize,
+    serde::Deserialize,
+    concinnity_engine::ecs::AssetFields,
+    concinnity_engine::ecs::AssetDefault,
+)]
+#[serde(default)]
+pub struct Surface {
+    /// What the surface looks like.
+    #[serde(flatten)]
+    pub look: SurfaceLook,
+    /// Texels across each one-meter tile of its textures. The three take about
+    /// 16 MB uncompressed at 1024 and 4 MB at 512.
+    #[asset(default = 1024)]
+    pub resolution: u32,
+}
 
 /// A sand surface, drawn by the cook into seamless one-meter textures.
 ///

@@ -76,7 +76,7 @@ pub(super) fn build(
 
     let around = lengths_around(outline);
     let mut surface = Surface::default();
-    surface.skin(&rings, closed, |r, p| [around[p], along[r]]);
+    surface.skin(&rings, closed, |r, p, _| [around[p], along[r]]);
     if !closed {
         surface.cap(&rings, outline, outline)?;
     }
