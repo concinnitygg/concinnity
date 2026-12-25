@@ -320,7 +320,6 @@ extern "C" fn ffx_message_sink(ty: u32, message: *const u16) {
         reason = "fills an optional FFX callback slot that other targets leave empty"
     )
 )]
-#[cfg_attr(coverage_nightly, coverage(off))]
 fn message_callback() -> FfxApiMessage {
     #[cfg(windows)]
     {
