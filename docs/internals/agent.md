@@ -725,14 +725,16 @@ own, not a project's: two steps, one at a time, each of which can be skipped.
 One provider that can run is enough, and another that is missing is nothing to
 do. The dialog waits until the settings, `agent/status` and `server/info` are
 all read, so it never opens on a guess, and once open stays until it is closed.
-Neither Escape nor a click outside closes it (`Modal`'s `sticky`); a Skip setup
-button in its head leaves it for this page, so a later start with no provider
-ready opens it again. Beside Skip is a "Don't show this again" box: left with
-that ticked, the page sets the hidden setting `setup_hidden`, and from then on
-the dialog never opens by itself and the home page says nothing of it. The
-first step has a card for each provider with whether it can run; one that is
-ready is picked by pressing it, which sets `agent`, and one that is not shows
-its next setup step with the command to copy and a Check again button. The
+Neither Escape nor a click outside closes it (`Modal`'s `sticky`); the
+dialog's close button leaves it for this page, so a later start with no provider
+ready opens it again. Under its buttons is a "Don't show this again" box: left
+or finished with that ticked, the page sets the hidden setting `setup_hidden`,
+and from then on the dialog never opens by itself and the home page says
+nothing of it. The first step has a card for each provider with whether it can
+run; one that is not ready shows its next setup step with the command to copy
+and a Check again button. The step picks none: every provider that is ready is
+offered by the prompt bar, which starts on the one `agent` names, else the
+first that is ready. The
 second, which is optional, downloads the shader compiler with the install the
 Tools settings use. Going to another step moves the focus to its heading.
 While no provider is ready, the setup is closed and not hidden, the home page

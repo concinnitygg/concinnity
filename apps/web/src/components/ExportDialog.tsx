@@ -1,5 +1,5 @@
-// Exports an application: says what it will make and where, follows the export
-// as it runs, and shows the folder it made or why it made none. It can be
+// Exports an application: says what it will make, follows the export as it
+// runs, and links to the folder it made or says why it made none. It can be
 // closed while the export goes on, and shows it again when opened again.
 
 import { useEffect, useState } from "react";
@@ -10,6 +10,7 @@ import {
   exportBlocked,
   exportLine,
   exportOf,
+  shortPath,
   showLabel,
   targetName,
   type ExportOptions,
@@ -67,59 +68,58 @@ export function ExportDialog({ folder, app, onClose }: { folder: string; app: Ap
     <Modal title={`Export ${app.name}`} className="is-confirm" onClose={close}>
       <div className="confirm">
         <h2>{view?.state === "done" ? `${app.name} is exported` : `Export ${app.name}`}</h2>
-        {!view && (
-          <>
-            {options && (
-              <>
-                <dl className="export-options">
-                  <dt>Target</dt>
-                  <dd>{targetName(options.target)}</dd>
-                </dl>
-                <p>
-                  It gets a new folder in <code>{options.folder}</code>.
-                </p>
-              </>
-            )}
-          </>
+        {!view && options && (
+          <dl className="export-options">
+            <dt>Made for</dt>
+            <dd>{targetName(options.target)}</dd>
+          </dl>
         )}
         {view?.state === "running" && <Progress view={view} />}
         {view?.state === "done" && (
           <p>
-            It is in <code>{view.path}</code>.
+            Saved to{" "}
+            <button
+              type="button"
+              className="path-link"
+              title={`${showLabel(options?.target)}: ${view.path ?? ""}`}
+              disabled={busy !== null}
+              onClick={() => void reveal()}
+            >
+              <code>{view.path && shortPath(folder, view.path)}</code>
+            </button>
           </p>
         )}
         {view?.state === "failed" && (
           <>
-            <p>It was not exported. Your earlier exports are as they were.</p>
+            <p>The export didn't work. Your earlier exports were not changed.</p>
             <pre className="export-error notice notice-error">{view.error}</pre>
           </>
         )}
         {missing && !view?.path && <p className="notice">{missingNote(missing, busy === "download")}</p>}
         {failed && <p className="notice notice-error">{failed}</p>}
-        <div className="confirm-actions">
-          {view?.state === "running" ? (
-            <button type="button" disabled={busy !== null} onClick={() => void cancel()}>
-              Cancel export
-            </button>
-          ) : (
-            <button type="button" onClick={close}>
-              {over ? "Close" : "Cancel"}
-            </button>
-          )}
-          {view?.state === "done" && (
-            <button type="button" className="button-accent" disabled={busy !== null} onClick={() => void reveal()}>
-              {showLabel(options?.target)}
-            </button>
-          )}
-          {view?.state !== "running" && view?.state !== "done" && (
-            <StartButton
-              label={missing ? "Download" : over ? "Try again" : "Export"}
-              blocked={exportBlocked(state.export, state.runs, folder)}
-              busy={busy !== null}
-              onClick={() => void (missing ? download() : start())}
-            />
-          )}
-        </div>
+        {view?.state !== "done" && (
+          <div className="confirm-actions">
+            {view?.state === "running" ? (
+              <button type="button" disabled={busy !== null} onClick={() => void cancel()}>
+                Cancel export
+              </button>
+            ) : (
+              !over && (
+                <button type="button" onClick={close}>
+                  Cancel
+                </button>
+              )
+            )}
+            {view?.state !== "running" && (
+              <StartButton
+                label={missing ? "Download" : over ? "Try again" : "Export"}
+                blocked={exportBlocked(state.export, state.runs, folder)}
+                busy={busy !== null}
+                onClick={() => void (missing ? download() : start())}
+              />
+            )}
+          </div>
+        )}
       </div>
     </Modal>
   );
@@ -161,7 +161,7 @@ function Progress({ view }: { view: ExportView }) {
     <>
       <p role="status">{line?.line ?? "Starting"}</p>
       <ProgressBar width={line && progressWidth(line)} className="export-progress" />
-      <p>You can close this. The export goes on.</p>
+      <p>You can close this. The export keeps going.</p>
     </>
   );
 }

@@ -1,14 +1,12 @@
 // The setup's first step: a card for each agent program, with whether it can
-// run. One that is ready is picked by pressing it. One that is not shows the
-// next thing to do, with the command to copy, and looks again when asked.
-// Model and effort stay at their defaults, in the settings.
+// run. One that is not ready shows the next thing to do, with the command to
+// copy, and looks again when asked. Every one that is ready can run a prompt:
+// the prompt bar picks among them, and starts on the one the settings name,
+// else the first.
 
 import { useState } from "react";
-import { setSettings } from "../api/client";
-import { namedAgent, nextStep, pickedProvider, standing, tokensText, type Provider } from "../state/agent";
-import { useFeed } from "../state/context";
+import { nextStep, standing, type Provider } from "../state/agent";
 import { readiness, readinessLabel } from "../state/setup";
-import { why } from "../utils";
 import type { AgentRead } from "../views/useAgentStatus";
 import { SetupFoot } from "./SetupFoot";
 
@@ -16,70 +14,36 @@ import { SetupFoot } from "./SetupFoot";
 const COPIED_MS = 2000;
 
 export function SetupAgent({ agents, onNext }: { agents: AgentRead; onNext: () => void }) {
-  const { state, know } = useFeed();
-  const [failed, setFailed] = useState<string | null>(null);
-  const named = namedAgent(state.settings);
-  const picked = pickedProvider(agents.status, named);
-  const ready = picked !== null && readiness(picked) === "ready";
-  const limit = state.settings?.agent_token_limit;
-
-  const choose = async (id: string) => {
-    setFailed(null);
-    try {
-      await know(() => setSettings({ agent: id }));
-      return true;
-    } catch (e) {
-      setFailed(why(e));
-      return false;
-    }
-  };
-  // Going on keeps the one shown as picked, which until then is only the
-  // first one ready.
-  const go = async () => {
-    if (!picked || picked.id === named || (await choose(picked.id))) onNext();
-  };
+  const providers = agents.status?.providers ?? [];
+  const ready = providers.some((provider) => readiness(provider) === "ready");
 
   return (
     <>
       <div className="setup-body">
-        <h2 tabIndex={-1}>Choose your AI helper</h2>
+        <h2 tabIndex={-1}>Set up your AI</h2>
         <p className="muted">
-          You describe what you want, and an AI helper on this computer builds it. Pick the one you use.
+          Concinnity doesn&apos;t sell AI usage. It builds with the AI helpers you already have, on your own
+          subscriptions. Set up one or both, and choose which to use each time you send a prompt.
         </p>
         <div className="setup-agents">
-          {(agents.status?.providers ?? []).map((provider) =>
-            readiness(provider) === "ready" ? (
-              <button
-                key={provider.id}
-                type="button"
-                className={`setup-agent${provider.id === picked?.id ? " is-picked" : ""}`}
-                aria-pressed={provider.id === picked?.id}
-                onClick={() => void choose(provider.id)}
-              >
-                <AgentName provider={provider} />
+          {providers.map((provider) => (
+            <div key={provider.id} className="setup-agent">
+              <AgentName provider={provider} />
+              {readiness(provider) === "ready" ? (
                 <span className="muted">{standing(provider)}</span>
-              </button>
-            ) : (
-              <div key={provider.id} className="setup-agent">
-                <AgentName provider={provider} />
+              ) : (
                 <ToDo provider={provider} agents={agents} />
-              </div>
-            ),
-          )}
+              )}
+            </div>
+          ))}
         </div>
-        {failed && <p className="notice notice-error">{failed}</p>}
         {agents.failed && <p className="notice notice-error">{agents.failed}</p>}
-        {typeof limit === "number" && (
-          <p className="muted setup-note">
-            A prompt may use up to {tokensText(limit)}. You can change that in Settings.
-          </p>
-        )}
       </div>
       <SetupFoot>
         <button type="button" className="setup-quiet" onClick={onNext}>
-          Skip this step
+          Skip
         </button>
-        <button type="button" className="button-accent" disabled={!ready} onClick={() => void go()}>
+        <button type="button" className="button-accent" disabled={!ready} onClick={onNext}>
           Continue
         </button>
       </SetupFoot>

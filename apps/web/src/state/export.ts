@@ -70,3 +70,12 @@ export function showLabel(target: string | undefined): string {
   if (target === "windows") return "Show in File Explorer";
   return "Open folder";
 }
+
+// `path` as a person reads it: from the project's own folder on when it is in
+// `folder`, as `my-project/dist`, else whole.
+export function shortPath(folder: string, path: string): string {
+  const parts = (text: string) => text.split(/[\\/]+/).filter(Boolean);
+  const [root, full] = [parts(folder), parts(path)];
+  const inside = root.length > 0 && root.every((part, i) => full[i] === part);
+  return inside ? full.slice(root.length - 1).join("/") : path;
+}

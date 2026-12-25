@@ -972,39 +972,19 @@ select:disabled {
   flex-direction: column;
   gap: 24px;
   width: 100%;
-  padding: 28px;
+  --setup-pad: 28px;
+  /* A step's heading is level with the dialog's close button. */
+  padding: 20px var(--setup-pad) var(--setup-pad);
 }
 
-.setup-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  color: var(--text-dim);
-  font-size: 13px;
-}
-
-.setup-head h1 {
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: 0;
-}
-
+/* Under the buttons, at the dialog's left edge. */
 .setup-hide {
   display: flex;
   align-items: center;
+  align-self: flex-start;
   gap: 6px;
-  margin-left: auto;
+  margin-top: -8px;
   color: var(--text-dim);
-  font-size: 13px;
-}
-
-.setup-hide + .setup-leave {
-  margin-left: 0;
-}
-
-.setup-leave {
-  margin-left: auto;
   font-size: 13px;
 }
 
@@ -1014,11 +994,13 @@ select:disabled {
   gap: 12px;
 }
 
+/* Stops short of the dialog's close button. */
 .setup-body h2 {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  padding-right: 32px;
   font-size: 20px;
 }
 
@@ -1045,12 +1027,6 @@ select:disabled {
   background: rgba(255, 255, 255, 0.03);
   font-size: 13px;
   text-align: left;
-}
-
-button.setup-agent:hover:not(:disabled),
-button.setup-agent.is-picked {
-  border-color: var(--accent);
-  background: var(--accent-soft);
 }
 
 .setup-agent-name {
@@ -1147,8 +1123,8 @@ button.setup-agent.is-picked {
 
 @media (max-width: 520px), (max-height: 600px) {
   .setup {
+    --setup-pad: 20px;
     gap: 18px;
-    padding: 20px;
   }
 }
 
@@ -1713,6 +1689,20 @@ button.setup-agent.is-picked {
   }
 }
 
+/* The X that closes a dialog or puts a notice away. */
+
+.close-button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-color: transparent;
+  background: none;
+}
+
+.close-button:hover {
+  color: var(--text);
+}
+
 /* A dialog over the page. It keeps its height whatever it shows. */
 
 .modal {
@@ -1746,18 +1736,9 @@ button.setup-agent.is-picked {
   top: 16px;
   right: 16px;
   z-index: 1;
-  display: grid;
-  place-items: center;
   width: 32px;
   height: 32px;
-  padding: 0;
-  border-color: transparent;
-  background: none;
   color: var(--text-dim);
-}
-
-.modal-close:hover {
-  color: var(--text);
 }
 
 /* A dialog that asks before something is done. */
@@ -1778,12 +1759,33 @@ button.setup-agent.is-picked {
 
 .confirm h2 {
   padding-right: 32px;
+  overflow-wrap: anywhere;
   font-size: 17px;
 }
 
 .confirm p {
   color: var(--text-dim);
   overflow-wrap: anywhere;
+}
+
+/* A folder's path that shows the folder when pressed. */
+.path-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+}
+
+.path-link:hover:not(:disabled) {
+  background: none;
+}
+
+.path-link code {
+  color: var(--accent-bright);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .confirm-actions {
@@ -2561,12 +2563,9 @@ p.strip.is-failed {
 
 .strip-close {
   flex-shrink: 0;
-  padding: 0 8px;
-  border-color: transparent;
-  background: transparent;
+  width: 24px;
+  height: 24px;
   color: var(--text-faint);
-  font-size: 16px;
-  line-height: 1.4;
 }
 
 .strip-list ul {
