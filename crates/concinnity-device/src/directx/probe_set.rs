@@ -10,10 +10,10 @@ use concinnity_engine::render::probe::capture::PrefilterPlan;
 use concinnity_engine::render::record_pack::StaticSlots;
 use concinnity_engine::render::uniforms::{ProbeUniforms, grown_probe_capacity};
 use windows::Win32::Graphics::Direct3D12::*;
-use windows::Win32::Graphics::Dxgi::Common::*;
 
 use super::allocator::PooledBuffer;
 use super::com;
+use super::committed::{create_committed_texture, texture_2d_desc};
 use super::context::DxContext;
 use super::error::map_hresult;
 use super::probe_prefilter::PROBE_CUBE_FORMAT;
@@ -64,43 +64,17 @@ pub(in crate::directx) fn create_cube_resource(
         label,
     } = shape;
     let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(face_size),
-        Height: face_size,
         DepthOrArraySize: u16::try_from(6 * cubes)
             .map_err(|_| RenderError::Other(format!("{label}: {cubes} cubes exceed an array")))?,
         MipLevels: u16::saturating_from(mips),
-        Format: PROBE_CUBE_FORMAT,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
         Flags: if render_target {
             D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
         } else {
             D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
         },
-        ..Default::default()
+        ..texture_2d_desc(face_size, face_size, PROBE_CUBE_FORMAT)
     };
-    let heap_props = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
-    let mut resource: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the
-    // new COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &raw const desc,
-            state,
-            None,
-            &raw mut resource,
-        )
-    }
-    .map_err(|e| map_hresult(e.code(), &format!("create {label}")))?;
-    resource.ok_or_else(|| RenderError::Other(format!("create {label} returned None")))
+    create_committed_texture(device, &desc, state, None, label)
 }
 
 // A single-mip TEXTURE2DARRAY UAV over cube `cube`'s six faces of `resource`. A

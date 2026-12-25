@@ -33,8 +33,8 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 
 use crate::directx::builtin_shaders;
 use crate::directx::builtin_shaders::CompileProgram;
+use crate::directx::committed::{create_committed_texture, texture_2d_desc};
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
-use crate::directx::error::map_hresult;
 use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::compute_pso;
 use crate::directx::root_constants::RootConstants;
@@ -166,39 +166,18 @@ fn create_hiz_texture(
     height: u32,
     mip_count: u32,
 ) -> RenderResult<ID3D12Resource> {
-    let heap_props = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
     let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(width),
-        Height: height,
-        DepthOrArraySize: 1,
         MipLevels: u16::saturating_from(mip_count),
-        Format: DXGI_FORMAT_R32_FLOAT,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
         Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-        ..Default::default()
+        ..texture_2d_desc(width, height, DXGI_FORMAT_R32_FLOAT)
     };
-    let mut tex: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the new
-    // COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &raw const desc,
-            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-            None,
-            &raw mut tex,
-        )
-    }
-    .map_err(|e| map_hresult(e.code(), "create hiz texture"))?;
-    tex.ok_or_else(|| RenderError::Other("create hiz texture returned None".to_string()))
+    create_committed_texture(
+        device,
+        &desc,
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+        None,
+        "hiz texture",
+    )
 }
 
 // Write the all-mips SRV that the cull kernel and the downsample kernel

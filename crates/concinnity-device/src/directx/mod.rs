@@ -10,6 +10,7 @@ pub(crate) mod builtin_shaders;
 mod canopy;
 mod clouds;
 mod com;
+mod committed;
 mod compact;
 mod context;
 mod cull;
@@ -59,6 +60,7 @@ mod screenshot;
 mod shadow_receivers;
 mod sky;
 mod srv;
+mod staged_texture;
 mod storage_texture;
 mod streamline;
 #[cfg(test)]

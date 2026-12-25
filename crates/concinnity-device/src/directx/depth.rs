@@ -1,13 +1,13 @@
 // The core depth convention in D3D12 terms.
 
-use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::depth::{DEPTH_CLEAR, DEPTH_INCLUSIVE_COMPARE};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_D32_FLOAT, DXGI_SAMPLE_DESC,
 };
 
-use crate::directx::error::map_hresult;
+use crate::directx::committed::{create_committed_texture, texture_2d_desc};
 use crate::directx::pso::CompareOp;
 
 // The optimized clear a `D32_FLOAT` depth resource is created with: the value
@@ -45,18 +45,12 @@ pub(in crate::directx) struct DepthTarget {
 impl DepthTarget {
     fn desc(&self) -> D3D12_RESOURCE_DESC {
         D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-            Width: u64::from(self.width),
-            Height: self.height,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            Format: self.format,
             SampleDesc: DXGI_SAMPLE_DESC {
                 Count: self.samples,
                 Quality: 0,
             },
             Flags: D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | self.flags,
-            ..Default::default()
+            ..texture_2d_desc(self.width, self.height, self.format)
         }
     }
 
@@ -67,28 +61,13 @@ impl DepthTarget {
         device: &ID3D12Device,
         dsv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
     ) -> RenderResult<ID3D12Resource> {
-        let heap_props = D3D12_HEAP_PROPERTIES {
-            Type: D3D12_HEAP_TYPE_DEFAULT,
-            ..Default::default()
-        };
-        let clear_value = optimized_clear();
-        let desc = self.desc();
-        let mut texture: Option<ID3D12Resource> = None;
-        // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the
-        // new COM object lands in a binding that owns it.
-        unsafe {
-            device.CreateCommittedResource(
-                &raw const heap_props,
-                D3D12_HEAP_FLAG_NONE,
-                &raw const desc,
-                D3D12_RESOURCE_STATE_DEPTH_WRITE,
-                Some(&raw const clear_value),
-                &raw mut texture,
-            )
-        }
-        .map_err(|e| map_hresult(e.code(), &format!("create {}", self.label)))?;
-        let texture = texture
-            .ok_or_else(|| RenderError::Other(format!("create {} returned None", self.label)))?;
+        let texture = create_committed_texture(
+            device,
+            &self.desc(),
+            D3D12_RESOURCE_STATE_DEPTH_WRITE,
+            Some(&optimized_clear()),
+            self.label,
+        )?;
         let dsv_desc = D3D12_DEPTH_STENCIL_VIEW_DESC {
             Format: DXGI_FORMAT_D32_FLOAT,
             ViewDimension: if self.samples > 1 {

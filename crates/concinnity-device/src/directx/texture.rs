@@ -1,6 +1,5 @@
 // D3D12 resource creation helpers.
-// All texture uploads use an upload heap (CPU-visible) that is copied to a
-// default heap (GPU-local) via CopyTextureRegion on a one-shot command list.
+// Texture uploads go through `staged_texture`, on a one-shot command list.
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::mipmap;
@@ -14,10 +13,12 @@ use windows::core::Interface;
 
 use super::allocator::{DeviceAllocator, PooledBuffer, PooledTexture};
 use super::com;
+use super::committed::{color_clear, create_committed_texture, texture_2d_desc};
 use super::error::map_hresult;
 use crate::directx::depth::{DepthTarget, optimized_clear, optimized_clear_of};
 use crate::directx::descriptor_slot::SrvSlot;
 use crate::directx::srv::{Srv, SrvShape};
+use crate::directx::staged_texture::{StagedTexture, upload_pooled_texture};
 
 // GPU resource handle
 
@@ -356,135 +357,27 @@ fn upload_texture_levels_deferred(
     format: DXGI_FORMAT,
     levels: &[TextureLevel<'_>],
 ) -> RenderResult<(PooledTexture, UploadInFlight)> {
-    let device = alloc.device();
     let base = levels
         .first()
         .ok_or_else(|| RenderError::Other("texture upload has no mip level".into()))?;
-    let (width, height) = (base.width, base.height);
-    let mip_count = u32::saturating_from(levels.len());
-
-    // Texture resource (pooled default heap, copy-dest initially), full mip chain.
     let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(width),
-        Height: height,
-        DepthOrArraySize: 1,
-        MipLevels: u16::saturating_from(mip_count),
-        Format: format,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        ..Default::default()
+        MipLevels: u16::saturating_from(levels.len()),
+        ..texture_2d_desc(base.width, base.height, format)
     };
     let texture = alloc.alloc_texture(
         &desc,
         D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_STATE_COPY_DEST,
     )?;
-
-    // Footprints for every subresource (one per mip).
-    let mut layouts = vec![D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(); mip_count as usize];
-    let mut row_counts = vec![0u32; mip_count as usize];
-    let mut row_sizes = vec![0u64; mip_count as usize];
-    let mut total_size: u64 = 0;
-    // SAFETY: a query on a live COM object; the descriptor it reads and the out-parameters it fills
-    // are live locals that outlive the call.
-    unsafe {
-        device.GetCopyableFootprints(
-            &raw const desc,
-            0,
-            mip_count,
-            0,
-            Some(layouts.as_mut_ptr()),
-            Some(row_counts.as_mut_ptr()),
-            Some(row_sizes.as_mut_ptr()),
-            Some(&raw mut total_size),
-        );
-    }
-
-    // Upload heap holding every mip packed at its footprint offset.
-    let upload = alloc.alloc_buffer(
-        total_size,
-        D3D12_HEAP_TYPE_UPLOAD,
-        D3D12_RESOURCE_STATE_GENERIC_READ,
-    )?;
-    let mut map_ptr = std::ptr::null_mut::<std::ffi::c_void>();
-    // SAFETY: the resource is a live CPU-visible buffer, and the out-parameter is a live local that
-    // receives the mapping.
-    unsafe { upload.Map(0, None, Some(&raw mut map_ptr)) }
-        .map_err(|e| map_hresult(e.code(), "upload tex map"))?;
-    for (m, level) in levels.iter().enumerate() {
-        let src_row = usize::saturating_from(row_sizes[m]);
-        let rows = row_counts[m] as usize;
-        let needed = src_row * rows;
-        if level.data.len() < needed {
-            // SAFETY: the resource is live and this code mapped it, and nothing keeps the mapping
-            // past this call.
-            unsafe { upload.Unmap(0, None) };
-            return Err(RenderError::Other(format!(
-                "texture mip {} ({}x{}) is {} bytes, need {}",
-                m,
-                level.width,
-                level.height,
-                level.data.len(),
-                needed
-            )));
-        }
-        let dst_pitch = layouts[m].Footprint.RowPitch as usize;
-        let base_off = usize::saturating_from(layouts[m].Offset);
-        for row in 0..rows {
-            let src = &level.data[row * src_row..(row + 1) * src_row];
-            // SAFETY: `map_ptr` is the base of an UPLOAD buffer sized by `GetCopyableFootprints`
-            // for every mip, and `base_off + row * dst_pitch` is the start of a row inside this
-            // mip's footprint, so the offset stays in bounds.
-            let dst = unsafe { map_ptr.cast::<u8>().add(base_off + row * dst_pitch) };
-            // SAFETY: the mapping covers an UPLOAD-heap buffer created to hold this payload, and
-            // the source is a separate allocation, so the ranges cannot overlap.
-            unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), dst, src_row) };
-        }
-    }
-    // SAFETY: the resource is live and this code mapped it, and nothing keeps the mapping past this
-    // call.
-    unsafe { upload.Unmap(0, None) };
-
-    // Copy each mip, then transition everything to shader-read.
-    let (allocator, cmd) = one_shot_submit_nowait(device, alloc.queue(), |cmd| {
-        let mut src = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: com::borrowed(&*upload),
-            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                PlacedFootprint: layouts[0],
-            },
-        };
-        let mut dst = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: com::borrowed(&*texture),
-            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                SubresourceIndex: 0,
-            },
-        };
-        for m in 0..mip_count {
-            src.Anonymous = D3D12_TEXTURE_COPY_LOCATION_0 {
-                PlacedFootprint: layouts[m as usize],
-            };
-            dst.Anonymous = D3D12_TEXTURE_COPY_LOCATION_0 {
-                SubresourceIndex: m,
-            };
-            // SAFETY: the command list is in the recording state, and every resource, descriptor
-            // and slice these commands name is live for the call.
-            unsafe { cmd.CopyTextureRegion(&raw const dst, 0, 0, 0, &raw const src, None) };
-        }
-        let barrier = transition_barrier(&texture, D3D12_RESOURCE_STATE_COPY_DEST, SAMPLED_STATE);
-        // SAFETY: the command list is in the recording state, and every resource, descriptor and
-        // slice these commands name is live for the call.
-        unsafe { cmd.ResourceBarrier(&[barrier]) };
+    let texels: Vec<&[u8]> = levels.iter().map(|level| level.data).collect();
+    let staged = StagedTexture::new(alloc, &desc, &texels)?;
+    let (allocator, cmd) = one_shot_submit_nowait(alloc.device(), alloc.queue(), |cmd| {
+        staged.record(cmd, &texture, SAMPLED_STATE);
     })?;
-
     Ok((
         texture,
         UploadInFlight {
-            upload,
+            upload: staged.upload,
             allocator,
             cmd,
         },
@@ -596,102 +489,20 @@ pub(super) fn create_fallback_shadow_array(
     srv_gpu: SrvSlot,
 ) -> RenderResult<GpuResource<ID3D12Resource>> {
     let device = alloc.device();
-    let heap_props = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
-    let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: 1,
-        Height: 1,
-        DepthOrArraySize: 1,
-        MipLevels: 1,
-        Format: DXGI_FORMAT_R32_FLOAT,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        ..Default::default()
-    };
-    let mut tex_opt: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the new
-    // COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &raw const desc,
-            D3D12_RESOURCE_STATE_COPY_DEST,
-            None,
-            &raw mut tex_opt,
-        )
-    }
-    .map_err(|e| map_hresult(e.code(), "create fallback shadow array"))?;
-    let texture = tex_opt
-        .ok_or_else(|| RenderError::Other("create fallback shadow array returned None".into()))?;
-
-    let mut layout = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
-    // SAFETY: a query on a live COM object; the descriptor it reads and the out-parameters it fills
-    // are live locals that outlive the call.
-    unsafe {
-        device.GetCopyableFootprints(
-            &raw const desc,
-            0,
-            1,
-            0,
-            Some(&raw mut layout),
-            None,
-            None,
-            None,
-        );
-    }
-
-    let upload = alloc.alloc_buffer(
-        u64::from(layout.Footprint.RowPitch),
-        D3D12_HEAP_TYPE_UPLOAD,
-        D3D12_RESOURCE_STATE_GENERIC_READ,
+    let desc = texture_2d_desc(1, 1, DXGI_FORMAT_R32_FLOAT);
+    let texture = create_committed_texture(
+        device,
+        &desc,
+        D3D12_RESOURCE_STATE_COPY_DEST,
+        None,
+        "fallback shadow array",
     )?;
-
-    let mut map_ptr = std::ptr::null_mut::<std::ffi::c_void>();
-    // SAFETY: the resource is a live CPU-visible buffer, and the out-parameter is a live local that
-    // receives the mapping.
-    unsafe { upload.Map(0, None, Some(&raw mut map_ptr)) }
-        .map_err(|e| map_hresult(e.code(), "map fallback shadow array"))?;
-    // SAFETY: `map_ptr` is the mapping from the call above of a buffer at least one row long, and
-    // D3D12 mappings are page-aligned, so the `f32` write is in bounds and aligned.
-    unsafe { *map_ptr.cast::<f32>() = DEPTH_CLEAR };
-    // SAFETY: unmaps subresource 0 of `upload`, mapped above; nothing keeps the mapping.
-    unsafe { upload.Unmap(0, None) };
-
+    let staged = StagedTexture::new(alloc, &desc, &[&DEPTH_CLEAR.to_ne_bytes()])?;
     one_shot_submit(device, alloc.queue(), |cmd| {
-        let src = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: com::borrowed(&*upload),
-            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                PlacedFootprint: layout,
-            },
-        };
-        let dst = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: com::borrowed(&texture),
-            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                SubresourceIndex: 0,
-            },
-        };
-        // SAFETY: the one-shot list is recording, the texture was created in COPY_DEST, and both
-        // locations borrow resources that outlive the fence-waited submit.
-        unsafe { cmd.CopyTextureRegion(&raw const dst, 0, 0, 0, &raw const src, None) };
-        let barrier = transition_barrier(
-            &texture,
-            D3D12_RESOURCE_STATE_COPY_DEST,
-            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-        );
-        // SAFETY: the list is recording, and the copy above is ordered before the transition.
-        unsafe { cmd.ResourceBarrier(&[barrier]) };
+        staged.record(cmd, &texture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     })?;
 
     shadow_array_srv(1).write(device, Some(&texture), srv_cpu);
-
     Ok(GpuResource {
         resource: texture,
         srv_cpu,
@@ -732,41 +543,17 @@ pub(super) fn create_far_shadow_map(
     size: u32,
     dsv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> RenderResult<ID3D12Resource> {
-    let heap_props = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
-    let clear_value = optimized_clear_of(DXGI_FORMAT_D16_UNORM);
     let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(size),
-        Height: size,
-        DepthOrArraySize: 1,
-        MipLevels: 1,
-        Format: DXGI_FORMAT_R16_TYPELESS,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
         Flags: D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
-        ..Default::default()
+        ..texture_2d_desc(size, size, DXGI_FORMAT_R16_TYPELESS)
     };
-    let mut tex_opt: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the new
-    // COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &raw const desc,
-            super::barrier_translate::resting_read_state(FAR_SHADOW_MAP_RESTS),
-            Some(&raw const clear_value),
-            &raw mut tex_opt,
-        )
-    }
-    .map_err(|e| map_hresult(e.code(), "create far shadow map"))?;
-    let texture =
-        tex_opt.ok_or_else(|| RenderError::Other("create far shadow map returned None".into()))?;
+    let texture = create_committed_texture(
+        device,
+        &desc,
+        super::barrier_translate::resting_read_state(FAR_SHADOW_MAP_RESTS),
+        Some(&optimized_clear_of(DXGI_FORMAT_D16_UNORM)),
+        "far shadow map",
+    )?;
     let dsv_desc = D3D12_DEPTH_STENCIL_VIEW_DESC {
         Format: DXGI_FORMAT_D16_UNORM,
         ViewDimension: D3D12_DSV_DIMENSION_TEXTURE2D,
@@ -820,42 +607,19 @@ pub(super) fn create_shadow_map_array(
     GpuResource<ID3D12Resource>,
     Vec<D3D12_CPU_DESCRIPTOR_HANDLE>,
 )> {
-    let heap_props = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
-    let clear_value = optimized_clear();
     let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(size),
-        Height: size,
         DepthOrArraySize: u16::saturating_from(layers),
-        MipLevels: 1,
-        Format: DXGI_FORMAT_R32_TYPELESS,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
         Flags: D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
-        ..Default::default()
+        ..texture_2d_desc(size, size, DXGI_FORMAT_R32_TYPELESS)
     };
-    let mut tex_opt: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the new
-    // COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &raw const desc,
-            // Rest sampled, as the graph's producer barrier expects on frame 0.
-            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-            Some(&raw const clear_value),
-            &raw mut tex_opt,
-        )
-    }
-    .map_err(|e| map_hresult(e.code(), "create shadow map array"))?;
-    let texture = tex_opt
-        .ok_or_else(|| RenderError::Other("create shadow map array returned None".into()))?;
+    let texture = create_committed_texture(
+        device,
+        &desc,
+        // Rest sampled, as the graph's producer barrier expects on frame 0.
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+        Some(&optimized_clear()),
+        "shadow map array",
+    )?;
 
     let mut dsvs = Vec::with_capacity(layers as usize);
     for i in 0..layers {
@@ -909,43 +673,21 @@ pub(super) fn create_hdr_color_target(
     rtv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
     clear_color: [f32; 4],
 ) -> RenderResult<ID3D12Resource> {
-    let heap_props = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
-    let clear_value = D3D12_CLEAR_VALUE {
-        Format: HDR_FORMAT,
-        Anonymous: D3D12_CLEAR_VALUE_0 { Color: clear_color },
-    };
     let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(width),
-        Height: height,
-        DepthOrArraySize: 1,
-        MipLevels: 1,
-        Format: HDR_FORMAT,
         SampleDesc: DXGI_SAMPLE_DESC {
             Count: sample_count,
             Quality: 0,
         },
         Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-        ..Default::default()
+        ..texture_2d_desc(width, height, HDR_FORMAT)
     };
-    let mut res_opt: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the new
-    // COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &raw const desc,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-            Some(&raw const clear_value),
-            &raw mut res_opt,
-        )
-    }
-    .map_err(|e| map_hresult(e.code(), "create hdr color target"))?;
-    let res = res_opt.ok_or_else(|| RenderError::Other("create hdr color returned None".into()))?;
+    let res = create_committed_texture(
+        device,
+        &desc,
+        D3D12_RESOURCE_STATE_RENDER_TARGET,
+        Some(&color_clear(HDR_FORMAT, clear_color)),
+        "hdr color target",
+    )?;
 
     let rtv_desc = D3D12_RENDER_TARGET_VIEW_DESC {
         Format: HDR_FORMAT,
@@ -985,46 +727,10 @@ pub(super) fn create_hdr_sampled_target(
     height: u32,
     clear_color: [f32; 4],
 ) -> RenderResult<ID3D12Resource> {
-    let heap_props = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
-    // `ALLOW_RENDER_TARGET` so the projected-decal pass can flip the
-    // resolved target back to RENDER_TARGET to stamp decals onto the
-    // scene, and so a single-sampled planar mirror can render straight into it.
-    let clear_value = D3D12_CLEAR_VALUE {
-        Format: HDR_FORMAT,
-        Anonymous: D3D12_CLEAR_VALUE_0 { Color: clear_color },
-    };
-    let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(width),
-        Height: height,
-        DepthOrArraySize: 1,
-        MipLevels: 1,
-        Format: HDR_FORMAT,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-        ..Default::default()
-    };
-    let mut res_opt: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the new
-    // COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &raw const desc,
-            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-            Some(&raw const clear_value),
-            &raw mut res_opt,
-        )
-    }
-    .map_err(|e| map_hresult(e.code(), "create hdr sampled target"))?;
-    res_opt.ok_or_else(|| RenderError::Other("create hdr sampled target returned None".into()))
+    // Every such target is a render target too, so the projected-decal pass can
+    // stamp decals onto the resolved scene and a single-sampled planar mirror can
+    // render straight into it.
+    create_rt_target_with_clear(device, width, height, HDR_FORMAT, clear_color)
 }
 
 // Single-sample color render targets
@@ -1087,39 +793,17 @@ pub(super) fn create_storage_target(
     height: u32,
     format: DXGI_FORMAT,
 ) -> RenderResult<ID3D12Resource> {
-    let heap_props = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
     let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(width.max(1)),
-        Height: height.max(1),
-        DepthOrArraySize: 1,
-        MipLevels: 1,
-        Format: format,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
         Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-        ..Default::default()
+        ..texture_2d_desc(width.max(1), height.max(1), format)
     };
-    let mut res_opt: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the new
-    // COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &raw const desc,
-            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-            None,
-            &raw mut res_opt,
-        )
-    }
-    .map_err(|e| map_hresult(e.code(), "create storage target"))?;
-    res_opt.ok_or_else(|| RenderError::Other("create storage target returned None".into()))
+    create_committed_texture(
+        device,
+        &desc,
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+        None,
+        "storage target",
+    )
 }
 
 // As `create_rt_target`, with `levels` mip levels, each of which a draw can
@@ -1149,43 +833,18 @@ fn create_rt_resource(
     clear_color: [f32; 4],
     initial_state: D3D12_RESOURCE_STATES,
 ) -> RenderResult<ID3D12Resource> {
-    let heap_props = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
-    let clear_value = D3D12_CLEAR_VALUE {
-        Format: format,
-        Anonymous: D3D12_CLEAR_VALUE_0 { Color: clear_color },
-    };
     let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(width.max(1)),
-        Height: height.max(1),
-        DepthOrArraySize: 1,
         MipLevels: u16::saturating_from(levels.clamp(1, u32::from(u16::MAX))),
-        Format: format,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
         Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-        ..Default::default()
+        ..texture_2d_desc(width.max(1), height.max(1), format)
     };
-    let mut res_opt: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the new
-    // COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &raw const desc,
-            initial_state,
-            Some(&raw const clear_value),
-            &raw mut res_opt,
-        )
-    }
-    .map_err(|e| map_hresult(e.code(), "create rt target"))?;
-    res_opt.ok_or_else(|| RenderError::Other("create rt target returned None".into()))
+    create_committed_texture(
+        device,
+        &desc,
+        initial_state,
+        Some(&color_clear(format, clear_color)),
+        "rt target",
+    )
 }
 
 // Write a single-sample Texture2D render-target view of the given format.
@@ -1360,7 +1019,7 @@ pub(super) fn create_fallback_cubemap(
             all_faces.extend_from_slice(&v[3].to_le_bytes());
         }
     }
-    let resource = upload_cube_resource(alloc, 1, 1, &all_faces)?;
+    let resource = upload_cube(alloc, 1, &[&all_faces])?;
     environment_cube_srv(1).write(alloc.device(), Some(&resource), srv_cpu);
     Ok(GpuResource {
         resource,
@@ -1417,12 +1076,12 @@ pub(super) fn upload_environment_map(
             "envmap upload: prefilter mip_bytes must not be empty".into(),
         ));
     }
-    let irradiance_res = upload_cube_resource(alloc, irradiance_face, 1, irradiance_bytes)
+    let irradiance_res = upload_cube(alloc, irradiance_face, &[irradiance_bytes])
         .map_err(|e| e.context("envmap irradiance"))?;
     environment_cube_srv(1).write(device, Some(&irradiance_res), irr_srv_cpu);
 
-    let prefilter_res = upload_prefilter_cube_resource(alloc, prefilter_face, mip_bytes)
-        .map_err(|e| e.context("envmap prefilter"))?;
+    let prefilter_res =
+        upload_cube(alloc, prefilter_face, mip_bytes).map_err(|e| e.context("envmap prefilter"))?;
     environment_cube_srv(u32::saturating_from(mip_bytes.len())).write(
         device,
         Some(&prefilter_res),
@@ -1444,197 +1103,45 @@ pub(super) fn upload_environment_map(
     })
 }
 
-// Create a single-mip RGBA32F TextureCube resource and upload `bytes` (six
-// faces in +X,-X,+Y,-Y,+Z,-Z order). Transitions to `SAMPLED_STATE`.
-fn upload_cube_resource(
-    alloc: &DeviceAllocator,
-    face_size: u32,
-    mip_count: u32,
-    bytes: &[u8],
-) -> RenderResult<PooledTexture> {
-    let needed = concinnity_engine::bake::environment_map::cube_mip_byte_len(face_size, 0)?;
-    if mip_count == 1 && bytes.len() < needed {
-        return Err(RenderError::Other(format!(
-            "cubemap data too short for face_size {}: {} bytes, need {}",
-            face_size,
-            bytes.len(),
-            needed
-        )));
-    }
-
-    let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(face_size),
-        Height: face_size,
-        DepthOrArraySize: 6,
-        MipLevels: u16::saturating_from(mip_count),
-        Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        ..Default::default()
-    };
-    let texture = alloc.alloc_texture(
-        &desc,
-        D3D12_HEAP_TYPE_DEFAULT,
-        D3D12_RESOURCE_STATE_COPY_DEST,
-    )?;
-
-    upload_face_major_into_cube(alloc, &texture, &desc, face_size, mip_count, &[bytes])?;
-    Ok(texture)
-}
-
-// Upload a multi-mip prefilter cube. `mip_bytes[m]` is 6 * (face_size >> m)² * 16 bytes
-// in face-major order. Mip 0 corresponds to `face_size`; each subsequent mip halves.
-fn upload_prefilter_cube_resource(
+// Create an RGBA32F cube with a level for each of `mip_bytes` and upload it.
+// `mip_bytes[m]` holds `6 * (face_size >> m)^2 * 16` bytes, face-major (+X, -X,
+// +Y, -Y, +Z, -Z). It rests in `SAMPLED_STATE`.
+fn upload_cube(
     alloc: &DeviceAllocator,
     face_size: u32,
     mip_bytes: &[&[u8]],
 ) -> RenderResult<PooledTexture> {
-    let mip_count = u32::saturating_from(mip_bytes.len());
     let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(face_size),
-        Height: face_size,
         DepthOrArraySize: 6,
-        MipLevels: u16::saturating_from(mip_count),
-        Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        ..Default::default()
+        MipLevels: u16::saturating_from(mip_bytes.len()),
+        ..texture_2d_desc(face_size, face_size, DXGI_FORMAT_R32G32B32A32_FLOAT)
     };
-    let texture = alloc.alloc_texture(
-        &desc,
-        D3D12_HEAP_TYPE_DEFAULT,
-        D3D12_RESOURCE_STATE_COPY_DEST,
-    )?;
-
-    upload_face_major_into_cube(alloc, &texture, &desc, face_size, mip_count, mip_bytes)?;
-    Ok(texture)
+    let faces = cube_subresources(face_size, mip_bytes)?;
+    upload_pooled_texture(alloc, &desc, &faces, SAMPLED_STATE)
 }
 
-// Copy face-major RGBA32F bytes into a 6-slice cube `texture`. For each mip
-// `m` (0..mip_count), `mip_bytes[m]` is expected to be
-// `6 * (face_size >> m)² * 16` bytes in face order +X,-X,+Y,-Y,+Z,-Z.
-// Transitions the resource to `SAMPLED_STATE` at the end.
-fn upload_face_major_into_cube(
-    alloc: &DeviceAllocator,
-    texture: &ID3D12Resource,
-    desc: &D3D12_RESOURCE_DESC,
-    face_size: u32,
-    mip_count: u32,
-    mip_bytes: &[&[u8]],
-) -> RenderResult<()> {
-    if mip_bytes.len() < mip_count as usize {
-        return Err(RenderError::Other(format!(
-            "cube upload has {} mip slabs, need {mip_count}",
-            mip_bytes.len()
-        )));
-    }
-    for (mip, slab) in mip_bytes.iter().enumerate().take(mip_count as usize) {
+// Each face's bytes at each level, in subresource order: every level of the
+// first face, then every level of the next.
+fn cube_subresources<'a>(face_size: u32, mip_bytes: &[&'a [u8]]) -> RenderResult<Vec<&'a [u8]>> {
+    let mut face_lens = Vec::with_capacity(mip_bytes.len());
+    for (mip, bytes) in mip_bytes.iter().enumerate() {
         let needed = concinnity_engine::bake::environment_map::cube_mip_byte_len(face_size, mip)?;
-        if slab.len() < needed {
+        if bytes.len() < needed {
             return Err(RenderError::Other(format!(
                 "cube upload mip {mip} too short: {} bytes, need {needed}",
-                slab.len()
+                bytes.len()
             )));
         }
+        face_lens.push(needed / 6);
     }
-    let device = alloc.device();
-    let num_subresources = 6 * mip_count;
-    let mut layouts: Vec<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> =
-        vec![D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(); num_subresources as usize];
-    let mut row_counts: Vec<u32> = vec![0; num_subresources as usize];
-    let mut row_sizes: Vec<u64> = vec![0; num_subresources as usize];
-    let mut total_bytes: u64 = 0;
-    // SAFETY: a query on a live COM object; the descriptor it reads and the out-parameters it fills
-    // are live locals that outlive the call.
-    unsafe {
-        device.GetCopyableFootprints(
-            desc,
-            0,
-            num_subresources,
-            0,
-            Some(layouts.as_mut_ptr()),
-            Some(row_counts.as_mut_ptr()),
-            Some(row_sizes.as_mut_ptr()),
-            Some(&raw mut total_bytes),
-        );
-    }
-
-    let upload = alloc.alloc_buffer(
-        total_bytes.max(4),
-        D3D12_HEAP_TYPE_UPLOAD,
-        D3D12_RESOURCE_STATE_GENERIC_READ,
-    )?;
-
-    let mut map_ptr = std::ptr::null_mut::<std::ffi::c_void>();
-    // SAFETY: the resource is a live CPU-visible buffer, and the out-parameter is a live local that
-    // receives the mapping.
-    unsafe { upload.Map(0, None, Some(&raw mut map_ptr)) }
-        .map_err(|e| map_hresult(e.code(), "cube upload map"))?;
-
-    // Layout in D3D12: subresource index = mip + face * MipLevels.
-    // Source data layout: per-mip slab `mip_bytes[m]`, face-major within each.
-    for mip in 0..mip_count {
-        let mip_face_size = face_size >> mip;
-        let face_bytes = (mip_face_size as usize) * (mip_face_size as usize) * 16;
-        let slab = mip_bytes[mip as usize];
-        for face in 0..6u32 {
-            let subres = mip + face * mip_count;
-            let layout = &layouts[subres as usize];
-            let row_pitch = layout.Footprint.RowPitch as usize;
-            let src_row = (mip_face_size as usize) * 16;
-            let face_src_offset = (face as usize) * face_bytes;
-            for row in 0..mip_face_size as usize {
-                let src =
-                    &slab[face_src_offset + row * src_row..face_src_offset + (row + 1) * src_row];
-                let dst =
-                    // SAFETY: `map_ptr` is the base of an UPLOAD buffer sized by
-                    // `GetCopyableFootprints` for every cube subresource, and `layout.Offset + row
-                    // * row_pitch` is the start of a row inside this face's footprint, so the
-                    // offset stays in bounds.
-                    unsafe { map_ptr.cast::<u8>().add(usize::saturating_from(layout.Offset) + row * row_pitch) };
-                // SAFETY: the mapping covers an UPLOAD-heap buffer created to hold this payload,
-                // and the source is a separate allocation, so the ranges cannot overlap.
-                unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), dst, src_row) };
-            }
-        }
-    }
-    // SAFETY: the resource is live and this code mapped it, and nothing keeps the mapping past this
-    // call.
-    unsafe { upload.Unmap(0, None) };
-
-    one_shot_submit(device, alloc.queue(), |cmd| {
-        for subres in 0..num_subresources {
-            let src = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: com::borrowed(&*upload),
-                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                    PlacedFootprint: layouts[subres as usize],
-                },
-            };
-            let dst = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: com::borrowed(texture),
-                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                    SubresourceIndex: subres,
-                },
-            };
-            // SAFETY: the command list is in the recording state, and every resource, descriptor
-            // and slice these commands name is live for the call.
-            unsafe { cmd.CopyTextureRegion(&raw const dst, 0, 0, 0, &raw const src, None) };
-        }
-        let barrier = transition_barrier(texture, D3D12_RESOURCE_STATE_COPY_DEST, SAMPLED_STATE);
-        // SAFETY: the command list is in the recording state, and every resource, descriptor and
-        // slice these commands name is live for the call.
-        unsafe { cmd.ResourceBarrier(&[barrier]) };
-    })?;
-
-    Ok(())
+    Ok((0..6)
+        .flat_map(|face| {
+            mip_bytes
+                .iter()
+                .zip(&face_lens)
+                .map(move |(bytes, &len)| &bytes[face * len..(face + 1) * len])
+        })
+        .collect())
 }
 
 // Color-grading LUT (3D texture)
@@ -1660,110 +1167,17 @@ pub(super) fn upload_color_lut(
         )));
     }
 
-    // 3D texture resource (pooled default heap, copy-dest initially).
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE3D,
-        Width: u64::from(size),
-        Height: size,
         DepthOrArraySize: u16::saturating_from(size),
-        MipLevels: 1,
-        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        ..Default::default()
+        ..texture_2d_desc(size, size, DXGI_FORMAT_R8G8B8A8_UNORM)
     };
-    let texture = alloc.alloc_texture(
+    let texture = upload_pooled_texture(
+        alloc,
         &desc,
-        D3D12_HEAP_TYPE_DEFAULT,
-        D3D12_RESOURCE_STATE_COPY_DEST,
+        &[data],
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
     )?;
-
-    // Query upload size/layout. A 3D texture is one subresource.
-    let mut layout = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
-    let mut total_size: u64 = 0;
-    // SAFETY: a query on a live COM object; the descriptor it reads and the out-parameters it fills
-    // are live locals that outlive the call.
-    unsafe {
-        device.GetCopyableFootprints(
-            &raw const desc,
-            0,
-            1,
-            0,
-            Some(&raw mut layout),
-            None,
-            None,
-            Some(&raw mut total_size),
-        );
-    }
-
-    let upload = alloc.alloc_buffer(
-        total_size,
-        D3D12_HEAP_TYPE_UPLOAD,
-        D3D12_RESOURCE_STATE_GENERIC_READ,
-    )?;
-
-    // Map and copy row-by-row to match D3D12's row pitch alignment. The placed
-    // 3D footprint is `n` depth slices, each `n` rows of `RowPitch` bytes, so
-    // the slice pitch is `RowPitch * n`.
-    let mut map_ptr = std::ptr::null_mut::<std::ffi::c_void>();
-    // SAFETY: the resource is a live CPU-visible buffer, and the out-parameter is a live local that
-    // receives the mapping.
-    unsafe { upload.Map(0, None, Some(&raw mut map_ptr)) }
-        .map_err(|e| map_hresult(e.code(), "color LUT upload map"))?;
-    let src_row = n * 4;
-    let dst_pitch = layout.Footprint.RowPitch as usize;
-    let slice_pitch = dst_pitch * n;
-    for z in 0..n {
-        for y in 0..n {
-            let src_off = (z * n + y) * src_row;
-            let src = &data[src_off..src_off + src_row];
-            // SAFETY: `map_ptr` is the base of an UPLOAD buffer sized by `GetCopyableFootprints`
-            // for the whole volume, and `layout.Offset + z * slice_pitch + y * dst_pitch` is the
-            // start of a row inside its footprint, so the offset stays in bounds.
-            let dst = unsafe {
-                map_ptr
-                    .cast::<u8>()
-                    .add(usize::saturating_from(layout.Offset) + z * slice_pitch + y * dst_pitch)
-            };
-            // SAFETY: the mapping covers an UPLOAD-heap buffer created to hold this payload, and
-            // the source is a separate allocation, so the ranges cannot overlap.
-            unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), dst, src_row) };
-        }
-    }
-    // SAFETY: the resource is live and this code mapped it, and nothing keeps the mapping past this
-    // call.
-    unsafe { upload.Unmap(0, None) };
-
-    // Copy upload → texture, then transition to shader-read.
-    one_shot_submit(device, alloc.queue(), |cmd| {
-        let src = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: com::borrowed(&*upload),
-            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                PlacedFootprint: layout,
-            },
-        };
-        let dst = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: com::borrowed(&*texture),
-            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                SubresourceIndex: 0,
-            },
-        };
-        // SAFETY: the one-shot list is recording, the new texture rests in COPY_DEST, and the
-        // upload buffer and texture both outlive the fence-waited submit.
-        unsafe { cmd.CopyTextureRegion(&raw const dst, 0, 0, 0, &raw const src, None) };
-        let barrier = transition_barrier(
-            &texture,
-            D3D12_RESOURCE_STATE_COPY_DEST,
-            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-        );
-        // SAFETY: the list is recording, and the texture is a live local of this function.
-        unsafe { cmd.ResourceBarrier(&[barrier]) };
-    })?;
-
     Srv {
         format: DXGI_FORMAT_R8G8B8A8_UNORM,
         shape: SrvShape::Volume,
@@ -1779,10 +1193,6 @@ pub(super) fn upload_color_lut(
 // Upload a square float lookup table as a 2D texture. `components` selects the
 // format: 4 -> RGBA32F, 2 -> RG32F. Used for the two area-light LTC tables,
 // which are scene-independent (fitted at build time) and uploaded once at init.
-#[expect(
-    clippy::cast_ptr_alignment,
-    reason = "D3D12 aligns a placed subresource footprint to 512 bytes"
-)]
 pub(super) fn upload_float_lut(
     alloc: &DeviceAllocator,
     size: u32,
@@ -1811,99 +1221,12 @@ pub(super) fn upload_float_lut(
         }
     };
 
-    let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(size),
-        Height: size,
-        DepthOrArraySize: 1,
-        MipLevels: 1,
-        Format: format,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        ..Default::default()
-    };
-    let texture = alloc.alloc_texture(
-        &desc,
-        D3D12_HEAP_TYPE_DEFAULT,
-        D3D12_RESOURCE_STATE_COPY_DEST,
+    let texture = upload_pooled_texture(
+        alloc,
+        &texture_2d_desc(size, size, format),
+        &[bytemuck::cast_slice(texels)],
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
     )?;
-
-    let mut layout = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
-    let mut total_size: u64 = 0;
-    // SAFETY: a query on a live COM object; the descriptor it reads and the out-parameters it fills
-    // are live locals that outlive the call.
-    unsafe {
-        device.GetCopyableFootprints(
-            &raw const desc,
-            0,
-            1,
-            0,
-            Some(&raw mut layout),
-            None,
-            None,
-            Some(&raw mut total_size),
-        );
-    }
-
-    let upload = alloc.alloc_buffer(
-        total_size,
-        D3D12_HEAP_TYPE_UPLOAD,
-        D3D12_RESOURCE_STATE_GENERIC_READ,
-    )?;
-
-    // Row-by-row to honor D3D12's row-pitch alignment.
-    let mut map_ptr = std::ptr::null_mut::<std::ffi::c_void>();
-    // SAFETY: the resource is a live CPU-visible buffer, and the out-parameter is a live local that
-    // receives the mapping.
-    unsafe { upload.Map(0, None, Some(&raw mut map_ptr)) }
-        .map_err(|e| map_hresult(e.code(), "float LUT upload map"))?;
-    let src_row = n * comp;
-    let dst_pitch = layout.Footprint.RowPitch as usize;
-    for y in 0..n {
-        let src = &texels[y * src_row..y * src_row + src_row];
-        let dst =
-            // SAFETY: `map_ptr` is the base of an UPLOAD buffer sized by `GetCopyableFootprints`
-            // for the whole LUT, and `layout.Offset + y * dst_pitch` is the start of a row inside
-            // its footprint. D3D12 hands back a page-aligned mapping and both the footprint offset
-            // and the row pitch are multiples of four, so the `f32` cast is aligned.
-            unsafe { map_ptr.cast::<u8>().add(usize::saturating_from(layout.Offset) + y * dst_pitch).cast::<f32>() };
-        // SAFETY: the mapping covers an UPLOAD-heap buffer created to hold this payload, and the
-        // source is a separate allocation, so the ranges cannot overlap.
-        unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), dst, src_row) };
-    }
-    // SAFETY: the resource is live and this code mapped it, and nothing keeps the mapping past this
-    // call.
-    unsafe { upload.Unmap(0, None) };
-
-    one_shot_submit(device, alloc.queue(), |cmd| {
-        let src = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: com::borrowed(&*upload),
-            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                PlacedFootprint: layout,
-            },
-        };
-        let dst = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: com::borrowed(&*texture),
-            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                SubresourceIndex: 0,
-            },
-        };
-        // SAFETY: the one-shot list is recording, the texture starts in COPY_DEST, and `upload`
-        // holds its rows in the placed footprint until the fence wait returns.
-        unsafe { cmd.CopyTextureRegion(&raw const dst, 0, 0, 0, &raw const src, None) };
-        let barrier = transition_barrier(
-            &texture,
-            D3D12_RESOURCE_STATE_COPY_DEST,
-            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-        );
-        // SAFETY: the list is recording, and `texture` stays owned by this function.
-        unsafe { cmd.ResourceBarrier(&[barrier]) };
-    })?;
-
     Srv::flat(format).write(device, Some(&texture), srv_cpu);
     Ok(GpuResource {
         resource: texture,
@@ -1920,4 +1243,36 @@ pub(super) fn create_fallback_color_lut(
     srv_gpu: SrvSlot,
 ) -> RenderResult<GpuResource> {
     upload_color_lut(alloc, IDENTITY_LUT_SIZE, &IDENTITY_LUT, srv_cpu, srv_gpu)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cube_is_cut_into_faces_level_by_level() {
+        // A 2-texel face is 64 bytes and a 1-texel one 16, each byte naming its
+        // face, with the second level's faces counted on from the first's.
+        let level = |first: u8, len: usize| -> Vec<u8> {
+            (0..6).flat_map(|face| vec![first + face; len]).collect()
+        };
+        let (large, small) = (level(0, 64), level(6, 16));
+        let cut = cube_subresources(2, &[&large, &small]).expect("both levels are whole");
+        let found: Vec<(u8, usize)> = cut.iter().map(|bytes| (bytes[0], bytes.len())).collect();
+        let expected: Vec<(u8, usize)> = (0..6)
+            .flat_map(|face| [(face, 64), (face + 6, 16)])
+            .collect();
+        assert_eq!(found, expected);
+        assert!(cut.iter().all(|bytes| bytes.iter().all(|b| *b == bytes[0])));
+    }
+
+    #[test]
+    fn a_short_cube_level_is_refused() {
+        let error =
+            cube_subresources(2, &[&[0; 6 * 64], &[0; 6 * 16 - 1]]).expect_err("level 1 is short");
+        assert_eq!(
+            error.to_string(),
+            "cube upload mip 1 too short: 95 bytes, need 96"
+        );
+    }
 }

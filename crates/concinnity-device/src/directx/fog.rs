@@ -19,7 +19,7 @@
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::render_types::{FogFroxelParams, FogParams};
-use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::frame::plan::FogBlocks;
 use concinnity_engine::render::render_graph::{FOG_FROXEL_X, FOG_FROXEL_Y, FOG_FROXEL_Z};
 use concinnity_engine::render::shader::programs::abi::fog::FROXEL_GROUP;
@@ -32,6 +32,7 @@ use super::com;
 use crate::directx::builtin_shaders;
 use crate::directx::builtin_shaders::CompileProgram;
 use crate::directx::builtin_shaders::FOG_FROXEL;
+use crate::directx::committed::{create_committed_texture, texture_2d_desc};
 use crate::directx::context::{DxContext, align256};
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
 use crate::directx::error::map_hresult;
@@ -146,41 +147,20 @@ fn create_fog_froxel_volume(
     uav_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
     srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> RenderResult<ID3D12Resource> {
-    let heap_props = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE3D,
-        Width: u64::from(FOG_FROXEL_X),
-        Height: FOG_FROXEL_Y,
         DepthOrArraySize: u16::saturating_from(FOG_FROXEL_Z),
-        MipLevels: 1,
-        Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
         Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-        ..Default::default()
+        ..texture_2d_desc(FOG_FROXEL_X, FOG_FROXEL_Y, DXGI_FORMAT_R16G16B16A16_FLOAT)
     };
-    let mut tex_opt: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the new
-    // COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &raw const desc,
-            // Rest sampled; the graph drives both transitions (see the fn doc).
-            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-            None,
-            &raw mut tex_opt,
-        )
-    }
-    .map_err(|e| map_hresult(e.code(), "create fog froxel volume"))?;
-    let resource = tex_opt
-        .ok_or_else(|| RenderError::Other("create fog froxel volume returned None".to_string()))?;
+    let resource = create_committed_texture(
+        device,
+        &desc,
+        // Rest sampled; the graph drives both transitions (see the fn doc).
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+        None,
+        "fog froxel volume",
+    )?;
 
     let uav_desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
         Format: DXGI_FORMAT_R16G16B16A16_FLOAT,

@@ -67,6 +67,7 @@ mod set_writes;
 mod shadow_receivers;
 mod sky;
 mod spirv_inputs;
+mod staged_texture;
 mod streamline;
 mod swapchain;
 #[cfg(test)]

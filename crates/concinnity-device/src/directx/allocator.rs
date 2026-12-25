@@ -596,21 +596,7 @@ fn new_heap(device: &ID3D12Device, key: PoolKey, size: u64) -> RenderResult<ID3D
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::directx::test_gpu::test_device;
-    use concinnity_testing::OnGpu;
-
-    fn allocator() -> Option<OnGpu<DeviceAllocator>> {
-        let device = test_device()?;
-        let queue_desc = D3D12_COMMAND_QUEUE_DESC {
-            Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
-            ..Default::default()
-        };
-        // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the
-        // new COM object lands in a binding that owns it.
-        let queue: ID3D12CommandQueue =
-            unsafe { device.CreateCommandQueue(&raw const queue_desc) }.ok()?;
-        Some(device.map(|device| DeviceAllocator::new(&device, &queue, 3)))
-    }
+    use crate::directx::test_gpu::test_allocator;
 
     fn texture_desc(width: u32) -> D3D12_RESOURCE_DESC {
         D3D12_RESOURCE_DESC {
@@ -739,7 +725,7 @@ mod tests {
 
     #[test]
     fn the_small_alignment_is_asked_for_only_when_it_can_be_granted_on_gpu() {
-        let Some(alloc) = allocator() else {
+        let Some(alloc) = test_allocator() else {
             return;
         };
         // 64x64 RGBA8 is 16 KiB, inside one page, so it costs a tile instead of
@@ -765,7 +751,7 @@ mod tests {
 
     #[test]
     fn many_buffers_share_few_heaps_on_gpu() {
-        let Some(alloc) = allocator() else {
+        let Some(alloc) = test_allocator() else {
             return;
         };
         let buffers: Vec<PooledBuffer> = (0..512)
@@ -791,7 +777,7 @@ mod tests {
 
     #[test]
     fn placed_buffers_get_distinct_non_overlapping_storage_on_gpu() {
-        let Some(alloc) = allocator() else {
+        let Some(alloc) = test_allocator() else {
             return;
         };
         let write = |buffer: &PooledBuffer, byte: u8| {
@@ -834,7 +820,7 @@ mod tests {
 
     #[test]
     fn a_retired_object_is_held_until_its_retire_frame_on_gpu() {
-        let Some(alloc) = allocator() else {
+        let Some(alloc) = test_allocator() else {
             return;
         };
         // SAFETY: the device is live for the call and the new COM object lands in a binding that
@@ -857,7 +843,7 @@ mod tests {
 
     #[test]
     fn a_dropped_lease_is_withheld_until_its_retire_frame_on_gpu() {
-        let Some(alloc) = allocator() else {
+        let Some(alloc) = test_allocator() else {
             return;
         };
         let first = alloc
@@ -883,7 +869,7 @@ mod tests {
 
     #[test]
     fn a_texture_larger_than_the_cap_gets_its_own_heap_on_gpu() {
-        let Some(alloc) = allocator() else {
+        let Some(alloc) = test_allocator() else {
             return;
         };
         // 4096x4096 RGBA8 is 64 MiB, at the standard block cap; 8192 wide is
@@ -910,7 +896,7 @@ mod tests {
 
     #[test]
     fn gpu_written_textures_are_refused_by_the_pool_on_gpu() {
-        let Some(alloc) = allocator() else {
+        let Some(alloc) = test_allocator() else {
             return;
         };
         let mut desc = texture_desc(64);
@@ -927,7 +913,7 @@ mod tests {
 
     #[test]
     fn a_recycled_range_is_handed_out_again_after_it_retires_on_gpu() {
-        let Some(alloc) = allocator() else {
+        let Some(alloc) = test_allocator() else {
             return;
         };
         let first = alloc
