@@ -187,7 +187,9 @@ cargo xtask ab --base HEAD app.jsonl         # compare with the last commit
 planet example when none is named. `--at` picks the moment of the run the frame
 is saved at, and flags after `--` go to `cn bench`, such as
 `-- --graphics-api vulkan`. Runs go through `cn bench --state-dir`, so your own
-settings and saves neither affect them nor change.
+settings and saves neither affect them nor change. Their windows open in
+the background (`cn bench --background`); `--foreground` opens them in front,
+which a `--base` from before `cn` took that flag needs.
 
 A run that saves a frame steps its clock at a fixed 60 a second, so each run
 draws the same moment. A few pixels can still differ from one run to the next.

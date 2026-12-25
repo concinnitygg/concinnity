@@ -50,6 +50,8 @@ pub struct LaunchArgs {
     pub command: LaunchCommand,
     /// Install no log output.
     pub quiet: bool,
+    /// Open the window without asking to be in front or to have focus.
+    pub background: bool,
     /// Force the graphics-quality preset for this run, unsaved.
     pub graphics_quality: Option<QualityPreset>,
     /// Render with this graphics API, over the one chosen in the saved
@@ -206,6 +208,7 @@ impl LaunchArgs {
     pub const NONE: Self = Self {
         command: LaunchCommand::Run,
         quiet: false,
+        background: false,
         graphics_quality: None,
         graphics_api: None,
         window_mode: None,
@@ -233,6 +236,14 @@ impl LaunchArgs {
         screenshot_at: Vec::new(),
         report: None,
     };
+
+    /// Tell the process how this launch's windows open, before the first one
+    /// does: a launch in the background fixes that for the rest of the process.
+    pub fn apply_window_policy(&self) {
+        if self.background {
+            crate::window::policy::open_in_background();
+        }
+    }
 
     /// Whether the launch benchmarks its world.
     pub fn benchmarks(&self) -> bool {

@@ -9,10 +9,28 @@
 //! Default is permissive, so a shipped binary behaves exactly as it did; a
 //! headless host forbids windows up front and gets a panic naming the backend
 //! instead of a hang.
+//!
+//! A second latch says how a window opens. Default is in front of every app's,
+//! with focus; a run nobody is waiting to see, such as a test's or a capture's,
+//! neither brings its window to the front nor asks for focus, when it opens
+//! and when it changes mode. The window is still on screen, so it draws and
+//! presents as one in front does.
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
 static FORBIDDEN: AtomicBool = AtomicBool::new(false);
+static BACKGROUND: AtomicBool = AtomicBool::new(false);
+
+/// Open every window of the rest of the process without asking for it to be
+/// in front or to have focus.
+pub fn open_in_background() {
+    BACKGROUND.store(true, Ordering::SeqCst);
+}
+
+/// Whether a window opens without coming to the front or asking for focus.
+pub fn opens_in_background() -> bool {
+    BACKGROUND.load(Ordering::SeqCst)
+}
 
 /// Forbid window creation for the rest of the process, until [`allow_windows`].
 ///

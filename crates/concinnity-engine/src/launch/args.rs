@@ -15,6 +15,7 @@ impl LaunchArgs {
         let Self {
             command: _,
             quiet,
+            background,
             graphics_quality,
             graphics_api,
             window_mode,
@@ -49,6 +50,7 @@ impl LaunchArgs {
             None => {}
         };
         switch("quiet", quiet.then_some(true));
+        switch("background", background.then_some(true));
         switch("graphics-validation", *graphics_validation);
         switch("upscaling", *upscaling);
         switch("ssao", *ssao);
@@ -140,6 +142,7 @@ mod tests {
         let all = LaunchArgs {
             command: LaunchCommand::Bench,
             quiet: true,
+            background: true,
             graphics_quality: Some(QualityPreset::Ultra),
             graphics_api: Some(Platform::Vulkan),
             window_mode: Some(WindowMode::Fullscreen),

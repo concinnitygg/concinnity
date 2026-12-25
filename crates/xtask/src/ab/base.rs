@@ -19,6 +19,9 @@ const VENDOR_PINS: &str = "crates/concinnity-cli/src/vendor";
 // flags of `cn bench` a comparison runs it with.
 const CLI_PAGE: &str = "docs/user/cli.md";
 const FLAGS: [&str; 2] = ["--state-dir <", "--report <"];
+// The flag that keeps a run's window in the background, which only a run in
+// the foreground does without.
+const BACKGROUND: &str = "--background";
 
 /// A commit's files, and where they build to.
 pub(super) struct Base {
@@ -33,8 +36,14 @@ pub(super) struct Base {
 
 impl Base {
     /// Check out the commit `name` names, in the repository at `root`, under
-    /// `folder`, to run `app` from.
-    pub(super) fn check_out(root: &Path, folder: &Path, name: &str, app: &App) -> io::Result<Self> {
+    /// `folder`, to run `app` from, with its windows in the `background` or not.
+    pub(super) fn check_out(
+        root: &Path,
+        folder: &Path,
+        name: &str,
+        app: &App,
+        background: bool,
+    ) -> io::Result<Self> {
         let commit = format!("{name}^{{commit}}");
         let commit = cmd::git(
             root,
@@ -47,7 +56,7 @@ impl Base {
             tree: folder.join("tree"),
             target: folder.join("target"),
         };
-        base.check_flags(root, name)?;
+        base.check_flags(root, name, background)?;
         base.fill(root)?;
         base.app = app.in_tree(root, &base.tree);
         base.vendor(root, Self::fetch)?;
@@ -55,15 +64,21 @@ impl Base {
     }
 
     // Refuse a commit whose `cn` a comparison cannot run, before it is built.
-    fn check_flags(&self, root: &Path, name: &str) -> io::Result<()> {
+    fn check_flags(&self, root: &Path, name: &str, background: bool) -> io::Result<()> {
         let page = cmd::git(root, &["show", &format!("{}:{CLI_PAGE}", self.commit)]);
         let page = page.unwrap_or_default();
-        if FLAGS.iter().all(|flag| page.contains(flag)) {
-            return Ok(());
+        if !FLAGS.iter().all(|flag| page.contains(flag)) {
+            return Err(io::Error::other(format!(
+                "{name} is too old to compare with: its `cn bench` has no `--state-dir` and `--report`"
+            )));
         }
-        Err(io::Error::other(format!(
-            "{name} is too old to compare with: its `cn bench` has no `--state-dir` and `--report`"
-        )))
+        if background && !page.contains(BACKGROUND) {
+            return Err(io::Error::other(format!(
+                "{name} is from before `cn bench` took `{BACKGROUND}`: pass --foreground to \
+                 compare with it"
+            )));
+        }
+        Ok(())
     }
 
     // Make the tree hold the commit's files. The record of what it holds is
@@ -234,7 +249,7 @@ mod tests {
         let before = state();
         let holds = |name: &str| {
             let app = app(&repo, "kept.txt");
-            let base = Base::check_out(&repo, &folder, name, &app).unwrap();
+            let base = Base::check_out(&repo, &folder, name, &app, false).unwrap();
             let read = |file: &str| fs::read_to_string(base.tree.join(file)).ok();
             assert_eq!(read("vendor/tool").as_deref(), Some("ours"));
             (read("kept.txt"), read("gone.txt"), read("new.txt"))
@@ -256,7 +271,7 @@ mod tests {
             "ours"
         );
         let any = app(&repo, "kept.txt");
-        assert!(Base::check_out(&repo, &folder, "no-such-ref", &any).is_err());
+        assert!(Base::check_out(&repo, &folder, "no-such-ref", &any, false).is_err());
     }
 
     // Git keeps each file's time in its index and brings it up to date as it
@@ -273,7 +288,7 @@ mod tests {
         let before = index();
 
         let any = app(&repo, &pins);
-        Base::check_out(&repo, &dir.join("base"), "main", &any).unwrap();
+        Base::check_out(&repo, &dir.join("base"), "main", &any, false).unwrap();
         super::super::checkout(&repo).unwrap();
         assert!(index() == before, "the index was rewritten");
 
@@ -332,7 +347,7 @@ mod tests {
         dir.write("else/a.jsonl", "");
         let check_out = |file: &str| {
             let app = app(&repo, file);
-            Base::check_out(&repo, &dir.join("base"), "main", &app)
+            Base::check_out(&repo, &dir.join("base"), "main", &app, false)
         };
         for file in ["new.jsonl", "../else/a.jsonl"] {
             assert!(check_out(file).is_ok(), "{file}");
@@ -352,9 +367,21 @@ mod tests {
         let dir = TempTree::new();
         let repo = repository(&dir, &[(CLI_PAGE, "`--state-dir <DIR>`")]);
         let any = app(&repo, CLI_PAGE);
-        let refused = Base::check_out(&repo, &dir.join("base"), "main", &any).err();
+        let refused = Base::check_out(&repo, &dir.join("base"), "main", &any, false).err();
         let refused = refused.unwrap().to_string();
         assert!(refused.starts_with("main is too old"), "{refused}");
+        assert!(!dir.join("base").exists());
+    }
+
+    // A base from before the flag runs in the foreground or not at all.
+    #[test]
+    fn a_commit_without_the_background_flag_is_refused_unless_it_runs_in_front() {
+        let dir = TempTree::new();
+        let repo = repository(&dir, &[PAGE]);
+        let any = app(&repo, CLI_PAGE);
+        let refused = Base::check_out(&repo, &dir.join("base"), "main", &any, true).err();
+        let refused = refused.unwrap().to_string();
+        assert!(refused.contains("pass --foreground"), "{refused}");
         assert!(!dir.join("base").exists());
     }
 }

@@ -137,6 +137,7 @@ impl LaunchArgs {
         };
         match (flag.name, value) {
             ("quiet", None) => self.quiet = true,
+            ("background", None) => self.background = true,
             ("graphics-validation", None) => {
                 toggle(&mut self.graphics_validation, on, flag.name)?;
             }
@@ -293,6 +294,7 @@ mod tests {
         let args = parse(&[
             "bench",
             "-q",
+            "--background",
             "--vsync",
             "--no-hud",
             "--limit-fps",
@@ -338,6 +340,7 @@ mod tests {
             LaunchArgs {
                 command: LaunchCommand::Bench,
                 quiet: true,
+                background: true,
                 graphics_quality: Some(QualityPreset::Ultra),
                 graphics_api: Some(Platform::Vulkan),
                 window_mode: Some(WindowMode::Fullscreen),

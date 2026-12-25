@@ -40,7 +40,10 @@ impl LaunchScope for HostScope {
     const COMMAND: LaunchCommand = LaunchCommand::Run;
 
     fn offers(flag: &LaunchFlag) -> bool {
-        matches!(flag.name, "graphics-api" | "graphics-validation")
+        matches!(
+            flag.name,
+            "background" | "graphics-api" | "graphics-validation"
+        )
     }
 }
 
@@ -201,9 +204,10 @@ mod tests {
         let names: Vec<_> = LaunchArgsArg::<HostScope>::flags()
             .map(|flag| flag.name)
             .collect();
-        assert_eq!(names.len(), 2, "{names:?}");
+        assert_eq!(names.len(), 3, "{names:?}");
         assert!(parse::<HostScope>(&["--limit-frames", "5"]).is_err());
-        let args = parse::<HostScope>(&["--no-graphics-validation"]).unwrap();
+        let args = parse::<HostScope>(&["--no-graphics-validation", "--background"]).unwrap();
+        assert!(args.background);
         assert_eq!(args.graphics_validation, Some(false));
     }
 

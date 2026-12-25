@@ -14,6 +14,7 @@ pub(crate) fn run(root: &Path, args: &RunArgs, out: Option<&Path>) -> io::Result
     let out: PathBuf = out.map_or_else(|| Ok(folder.clone()), std::path::absolute)?;
     let cn = build_cn(root, None, args.release)?;
     println!("running {}", app.file.display());
+    let flags = args.flags();
     let ran = Launch {
         cn: &cn,
         app: &app,
@@ -21,7 +22,7 @@ pub(crate) fn run(root: &Path, args: &RunArgs, out: Option<&Path>) -> io::Result
         state: &folder.join("state"),
         purpose: Purpose::Frame(args.at),
         validate: true,
-        flags: &args.flags,
+        flags: &flags,
         timeout: args.timeout(),
     }
     .run()?;

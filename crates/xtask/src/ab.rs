@@ -33,7 +33,13 @@ pub(crate) fn run(root: &Path, args: &Args) -> io::Result<()> {
     let app = args.run.app(root)?;
     let (_held, folder) = hold(root)?;
     let folder = folder.join("ab");
-    let base = Base::check_out(root, &folder.join("base"), &args.base, &app)?;
+    let base = Base::check_out(
+        root,
+        &folder.join("base"),
+        &args.base,
+        &app,
+        !args.run.foreground,
+    )?;
     let before = Side {
         name: "before",
         cn: build_cn(&base.tree, Some(&base.target), args.run.release)?,
@@ -89,6 +95,7 @@ impl Side {
     // no frame times to give.
     fn run(&self, folder: &Path, round: u32, args: &Args) -> io::Result<Run> {
         let folder = folder.join(self.name);
+        let flags = args.run.flags();
         let launch = |name: &str, purpose| {
             Launch {
                 cn: &self.cn,
@@ -98,7 +105,7 @@ impl Side {
                 purpose,
                 // It costs time, and would measure itself.
                 validate: false,
-                flags: &args.run.flags,
+                flags: &flags,
                 timeout: args.run.timeout(),
             }
             .run()

@@ -365,7 +365,7 @@ pub(crate) fn set_window_mode(state: &mut WindowState, mode: WindowMode) {
                     80,
                     rect.right - rect.left,
                     rect.bottom - rect.top,
-                    SWP_FRAMECHANGED | SWP_NOZORDER,
+                    placed(SWP_FRAMECHANGED | SWP_NOZORDER),
                 )
             };
             if let Err(e) = moved {
@@ -391,7 +391,7 @@ pub(crate) fn set_window_mode(state: &mut WindowState, mode: WindowMode) {
                         rect.top,
                         rect.right - rect.left,
                         rect.bottom - rect.top,
-                        SWP_FRAMECHANGED | SWP_NOZORDER,
+                        placed(SWP_FRAMECHANGED | SWP_NOZORDER),
                     )
                 };
                 if let Err(e) = moved {
@@ -400,8 +400,14 @@ pub(crate) fn set_window_mode(state: &mut WindowState, mode: WindowMode) {
             }
         }
     }
+    // A window in the background is shown as it is, not activated.
+    let show = if concinnity_engine::window::policy::opens_in_background() {
+        SW_SHOWNA
+    } else {
+        SW_SHOW
+    };
     // SAFETY: `hwnd` is this window's live handle; showing it borrows nothing.
-    let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+    let _ = unsafe { ShowWindow(hwnd, show) };
 }
 
 // Resize the window's content area in windowed mode; a borderless or
@@ -433,11 +439,21 @@ pub(crate) fn set_window_size(state: &WindowState, width: u32, height: u32) {
             0,
             rect.right - rect.left,
             rect.bottom - rect.top,
-            SWP_NOMOVE | SWP_NOZORDER,
+            placed(SWP_NOMOVE | SWP_NOZORDER),
         )
     };
     if let Err(e) = resized {
         tracing::warn!("window size: SetWindowPos failed: {e}");
+    }
+}
+
+// The flags of a `SetWindowPos` that moves, sizes or restyles the window. The
+// call activates the window unless told not to, as one in the background is.
+fn placed(flags: SET_WINDOW_POS_FLAGS) -> SET_WINDOW_POS_FLAGS {
+    if concinnity_engine::window::policy::opens_in_background() {
+        flags | SWP_NOACTIVATE
+    } else {
+        flags
     }
 }
 
@@ -775,7 +791,7 @@ pub(crate) fn create_window(
                 0,
                 0,
                 0,
-                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                placed(SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER),
             )
         };
         if let Err(e) = restyled {
@@ -835,10 +851,30 @@ pub(crate) fn create_window(
     }
     .map_err(|e| format!("CreateWindowExW: {e}"))?;
 
-    // SAFETY: `hwnd` is the window just created and still owned here; showing it borrows nothing.
-    let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
-    // SW_SHOW can leave the launching terminal or browser in front.
-    bring_to_front(hwnd);
+    if concinnity_engine::window::policy::opens_in_background() {
+        // Shown under every other window and not activated, so the foreground
+        // window keeps its place and the focus.
+        // SAFETY: `hwnd` is the window just created and still owned here; showing it borrows nothing.
+        let shown = unsafe {
+            SetWindowPos(
+                hwnd,
+                Some(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            )
+        };
+        if let Err(e) = shown {
+            tracing::warn!("SetWindowPos failed: {e}");
+        }
+    } else {
+        // SAFETY: `hwnd` is the window just created and still owned here; showing it borrows nothing.
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+        // SW_SHOW can leave the launching terminal or browser in front.
+        bring_to_front(hwnd);
+    }
 
     let mut win_state = fresh_window_state(
         hwnd,

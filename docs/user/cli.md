@@ -75,6 +75,7 @@ Usage: `cn run [OPTIONS]`
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
 - `--platform <PLATFORM>`: Run in a web browser instead of here. One of `web`.
 - `--from <DIR>`: Serve the web export already in this folder.
+- `--background`: Open the window without asking to be in front or to have focus.
 - `--graphics-quality <PRESET>`: Force the graphics-quality preset for this run. One of `auto`, `low`, `medium`, `high`, `ultra`, `custom`.
 - `--graphics-api <API>`: Render with this graphics API. One of `metal`, `directx`, `vulkan`.
 - `--window-mode <MODE>`: Open the window in this mode. One of `windowed`, `fullscreen`, `borderless`.
@@ -120,6 +121,7 @@ Usage: `cn bench [OPTIONS]`
 
 - `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's `assets/` folder that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
+- `--background`: Open the window without asking to be in front or to have focus.
 - `--graphics-quality <PRESET>`: Force the graphics-quality preset for this run. One of `auto`, `low`, `medium`, `high`, `ultra`, `custom`.
 - `--graphics-api <API>`: Render with this graphics API. One of `metal`, `directx`, `vulkan`.
 - `--window-mode <MODE>`: Open the window in this mode. One of `windowed`, `fullscreen`, `borderless`.
@@ -339,6 +341,7 @@ Usage: `cn serve [OPTIONS]`
 - `--port <PORT>`: Listen on this port alone. Without it, the port in the tool's settings or 8777, else the next free one after it.
 - `--dev`: Also answer the page Vite's dev server serves, on port 8777, where it sends the page's calls.
 - `--settings <FILE>`: Read the tool's settings from this file instead of the per-user one.
+- `--background`: Open the window without asking to be in front or to have focus.
 - `--graphics-api <API>`: Render with this graphics API. One of `metal`, `directx`, `vulkan`.
 - `--[no-]graphics-validation`: Turn the graphics API's validation layer on or off (default: on in debug builds).
 
@@ -365,6 +368,7 @@ Usage: `cn mcp [OPTIONS]`
 - `--standalone`: Host sessions here over stdio alone, apart from any running server.
 - `--port <PORT>`: Listen on this port alone when no server is running.
 - `--settings <FILE>`: Read the tool's settings from this file instead of the per-user one.
+- `--background`: Open the window without asking to be in front or to have focus.
 - `--graphics-api <API>`: Render with this graphics API. One of `metal`, `directx`, `vulkan`.
 - `--[no-]graphics-validation`: Turn the graphics API's validation layer on or off (default: on in debug builds).
 
