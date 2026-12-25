@@ -1,8 +1,9 @@
-// Final composite: bloom onto the exposed HDR scene, then either the SDR
-// chain (ACES tonemap, gamma 2.2, FXAA, color-grading LUT) or the HDR EDR
-// passthrough, plus the vignette, the scene-transition fade, the dither ahead
-// of an integer target's quantization, and the G-buffer channel views. Single
-// source for every backend; pairs with `fullscreen_vertex` in fullscreen.hlsl.
+// Final composite: bloom onto the exposed HDR scene and the color grade over
+// both, then either the SDR chain (ACES tonemap, gamma 2.2, FXAA,
+// color-grading LUT) or the HDR EDR passthrough, plus the vignette, the
+// scene-transition fade, the dither ahead of an integer target's quantization,
+// and the G-buffer channel views. Single source for every backend; pairs with
+// `fullscreen_vertex` in fullscreen.hlsl.
 //
 // Each source is a texture and a `SamplerState`: Vulkan binds the textures at
 // 0..7 and their samplers at 8..15. The register numbers are the Metal indices
@@ -10,7 +11,7 @@
 // alike. Textures 3-7 are declared but sampled only while a channel view is
 // active.
 
-// Layout matches `CompositeParams` in render_types.rs (64 B): the
+// Layout matches `CompositeParams` in render_types.rs (84 B): the
 // `PostProcessParams` fields followed by the fade, the channel-view selector,
 // the depth view's distance range, whether the reactive mask was written, and
 // the night-vision weight.
@@ -32,6 +33,14 @@ struct CompositeParams
     // 1.0 = run the FXAA edge filter on the SDR path; 0.0 = skip it (the Off
     // anti-aliasing mode). Ignored on the HDR path, which never runs FXAA.
     float fxaa;
+    // The color grade: each color's distance from its own luminance, the
+    // exponent on its ratio to middle gray, and the white balance's linear
+    // red, green and blue gains. 1.0 each leaves the color as lit.
+    float saturation;
+    float contrast;
+    float balance_r;
+    float balance_g;
+    float balance_b;
     // Scene-transition fade to black in [0, 1]. 0 leaves the frame untouched.
     float fade;
     // Channel view selector (ViewMode discriminant): 0 composites the scene;
@@ -167,8 +176,28 @@ float night_weight(float3 c)
     return post.night_vision * rod_share(y * post.night_nits);
 }
 
+// Middle gray in scene-linear light, which the grade's contrast leaves alone.
+static const float GRADE_PIVOT = 0.18;
+
+// Whether the color grade changes any color.
+bool grade_active()
+{
+    return post.saturation != 1.0 || post.contrast != 1.0
+        || post.balance_r != 1.0 || post.balance_g != 1.0 || post.balance_b != 1.0;
+}
+
+// Scene-linear color `c` graded: white balance, then saturation around its
+// luminance, then contrast around middle gray in each channel.
+float3 scene_grade(float3 c)
+{
+    c *= float3(post.balance_r, post.balance_g, post.balance_b);
+    float y = dot(c, float3(0.2126, 0.7152, 0.0722));
+    c = max(lerp((float3)(y), c, post.saturation), (float3)(0.0));
+    return GRADE_PIVOT * pow(c * (1.0 / GRADE_PIVOT), (float3)(post.contrast));
+}
+
 // Scene color = exposed HDR resolve + bloom, blended toward night vision when
-// `night` is set. Exposure scales the HDR tap
+// `night` is set, then graded. Exposure scales the HDR tap
 // only - the bloom mip already carries the exposure applied in the prefilter.
 // The bloom sample is skipped when bloom is disabled so an uninitialized bloom
 // target is never read.
@@ -182,6 +211,11 @@ float3 scene_sample(float2 uv, bool night)
     if (night)
     {
         c = lerp(c, scotopic_luminance(c) * SCOTOPIC_TINT, night_weight(c));
+    }
+    [branch]
+    if (grade_active())
+    {
+        c = scene_grade(c);
     }
     return c;
 }

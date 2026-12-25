@@ -139,7 +139,7 @@ pub(super) fn create_composite_root_signature(
     let sig = RootSig::new()
         .srv_table(composite::HDR, 1, Visibility::Pixel)
         .srv_table(composite::BLOOM, 1, Visibility::Pixel)
-        // [2] CompositeParams (the 9 PostProcessParams tunables, the
+        // [2] CompositeParams (the 14 PostProcessParams tunables, the
         // scene-transition fade, the view mode and the depth view's range). The
         // count must cover the whole struct: constants past `Num32BitValues`
         // read as zero in the shader, which silently disabled the `fxaa` flag

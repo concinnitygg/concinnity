@@ -13,8 +13,8 @@
 //! authored baseline and leaves the picture alone, exactly as relaunching would.
 
 use crate::components::{
-    AmbientOcclusion, Bloom, DirectionalLight, Exposure, GraphicsConfig, IndirectLighting,
-    PlanetDetail, Reflections, Relevance, Shadows, Vignette, VolumetricFog,
+    AmbientOcclusion, Bloom, ColorGrade, DirectionalLight, Exposure, GraphicsConfig,
+    IndirectLighting, PlanetDetail, Reflections, Relevance, Shadows, Vignette, VolumetricFog,
 };
 use crate::ecs::{AssetFields, World};
 use crate::render::config::ResolvedGraphics;
@@ -41,6 +41,7 @@ pub(crate) const LIVE_SETTINGS_FIELDS: &[(&str, &[&str])] = &[
     ("exposure", Exposure::LIVE_PARAMS),
     ("bloom", Bloom::LIVE_PARAMS),
     ("vignette", Vignette::LIVE_PARAMS),
+    ("color_grade", ColorGrade::LIVE_PARAMS),
     ("planet_detail", PlanetDetail::LIVE_PARAMS),
     ("relevance", Relevance::LIVE_PARAMS),
 ];
@@ -154,6 +155,7 @@ fn copy_look(dst: &mut ResolvedGraphics, src: &ResolvedGraphics) -> bool {
         | dst.exposure.copy_live(&src.exposure)
         | dst.bloom.copy_live(&src.bloom)
         | dst.vignette.copy_live(&src.vignette)
+        | dst.color_grade.copy_live(&src.color_grade)
         | dst.relevance.copy_live(&src.relevance)
 }
 

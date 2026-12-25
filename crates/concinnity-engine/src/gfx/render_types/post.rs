@@ -1,8 +1,32 @@
 //! Post-process layouts: the parameter blocks of the screen-space and composite passes.
 
+/// The color grade the composite applies to the exposed scene ahead of the
+/// tone curve: the white balance, then the saturation, then the contrast.
+/// Resolved from the `ColorGrade` section. 20 bytes.
+#[derive(Copy, Clone, Debug, PartialEq, bytemuck::NoUninit)]
+#[repr(C)]
+pub struct ColorGradeParams {
+    /// Each color's distance from its own luminance, as a multiple of what
+    /// was lit. 1 leaves it.
+    pub saturation: f32,
+    /// The exponent on each channel's ratio to middle gray. 1 leaves it.
+    pub contrast: f32,
+    /// Linear red, green and blue gains that leave white's luminance alone.
+    pub balance: [f32; 3],
+}
+
+impl ColorGradeParams {
+    /// The grade that leaves every color as lit, which the composite skips.
+    pub const NEUTRAL: Self = Self {
+        saturation: 1.0,
+        contrast: 1.0,
+        balance: [1.0; 3],
+    };
+}
+
 /// The authored half of [`PostProcessParams`]: everything the `Bloom`,
-/// `Exposure`, `Vignette`, `ColorLut` and `AntiAliasing` assets (or a settings
-/// slider) resolve to. Carries no display-output flag, so a
+/// `Exposure`, `Vignette`, `ColorGrade`, `ColorLut` and `AntiAliasing` assets
+/// (or a settings slider) resolve to. Carries no display-output flag, so a
 /// live push can never disturb the EDR path the backend negotiated at init.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct PostProcessTunables {
@@ -26,6 +50,8 @@ pub struct PostProcessTunables {
     /// pass; `0.0` skips it (the `Off` anti-aliasing mode). Resolved from
     /// `AntiAliasing.mode`: on for `Fxaa` and `Taa`, off for `Off`.
     pub fxaa: f32,
+    /// The color grade.
+    pub grade: ColorGradeParams,
 }
 
 impl PostProcessTunables {
@@ -38,6 +64,7 @@ impl PostProcessTunables {
         vignette: 0.0,
         lut_strength: 0.0,
         fxaa: 0.0,
+        grade: ColorGradeParams::NEUTRAL,
     };
 }
 
@@ -45,7 +72,7 @@ impl PostProcessTunables {
 /// defaults), plus the two display-output flags the backend resolves from the
 /// display's EDR capability at init. Pushed verbatim to the bloom prefilter and
 /// composite fragment shaders, so the layout must stay in sync with the
-/// `PostUniforms` struct in those shaders. 36 bytes.
+/// `PostUniforms` struct in those shaders. 56 bytes.
 #[derive(Copy, Clone, Debug, bytemuck::NoUninit)]
 #[repr(C)]
 pub struct PostProcessParams {
@@ -85,6 +112,8 @@ pub struct PostProcessParams {
     /// `Off`. Always ignored on the HDR path, which never runs FXAA. Stored
     /// as a float so the shader branches on `> 0.5` without a cast.
     pub fxaa: f32,
+    /// The color grade. Read by the composite only.
+    pub grade: ColorGradeParams,
 }
 
 impl PostProcessParams {
@@ -101,6 +130,7 @@ impl PostProcessParams {
             vignette,
             lut_strength,
             fxaa,
+            grade,
         } = tunables;
         self.bloom_intensity = bloom_intensity;
         self.bloom_threshold = bloom_threshold;
@@ -109,13 +139,14 @@ impl PostProcessParams {
         self.vignette = vignette;
         self.lut_strength = lut_strength;
         self.fxaa = fxaa;
+        self.grade = grade;
     }
 }
 
 /// Fragment constants for the composite pass: the authored post-process
 /// tunables plus the scene-transition fade the backend owns. Pushed verbatim to
 /// the composite fragment shader, so the layout must stay in sync with the
-/// `CompositeParams` struct there. 64 bytes.
+/// `CompositeParams` struct there. 84 bytes.
 ///
 /// The fade is not a `PostProcessParams` field because that struct is resolved
 /// from the settings assets and re-pushed whenever a settings slider

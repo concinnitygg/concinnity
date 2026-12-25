@@ -226,7 +226,7 @@ mod tests {
     use super::*;
     use crate::webgpu::TestGpu;
     use concinnity_engine::gfx::render_types::{
-        CompositeView, PostProcessParams, PostProcessTunables, TextVertex,
+        ColorGradeParams, CompositeView, PostProcessParams, PostProcessTunables, TextVertex,
     };
     use concinnity_engine::render::output::hdr::HdrOutputMode;
 
@@ -251,6 +251,7 @@ mod tests {
             vignette: 0.0,
             lut_strength: 0.0,
             fxaa: 0.0,
+            grade: ColorGradeParams::NEUTRAL,
         })
     }
 
@@ -313,8 +314,18 @@ mod tests {
         // The output's pixels after `frame` with `calls` over it, `ROW` bytes
         // to a row.
         fn draw(&self, frame: &mut Frame, calls: &[TextDrawCall]) -> Vec<u8> {
+            self.draw_graded(frame, calls, ColorGradeParams::NEUTRAL)
+        }
+
+        // As `draw`, with the scene under `grade`.
+        fn draw_graded(
+            &self,
+            frame: &mut Frame,
+            calls: &[TextDrawCall],
+            grade: ColorGradeParams,
+        ) -> Vec<u8> {
             let (device, queue) = (&self.gpu.device, &self.gpu.queue);
-            let post = sdr(1.0);
+            let post = PostProcessParams { grade, ..sdr(1.0) };
             let view = CompositeView {
                 near: 0.1,
                 view_distance: None,
@@ -450,6 +461,36 @@ mod tests {
         let (dark, bright) = (pixel(&dark, MIDDLE, MIDDLE), pixel(&bright, MIDDLE, MIDDLE));
         assert!(dark.iter().all(|&c| c <= 2), "{dark:?}");
         assert!(bright.iter().all(|&c| c >= 128), "{bright:?}");
+    }
+
+    // The color grade moves the scene's color: a warm balance lifts red over
+    // blue on a gray scene, and no saturation grays a colored one.
+    #[test]
+    fn the_composite_grades_the_scene_on_gpu() {
+        let Some(fixture) = Fixture::new() else {
+            return;
+        };
+        let mut gray = fixture.frame([0.3, 0.3, 0.3, 1.0], &[]);
+        let plain = fixture.draw(&mut gray, &[]);
+        let warm = ColorGradeParams {
+            balance: [1.25, 1.0, 0.75],
+            ..ColorGradeParams::NEUTRAL
+        };
+        let warm = fixture.draw_graded(&mut gray, &[], warm);
+        let mut orange = fixture.frame([0.6, 0.2, 0.05, 1.0], &[]);
+        let colorless = ColorGradeParams {
+            saturation: 0.0,
+            ..ColorGradeParams::NEUTRAL
+        };
+        let colorless = fixture.draw_graded(&mut orange, &[], colorless);
+        fixture.assert_no_errors();
+        let [r, g, b] = pixel(&plain, MIDDLE, MIDDLE);
+        assert!(r == g && g == b, "{:?}", [r, g, b]);
+        let [r, g, b] = pixel(&warm, MIDDLE, MIDDLE);
+        assert!(r > g + 4 && g > b + 4, "{:?}", [r, g, b]);
+        let [r, g, b] = pixel(&colorless, MIDDLE, MIDDLE);
+        assert!(r.abs_diff(g) <= 1 && g.abs_diff(b) <= 1, "{:?}", [r, g, b]);
+        assert!(g > 16, "{:?}", [r, g, b]);
     }
 
     // The overlay draws over the composite in call order, each call under its

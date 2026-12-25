@@ -45,7 +45,7 @@ fn moves_sample_count(
 // The live group a `live` change rides.
 fn live_change(live: &mut LiveChanges, change: &ParamChange) {
     match (change.asset, change.key) {
-        ("Bloom" | "Vignette" | "ColorLut", _) | ("Exposure", "ev") => {
+        ("Bloom" | "Vignette" | "ColorGrade" | "ColorLut", _) | ("Exposure", "ev") => {
             live.post_process = true;
         }
         ("IndirectLighting", "ambient_intensity") => live.ambient = true,

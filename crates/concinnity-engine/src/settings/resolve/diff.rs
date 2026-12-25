@@ -40,6 +40,7 @@ impl SettingsDiff {
         a.exposure.changed_params(&b.exposure, &mut changes);
         a.bloom.changed_params(&b.bloom, &mut changes);
         a.vignette.changed_params(&b.vignette, &mut changes);
+        a.color_grade.changed_params(&b.color_grade, &mut changes);
         if a.lut_strength != b.lut_strength {
             push::<ColorLut>(&mut changes, "ColorLut", "strength");
         }

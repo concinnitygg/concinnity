@@ -921,6 +921,7 @@ fn every_diffed_field_declares_its_apply_class() {
     declares::<Exposure>(&["ev"]);
     declares::<Bloom>(&["intensity", "threshold", "knee"]);
     declares::<Vignette>(&["strength"]);
+    declares::<crate::components::ColorGrade>(&["saturation", "contrast", "warmth"]);
     declares::<ColorLut>(&["strength"]);
     declares::<IndirectLighting>(&["ambient_intensity"]);
     declares::<Display>(&["hdr", "pq"]);
