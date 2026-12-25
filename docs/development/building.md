@@ -297,6 +297,12 @@ Formatting, `links`, `cargo deny` and the web apps run in their own jobs on
 Linux. The Linux tests run once, in the coverage job, which runs the suites
 with them, and the vendored binaries come from a cached action.
 
+On Windows the build job builds and tests the workspace crates at opt-level 0,
+through a Cargo config file it writes, while their dependencies stay at the
+dev profile's level. To reproduce a failure that shows up only there, set
+`CARGO_PROFILE_DEV_OPT_LEVEL=0`, which builds the dependencies unoptimized as
+well.
+
 A change that touches only hand-written Markdown (the pages under `docs/`
 outside the generated ones, the root `.md` files, or the skills under
 `.agents/skills/`) needs only `cargo xtask ci links`.
