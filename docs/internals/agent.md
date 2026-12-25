@@ -338,11 +338,13 @@ the journal never see it. `session-open` takes an absolute file only when it
 is in that folder.
 
 The copies are the application's entries the areas reference, closed over what
-those reference (`stage/deps.rs`). When several applications include the
-areas, they come from the one the prompt is about, else the first. A copy drops its references to the
-application's cameras, lights, behaviors, stories and interface. One of those
-an area names itself is copied all the same, since the area would not load
-without it. The stage is written again at each look.
+those reference (`stage/deps.rs`), and its `Variables` when the areas declare
+none, as behaviors use those by variable name and not by `$id`. When several
+applications include the areas, they come from the one the prompt is about,
+else the first. A copy drops its references to the application's cameras,
+lights, behaviors, stories and interface. One of those an area names itself is
+copied all the same, since the area would not load without it. The stage is
+written again at each look.
 
 A task that holds only loose files has no stage: a look at it opens the whole
 application, the one its prompt is about or the project's only one. So does a

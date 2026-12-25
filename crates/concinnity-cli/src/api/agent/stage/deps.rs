@@ -1,6 +1,7 @@
 //! What an area's entries reference elsewhere in the application, and what
 //! that references in turn: copied to the area's stage, so its materials,
-//! meshes and prefabs look there as they do in the application.
+//! meshes and prefabs look there as they do in the application. The
+//! application's `Variables` come too, which behaviors use by variable name.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -16,7 +17,8 @@ use serde_json::Value;
 /// and with their file paths read from `root`. A copy lets go of what
 /// [`left_out`] says a stage has no use for; one the area itself names is
 /// copied whatever it is, as the area's files do not load without it. A name
-/// nothing declares is left for the check to report.
+/// nothing declares is left for the check to report. The application's
+/// `Variables` are copied unless `own` declares its own, as a world has one.
 pub(super) fn needed(own: &[SourcedEntry], elsewhere: &[SourcedEntry], root: &Path) -> Vec<Value> {
     let declared: HashSet<&str> = own.iter().filter_map(|s| entry_id(&s.entry)).collect();
     let mut by_id: HashMap<&str, usize> = HashMap::new();
@@ -37,6 +39,10 @@ pub(super) fn needed(own: &[SourcedEntry], elsewhere: &[SourcedEntry], root: &Pa
         .flat_map(|s| names(&s.entry))
         .filter_map(|name| find(&name))
         .collect();
+    let variables = |s: &SourcedEntry| entry_type(&s.entry) == Some(RegisteredType::Variables);
+    if !own.iter().any(variables) {
+        wanted.extend(elsewhere.iter().position(variables));
+    }
     while let Some(at) = wanted.pop_front() {
         if copies.contains_key(&at) {
             continue;
