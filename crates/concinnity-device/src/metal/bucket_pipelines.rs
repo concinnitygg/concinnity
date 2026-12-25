@@ -5,6 +5,7 @@
 
 use concinnity_engine::components::ShaderPrograms;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::shader::bucket_host::rebuild_installed;
 use concinnity_engine::render::shader::programs::surface::SurfaceVariant;
 use concinnity_engine::render::shader::programs::{ShaderProgram, shared, surface};
 use concinnity_engine::render::shader::world_pipelines::replace_bucket;
@@ -220,24 +221,16 @@ impl MtlContext {
         &self,
         build: BucketBuild,
     ) -> RenderResult<Vec<(usize, BucketPipelines)>> {
-        let mut rebuilt = Vec::new();
-        for bucket in self.cull.world_pipelines.resident_buckets() {
-            let Some(live) = self.cull.world_pipelines.get(bucket) else {
-                continue;
-            };
-            let programs = live.programs.as_ref();
-            let fresh = replacement(
+        rebuild_installed(&self.cull.world_pipelines, |bucket, live| {
+            build_bucket_pipelines(
                 &self.hw.device,
+                &make_vertex_descriptor(),
                 bucket,
-                programs,
+                live.programs.as_ref(),
                 live.variant,
                 build,
-                Some(live),
-                None,
-            )?;
-            rebuilt.push((bucket, fresh));
-        }
-        Ok(rebuilt)
+            )
+        })
     }
 }
 

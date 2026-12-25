@@ -95,10 +95,10 @@ impl PipelineBuilder for MtlPipelineBuilder {
 
 // The world Shader pipelines in `prepared` when they were built for `targets`.
 pub(super) fn world_shader_for(
-    prepared: Option<PreparedPipelines>,
+    prepared: PreparedPipelines,
     targets: BucketBuild,
 ) -> Option<BucketPipelines> {
-    prepared?
+    prepared
         .downcast::<PreparedWorldShader>()
         .filter(|p| p.targets == targets)
         .map(|p| p.pipelines)
@@ -184,31 +184,30 @@ mod tests {
     #[test]
     fn a_world_shader_pipeline_is_taken_only_for_the_targets_it_was_built_for_on_gpu() {
         let Some(pso) = pipeline() else { return };
-        assert!(world_shader_for(Some(world(TARGETS, &pso)), TARGETS).is_some());
+        assert!(world_shader_for(world(TARGETS, &pso), TARGETS).is_some());
         let single_sample = BucketBuild {
             sample_count: 1,
             ..TARGETS
         };
-        assert!(world_shader_for(Some(world(TARGETS, &pso)), single_sample).is_none());
+        assert!(world_shader_for(world(TARGETS, &pso), single_sample).is_none());
         let embedded = BucketBuild {
             hot_reload: false,
             ..TARGETS
         };
-        assert!(world_shader_for(Some(world(TARGETS, &pso)), embedded).is_none());
+        assert!(world_shader_for(world(TARGETS, &pso), embedded).is_none());
         // Built with a pre-pass for a context that has since lost its G-buffer.
         let no_gbuffer = BucketBuild {
             prepass: false,
             ..TARGETS
         };
-        assert!(world_shader_for(Some(world(TARGETS, &pso)), no_gbuffer).is_none());
+        assert!(world_shader_for(world(TARGETS, &pso), no_gbuffer).is_none());
         // Built from the templates a reload has since replaced.
         let reloaded = BucketBuild {
             template_generation: 2,
             ..TARGETS
         };
-        assert!(world_shader_for(Some(world(TARGETS, &pso)), reloaded).is_none());
-        assert!(world_shader_for(Some(volume(SURFACE, BUILD, &pso)), TARGETS).is_none());
-        assert!(world_shader_for(None, TARGETS).is_none());
+        assert!(world_shader_for(world(TARGETS, &pso), reloaded).is_none());
+        assert!(world_shader_for(volume(SURFACE, BUILD, &pso), TARGETS).is_none());
     }
 
     #[test]

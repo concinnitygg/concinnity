@@ -120,10 +120,10 @@ impl PipelineBuilder for DxPipelineBuilder {
 
 // The world Shader PSOs in `prepared` when they were built for `targets`.
 pub(super) fn world_shader_for(
-    prepared: Option<PreparedPipelines>,
+    prepared: PreparedPipelines,
     targets: &PipelineTargets<BucketRootSigs>,
 ) -> Option<BucketPsos> {
-    prepared?
+    prepared
         .downcast::<PreparedWorldShader>()
         .filter(|p| p.targets == *targets)
         .map(|p| p.psos)

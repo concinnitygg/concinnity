@@ -12,6 +12,7 @@ use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::post::reload::{self, PostPipelines};
 use concinnity_engine::render::probe::book::ProbeBook;
+use concinnity_engine::render::shader::bucket_host::swap_rebuilt;
 use concinnity_engine::render::shader::pipeline_set::{
     Feature, Gated, PipelineHost, PipelineSet, Pipelines,
 };
@@ -123,11 +124,7 @@ const MAIN: Pipelines<VkContext, MainPipelines> = Pipelines {
     install: |c, (main, world_buckets, engine)| {
         c.cull.bindless_pipeline = Some(main.main);
         c.cull.prepass_pipeline = main.prepass;
-        for (bucket, fresh) in world_buckets {
-            if let Some(live) = c.cull.world_pipelines.get_mut(bucket) {
-                *live = fresh;
-            }
-        }
+        swap_rebuilt(c, world_buckets);
         c.cull.bindless_main_spv = engine;
         // The wireframe twins were built from the old sources; the next
         // wireframe frame rebuilds them.

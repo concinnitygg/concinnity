@@ -229,11 +229,11 @@ pub(super) struct MeshPipelineTargets<'a> {
 // One shader bucket's pipelines: the main pass that shades its draws, and the
 // G-buffer pre-pass that lays down their depth, normal, roughness and motion
 // from the same vertex hook.
-pub(super) struct BucketPipelines {
-    pub main: OwnedPipeline,
+pub(crate) struct BucketPipelines {
+    pub(super) main: OwnedPipeline,
     // `None` until the world has a G-buffer, or after this bucket's pre-pass
     // failed to build; the pre-pass then skips the bucket's draws.
-    pub prepass: Option<OwnedPipeline>,
+    pub(super) prepass: Option<OwnedPipeline>,
     // The world Shader the bucket compiles, `None` for the engine's own
     // programs, kept so the pre-pass can be built or rebuilt later.
     pub programs: Option<concinnity_engine::components::ShaderPrograms>,

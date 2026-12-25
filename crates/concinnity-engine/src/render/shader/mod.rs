@@ -2,6 +2,7 @@
 //! program tables each backend compiles, hot reload, and the main-pass
 //! pipelines of a world's material shaders.
 
+pub mod bucket_host;
 pub mod compiled;
 #[cfg(test)]
 pub(crate) mod consts;
