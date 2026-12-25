@@ -60,8 +60,8 @@ export function SetupTools({ onBack, onDone }: { onBack: (() => void) | null; on
         {!installed && (
           <p className="muted setup-note">
             {state.settings?.install_tools === false
-              ? "Later is fine: Settings has it under Tools."
-              : "Later is fine: it downloads by itself when an app first needs it."}
+              ? "You can skip this and get it later in Settings, under Tools."
+              : "You can skip this. It downloads by itself the first time an app needs it."}
           </p>
         )}
       </div>
@@ -69,7 +69,7 @@ export function SetupTools({ onBack, onDone }: { onBack: (() => void) | null; on
         {reading || (tool && action) ? (
           <>
             <button type="button" className="setup-quiet" onClick={onDone}>
-              Later
+              Skip
             </button>
             <button
               type="button"

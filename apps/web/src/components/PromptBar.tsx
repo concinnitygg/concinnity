@@ -15,6 +15,7 @@ import { accept, tally } from "../state/upload";
 import type { Pick } from "../views/useAgent";
 import type { Uploads } from "../views/useUpload";
 import { AgentPicker } from "./AgentPicker";
+import { CloseButton } from "./CloseButton";
 
 // Whether a bar has shone since the page loaded, so it shines once only.
 let shone = false;
@@ -158,7 +159,7 @@ export function PromptBar({
             type="button"
             className="icon-button"
             aria-label="Add files to the project"
-            title={uploadBlocked ?? "Add files to the project, as cn add does"}
+            title={uploadBlocked ?? "Add files to the project"}
             disabled={!canUpload}
             onClick={() => picker.current?.click()}
           >
@@ -205,9 +206,7 @@ function UploadList({ uploads }: { uploads: Uploads }) {
       <div className="strip-row">
         <span className="strip-text">{uploads.busy ? "Adding files..." : tally(uploads.items)}</span>
         {!uploads.busy && (
-          <button type="button" className="strip-close" aria-label="Dismiss" onClick={uploads.clear}>
-            &times;
-          </button>
+          <CloseButton className="strip-close" small onClick={uploads.clear} />
         )}
       </div>
       {listed && (

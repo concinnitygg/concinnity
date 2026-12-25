@@ -6,6 +6,7 @@
 
 import { resultDetail, resultLine, undoBarred, undoRefused, type RunView } from "../state/agent";
 import { plural } from "../state/crew";
+import { CloseButton } from "./CloseButton";
 import { TaskLines } from "./TaskLines";
 
 export function RunEnded({
@@ -78,9 +79,7 @@ export function RunEnded({
             Undo
           </button>
         )}
-        <button type="button" className="strip-close" aria-label="Dismiss" onClick={onDismiss}>
-          &times;
-        </button>
+        <CloseButton className="strip-close" small onClick={onDismiss} />
       </div>
       {open && (
         <div className="strip-detail">

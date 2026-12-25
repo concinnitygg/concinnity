@@ -5,6 +5,7 @@ import {
   exportLine,
   exportOf,
   exportWait,
+  shortPath,
   showLabel,
   targetName,
   WAIT_FOR_EXPORT,
@@ -68,5 +69,19 @@ describe("the system", () => {
       "Show in File Explorer",
       "Open folder",
     ]);
+  });
+});
+
+describe("shortPath", () => {
+  it("starts a path in the project at the project's folder", () => {
+    expect(shortPath("/home/me/my-project", "/home/me/my-project/dist")).toBe("my-project/dist");
+    expect(shortPath("C:\\Users\\me\\my-project", "C:\\Users\\me\\my-project\\dist\\arena")).toBe(
+      "my-project/dist/arena",
+    );
+  });
+
+  it("keeps a path outside the project whole", () => {
+    expect(shortPath("/home/me/my-project", "/mnt/exports")).toBe("/mnt/exports");
+    expect(shortPath("/home/me/my-project", "/home/me/my-project-2/dist")).toBe("/home/me/my-project-2/dist");
   });
 });

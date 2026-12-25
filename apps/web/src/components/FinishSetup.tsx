@@ -15,10 +15,10 @@ export function FinishSetup({
     <section className="card finish-setup" aria-label="Finish setup">
       <div className="finish-setup-text">
         <strong>Finish setup</strong>
-        <span className="muted">Still to do: choose your AI helper.</span>
+        <span className="muted">Still to do: set up your AI.</span>
       </div>
       <button type="button" className="setup-quiet" onClick={onHide}>
-        Don&apos;t show again
+        Don&apos;t show this again
       </button>
       <button type="button" className="button-accent" onClick={onFinish}>
         Continue

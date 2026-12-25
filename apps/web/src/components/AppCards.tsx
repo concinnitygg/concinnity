@@ -75,7 +75,7 @@ export function AppCards({
             </div>
             <div className="appcard-actions">
               {state.open ? (
-                <StopButton control={control} mine />
+                <StopButton control={control} />
               ) : (
                 <StartButton control={control} folder={folder.path} app={app} apps={apps} state={state} />
               )}

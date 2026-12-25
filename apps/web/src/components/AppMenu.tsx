@@ -17,7 +17,7 @@ import { TrashDialog } from "./TrashDialog";
 const WIDTH = 200;
 
 // What measuring says when pointed at.
-const MEASURE_HINT = "Runs its benchmark. The frame report prints where cn runs.";
+const MEASURE_HINT = "Runs a speed test. The results print in the terminal Concinnity was started from.";
 
 // `phase` says where the application's session is, which decides whether it
 // can be changed now. `startBlocked` says why it cannot start, or is null when

@@ -251,8 +251,7 @@ function Shell() {
           agents={agents}
           from={setup.step}
           first={setup.unasked}
-          onLeave={setup.close}
-          onClose={() => setup.close(false)}
+          onClose={setup.close}
         />
       )}
     </div>
@@ -266,11 +265,11 @@ function Locked() {
       <img src={logo} alt="" width={40} height={40} />
       <h1>Concinnity</h1>
       {codeRefused() && (
-        <p>The code this page was opened with was already used or has expired.</p>
+        <p>The link this page was opened with was already used or has expired.</p>
       )}
       <p>
-        This page needs the address the server printed when it started, which carries its token.
-        Run <code>cn</code> in a project folder to open it.
+        Concinnity has to open this page itself. Run <code>cn</code> in your project folder and it opens
+        here, or open the address it prints.
       </p>
     </div>
   );

@@ -1,7 +1,8 @@
 // An application's own page: the prompt going on now, with its agents, or its
 // own latest and how that ended, with the application itself: its picture,
-// large, beside its name, how its session goes and the buttons that play,
-// restart and stop it. The prompt that changes it is at the bottom of the page.
+// large, beside its name, how its session goes and the button that plays it,
+// or while it is open those that restart and stop it. The prompt that changes
+// it is at the bottom of the page.
 // A session on another application is shown over these, to be stopped.
 
 import { useEffect, useRef } from "react";
@@ -19,6 +20,7 @@ import type { Folder } from "../state/folders";
 import { appPath } from "../state/routes";
 import { baseName } from "../utils";
 import type { Prompt } from "./usePrompt";
+import { useKeptFocus } from "./useKeptFocus";
 import { appState, type SessionControl } from "./useSession";
 
 export function AppView({
@@ -141,6 +143,8 @@ function AppHead({
   onChanged: () => void;
 }) {
   const state = appState(control, folder.path, app, on);
+  const controls = useRef<HTMLDivElement>(null);
+  const pressed = useKeptFocus(controls);
   return (
     <article className={`appview is-${state.phase}`} aria-label={app.name}>
       <div className="appview-art" aria-hidden="true">
@@ -152,10 +156,15 @@ function AppHead({
           {state.says ?? (run && outcome(run))}
         </p>
         {state.open && <CappedChip control={control} />}
-        <div className="appview-controls">
-          <StartButton control={control} folder={folder.path} app={app} apps={apps} state={state} />
-          <RestartButton control={control} mine={state.open} />
-          <StopButton control={control} mine={state.open} />
+        <div className="appview-controls" ref={controls} onClick={pressed}>
+          {state.open ? (
+            <>
+              <RestartButton control={control} />
+              <StopButton control={control} />
+            </>
+          ) : (
+            <StartButton control={control} folder={folder.path} app={app} apps={apps} state={state} />
+          )}
           <AppMenu
             folder={folder.path}
             app={app}

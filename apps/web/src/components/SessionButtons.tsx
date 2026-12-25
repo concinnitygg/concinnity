@@ -44,10 +44,9 @@ export function StartButton({
   );
 }
 
-// Stops the open session and starts it again as it was. `mine` says the
-// session is this button's to restart.
-export function RestartButton({ control, mine }: { control: SessionControl; mine: boolean }) {
-  const running = mine && phaseOf(control.session, control.busy) === "running";
+// Stops the open session and starts it again as it was.
+export function RestartButton({ control }: { control: SessionControl }) {
+  const running = phaseOf(control.session, control.busy) === "running";
   return (
     <button type="button" disabled={!running} onClick={() => void control.restart()}>
       Restart
@@ -55,13 +54,13 @@ export function RestartButton({ control, mine }: { control: SessionControl; mine
   );
 }
 
-// Stops the open session, which `mine` says is this button's to stop.
-export function StopButton({ control, mine }: { control: SessionControl; mine: boolean }) {
+// Stops the open session.
+export function StopButton({ control }: { control: SessionControl }) {
   return (
     <button
       type="button"
       className="session-stop"
-      disabled={!mine || control.busy !== null || control.session?.state === "stopping"}
+      disabled={control.busy !== null || control.session?.state === "stopping"}
       onClick={() => void control.stop()}
     >
       Stop

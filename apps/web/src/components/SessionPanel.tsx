@@ -18,8 +18,8 @@ export function SessionPanel({ control }: { control: SessionControl }) {
         <div className="session-caption" role="status">{caption(phase, session)}</div>
         <CappedChip control={control} />
       </div>
-      <RestartButton control={control} mine />
-      <StopButton control={control} mine />
+      <RestartButton control={control} />
+      <StopButton control={control} />
     </section>
   );
 }
