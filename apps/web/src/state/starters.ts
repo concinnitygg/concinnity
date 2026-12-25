@@ -12,6 +12,9 @@ export interface Starter {
   sentence: string;
   // The path of its line icon, in a box of 24.
   icon: string;
+  // The hue of its icon, in degrees. Every icon has the lightness and the
+  // strength of color its theme gives (`wizard.css`), so none stands out.
+  hue: number;
 }
 
 export const STARTERS: Starter[] = [
@@ -20,60 +23,70 @@ export const STARTERS: Starter[] = [
     label: "Racing",
     sentence: "A racing app",
     icon: "M5 21V4M5 5h13l-3 4 3 4H5",
+    hue: 25,
   },
   {
     id: "platformer",
     label: "Platformer",
     sentence: "A platformer",
     icon: "M3 20h6v-5h6v-5h6M6 11a2 2 0 1 0 .01 0",
+    hue: 55,
   },
   {
     id: "marble",
     label: "Marble run",
     sentence: "A marble run",
     icon: "M12 4a5 5 0 1 0 .01 0M3 20c6 0 7-4 18-4",
+    hue: 250,
   },
   {
     id: "puzzle",
     label: "Puzzle",
     sentence: "A puzzle app",
     icon: "M4 4h7v7H4zM13 4h7v7h-7zM13 13h7v7h-7z",
+    hue: 300,
   },
   {
     id: "arcade",
     label: "Arcade",
     sentence: "A small arcade app",
     icon: "M4 7v7M20 10v7M12 10a2 2 0 1 0 .01 0",
+    hue: 350,
   },
   {
     id: "adventure",
     label: "Adventure",
     sentence: "An adventure",
     icon: "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z",
+    hue: 85,
   },
   {
     id: "explore",
     label: "Explore a world",
     sentence: "A world to explore",
     icon: "M3 20 9 7l5 8 2-3 5 8z",
+    hue: 150,
   },
   {
     id: "blocks",
     label: "Block world",
     sentence: "A world made of blocks",
     icon: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9",
+    hue: 195,
   },
   {
     id: "story",
     label: "Story",
     sentence: "An interactive story",
     icon: "M12 6c-2-2-5-2-8-2v14c3 0 6 0 8 2 2-2 5-2 8-2V4c-3 0-6 0-8 2zM12 6v14",
+    hue: 275,
   },
   {
     id: "showcase",
     label: "Show something",
     sentence: "A showcase for a 3D model",
     icon: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M12 8l4 2v4l-4 2-4-2v-4zM8 10l4 2 4-2M12 12v4",
+    hue: 225,
   },
 ];
 

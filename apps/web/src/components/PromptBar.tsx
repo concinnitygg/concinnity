@@ -2,9 +2,10 @@
 // why nothing can be sent when that is so, and the files to add to the open
 // project, picked or dropped onto it, with lines over it for the files on
 // their way and whatever else its page puts there. It names what it is about:
-// the application it changes, or a new one and the kind picked for it. Its text
-// is kept by whoever shows it. As it is sent, its words set off for the head of
-// their run. Two glints run apart along its border the first time one is shown.
+// the application it changes, or a new one and the kind picked for it, unless
+// its page says that for it, and then its lines are under it. Its text is kept
+// by whoever shows it. As it is sent, its words set off for the head of their
+// run. Two glints run apart along its border the first time one is shown.
 
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { App } from "../state/apps";
@@ -28,6 +29,7 @@ const LAST_GLINT = "glint-right";
 export function PromptBar({
   about,
   starter,
+  bare,
   text,
   onText,
   pick,
@@ -44,6 +46,9 @@ export function PromptBar({
   about: App | null;
   // The label of the kind picked for a new one, or null.
   starter: string | null;
+  // Whether its page says what it is about, so it has no words of its own
+  // for that, nor for how to send, and its lines are under it.
+  bare?: boolean;
   // What is typed in it.
   text: string;
   onText: (text: string) => void;
@@ -62,7 +67,7 @@ export function PromptBar({
   uploadBlocked: string | null;
   // It takes the cursor each time this changes to more than 0.
   cue: number;
-  // The lines shown over the bar.
+  // The lines shown over the bar, or under it when it is `bare`.
   children?: ReactNode;
 }) {
   const [dragging, setDragging] = useState(false);
@@ -103,11 +108,17 @@ export function PromptBar({
     take(e.dataTransfer.files);
   };
 
+  const placeholder = about ? "Describe what to change" : "Describe what to make";
+  const lines = (
+    <>
+      {children}
+      {uploads.items.length > 0 && <UploadList uploads={uploads} />}
+    </>
+  );
   const classes = ["promptbar", dragging && "is-dragging"].filter(Boolean).join(" ");
   return (
     <div className="promptbar-wrap">
-      {children}
-      {uploads.items.length > 0 && <UploadList uploads={uploads} />}
+      {!bare && lines}
       <div
         className={classes}
         onDragOver={(e) => {
@@ -128,22 +139,25 @@ export function PromptBar({
             <span className="glint-right" />
           </span>
         )}
-        <label className="promptbar-about" htmlFor={PROMPT_ID} title={about?.name}>
-          {about ? (
-            <>
-              Change <strong>{about.name}</strong>
-            </>
-          ) : (
-            <>
-              <strong>New app</strong>
-              {starter && `: ${starter}`}
-            </>
-          )}
-        </label>
+        {!bare && (
+          <label className="promptbar-about" htmlFor={PROMPT_ID} title={about?.name}>
+            {about ? (
+              <>
+                Change <strong>{about.name}</strong>
+              </>
+            ) : (
+              <>
+                <strong>New app</strong>
+                {starter && `: ${starter}`}
+              </>
+            )}
+          </label>
+        )}
         <textarea
           ref={box}
           id={PROMPT_ID}
-          placeholder={about ? "Describe what to change" : "Describe what to make"}
+          aria-label={bare ? placeholder : undefined}
+          placeholder={placeholder}
           rows={1}
           value={text}
           onChange={(e) => onText(e.target.value)}
@@ -178,7 +192,8 @@ export function PromptBar({
           />
           <AgentPicker pick={pick} />
           <span className={`promptbar-reason${waits ? " is-wait" : reason || dragging ? "" : " is-hint"}`} role="status">
-            {reason ?? (dragging ? "Drop to add the files to the project" : "Enter sends, Shift+Enter starts a line")}
+            {reason ??
+              (dragging ? "Drop to add the files to the project" : !bare && "Enter sends, Shift+Enter starts a line")}
           </span>
           <button
             type="button"
@@ -192,6 +207,7 @@ export function PromptBar({
           </button>
         </div>
       </div>
+      {bare && (Boolean(children) || uploads.items.length > 0) && <div className="promptbar-lines">{lines}</div>}
     </div>
   );
 }

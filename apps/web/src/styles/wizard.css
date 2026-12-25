@@ -1,86 +1,107 @@
-/* What a new application can start from, over the prompt for it. */
+/* The page a new application is asked for on: the question, the prompt and
+   what it can start from, in one group. It is held from the top, so the
+   question and the prompt keep their place as what is under them changes. */
 
-.wizard {
-  position: relative;
+.new {
   align-self: center;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 20px;
   width: 100%;
   max-width: 760px;
+  margin-top: clamp(0px, 16dvh, 160px);
 }
 
-.wizard h2 {
-  font-size: 22px;
+.new > h2 {
+  font-size: 26px;
+  text-align: center;
+}
+
+/* The prompt is held at the top of the page while what it can start from
+   scrolls under it, so it and Send stay in reach. */
+.new-bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  /* Solid behind all it holds, and fading out under that. At its sides it
+     covers the focus ring of a choice that scrolls under it, which reaches
+     4px past the column, and stays within the page's own padding. */
+  margin: -12px -4px;
+  padding: 12px 4px;
+  background: linear-gradient(var(--bg) calc(100% - 12px), transparent);
+}
+
+/* What the page scrolls to stops short of the prompt, however tall that is. */
+.wizard button {
+  scroll-margin-top: calc(var(--bar-height, 0px) + 8px);
+}
+
+/* What a new application can start from, under the prompt for it. */
+
+.wizard {
+  /* The lightness and the strength of color of every kind's icon. */
+  --kind-tone: 0.82 0.12;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+:root[data-theme="light"] .wizard {
+  --kind-tone: 0.52 0.14;
 }
 
 .wizard-kinds {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.wizard-kind {
   display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 14px;
-  min-height: 104px;
-  padding: 14px;
-  border-color: var(--border);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.03);
-  line-height: 1.3;
-  text-align: left;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
 }
 
-.wizard-kind[aria-pressed="true"],
+.wizard-kind,
+.wizard-kind-picked {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 5px 14px 5px 11px;
+  border-radius: 999px;
+  background: none;
+  font-weight: 400;
+}
+
 .wizard-kind:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  border-color: var(--border-hover);
+  background: var(--surface-hover);
 }
 
 .wizard-kind svg,
 .wizard-kind-picked svg {
   flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  color: var(--accent-bright);
+  width: 18px;
+  height: 18px;
+  color: oklch(var(--kind-tone) var(--hue));
 }
 
 .wizard-chosen {
   display: flex;
-  flex-direction: row-reverse;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 6px 14px;
 }
 
-.wizard-chosen + p {
-  margin-top: -12px;
-}
-
-/* The kind picked, which goes back to them all. */
-.wizard-kind-picked {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  min-height: 44px;
-  padding: 6px 14px 6px 11px;
+/* The kind picked, among them all and as it goes back to them. */
+.wizard-kind[aria-pressed="true"],
+.wizard-kind[aria-pressed="true"]:hover:not(:disabled),
+.wizard-kind-picked,
+.wizard-kind-picked:hover:not(:disabled) {
   border-color: var(--accent);
-  border-radius: 12px;
   background: var(--accent-soft);
-}
-
-.wizard-kind-picked svg {
-  width: 20px;
-  height: 20px;
 }
 
 .wizard-kind-picked small {
   color: var(--text-dim);
   font-size: 13px;
-  font-weight: 400;
 }
 
 .wizard-group {
@@ -139,28 +160,6 @@
 }
 
 @container view (max-width: 700px) {
-  .wizard-kinds {
-    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  }
-
-  .wizard-kind {
-    flex-direction: row;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 10px;
-    min-height: 60px;
-    padding: 10px 12px;
-  }
-
-  .wizard-chosen {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .wizard-chosen + p {
-    margin-top: -8px;
-  }
-
   .wizard-group {
     grid-template-columns: minmax(0, 1fr);
   }

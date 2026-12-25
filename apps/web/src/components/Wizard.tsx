@@ -1,10 +1,10 @@
-// What a new application can start from, over the prompt for it: a tile for each
-// kind, and once one is picked, the modifiers it can be made with, a row for
-// each group. Each pick writes in the prompt, and none has to be made. Asking
-// for another kind shows the kinds again and changes nothing until one is
-// picked.
+// What a new application can start from, under the prompt for it: a pill for
+// each kind, and in their place once one is picked, the modifiers it can be made
+// with, a row for each group. Each pick writes in the prompt, and none has to be
+// made. Asking for another kind shows the kinds again and changes nothing until
+// one is picked.
 
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import type { Draft } from "../state/drafts";
 import {
   GROUPS,
@@ -92,33 +92,26 @@ export function Wizard({
               {chosen.label}
               <small>Change</small>
             </button>
-            <h2>Make it yours</h2>
+            <p className="muted">Everything here is optional. Your picks write the prompt, and you can edit it.</p>
           </header>
-          <p className="muted">Everything here is optional. Your picks write the prompt below, and you can edit it.</p>
           <Groups starter={chosen} picked={picked} onPick={pick} />
         </>
       ) : (
-        <>
-          <header>
-            <h2>What do you want to make?</h2>
-            <p className="muted">Pick a kind to shape it step by step, or just describe it below.</p>
-          </header>
-          <div className="wizard-kinds">
-            {STARTERS.map((one) => (
-              <button
-                key={one.id}
-                type="button"
-                className="wizard-kind"
-                data-k={one.id}
-                aria-pressed={one === starter}
-                onClick={(e) => pick(e, withStarter(picked, one))}
-              >
-                <KindIcon starter={one} />
-                {one.label}
-              </button>
-            ))}
-          </div>
-        </>
+        <div className="wizard-kinds" role="group" aria-label="Kinds to start from">
+          {STARTERS.map((one) => (
+            <button
+              key={one.id}
+              type="button"
+              className="wizard-kind"
+              data-k={one.id}
+              aria-pressed={one === starter}
+              onClick={(e) => pick(e, withStarter(picked, one))}
+            >
+              <KindIcon starter={one} />
+              {one.label}
+            </button>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -163,7 +156,7 @@ function Groups({
 
 function KindIcon({ starter }: { starter: Starter }) {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
+    <svg viewBox="0 0 24 24" aria-hidden="true" style={{ "--hue": starter.hue } as CSSProperties}>
       <path
         d={starter.icon}
         fill="none"

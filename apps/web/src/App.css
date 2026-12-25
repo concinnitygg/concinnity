@@ -2165,6 +2165,20 @@ button.is-danger:hover:not(:disabled) {
   width: 100%;
 }
 
+/* Its lines where they are under it: however many, they leave the page room
+   under them and scroll by themselves. */
+.promptbar-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 25vh;
+  overflow-y: auto;
+}
+
+.promptbar-lines > * {
+  flex-shrink: 0;
+}
+
 .promptbar {
   position: relative;
   display: flex;
@@ -2477,7 +2491,7 @@ button.is-danger:hover:not(:disabled) {
   }
 }
 
-/* Lines over the prompt bar, such as the files on their way into the project,
+/* Lines by the prompt bar, such as the files on their way into the project,
    and the one of a run that ended. Each is a strip of the bar's glass. */
 
 .strip {
