@@ -50,22 +50,6 @@
   gap: 14px;
 }
 
-.wires {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
-
-.wires path {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 1.5;
-  stroke-dasharray: 1;
-}
-
 /* Over the prompt bar, as it leaves that. */
 .run-message {
   position: sticky;
@@ -104,6 +88,18 @@
   overflow-y: auto;
 }
 
+/* As tall as Stop beside it, or as the words' first line, and as wide as an
+   hour takes, so the words stay as they are cut while it counts. */
+.run-time {
+  flex: none;
+  min-width: 58px;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 27.5px;
+  text-align: right;
+}
+
 .run-about {
   color: var(--text-dim);
   font-size: 13px;
@@ -130,11 +126,6 @@
 
 .crew-sum > span {
   color: var(--text-dim);
-}
-
-/* No line to an agent runs through the words. */
-.crew-sum > * {
-  background: var(--bg);
 }
 
 .crew-marks {
@@ -208,21 +199,76 @@
   }
 }
 
-/* A card for each agent at work, two in a row. */
+/* A card for each agent at work, two in a row, on branches from the coordinator
+   over them. The trunk runs down between the two, drawn by the first place of
+   each row, as far as the last row with an agent. */
 
 .agents {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 12px;
+  --gutter: 44px;
+  --row-gap: 14px;
+  /* From a card's top to the middle of its title, where its branch ends. */
+  --branch-at: 26px;
+  --bend: 12px;
+  --wire: 1px solid var(--border-hover);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--row-gap) var(--gutter);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.agent,
-.agent-free {
-  flex: 1 1 300px;
-  max-width: 374px;
+.agents > li {
+  position: relative;
+}
+
+.agents > li:nth-child(odd)::before,
+.agents > li:not(.is-free)::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+.agents > li:nth-child(odd)::before {
+  top: calc(-1 * var(--row-gap));
+  left: calc(100% + var(--gutter) / 2 - 1px);
+  height: calc(var(--row-gap) + var(--branch-at) - var(--bend));
+  border-left: var(--wire);
+}
+
+/* On to the next row. */
+.agents > li:nth-child(odd):has(+ li ~ li:not(.is-free))::before {
+  height: calc(100% + var(--row-gap));
+}
+
+/* No agent in this row or a later one. */
+.agents > li.is-free:nth-child(odd):not(:has(~ li:not(.is-free)))::before {
+  display: none;
+}
+
+.agents > li:not(.is-free)::after {
+  top: calc(var(--branch-at) - var(--bend));
+  width: calc(var(--gutter) / 2);
+  height: var(--bend);
+  border-bottom: var(--wire);
+}
+
+.agents > li:nth-child(odd)::after {
+  --trunk-side: 100%;
+  left: 100%;
+  border-right: var(--wire);
+  border-bottom-right-radius: var(--bend);
+}
+
+.agents > li:nth-child(even)::after {
+  --trunk-side: 0%;
+  right: 100%;
+  width: calc(var(--gutter) / 2 + 1px);
+  border-left: var(--wire);
+  border-bottom-left-radius: var(--bend);
+}
+
+.agent {
   min-width: 0;
   border: 1px solid var(--border-strong);
   border-radius: 14px;
@@ -235,6 +281,26 @@
   gap: 5px;
   padding: 14px 16px 12px;
   background: var(--surface-raised);
+}
+
+/* Over the trunk, between the two columns. */
+.agent.is-coordinator {
+  align-self: center;
+  width: 100%;
+  max-width: 374px;
+}
+
+.agent-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-dim);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.agent-row .agent-now {
+  color: var(--text);
 }
 
 .agent:hover {
@@ -352,39 +418,46 @@
   white-space: nowrap;
 }
 
-/* A place an agent may take, while no task can start. */
-.agent-free {
-  display: grid;
-  place-items: center;
-  align-self: stretch;
-  min-height: 112px;
-  border-style: dashed;
-  color: var(--text-faint);
-  font-size: 13px;
-}
+/* The tasks that wait, in a line that opens to a list of them. */
 
 .crew-next {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
   color: var(--text-dim);
   font-size: 13px;
 }
 
+.crew-next button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  font-weight: 400;
+}
+
+.crew-next button:hover:not(:disabled) {
+  background: none;
+  color: var(--text);
+}
+
+.crew-next button[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+
 .crew-next ul {
-  display: contents;
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 2px;
   list-style: none;
 }
 
 .crew-next li {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 12px 4px 9px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
+  gap: 10px;
 }
 
 .crew-next .mark {
@@ -533,9 +606,43 @@
     padding: 26px 10px 10px;
   }
 
-  .agent,
-  .agent-free {
-    flex-basis: 100%;
+  /* One in a row, with the trunk down their left. */
+  .agents {
+    --gutter: 24px;
+    --branch-at: 22px;
+    grid-template-columns: minmax(0, 1fr);
+    padding-left: var(--gutter);
+  }
+
+  .agents > .is-free {
+    display: none;
+  }
+
+  .agents > li:not(.is-free)::before {
+    content: "";
+    position: absolute;
+    top: calc(-1 * var(--row-gap));
+    left: calc(var(--gutter) / -2 - 1px);
+    height: calc(var(--row-gap) + var(--branch-at) - var(--bend));
+    border-left: var(--wire);
+  }
+
+  .agents > li:has(~ li:not(.is-free))::before {
+    height: calc(100% + var(--row-gap));
+  }
+
+  .agents > li:not(.is-free)::after {
+    --trunk-side: 0%;
+    right: 100%;
+    left: auto;
+    width: calc(var(--gutter) / 2 + 1px);
+    border-right: 0;
+    border-bottom-right-radius: 0;
+    border-left: var(--wire);
+    border-bottom-left-radius: var(--bend);
+  }
+
+  .agent.is-coordinator {
     max-width: none;
   }
 
@@ -543,7 +650,6 @@
     padding: 10px 12px;
   }
 
-  .agent-free,
   .agent-prev,
   .agent-where {
     display: none;

@@ -1,9 +1,20 @@
-// A run's prompt, as the heading of all that came of it, with the button that
-// stops it while it goes on. A long one is cut to two lines until asked for.
+// A run's prompt, as the heading of all that came of it, with how long it has
+// taken and the button that stops it while it goes on. A long one is cut to two
+// lines until asked for.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
-export function RunMessage({ text, busy, onStop }: { text: string; busy: boolean; onStop?: () => void }) {
+export function RunMessage({
+  text,
+  time,
+  busy,
+  onStop,
+}: {
+  text: string;
+  time?: ReactNode;
+  busy: boolean;
+  onStop?: () => void;
+}) {
   const words = useRef<HTMLHeadingElement>(null);
   const [all, setAll] = useState(false);
   // Whether two lines cut it, at the width it has.
@@ -25,6 +36,7 @@ export function RunMessage({ text, busy, onStop }: { text: string; busy: boolean
           {all ? "Less" : "All"}
         </button>
       )}
+      {time}
       {onStop && (
         <button type="button" className="strip-button" disabled={busy} onClick={onStop}>
           Stop

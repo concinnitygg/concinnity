@@ -1,9 +1,9 @@
 // The motion between two drawings of a list of things that come, go and move:
 // what stays slides to its new place, and what is new comes in. Each thing is
 // marked `data-k` with its key. One marked `data-spawn` comes from what made
-// it, the thing keyed "planner" or else "msg", and a card among those has a line
-// drawn to it from "msg" in the box's `.wires`. Where a person asks for less
-// motion, nothing travels and what is new only fades in.
+// it, the thing keyed "coordinator" or else "msg", and an agent's card draws the
+// branch it is on as it comes. Where a person asks for less motion, nothing
+// travels and what is new only fades in.
 
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { land, type Flight } from "../state/flight";
@@ -43,7 +43,7 @@ export function useMoves(box: RefObject<HTMLElement | null>, signature: string, 
     last.current = { signature, width, places };
     // Places from before the window changed are nowhere to come from.
     const moved = had !== null && had.signature !== signature && had.width === width;
-    if (moved || flight) animate(el, things, had?.places ?? new Map<string, Place>(), places, flight);
+    if (moved || flight) animate(things, had?.places ?? new Map<string, Place>(), places, flight);
   });
 }
 
@@ -58,7 +58,6 @@ function placeIn(thing: HTMLElement, box: HTMLElement): Place {
 }
 
 function animate(
-  box: HTMLElement,
   things: HTMLElement[],
   had: Map<string, Place>,
   places: Map<string, Place>,
@@ -82,9 +81,9 @@ function animate(
       if (flight) fly(thing, flight);
     } else if ("spawn" in thing.dataset && msg) {
       const delay = (flight ? AFTER_FLIGHT_MS : 0) + Math.min(spawned++, STAGGERED) * STAGGER_MS;
-      const from = had.get("planner") ?? { ...msg, y: msg.y + msg.height - 24 - to.height / 2, height: to.height };
+      const from = had.get("coordinator") ?? { ...msg, y: msg.y + msg.height - 24 - to.height / 2, height: to.height };
       grow(thing, from, to, delay);
-      if (thing.classList.contains("agent")) wire(box, msg, to, delay);
+      branch(thing, delay);
     } else {
       thing.animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }], {
         duration: 320,
@@ -133,25 +132,17 @@ function fly(thing: HTMLElement, flight: Flight) {
   });
 }
 
-// A line from the prompt to an agent that starts, which fades once seen.
-function wire(box: HTMLElement, msg: Place, to: Place, delay: number) {
-  const svg = box.querySelector(".wires");
-  if (!svg) return;
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  const x = msg.x + msg.width / 2;
-  const y = msg.y + msg.height;
-  const end = to.x + to.width / 2;
-  path.setAttribute("d", `M${x} ${y}C${x} ${y + 30} ${end} ${to.y - 34} ${end} ${to.y}`);
-  path.setAttribute("pathLength", "1");
-  svg.append(path);
-  const drawn = path.animate(
+// The branch to a new agent's card, the `::after` of the place it is in, is drawn
+// from the trunk out to it, bright at first.
+function branch(thing: HTMLElement, delay: number) {
+  const place = thing.parentElement;
+  if (!place?.matches(".agents > li")) return;
+  place.animate(
     [
-      { strokeDashoffset: 1, opacity: 0.9 },
-      { strokeDashoffset: 0, opacity: 0.9, offset: 0.3 },
-      { strokeDashoffset: 0, opacity: 0.9, offset: 0.7 },
-      { strokeDashoffset: 0, opacity: 0 },
+      { clipPath: "circle(0 at var(--trunk-side) 0)", borderColor: "var(--accent)" },
+      { clipPath: "circle(60px at var(--trunk-side) 0)", borderColor: "var(--accent)", offset: 0.35 },
+      { clipPath: "circle(60px at var(--trunk-side) 0)" },
     ],
-    { duration: 1500, delay, fill: "both", easing: "ease-out" },
+    { duration: 1100, delay, fill: "backwards", easing: "ease-out", pseudoElement: "::after" },
   );
-  drawn.onfinish = drawn.oncancel = () => path.remove();
 }

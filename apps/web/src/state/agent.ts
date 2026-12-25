@@ -51,6 +51,9 @@ export interface TaskView {
   // Which of the prompt's plans it came from, counted from 1; absent in a
   // record from before plans.
   plan?: number;
+  // Whether it is the look at the whole that the server adds after the plan's
+  // tasks; absent when not.
+  polish?: boolean;
   state: RunState;
   rev: number;
   steps: string[];

@@ -15,6 +15,7 @@ import { CrewView } from "./CrewView";
 import { EarlierRuns } from "./EarlierRuns";
 import { RunEnded } from "./RunEnded";
 import { RunMessage } from "./RunMessage";
+import { RunTime } from "./RunTime";
 
 // Each run is shown by one of its own, keyed by the run's id.
 export function RunSection({
@@ -59,8 +60,12 @@ export function RunSection({
   return (
     <section ref={ref} className="run" aria-label="Prompt">
       <div ref={box} className="run-box">
-        <svg className="wires" aria-hidden="true" />
-        <RunMessage text={run.prompt} busy={agent.busy} onStop={live ? () => void agent.stop(run) : undefined} />
+        <RunMessage
+          text={run.prompt}
+          time={<RunTime started={run.started} ended={run.ended} live={live} />}
+          busy={agent.busy}
+          onStop={live ? () => void agent.stop(run) : undefined}
+        />
         {about && <p className="run-about">About {about}</p>}
         {live && failed && <p className="strip is-failed">{failed}</p>}
         {live && asker?.asked && (
