@@ -110,6 +110,24 @@ fn a_copy_lets_go_of_the_applications_camera_and_parents_end() {
 }
 
 #[test]
+fn an_area_whose_behavior_uses_the_applications_variables_loads() {
+    let shared =
+        r#"["Variables",{"$id":"rules.vars","vars":[{"name":"heat","value":{"float":0}}]}]"#;
+    let warm = r#"["Behavior",{"$id":"market.warm","on":"tick","do":[{"set":{"var":"heat","value":{"float":1.5}}}]}]"#;
+    let tree = project(&[shared], &[BOX, warm]);
+    market(&tree);
+    assert_eq!(copied(&tree), ["rules.vars"]);
+    assert_eq!(problems(&tree), Vec::<String>::new());
+    // A world has one, so an area's own stands alone, as the application
+    // that declares both does not load either.
+    let own = shared.replace("rules.vars", "market.vars");
+    tree.write(AREA, [BOX, warm, &own].join("\n"));
+    market(&tree);
+    assert_eq!(copied(&tree), Vec::<String>::new());
+    assert_eq!(problems(&tree), Vec::<String>::new());
+}
+
+#[test]
 fn the_stage_holds_a_floor_and_a_sky_unless_the_area_does() {
     let tree = project(&[r#"["Material",{"$id":"brick"}]"#], &[BOX, STALL]);
     let types = |tree: &TempTree| -> Vec<String> {
