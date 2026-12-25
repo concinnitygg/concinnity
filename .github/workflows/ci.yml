@@ -206,8 +206,9 @@ jobs:
         run: cargo xtask ci docs
 
   # Coverage comes from two jobs that run side by side. Each saves its report,
-  # and a third job sends both to Codecov as one upload, so a commit never
-  # shows the coverage of one job alone.
+  # and on a push to main a third job sends both to Codecov as one upload, so
+  # a commit never shows the coverage of one job alone. A pull request's
+  # coverage is measured but not published.
   coverage:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
@@ -310,6 +311,7 @@ jobs:
   coverage-upload:
     name: Coverage (Upload)
     needs: [coverage, coverage-render]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
