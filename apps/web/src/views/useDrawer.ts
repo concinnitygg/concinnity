@@ -1,6 +1,7 @@
 // The sidebar as a drawer, on a screen too narrow to keep it beside the page:
 // whether it is out, and the keyboard's part in it. Escape puts it away, the
-// cursor moves into it as it comes out, and after to its button.
+// cursor moves into it as it comes out, and after to its button, unless what
+// put it away took the cursor elsewhere.
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -13,7 +14,7 @@ export interface Drawer {
   // Whether the screen is one the sidebar is a drawer on.
   narrow: boolean;
   toggle: () => void;
-  // Put it away, with the cursor on its button.
+  // Put it away.
   close: () => void;
 }
 
@@ -29,8 +30,8 @@ export function useDrawer(id: string, button: string, covered: boolean): Drawer 
 
   useEffect(() => {
     if (shown) {
-      document.getElementById(id)?.querySelector("a")?.focus();
-    } else if (was.current) {
+      document.getElementById(id)?.querySelector<HTMLElement>("a[href], button, input")?.focus();
+    } else if (was.current && lost(id)) {
       document.getElementById(button)?.focus();
     }
     was.current = shown;
@@ -39,9 +40,7 @@ export function useDrawer(id: string, button: string, covered: boolean): Drawer 
   // A dialog hands the cursor back to what opened it, which is of no use when
   // that is in the drawer, now put away.
   useEffect(() => {
-    const at = document.activeElement;
-    const lost = at === document.body || document.getElementById(id)?.contains(at);
-    if (!covered && wasCovered.current && narrow && !shown && lost) document.getElementById(button)?.focus();
+    if (!covered && wasCovered.current && narrow && !shown && lost(id)) document.getElementById(button)?.focus();
     wasCovered.current = covered;
   }, [covered, narrow, shown, id, button]);
 
@@ -58,6 +57,12 @@ export function useDrawer(id: string, button: string, covered: boolean): Drawer 
   if (asked && !narrow) setAsked(false);
 
   return { shown, narrow, toggle: () => setAsked(!shown), close: () => setAsked(false) };
+}
+
+// Whether the cursor is nowhere, or in the drawer `id` names.
+function lost(id: string): boolean {
+  const at = document.activeElement;
+  return at === document.body || (document.getElementById(id)?.contains(at) ?? false);
 }
 
 function isNarrow(): boolean {

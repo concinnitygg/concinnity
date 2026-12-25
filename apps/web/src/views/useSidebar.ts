@@ -1,8 +1,7 @@
 // Whether the sidebar shows, and how: kept open beside the page, out over it
 // while the mouse is on it or on its button, or, on a narrow screen, out as a
-// drawer. Its button keeps it open or hides it. Hidden or not with an
-// application open is remembered; with none it has little to show, so it starts
-// hidden.
+// drawer. Its button keeps it open or hides it, which is remembered. It starts
+// open, and as a drawer starts put away.
 
 import { useCallback, useEffect, useState, type PointerEvent } from "react";
 import { useDrawer } from "./useDrawer";
@@ -28,15 +27,14 @@ export interface SidebarView {
   onTyping: (typing: boolean) => void;
 }
 
-// `id` and `button` are the sidebar's element and its button's, `inApp` says an
-// application's page is open, and `covered` that a dialog is over the page.
-export function useSidebar(id: string, button: string, inApp: boolean, covered: boolean): SidebarView {
+// `id` and `button` are the sidebar's element and its button's, and `covered`
+// says a dialog is over the page.
+export function useSidebar(id: string, button: string, covered: boolean): SidebarView {
   const { shown: drawer, narrow, toggle: toggleDrawer, close } = useDrawer(id, button, covered);
   const [beside, setBeside] = useState(keptOpen);
-  const [besideHome, setBesideHome] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [typing, setTyping] = useState(false);
-  const docked = !narrow && (inApp ? beside : besideHome);
+  const docked = !narrow && beside;
   const peeking = !narrow && !docked && (hovered || typing);
 
   const unpeek = useCallback(() => {
@@ -59,12 +57,8 @@ export function useSidebar(id: string, button: string, inApp: boolean, covered: 
       return;
     }
     unpeek();
-    if (inApp) {
-      setBeside(!docked);
-      keep(!docked);
-    } else {
-      setBesideHome(!docked);
-    }
+    setBeside(!docked);
+    keep(!docked);
   };
 
   return {

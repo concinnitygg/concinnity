@@ -378,10 +378,39 @@ select:disabled {
   box-shadow: 0 0 40px var(--shadow);
 }
 
-.sidebar .brand {
-  height: 56px;
-  padding: 0 18px 0 56px;
+/* Under the sidebar's button. */
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
   flex-shrink: 0;
+  gap: 2px;
+  padding: 56px 10px 10px;
+}
+
+.sidebar-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.sidebar-link:hover {
+  background: var(--surface-hover);
+  text-decoration: none;
+}
+
+.sidebar-link[aria-current="page"],
+.sidebar-link[aria-current="page"]:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-bright);
 }
 
 .sidebar-item {
@@ -574,20 +603,6 @@ select:disabled {
   .sidebar.is-over {
     transition: none;
   }
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text);
-}
-
-.brand:hover {
-  text-decoration: none;
 }
 
 /* The header's folder and application switchers and their menus. */

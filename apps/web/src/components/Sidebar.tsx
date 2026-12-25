@@ -1,10 +1,9 @@
-// The sidebar: the way home, the assets of the open application, then a cog for
-// Settings. A dot on the cog says the server or the agent needs attention, and
-// it opens the tab that deals with it. The button that hides the sidebar stays
-// where it is while the sidebar comes and goes, and has the dot while the cog is
-// out of sight.
+// The sidebar: a way to a new application and to the page of them all, the
+// assets of the open application, then a cog for Settings. A dot on the cog
+// says the server or the agent needs attention, and it opens the tab that deals
+// with it. The button that hides the sidebar stays where it is while the
+// sidebar comes and goes, and has the dot while the cog is out of sight.
 
-import logo from "../../../../assets/logo-small.svg";
 import { useRouter } from "../router";
 import { namedAgent, type AgentStatus } from "../state/agent";
 import type { App } from "../state/apps";
@@ -25,6 +24,8 @@ export function Sidebar({
   folder,
   app,
   inApp,
+  on,
+  onNew,
 }: {
   view: SidebarView;
   // The agent programs, or null until they are read.
@@ -35,6 +36,10 @@ export function Sidebar({
   app: App | null;
   // Whether an application's page is open, if one not read yet.
   inApp: boolean;
+  // Which of its own pages is shown: a new application's or the home page.
+  on: "new" | "home" | null;
+  // Ask for a new application.
+  onNew: () => void;
 }) {
   const { state, link } = useFeed();
   const { path } = useRouter();
@@ -72,10 +77,24 @@ export function Sidebar({
           if ((e.target as HTMLElement).closest("a")) view.leave();
         }}
       >
-        <a className="brand" href={HOME} aria-label="Concinnity, home">
-          <img src={logo} alt="" width={22} height={22} />
-          <span>Concinnity</span>
-        </a>
+        <nav className="sidebar-nav" aria-label="Apps">
+          <button
+            type="button"
+            className="sidebar-link"
+            aria-current={on === "new" ? "page" : undefined}
+            onClick={() => {
+              onNew();
+              view.leave();
+            }}
+          >
+            <TabIcon tab="new" />
+            Create
+          </button>
+          <a className="sidebar-link" href={HOME} aria-current={on === "home" ? "page" : undefined}>
+            <TabIcon tab="apps" />
+            Apps
+          </a>
+        </nav>
         {app ? (
           // One application's search and open groups are not another's.
           <AssetList key={app.file} assets={assets} onTyping={view.onTyping} />
