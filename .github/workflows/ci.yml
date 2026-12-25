@@ -18,6 +18,56 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Decides whether the Rust jobs run. They are skipped when every changed
+  # file is one no Rust build, test or generated page reads. A pull request is
+  # judged by its own files. A push is judged by everything since the last push
+  # this workflow passed, so a skipped run never hides an untested change.
+  # Anything it cannot work out runs them.
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      rust: ${{ steps.diff.outputs.rust }}
+    steps:
+      - name: List Changed Files
+        id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.ref_name }}
+          AFTER: ${{ github.sha }}
+          NOT_RUST: '^(apps/|docs/development/|docs/internals/|\.agents/|\.claude/|[^/]+\.md$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)'
+        run: |
+          names='.filename, (.previous_filename // empty)'
+          files=
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq ".[] | $names") || files= ;;
+            push)
+              passed=$(gh api -X GET "repos/$REPO/actions/workflows/ci.yml/runs" \
+                -f branch="$BRANCH" -f event=push -f status=success -f per_page=1 \
+                --jq '.workflow_runs[0].head_sha // empty') || passed=
+              echo "last passing push: ${passed:-none}"
+              if [ -n "$passed" ]; then
+                # The comparison lists at most 300 files, so a longer one counts
+                # as unknown, and so does a commit this push does not build on.
+                files=$(gh api "repos/$REPO/compare/$passed...$AFTER" \
+                  --jq "if .status == \"ahead\" and (.files | length) < 300 then .files[] | $names else empty end") || files=
+              fi ;;
+          esac
+          rust=true
+          if [ -n "$files" ] && ! grep -qvE "$NOT_RUST" <<< "$files"; then
+            rust=false
+          fi
+          echo "$files"
+          echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
+
   lint:
     name: Format & Licenses
     runs-on: ubuntu-latest
@@ -83,6 +133,8 @@ jobs:
           pnpm --filter ./apps/marketing run build
 
   build:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     name: Clippy, Build & Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -157,6 +209,8 @@ jobs:
   # and a third job sends both to Codecov as one upload, so a commit never
   # shows the coverage of one job alone.
   coverage:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     name: Coverage (Tests)
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -204,6 +258,8 @@ jobs:
           retention-days: 7
 
   coverage-render:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     name: Coverage (Renders)
     runs-on: ubuntu-latest
     timeout-minutes: 120
