@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use super::area;
+use super::area::{self, AREAS};
 use super::claim::{Ask, wanted};
 use super::scope::Scope;
 
@@ -68,6 +68,16 @@ impl Task {
             areas: self.areas.clone(),
             files: self.files.clone(),
         }
+    }
+
+    /// What it writes, as other agents are told of it.
+    pub(super) fn writes(&self) -> Vec<String> {
+        self.new_areas
+            .iter()
+            .map(|area| format!("{AREAS}/{area} (new)"))
+            .chain(self.areas.iter().map(|area| format!("{AREAS}/{area}")))
+            .chain(self.files.iter().cloned())
+            .collect()
     }
 }
 

@@ -239,8 +239,8 @@ pub(super) fn drive(
         alive: Instant::now(),
     };
     publish(&drive.last);
-    let text = drive.prompt.text().to_string();
-    drive.start_coordinator(&text);
+    let message = brief::request(drive.prompt.text(), drive.prompt.direction());
+    drive.start_coordinator(&message);
     drive.show();
     loop {
         if drive.prompt.is_over() && drive.coordinator.is_none() && drive.no_worker_live() {
@@ -480,9 +480,9 @@ impl Drive<'_> {
         match (who, told) {
             (Who::Coordinator, Told::Planned(plan)) => self.prompt.planned(plan),
             (who, Told::Asked(question)) => self.prompt.ask(&who, question),
-            (Who::Worker(id), Told::Done { summary, decisions }) => {
+            (Who::Worker(id), Told::Done(report)) => {
                 if let Some(run) = self.prompt.worker(&id) {
-                    run.done(summary, decisions);
+                    run.done(report);
                 }
             }
             (Who::Worker(id), Told::CheckFailed(problems)) => {
@@ -649,7 +649,7 @@ impl Drive<'_> {
         if let Some(title) = plan::owner(self.prompt.later(), ask) {
             return Err(format!(
                 "the task '{title}' comes after you and writes that; leave it to that task, \
-                 and say in your summary what it needs"
+                 and say in `unsolved` what it needs"
             ));
         }
         if let Some(name) = self.unmaking(ask) {
@@ -1100,14 +1100,16 @@ impl Drive<'_> {
         }
         // Kept with the task begun, so a server that stops shows it so.
         self.keep_so_far();
-        let message = brief::task(
-            self.prompt.text(),
-            self.prompt.direction(),
+        let message = brief::task(&brief::Work {
+            request: self.prompt.text(),
+            direction: self.prompt.direction(),
+            redirected: self.prompt.redirected(),
             task,
-            &claim,
-            &self.prompt.earlier(),
-            &(self.context.pages)(&task.docs),
-        );
+            claim: &claim,
+            earlier: &self.prompt.earlier_for(id),
+            beside: &self.prompt.beside(id),
+            pages: &(self.context.pages)(&task.docs),
+        });
         let system = self.context.worker_system.clone();
         let live = self.launch(Role::Worker, Some(id.to_string()), system, &message)?;
         if let Some(worker) = self.worker(id) {
@@ -1624,9 +1626,17 @@ impl Drive<'_> {
             undoable: self.context.journal.has(self.prompt.id()),
             ..self.last.clone()
         };
-        if let Err(e) = self.context.history.save(&view, &self.context.project) {
+        if let Err(e) = self.keep(&view) {
             tracing::warn!("the prompt could not be kept: {e}");
         }
+    }
+
+    // Keep `view` of the prompt, with its tasks' briefs.
+    fn keep(&self, view: &RunView) -> std::io::Result<()> {
+        let context = &self.context;
+        context
+            .history
+            .save_with(view, self.prompt.briefs(), &context.project)
     }
 
     // The prompt is over: keep it, and tell `publish`.
@@ -1637,7 +1647,7 @@ impl Drive<'_> {
         self.drop_unused_app(undoable);
         self.prompt.close(now(), undoable);
         self.show();
-        if let Err(e) = self.context.history.save(&self.last, &self.context.project) {
+        if let Err(e) = self.keep(&self.last) {
             tracing::warn!("the prompt could not be kept: {e}");
         }
         self.last

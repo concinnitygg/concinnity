@@ -18,7 +18,7 @@ use super::look::{Look, View};
 use super::plan::{self, Plan};
 use super::problem::{capped, listed};
 use super::provider::Files;
-use super::run::Question;
+use super::run::{Question, Report};
 use super::runner::Pass;
 use super::scope::Scope;
 use crate::api::topic::Topic;
@@ -98,7 +98,7 @@ const TASK_FIELDS: &[Param] = &[
     required(
         "brief",
         Kind::Name,
-        "What the worker builds, in full. The user never sees it, and the worker sees only it, the request, what it holds and what earlier tasks did.",
+        "What the worker builds, in full. The user never sees it.",
     ),
     optional(
         "new_areas",
@@ -123,7 +123,7 @@ const TASK_FIELDS: &[Param] = &[
     optional(
         "after",
         Kind::NumberList,
-        "The numbers of earlier tasks, counted from 1, that must be done before this one starts, such as one whose ids it uses. Tasks with nothing between them run at once.",
+        "The numbers of earlier tasks, counted from 1, that must be done before this one starts, such as one whose ids it uses: name each, as this one is told what they decided. Tasks with nothing between them run at once.",
     ),
 ];
 
@@ -160,7 +160,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
             optional(
                 "direction",
                 Kind::Text,
-                "The look every task of the request keeps to, told to each worker: the style, the palette, the light, the scale, where things are and what the user first sees. A few sentences, at most 2000 characters. Leave it out for a small change.",
+                "The look every task of the request keeps to, told to each worker: the style, the palette, the light, the scale, where things are and what the user first sees. A few sentences, at most 2000 characters. Give it when several tasks build what is seen or the request changes the look, and always whole, with where any new parts stand, as it replaces the look the application has. Leave it out otherwise.",
             ),
             optional(
                 "polish",
@@ -237,7 +237,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "done",
         topic: Topic::Agent,
-        description: "Worker only. Finish your task: a short summary for the user, and the decisions worth keeping for later requests, such as names, styles and choices the user made. The server then checks the project.",
+        description: "Worker only. Finish your task: a short summary for the user, the decisions later tasks and requests must keep to, such as names, places, styles and choices the user made, and the problems you saw and leave. The server then checks the project.",
         access: Access::Mutating,
         params: &[
             required(
@@ -249,6 +249,11 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
                 "decisions",
                 Kind::TextList,
                 "Decisions to keep, each a short sentence.",
+            ),
+            optional(
+                "unsolved",
+                Kind::TextList,
+                "Problems you saw and did not fix, such as one in another task's area, each a short sentence that names the file or the id. Later tasks are told of them; say in the summary what the user should know.",
             ),
         ],
         run: AgentCall::Done,
@@ -368,10 +373,7 @@ pub(in crate::api) enum Told {
     /// The coordinator's plan, checked whole.
     Planned(Plan),
     Asked(Question),
-    Done {
-        summary: String,
-        decisions: Vec<String>,
-    },
+    Done(Report),
     /// A worker's own check found these problems of its task's.
     CheckFailed(String),
 }
@@ -515,11 +517,7 @@ impl<R: Runs> AgentCalls<R> {
                 Ok(json!({ "edited": named, "replaced": replaced }))
             }
             AgentCall::Done => {
-                let done: DoneArgs = args.parse()?;
-                self.tell(Told::Done {
-                    summary: done.summary,
-                    decisions: done.decisions,
-                })?;
+                self.tell(Told::Done(args.parse()?))?;
                 Ok(
                     json!({ "done": true, "next": "End your turn now; the server checks the project." }),
                 )
@@ -670,13 +668,6 @@ struct EditArgs {
     all: bool,
 }
 
-#[derive(Deserialize)]
-struct DoneArgs {
-    summary: String,
-    #[serde(default)]
-    decisions: Vec<String>,
-}
-
 // The pages `asked` names, one after another.
 fn docs(asked: &DocsArgs) -> Result<String, String> {
     if let Some(word) = &asked.search {
@@ -739,7 +730,10 @@ mod tests {
                     plan.answer
                 ),
                 Told::Asked(q) => format!("asked {} {:?}", q.question, q.choices),
-                Told::Done { summary, decisions } => format!("done {summary} {decisions:?}"),
+                Told::Done(report) => format!(
+                    "done {} {:?} {:?}",
+                    report.summary, report.decisions, report.unsolved
+                ),
                 Told::CheckFailed(problems) => format!("check failed {problems}"),
             };
             self.told.lock().unwrap().push(line);
@@ -840,14 +834,14 @@ mod tests {
         call(
             &fake,
             "done",
-            json!({ "summary": "Added a lamp.", "decisions": ["warm"] }),
+            json!({ "summary": "Added a lamp.", "decisions": ["warm"], "unsolved": ["dim"] }),
         )
         .unwrap();
         assert_eq!(
             *fake.told.lock().unwrap(),
             [
                 r#"asked Which? ["red", "blue"]"#,
-                r#"done Added a lamp. ["warm"]"#
+                r#"done Added a lamp. ["warm"] ["dim"]"#
             ]
         );
     }

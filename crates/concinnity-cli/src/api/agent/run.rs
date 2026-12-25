@@ -87,6 +87,19 @@ pub(in crate::api) struct Spend {
     pub(super) tokens: u64,
 }
 
+/// What a worker says as it finishes its task.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(in crate::api) struct Report {
+    /// What was done, for the user.
+    pub(super) summary: String,
+    /// What later tasks and prompts keep to.
+    #[serde(default)]
+    pub(super) decisions: Vec<String>,
+    /// The problems it saw and left.
+    #[serde(default)]
+    pub(super) unsolved: Vec<String>,
+}
+
 /// One agent as the page shows it: the coordinator, or one task's worker.
 /// Each change raises `rev`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -119,6 +132,9 @@ pub(in crate::api) struct TaskView {
     pub(super) summary: Option<String>,
     /// What the agent noted for later prompts.
     pub(super) decisions: Vec<String>,
+    /// The problems the agent saw and left, which later tasks are told.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) unsolved: Vec<String>,
     /// The files its agent changed.
     pub(super) files: Vec<FileChange>,
     pub(super) error: Option<String>,
@@ -157,6 +173,7 @@ impl TaskView {
             spend: Spend::default(),
             summary: None,
             decisions: Vec::new(),
+            unsolved: Vec::new(),
             files: Vec::new(),
             error: None,
             claim: Claim::default(),
@@ -223,6 +240,8 @@ pub(super) struct Run {
     spent_before: u64,
     // Why it failed, before any note on what became of its changes.
     cause: Option<String>,
+    // The numbers of the tasks it waited for.
+    after: Vec<String>,
 }
 
 impl Run {
@@ -240,7 +259,19 @@ impl Run {
             told_dropped: false,
             spent_before: 0,
             cause: None,
+            after: Vec::new(),
         }
+    }
+
+    /// This task, started once those numbered `after` were done.
+    pub(super) fn after(mut self, after: Vec<String>) -> Self {
+        self.after = after;
+        self
+    }
+
+    /// The numbers of the tasks it waited for.
+    pub(super) fn waited_for(&self) -> &[String] {
+        &self.after
     }
 
     /// It is the prompt's polish task.
@@ -321,10 +352,11 @@ impl Run {
         true
     }
 
-    /// The agent says it is done, with what it did and what to remember.
-    pub(super) fn done(&mut self, summary: String, decisions: Vec<String>) {
-        self.view.summary = Some(summary);
-        self.view.decisions = decisions;
+    /// The agent says it is done.
+    pub(super) fn done(&mut self, report: Report) {
+        self.view.summary = Some(report.summary);
+        self.view.decisions = report.decisions;
+        self.view.unsolved = report.unsolved;
         self.view.rev += 1;
     }
 
@@ -586,11 +618,16 @@ mod tests {
     fn the_summary_done_names_wins_over_what_was_said() {
         let mut run = run();
         run.fold(Activity::Said("thinking aloud".into()));
-        run.done("Added a lamp.".into(), vec!["lamps are warm".into()]);
+        run.done(Report {
+            summary: "Added a lamp.".into(),
+            decisions: vec!["lamps are warm".into()],
+            unsolved: vec!["the road ends early".into()],
+        });
         end(&mut run);
         run.checked(Ok(()));
         assert_eq!(run.view().summary.as_deref(), Some("Added a lamp."));
         assert_eq!(run.view().decisions, ["lamps are warm"]);
+        assert_eq!(run.view().unsolved, ["the road ends early"]);
     }
 
     #[test]
