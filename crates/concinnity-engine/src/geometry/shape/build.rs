@@ -90,6 +90,7 @@ fn generate(shape: &MeshShape) -> Result<Piece, String> {
             shape.radius.unwrap_or(1.0),
             shape.rings.unwrap_or(12),
             shape.segments.unwrap_or(16),
+            shape.wrap_once,
         ),
         "water_grid" => water_grid::build_water_grid(
             shape.half_width.unwrap_or(10.0),

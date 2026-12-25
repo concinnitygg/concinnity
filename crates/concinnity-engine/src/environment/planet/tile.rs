@@ -287,11 +287,13 @@ pub fn tile_mesh(shape: &PlanetShape, tile: TileId) -> TileMesh {
     // Meters across the face from its -s/-t corner, less a whole number of
     // periods so the tile's own stay small.
     let face_m = |c: f64| f64::midpoint(c, 1.0) * shape.radius * core::f64::consts::FRAC_PI_2;
-    let base = [s0, t0].map(|c| libm::floor(face_m(c) / UV_PERIOD_M) * UV_PERIOD_M);
+    // v runs back down the face, the way a normal map reads upright.
+    let base_u = libm::floor(face_m(s0) / UV_PERIOD_M) * UV_PERIOD_M;
+    let base_v = libm::ceil(face_m(t0 + span) / UV_PERIOD_M) * UV_PERIOD_M;
     let uv = |i: usize, j: usize| {
         [
-            narrow_f32(face_m(s0 + i as f64 / n as f64 * span) - base[0]),
-            narrow_f32(face_m(t0 + j as f64 / n as f64 * span) - base[1]),
+            narrow_f32(face_m(s0 + i as f64 / n as f64 * span) - base_u),
+            narrow_f32(base_v - face_m(t0 + j as f64 / n as f64 * span)),
         ]
     };
     let u_axis = tile.face.u_axis();
@@ -821,6 +823,16 @@ mod tests {
             assert!(dvec3::length(dvec3::sub(pf, pc)) < 0.01, "{pf:?} {pc:?}");
             assert!(dot(vf.normal, vc.normal) > 1.0 - 1e-6, "corner {j}");
         }
+    }
+
+    #[test]
+    fn a_tile_reads_a_normal_map_upright() {
+        let mesh = tile_mesh(&shape(), deep_tile());
+        let side = TILE_CELLS as usize + 1;
+        let [a, next_row] = [0, side].map(|i| mesh.vertices[i]);
+        let down: [f32; 3] = core::array::from_fn(|k| a.pos[k] - next_row.pos[k]);
+        assert!(a.uv[1] > next_row.uv[1]);
+        assert!(dot(cross(a.normal, a.tangent), down) < 0.0);
     }
 
     #[test]

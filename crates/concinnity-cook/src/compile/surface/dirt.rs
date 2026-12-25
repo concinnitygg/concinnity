@@ -1,8 +1,8 @@
 // Dirt: crumbs and clods of soil with grooves between them, stones bedded in
 // it, darker humus in patches, and polygons of dried cracks.
 
-use super::Surface;
 use super::field::{cells, ellipse_inside, fbm, hash, nearest, smoothstep, texel, unit};
+use super::{Surface, Texel};
 use concinnity_engine::components::DirtLook;
 
 // The crumbs between the clods, as a share of a clod's width.
@@ -84,7 +84,7 @@ pub(super) fn surface(look: &DirtLook, size: u32) -> Surface {
                 h = h.max(dome * 0.6) + dome * 0.4;
             }
         }
-        (h, albedo)
+        Texel::matte(h, albedo)
     });
     surface.darken_cavities();
     surface.match_mean(look.color);

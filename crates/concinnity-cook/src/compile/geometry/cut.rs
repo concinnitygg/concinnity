@@ -131,12 +131,13 @@ fn solid((vertices, indices): &Piece, inward: bool) -> Result<Solid, String> {
             t.swap(1, 2);
         }
     }
+    // An inward face looks the other way, so its texture's v runs back as well.
     let sign = if inward { -1.0 } else { 1.0 };
     let attributes: Vec<Attributes> = corners
         .iter()
         .map(|&i| {
             let (_, [nx, ny, nz], [r, g, b], [u, v]) = vertices[i];
-            Attributes([nx * sign, ny * sign, nz * sign, r, g, b, u, v].map(f64::from))
+            Attributes([nx * sign, ny * sign, nz * sign, r, g, b, u, v * sign].map(f64::from))
         })
         .collect();
     let mesh = catch_unwind(AssertUnwindSafe(|| {

@@ -8,13 +8,13 @@ use super::app_config::apply_app_config;
 use super::camera_shot::expand::expand_camera_shots;
 use super::character_model::expand::expand_character_models;
 use super::companion::inject_companions;
-use super::ground_look::expand::expand_ground_looks;
 use super::light_rig::expand::expand_light_rigs;
 use super::material_palette::expand::expand_material_palettes;
 use super::prefab::expand::expand_prefabs;
 use super::room::expand_room_textures;
 use super::scene_import::expand::expand_scene_imports;
 use super::story::expand_stories;
+use super::surface::expand::expand_surfaces;
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::world::{ID_KEY, WorldSource, args_without_id, entry_id, load_world};
 use crate::ui::{
@@ -224,7 +224,7 @@ pub(crate) fn expand_world(
     expand_character_models(assets)?;
     expand_light_rigs(assets, presets)?;
     expand_material_palettes(assets, presets)?;
-    expand_ground_looks(assets)?;
+    expand_surfaces(assets)?;
     expand_prefabs(assets, &authored, &mut report, presets)?;
     expand_room_textures(assets);
     // First companion round: materialize the Window implied by everything

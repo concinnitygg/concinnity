@@ -3,7 +3,7 @@
 // troughs, and scattered shell fragments.
 
 use super::field::{cells, ellipse_inside, fbm, hash, nearest, smoothstep, texel, unit};
-use super::{Surface, TILE_METERS};
+use super::{Surface, TILE_METERS, Texel};
 use concinnity_engine::components::SandLook;
 
 // Where along a ripple's wavelength its crest lies, from the windward trough.
@@ -66,7 +66,7 @@ pub(super) fn surface(look: &SandLook, size: u32) -> Surface {
                 h += SHELL_RISE_M * size * inside.sqrt();
             }
         }
-        (h, albedo)
+        Texel::matte(h, albedo)
     });
     surface.darken_cavities();
     surface.match_mean(look.color);
