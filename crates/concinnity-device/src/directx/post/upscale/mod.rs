@@ -27,8 +27,8 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
 use windows::core::PCSTR;
 
+use crate::directx::committed::{create_committed_texture, texture_2d_desc};
 use crate::directx::descriptor_slot::SrvSlot;
-use crate::directx::error::map_hresult;
 use crate::directx::graph_exec::GraphFrameParams;
 use crate::directx::srv::Srv;
 use crate::directx::texture::transition_barrier;
@@ -139,41 +139,17 @@ impl UpscaleOutput {
         (width, height): (u32, u32),
         descriptors: UpscalerDescriptors,
     ) -> RenderResult<Self> {
-        let heap_props = D3D12_HEAP_PROPERTIES {
-            Type: D3D12_HEAP_TYPE_DEFAULT,
-            ..Default::default()
-        };
         let desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-            Width: u64::from(width),
-            Height: height,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            Format: UPSCALE_OUTPUT_FORMAT,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-            ..Default::default()
+            ..texture_2d_desc(width, height, UPSCALE_OUTPUT_FORMAT)
         };
-        let mut created: Option<ID3D12Resource> = None;
-        // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the
-        // new COM object lands in a binding that owns it.
-        unsafe {
-            device.CreateCommittedResource(
-                &raw const heap_props,
-                D3D12_HEAP_FLAG_NONE,
-                &raw const desc,
-                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                None,
-                &raw mut created,
-            )
-        }
-        .map_err(|e| map_hresult(e.code(), "create upscale output texture"))?;
-        let resource = created.ok_or_else(|| {
-            RenderError::Other("create upscale output texture returned None".into())
-        })?;
+        let resource = create_committed_texture(
+            device,
+            &desc,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            None,
+            "upscale output texture",
+        )?;
         let uav = D3D12_UNORDERED_ACCESS_VIEW_DESC {
             Format: UPSCALE_OUTPUT_FORMAT,
             ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,

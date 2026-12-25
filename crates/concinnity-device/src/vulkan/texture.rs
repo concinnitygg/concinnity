@@ -1,6 +1,5 @@
 // Vulkan image/texture creation helpers.
-// All uploads go through a host-visible staging buffer that is blit-copied to
-// a device-local image via a one-shot command buffer.
+// Texture uploads go through `staged_texture`, on a one-shot command buffer.
 
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
@@ -15,6 +14,7 @@ use super::depth::SHADOW_SAMPLE_COMPARE;
 use super::error::map_vk_result;
 use crate::vulkan::owned::{OwnedSampler, VkDevice};
 use crate::vulkan::record::Recorder;
+use crate::vulkan::staged_texture::{ImageShape, SampledImage, Subresource, create_view};
 
 // Opaque handle to a GPU image: cached raw handles for the bind sites, backed
 // by a pooled allocation that owns the image, its memory, and every view.
@@ -536,137 +536,35 @@ fn upload_texture_levels_deferred(
     format: vk::Format,
     levels: &[TextureLevel<'_>],
 ) -> RenderResult<(GpuImage, UploadInFlight)> {
-    let &GpuUploadContext {
-        alloc,
-        device,
-        command_pool,
-        queue,
-    } = ctx;
     let base = levels
         .first()
         .ok_or_else(|| RenderError::Other("texture upload has no mip level".into()))?;
-    let (width, height) = (base.width, base.height);
-    let mip_count = u32::saturating_from(levels.len());
-
-    // One packed staging buffer holding mip 0..N concatenated.
-    let total: usize = levels.iter().map(|m| m.data.len()).sum();
-    let staging = alloc.create_buffer(
-        total as vk::DeviceSize,
-        vk::BufferUsageFlags::TRANSFER_SRC,
-        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-    )?;
-    let mut off = 0usize;
-    for m in levels {
-        staging.write_bytes(off, m.data);
-        off += m.data.len();
-    }
-
-    // Device-local image with the full mip chain.
-    let img_info = vk::ImageCreateInfo::default()
-        .image_type(vk::ImageType::TYPE_2D)
-        .extent(vk::Extent3D {
-            width,
-            height,
-            depth: 1,
+    let subresources: Vec<Subresource<'_>> = levels
+        .iter()
+        .enumerate()
+        .map(|(mip, level)| Subresource {
+            mip: u32::saturating_from(mip),
+            layer: 0,
+            extent: flat_extent(level.width, level.height),
+            data: level.data,
         })
-        .mip_levels(mip_count)
-        .array_layers(1)
-        .format(format)
-        .tiling(vk::ImageTiling::OPTIMAL)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
-        .usage(vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED)
-        .sharing_mode(vk::SharingMode::EXCLUSIVE)
-        .samples(vk::SampleCountFlags::TYPE_1);
-    let pooled = alloc.create_image(&img_info, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
-    let image = pooled.image();
+        .collect();
+    SampledImage {
+        shape: ImageShape::Flat,
+        extent: flat_extent(base.width, base.height),
+        mips: u32::saturating_from(levels.len()),
+        format,
+        label: "texture",
+    }
+    .upload_deferred(ctx, &subresources)
+}
 
-    let cmd = one_shot_submit_nowait(device, command_pool, queue, |rec| {
-        transition_image_layout_range(
-            rec,
-            image,
-            LayoutTransition {
-                old_layout: vk::ImageLayout::UNDEFINED,
-                new_layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                aspect: vk::ImageAspectFlags::COLOR,
-            },
-            SubresourceRange {
-                base_layer: 0,
-                layer_count: 1,
-                base_mip: 0,
-                mip_count,
-            },
-        );
-        let mut regions: Vec<vk::BufferImageCopy> = Vec::with_capacity(mip_count as usize);
-        let mut off = 0u64;
-        for (m, level) in levels.iter().enumerate() {
-            regions.push(
-                vk::BufferImageCopy::default()
-                    .buffer_offset(off)
-                    .buffer_row_length(0)
-                    .buffer_image_height(0)
-                    .image_subresource(
-                        vk::ImageSubresourceLayers::default()
-                            .aspect_mask(vk::ImageAspectFlags::COLOR)
-                            .mip_level(u32::saturating_from(m))
-                            .base_array_layer(0)
-                            .layer_count(1),
-                    )
-                    .image_offset(vk::Offset3D::default())
-                    .image_extent(vk::Extent3D {
-                        width: level.width,
-                        height: level.height,
-                        depth: 1,
-                    }),
-            );
-            off += level.data.len() as u64;
-        }
-        rec.copy_buffer_to_image(
-            staging.buffer(),
-            image,
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            &regions,
-        );
-        transition_image_layout_range(
-            rec,
-            image,
-            LayoutTransition {
-                old_layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                new_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                aspect: vk::ImageAspectFlags::COLOR,
-            },
-            SubresourceRange {
-                base_layer: 0,
-                layer_count: 1,
-                base_mip: 0,
-                mip_count,
-            },
-        );
-    })?;
-
-    // View spanning every mip.
-    let view = {
-        let info = vk::ImageViewCreateInfo::default()
-            .image(image)
-            .view_type(vk::ImageViewType::TYPE_2D)
-            .format(format)
-            .subresource_range(
-                vk::ImageSubresourceRange::default()
-                    .aspect_mask(vk::ImageAspectFlags::COLOR)
-                    .base_mip_level(0)
-                    .level_count(mip_count)
-                    .base_array_layer(0)
-                    .layer_count(1),
-            );
-        // SAFETY: the create-info and every slice it borrows are live for the call, and each handle
-        // it names belongs to this device.
-        unsafe { device.create_image_view(&info, None) }
-            .map_err(|e| map_vk_result(e, "create_image_view"))?
-    };
-
-    Ok((
-        GpuImage::from_pooled(pooled, view),
-        UploadInFlight { staging, cmd },
-    ))
+fn flat_extent(width: u32, height: u32) -> vk::Extent3D {
+    vk::Extent3D {
+        width,
+        height,
+        depth: 1,
+    }
 }
 
 // Synchronous `upload_texture_deferred`: waits for the copy, then frees the
@@ -699,12 +597,6 @@ pub(super) fn upload_color_lut(
     size: u32,
     data: &[u8],
 ) -> RenderResult<GpuImage> {
-    let &GpuUploadContext {
-        alloc,
-        device,
-        command_pool,
-        queue,
-    } = ctx;
     let needed = (size as usize).pow(3) * 4;
     if data.len() < needed {
         return Err(RenderError::Other(format!(
@@ -715,95 +607,19 @@ pub(super) fn upload_color_lut(
         )));
     }
 
-    // Staging buffer (host visible).
-    let byte_size = needed as vk::DeviceSize;
-    let staging = alloc.create_buffer(
-        byte_size,
-        vk::BufferUsageFlags::TRANSFER_SRC,
-        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-    )?;
-    staging.write_bytes(0, &data[..needed]);
-
-    // Device-local 3D image. `create_image` is TYPE_2D only, so the LUT image
-    // is built inline.
-    let img_info = vk::ImageCreateInfo::default()
-        .image_type(vk::ImageType::TYPE_3D)
-        .extent(vk::Extent3D {
-            width: size,
-            height: size,
-            depth: size,
-        })
-        .mip_levels(1)
-        .array_layers(1)
-        .format(vk::Format::R8G8B8A8_UNORM)
-        .tiling(vk::ImageTiling::OPTIMAL)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
-        .usage(vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED)
-        .sharing_mode(vk::SharingMode::EXCLUSIVE)
-        .samples(vk::SampleCountFlags::TYPE_1);
-    let pooled = alloc
-        .create_image(&img_info, vk::MemoryPropertyFlags::DEVICE_LOCAL)
-        .map_err(|e| e.context("create_image (LUT)"))?;
-    let image = pooled.image();
-
-    one_shot_submit(device, command_pool, queue, |rec| {
-        transition_image_layout(
-            rec,
-            image,
-            vk::ImageLayout::UNDEFINED,
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            vk::ImageAspectFlags::COLOR,
-        );
-        let copy_region = vk::BufferImageCopy::default()
-            .buffer_offset(0)
-            .buffer_row_length(0)
-            .buffer_image_height(0)
-            .image_subresource(
-                vk::ImageSubresourceLayers::default()
-                    .aspect_mask(vk::ImageAspectFlags::COLOR)
-                    .mip_level(0)
-                    .base_array_layer(0)
-                    .layer_count(1),
-            )
-            .image_offset(vk::Offset3D::default())
-            .image_extent(vk::Extent3D {
-                width: size,
-                height: size,
-                depth: size,
-            });
-        rec.copy_buffer_to_image(
-            staging.buffer(),
-            image,
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            std::slice::from_ref(&copy_region),
-        );
-        transition_image_layout(
-            rec,
-            image,
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            vk::ImageAspectFlags::COLOR,
-        );
-    })?;
-
-    let view_info = vk::ImageViewCreateInfo::default()
-        .image(image)
-        .view_type(vk::ImageViewType::TYPE_3D)
-        .format(vk::Format::R8G8B8A8_UNORM)
-        .subresource_range(
-            vk::ImageSubresourceRange::default()
-                .aspect_mask(vk::ImageAspectFlags::COLOR)
-                .base_mip_level(0)
-                .level_count(1)
-                .base_array_layer(0)
-                .layer_count(1),
-        );
-    // SAFETY: the create-info and every slice it borrows are live for the call, and each handle it
-    // names belongs to this device.
-    let view = unsafe { device.create_image_view(&view_info, None) }
-        .map_err(|e| map_vk_result(e, "create_image_view (LUT)"))?;
-
-    Ok(GpuImage::from_pooled(pooled, view))
+    let extent = vk::Extent3D {
+        width: size,
+        height: size,
+        depth: size,
+    };
+    SampledImage {
+        shape: ImageShape::Volume,
+        extent,
+        mips: 1,
+        format: vk::Format::R8G8B8A8_UNORM,
+        label: "color LUT",
+    }
+    .upload(ctx, &[whole_image(extent, &data[..needed])])
 }
 
 // Upload a square float lookup table as a 2D image. `components` selects the
@@ -816,12 +632,6 @@ pub(super) fn upload_float_lut(
     components: u32,
     texels: &[f32],
 ) -> RenderResult<GpuImage> {
-    let GpuUploadContext {
-        alloc,
-        device,
-        command_pool,
-        queue,
-    } = *ctx;
     let needed = (size as usize) * (size as usize) * components as usize;
     if texels.len() < needed {
         return Err(RenderError::Other(format!(
@@ -839,92 +649,28 @@ pub(super) fn upload_float_lut(
         }
     };
 
-    let byte_size = (needed * size_of::<f32>()) as vk::DeviceSize;
-    let staging = alloc.create_buffer(
-        byte_size,
-        vk::BufferUsageFlags::TRANSFER_SRC,
-        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-    )?;
-    staging.write_slice(0, &texels[..needed]);
+    let extent = flat_extent(size, size);
+    SampledImage {
+        shape: ImageShape::Flat,
+        extent,
+        mips: 1,
+        format,
+        label: "float LUT",
+    }
+    .upload(
+        ctx,
+        &[whole_image(extent, bytemuck::cast_slice(&texels[..needed]))],
+    )
+}
 
-    let img_info = vk::ImageCreateInfo::default()
-        .image_type(vk::ImageType::TYPE_2D)
-        .extent(vk::Extent3D {
-            width: size,
-            height: size,
-            depth: 1,
-        })
-        .mip_levels(1)
-        .array_layers(1)
-        .format(format)
-        .tiling(vk::ImageTiling::OPTIMAL)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
-        .usage(vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED)
-        .sharing_mode(vk::SharingMode::EXCLUSIVE)
-        .samples(vk::SampleCountFlags::TYPE_1);
-    let pooled = alloc
-        .create_image(&img_info, vk::MemoryPropertyFlags::DEVICE_LOCAL)
-        .map_err(|e| e.context("create_image (float LUT)"))?;
-    let image = pooled.image();
-
-    one_shot_submit(device, command_pool, queue, |rec| {
-        transition_image_layout(
-            rec,
-            image,
-            vk::ImageLayout::UNDEFINED,
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            vk::ImageAspectFlags::COLOR,
-        );
-        let copy_region = vk::BufferImageCopy::default()
-            .buffer_offset(0)
-            .buffer_row_length(0)
-            .buffer_image_height(0)
-            .image_subresource(
-                vk::ImageSubresourceLayers::default()
-                    .aspect_mask(vk::ImageAspectFlags::COLOR)
-                    .mip_level(0)
-                    .base_array_layer(0)
-                    .layer_count(1),
-            )
-            .image_offset(vk::Offset3D::default())
-            .image_extent(vk::Extent3D {
-                width: size,
-                height: size,
-                depth: 1,
-            });
-        rec.copy_buffer_to_image(
-            staging.buffer(),
-            image,
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            std::slice::from_ref(&copy_region),
-        );
-        transition_image_layout(
-            rec,
-            image,
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            vk::ImageAspectFlags::COLOR,
-        );
-    })?;
-
-    let view_info = vk::ImageViewCreateInfo::default()
-        .image(image)
-        .view_type(vk::ImageViewType::TYPE_2D)
-        .format(format)
-        .subresource_range(
-            vk::ImageSubresourceRange::default()
-                .aspect_mask(vk::ImageAspectFlags::COLOR)
-                .base_mip_level(0)
-                .level_count(1)
-                .base_array_layer(0)
-                .layer_count(1),
-        );
-    // SAFETY: the create-info and every slice it borrows are live for the call, and each handle it
-    // names belongs to this device.
-    let view = unsafe { device.create_image_view(&view_info, None) }
-        .map_err(|e| map_vk_result(e, "create_image_view (float LUT)"))?;
-
-    Ok(GpuImage::from_pooled(pooled, view))
+// The one level of a single-level, single-layer image.
+fn whole_image(extent: vk::Extent3D, data: &[u8]) -> Subresource<'_> {
+    Subresource {
+        mip: 0,
+        layer: 0,
+        extent,
+        data,
+    }
 }
 
 // Upload the identity color LUT, so the `sampler3D` binding stays valid even
@@ -946,24 +692,19 @@ pub(super) fn create_far_shadow_map(
         command_pool,
         queue,
     } = ctx;
-    let img_info = vk::ImageCreateInfo::default()
-        .image_type(vk::ImageType::TYPE_2D)
-        .extent(vk::Extent3D {
+    let pooled = create_image(
+        alloc,
+        &ImageSpec {
             width: size,
             height: size,
-            depth: 1,
-        })
-        .mip_levels(1)
-        .array_layers(1)
-        .format(vk::Format::D16_UNORM)
-        .tiling(vk::ImageTiling::OPTIMAL)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
-        .usage(vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED)
-        .sharing_mode(vk::SharingMode::EXCLUSIVE)
-        .samples(vk::SampleCountFlags::TYPE_1);
-    let pooled = alloc
-        .create_image(&img_info, vk::MemoryPropertyFlags::DEVICE_LOCAL)
-        .map_err(|e| e.context("create_image (far shadow)"))?;
+            format: vk::Format::D16_UNORM,
+            tiling: vk::ImageTiling::OPTIMAL,
+            usage: vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            mem_props: vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            samples: vk::SampleCountFlags::TYPE_1,
+        },
+    )
+    .map_err(|e| e.context("create_image (far shadow)"))?;
     let image = pooled.image();
     one_shot_submit(device, command_pool, queue, |rec| {
         transition_image_layout_array(
@@ -975,22 +716,12 @@ pub(super) fn create_far_shadow_map(
             1,
         );
     })?;
-    let info = vk::ImageViewCreateInfo::default()
-        .image(image)
-        .view_type(vk::ImageViewType::TYPE_2D)
-        .format(vk::Format::D16_UNORM)
-        .subresource_range(
-            vk::ImageSubresourceRange::default()
-                .aspect_mask(vk::ImageAspectFlags::DEPTH)
-                .base_mip_level(0)
-                .level_count(1)
-                .base_array_layer(0)
-                .layer_count(1),
-        );
-    // SAFETY: the create-info and every slice it borrows are live for the call, and each handle
-    // it names belongs to this device.
-    let view = unsafe { device.create_image_view(&info, None) }
-        .map_err(|e| map_vk_result(e, "far shadow view"))?;
+    let view = create_image_view(
+        device,
+        image,
+        vk::Format::D16_UNORM,
+        vk::ImageAspectFlags::DEPTH,
+    )?;
     Ok(GpuImage::from_pooled(pooled, view))
 }
 
@@ -1091,47 +822,31 @@ pub(super) fn create_shadow_map_array(
         }
     })?;
 
-    // Sampled view: 2D array over every layer.
-    let view = {
-        let info = vk::ImageViewCreateInfo::default()
-            .image(image)
-            .view_type(vk::ImageViewType::TYPE_2D_ARRAY)
-            .format(vk::Format::D32_SFLOAT)
-            .subresource_range(
-                vk::ImageSubresourceRange::default()
-                    .aspect_mask(vk::ImageAspectFlags::DEPTH)
-                    .base_mip_level(0)
-                    .level_count(1)
-                    .base_array_layer(0)
-                    .layer_count(layer_count),
-            );
-        // SAFETY: the create-info and every slice it borrows are live for the call, and each handle
-        // it names belongs to this device.
-        unsafe { device.create_image_view(&info, None) }
-            .map_err(|e| map_vk_result(e, "shadow array view"))?
+    let depth_view = |view_type, first_layer, layers, label: &str| {
+        create_view(
+            device,
+            image,
+            view_type,
+            vk::Format::D32_SFLOAT,
+            vk::ImageSubresourceRange::default()
+                .aspect_mask(vk::ImageAspectFlags::DEPTH)
+                .level_count(1)
+                .base_array_layer(first_layer)
+                .layer_count(layers),
+            label,
+        )
     };
-
+    // Sampled view: 2D array over every layer.
+    let view = depth_view(
+        vk::ImageViewType::TYPE_2D_ARRAY,
+        0,
+        layer_count,
+        "shadow array",
+    )?;
     // Per-slice attachment views (one per cascade).
-    let mut aux_views = Vec::with_capacity(layer_count as usize);
-    for i in 0..layer_count {
-        let info = vk::ImageViewCreateInfo::default()
-            .image(image)
-            .view_type(vk::ImageViewType::TYPE_2D)
-            .format(vk::Format::D32_SFLOAT)
-            .subresource_range(
-                vk::ImageSubresourceRange::default()
-                    .aspect_mask(vk::ImageAspectFlags::DEPTH)
-                    .base_mip_level(0)
-                    .level_count(1)
-                    .base_array_layer(i)
-                    .layer_count(1),
-            );
-        // SAFETY: the create-info and every slice it borrows are live for the call, and each handle
-        // it names belongs to this device.
-        let v = unsafe { device.create_image_view(&info, None) }
-            .map_err(|e| map_vk_result(e, &format!("shadow slice view {i}")))?;
-        aux_views.push(v);
-    }
+    let aux_views = (0..layer_count)
+        .map(|layer| depth_view(vk::ImageViewType::TYPE_2D, layer, 1, "shadow slice"))
+        .collect::<RenderResult<Vec<_>>>()?;
 
     let mut img = GpuImage::from_pooled(pooled, view);
     for v in aux_views {
@@ -1337,22 +1052,12 @@ fn create_cube_image(
     face_size: u32,
     mip_bytes: &[&[u8]],
 ) -> RenderResult<GpuImage> {
-    let &GpuUploadContext {
-        alloc,
-        device,
-        command_pool,
-        queue,
-    } = ctx;
-    let mip_count = u32::saturating_from(mip_bytes.len());
-    if mip_count == 0 {
+    if mip_bytes.is_empty() {
         return Err(RenderError::Other(
             "cubemap upload: mip_bytes must not be empty".into(),
         ));
     }
-
-    // Validate each mip and compute the staging buffer footprint.
-    let mut mip_sizes: Vec<usize> = Vec::with_capacity(mip_count as usize);
-    let mut total: usize = 0;
+    let mut faces = Vec::with_capacity(mip_bytes.len() * 6);
     for (m, bytes) in mip_bytes.iter().enumerate() {
         let needed = concinnity_engine::bake::environment_map::cube_mip_byte_len(face_size, m)?;
         if bytes.len() < needed {
@@ -1363,137 +1068,29 @@ fn create_cube_image(
                 needed
             )));
         }
-        mip_sizes.push(needed);
-        total += needed;
+        let face_len = needed / 6;
+        let mip = u32::saturating_from(m);
+        // `cube_mip_byte_len` refused a level with no texels, so `mip` is a valid shift.
+        let extent = flat_extent(face_size >> mip, face_size >> mip);
+        faces.extend(
+            (0u32..6)
+                .zip(bytes.chunks_exact(face_len))
+                .map(|(layer, data)| Subresource {
+                    mip,
+                    layer,
+                    extent,
+                    data,
+                }),
+        );
     }
-
-    // Create the image: array_layers=6, with the CUBE_COMPATIBLE flag.
-    let img_info = vk::ImageCreateInfo::default()
-        .flags(vk::ImageCreateFlags::CUBE_COMPATIBLE)
-        .image_type(vk::ImageType::TYPE_2D)
-        .extent(vk::Extent3D {
-            width: face_size,
-            height: face_size,
-            depth: 1,
-        })
-        .mip_levels(mip_count)
-        .array_layers(6)
-        .format(vk::Format::R32G32B32A32_SFLOAT)
-        .tiling(vk::ImageTiling::OPTIMAL)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
-        .usage(vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED)
-        .sharing_mode(vk::SharingMode::EXCLUSIVE)
-        .samples(vk::SampleCountFlags::TYPE_1);
-    let pooled = alloc
-        .create_image(&img_info, vk::MemoryPropertyFlags::DEVICE_LOCAL)
-        .map_err(|e| e.context("create_image (cube)"))?;
-    let image = pooled.image();
-
-    // Build one packed staging buffer with mip 0..N concatenated.
-    let staging = alloc.create_buffer(
-        total as vk::DeviceSize,
-        vk::BufferUsageFlags::TRANSFER_SRC,
-        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-    )?;
-    let mut off = 0usize;
-    for (m, bytes) in mip_bytes.iter().enumerate() {
-        staging.write_bytes(off, &bytes[..mip_sizes[m]]);
-        off += mip_sizes[m];
+    SampledImage {
+        shape: ImageShape::Cube,
+        extent: flat_extent(face_size, face_size),
+        mips: u32::saturating_from(mip_bytes.len()),
+        format: vk::Format::R32G32B32A32_SFLOAT,
+        label: "cube",
     }
-
-    // Transition all 6 layers / N mips to TRANSFER_DST, copy each face per mip,
-    // then transition to SHADER_READ_ONLY_OPTIMAL.
-    one_shot_submit(device, command_pool, queue, |rec| {
-        transition_image_layout_range(
-            rec,
-            image,
-            LayoutTransition {
-                old_layout: vk::ImageLayout::UNDEFINED,
-                new_layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                aspect: vk::ImageAspectFlags::COLOR,
-            },
-            SubresourceRange {
-                base_layer: 0,
-                layer_count: 6,
-                base_mip: 0,
-                mip_count,
-            },
-        );
-
-        // One BufferImageCopy per (mip, face).
-        let mut regions: Vec<vk::BufferImageCopy> = Vec::with_capacity((mip_count * 6) as usize);
-        let mut off = 0u64;
-        for m in 0..mip_count as usize {
-            let s = face_size >> m;
-            let face_bytes = u64::from(s) * u64::from(s) * 16;
-            for face in 0..6u32 {
-                regions.push(
-                    vk::BufferImageCopy::default()
-                        .buffer_offset(off)
-                        .buffer_row_length(0)
-                        .buffer_image_height(0)
-                        .image_subresource(
-                            vk::ImageSubresourceLayers::default()
-                                .aspect_mask(vk::ImageAspectFlags::COLOR)
-                                .mip_level(u32::saturating_from(m))
-                                .base_array_layer(face)
-                                .layer_count(1),
-                        )
-                        .image_offset(vk::Offset3D::default())
-                        .image_extent(vk::Extent3D {
-                            width: s,
-                            height: s,
-                            depth: 1,
-                        }),
-                );
-                off += face_bytes;
-            }
-        }
-        rec.copy_buffer_to_image(
-            staging.buffer(),
-            image,
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            &regions,
-        );
-
-        transition_image_layout_range(
-            rec,
-            image,
-            LayoutTransition {
-                old_layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                new_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                aspect: vk::ImageAspectFlags::COLOR,
-            },
-            SubresourceRange {
-                base_layer: 0,
-                layer_count: 6,
-                base_mip: 0,
-                mip_count,
-            },
-        );
-    })?;
-
-    // Single cube view covering all mips.
-    let view = {
-        let info = vk::ImageViewCreateInfo::default()
-            .image(image)
-            .view_type(vk::ImageViewType::CUBE)
-            .format(vk::Format::R32G32B32A32_SFLOAT)
-            .subresource_range(
-                vk::ImageSubresourceRange::default()
-                    .aspect_mask(vk::ImageAspectFlags::COLOR)
-                    .base_mip_level(0)
-                    .level_count(mip_count)
-                    .base_array_layer(0)
-                    .layer_count(6),
-            );
-        // SAFETY: the create-info and every slice it borrows are live for the call, and each handle
-        // it names belongs to this device.
-        unsafe { device.create_image_view(&info, None) }
-            .map_err(|e| map_vk_result(e, "cube view"))?
-    };
-
-    Ok(GpuImage::from_pooled(pooled, view))
+    .upload(ctx, &faces)
 }
 
 // Create a 1×1 RGBA32F cube of `value` for every face. Used as the IBL

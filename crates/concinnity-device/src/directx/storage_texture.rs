@@ -4,11 +4,11 @@
 //! again.
 
 use concinnity_core::math::SaturatingFrom;
-use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::backend::error::RenderResult;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
-use super::error::map_hresult;
+use super::committed::{create_committed_texture, texture_2d_desc};
 use super::srv::{Srv, SrvShape};
 use super::texture::{write_format_srv, write_format_uav};
 
@@ -59,43 +59,16 @@ impl<'a> StorageTexture<'a> {
         };
         D3D12_RESOURCE_DESC {
             Dimension: dimension,
-            Width: u64::from(self.size[0]),
-            Height: self.size[1],
             DepthOrArraySize: u16::saturating_from(slices),
             MipLevels: u16::saturating_from(self.mips),
-            Format: self.format,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-            ..Default::default()
+            ..texture_2d_desc(self.size[0], self.size[1], self.format)
         }
     }
 
     // Create the texture, in [`RESTING`].
     pub(super) fn create(&self, device: &ID3D12Device) -> RenderResult<ID3D12Resource> {
-        let heap = D3D12_HEAP_PROPERTIES {
-            Type: D3D12_HEAP_TYPE_DEFAULT,
-            ..Default::default()
-        };
-        let desc = self.desc();
-        let label = self.label;
-        let mut out: Option<ID3D12Resource> = None;
-        // SAFETY: the create descriptor and every pointer it borrows are live for the call, and
-        // the new COM object lands in a binding that owns it.
-        unsafe {
-            device.CreateCommittedResource(
-                &raw const heap,
-                D3D12_HEAP_FLAG_NONE,
-                &raw const desc,
-                RESTING,
-                None,
-                &raw mut out,
-            )
-        }
-        .map_err(|e| map_hresult(e.code(), &format!("create {label}")))?;
-        out.ok_or_else(|| RenderError::Other(format!("create {label} returned None")))
+        create_committed_texture(device, &self.desc(), RESTING, None, self.label)
     }
 
     // Create the texture with a view of its first level and layer, or of the

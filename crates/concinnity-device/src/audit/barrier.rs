@@ -387,7 +387,16 @@ const AUDITS: &[BackendAudit] = &[
                 2,
                 Reason::Upload,
             ),
-            ("texture.rs", ".ResourceBarrier(", 6, Reason::Upload),
+            // Every texture upload's move from COPY_DEST to its resting state, and
+            // its test's read-back.
+            ("staged_texture.rs", ".ResourceBarrier(", 1, Reason::Upload),
+            (
+                "staged_texture/tests.rs",
+                ".ResourceBarrier(",
+                1,
+                Reason::Upload,
+            ),
+            ("texture.rs", ".ResourceBarrier(", 1, Reason::Upload),
             ("transient_pool.rs", ".ResourceBarrier(", 2, Reason::Upload),
             (
                 "resources/geometry_rebuild.rs",
