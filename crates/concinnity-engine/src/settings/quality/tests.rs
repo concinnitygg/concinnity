@@ -376,6 +376,10 @@ fn ssgi_caps_clamp_down_only() {
     let ultra = resolve_ceiling(QualityPreset::Ultra, &GpuProfile::UNKNOWN);
     assert_eq!(ultra.ssgi_rays, 2);
     assert_eq!(ultra.ssgi_resolution, PassResolution::Full);
+    // High traces enough for a still scene's bounce to settle.
+    let high = resolve_ceiling(QualityPreset::High, &GpuProfile::UNKNOWN);
+    assert_eq!(high.ssgi_rays, 2);
+    assert_eq!(high.ssgi_resolution, PassResolution::Half);
     let low = resolve_ceiling(QualityPreset::Low, &GpuProfile::UNKNOWN);
     assert_eq!(low.ssgi_rays, 1);
     assert_eq!(low.ssgi_resolution, PassResolution::Quarter);

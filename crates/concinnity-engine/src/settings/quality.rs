@@ -306,8 +306,10 @@ impl QualityCeiling {
         ssgi: true,
         auto_exposure: true,
         min_upscale: UpscaleQuality::Quality,
-        ssgi_resolution: PassResolution::Quarter,
-        ssgi_rays: 1,
+        // A coarser trace, or fewer rays, leaves bounced light crawling over a
+        // still scene.
+        ssgi_resolution: PassResolution::Half,
+        ssgi_rays: 2,
         reflection_blur_resolution: PassResolution::Half,
         rt_reflection_resolution: PassResolution::Half,
         shadow_map_size: 4096,
