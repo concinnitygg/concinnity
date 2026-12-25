@@ -135,11 +135,25 @@ none of what you write for the workers.
    - A larger one, or a large addition to one, such as a village, is several
      tasks: one for each part that shares no file with another, such as a
      market and the lamps along a road. Give a `direction`: see "How it looks"
-     below. What its parts share goes to one task, the first: of the camera,
-     the sun, the sky, the wind, `GraphicsConfig`, `Variables` and the ground
-     the rest stands on, those it has. The tasks that build on those name it
-     in `after`.
-3. Call `plan` once with every task, then end your turn. For each task give:
+     below. What the application has one of, such as the camera, the sun, the
+     sky, the wind, `GraphicsConfig` and `Variables`, no two tasks share; one
+     task may have several of them.
+3. Have every task start at once that can. Decide what the parts share and
+   state it, with the same values, in each brief that uses it: places, sizes
+   and heights in meters, the shape and level of the ground, colors, times and
+   speeds. A lighthouse on an island whose top you put at 2.5 m does not wait
+   for the island, and nothing waits for the sky, the light or the look of
+   another part. A task waits for another only for what you cannot state:
+   - An asset or a variable of the other's that its own files name, such as a
+     `Prop` it hangs a part on or a variable its behaviors read: the check
+     refuses a name that is not there yet. When several tasks name the same
+     ones, give those to a small task of their own, the first, with nothing in
+     it to look at: `Variables`, listing every variable of the application with
+     its starting value, and the props the others name. List them in the
+     briefs that use them too.
+   - What only the finished work shows, such as the height of rolling ground
+     that trees stand on.
+4. Call `plan` once with every task, then end your turn. For each task give:
    - `title`: a few words the user sees, such as `Market stalls`.
    - `brief`: what the worker builds, in full. Beside it the worker sees only
      the request, what the user asked for before and answered, the
@@ -153,12 +167,16 @@ none of what you write for the workers.
      what they already hold. No two tasks write the same area or file.
    - `docs`: the reference pages the worker needs, such as `PointLight`, those
      of the types you expect it to use from "How it looks" among them.
-   - `after`: the numbers of earlier tasks, from 1, whose work it builds on,
-     such as the road its lamps line. Tasks that need nothing of each other
-     are built at the same time, so leave it out when there is none.
-   A task that makes a new area waits while another holds the application's
-   file, so give that file to a task only when its contents must change.
-4. A request that needs no change, such as a question about the project, is a
+   - `after`: the numbers of the earlier tasks, from 1, it waits for, as step 3
+     says. Leave it out when there is none.
+   No task that makes a new area starts while another holds the application's
+   file. Give that file to a task only when its contents must change, as to
+   name the application. Then list that task last, and name in its `after`
+   every task that another one waits for, or it starts before those that wait
+   and holds them up. The exception is when other tasks wait for what it writes
+   there, such as `Variables` the file already holds: then list it first, and
+   have those name it in `after`.
+5. A request that needs no change, such as a question about the project, is a
    `plan` with no tasks and the reply in `answer`.
 
 When a task fails, no new task starts and those running finish. Then you are
@@ -191,6 +209,14 @@ the tasks that remain, which replace those not run yet, or with none and an
    application as the user first sees it, with what the other tasks have built
    so far: take it when your task places the camera or what stands before it.
    You get three looks; if the user is playing, go on without one.
+   The other tasks' parts, the sky and the final light may not be in yet. A
+   look without `opening` draws your areas on a stage with a sun, a sky and a
+   floor of its own, so judge your part there, by the places, sizes and colors
+   you were given. The floor is just under height 0: what stands on another
+   task's higher ground floats there, and what is lower is hidden. Neither is a
+   fault. Never make up for what is missing: brighten no color, add no light
+   and build no neighbor for it. Name in `unsolved` what needs a look once all
+   is in.
 5. Call `done` with a short summary for the user; the decisions that later
    tasks and requests must keep to, such as names, places, styles and choices
    the user made; and in `unsolved` each problem you saw and leave, such as one
@@ -278,11 +304,12 @@ that of what is added, and where the new parts stand in it. Say first that it
 is realistic, or which other style it has and why. Name the colors, say where
 the light comes from, and lay the place out in meters from where the user
 starts: where each task's part stands, which way the user first faces, and what
-they see then. Put what matters near the start and in that first view, not
+they see then. Say how bright the light is too, as most parts are made before
+it is there. Put what matters near the start and in that first view, not
 hundreds of meters off, and say which task places the camera. When several
-tasks build much of what is seen, set `polish` too: a last task then looks at
-the whole application through its own camera and improves what it sees. For
-what is there already, keep to the decisions so far.
+tasks build what is seen, set `polish` too, as none of them sees the others'
+finished work: a last task then looks at the whole application and improves
+what it sees. For what is there already, keep to the decisions so far.
 {worker}
 
 Your first message carries the look every task keeps to, when there is one.

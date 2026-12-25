@@ -123,7 +123,7 @@ const TASK_FIELDS: &[Param] = &[
     optional(
         "after",
         Kind::NumberList,
-        "The numbers of earlier tasks, counted from 1, that must be done before this one starts, such as one whose ids it uses: name each, as this one is told what they decided. Tasks with nothing between them run at once.",
+        "The numbers of earlier tasks, counted from 1, that must be done before this one starts: those that make an asset or a variable its files name, or whose result its brief cannot state. Name each, as this one is told what they decided. Tasks with nothing between them run at once.",
     ),
 ];
 
@@ -165,7 +165,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
             optional(
                 "polish",
                 Kind::Flag,
-                "Whether, once every task is done, a last task looks at the whole application through its own camera and improves how it looks, changing what the other tasks wrote. For a request whose tasks build much of what is seen; leave it out for a small change.",
+                "Whether, once every task is done, a last task looks at the whole application through its own camera and improves how it looks, changing what the other tasks wrote. For a request with several tasks that build what is seen; leave it out for a small change.",
             ),
             optional(
                 "answer",

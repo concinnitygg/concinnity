@@ -180,6 +180,20 @@ coordinator fixes it within the same turn:
   order the plan lists is one the tasks can run in;
 - each docs page exists.
 
+The skill has the coordinator state what the parts share, such as places, sizes
+and heights, in the briefs that use it, and give `after` only for what a brief
+cannot state. An asset or a variable another task makes is one: a name that is
+not there yet is a problem in the file that uses it, so the check gives it to
+the task that wrote it, which cannot fix it. So the shared `Variables` and the
+props others name go first, in a small task with nothing to look at. The other
+is what only finished work shows, such as the height of rolling ground. The
+application's file goes to the task listed last, whose `after` names every task
+another one waits for: no task with a new area starts while that file is held
+(see [Areas and claims](#areas-and-claims)), and the first ready task in the
+plan's order is the one that starts. When others wait for what is written in
+that file, such as `Variables` it already holds, its task is listed first
+instead, and they name it in `after`.
+
 The skill's "How it looks" part sets the default style: a 3D world is realistic
 unless the user names a style or asks for something that is one by its nature,
 an application that has a style keeps it, and a mood changes the light and the
@@ -190,7 +204,8 @@ built at once see nothing of each other, so the direction is what makes their
 parts belong together. Every worker's first message carries it ahead of its
 task. The coordinator gives a direction when several tasks build what is seen
 or when the request changes the look, and always the whole look, as it replaces
-the one the application has. It leaves `polish` out for a small change. Both
+the one the application has. It asks for `polish` when several tasks build what
+is seen, and leaves it out for a small change. Both
 hold for the prompt's later plans too: a coordinator planning again is told the
 direction and gives one only to change it, and a polish task asked for once
 still follows.
@@ -259,7 +274,9 @@ tasks held that are still there, and their loose files, so it may change what
 they wrote. Its brief (`brief::POLISH`) tells it to look at the application as
 it starts, fix the few things that would most improve what the user sees, add
 no feature, and keep what the decisions the other tasks noted say depends on
-what. A menu the application opens on stays, and it never calls `ask`, which
+what. As the tasks ran side by side, most before the final light and sky were
+in, it looks from outside too and judges each part in that light. A menu the
+application opens on stays, and it never calls `ask`, which
 would hold a finished prompt open. Its `TaskView` carries `polish`.
 
 It is extra, so it never costs the prompt what its tasks did:

@@ -241,7 +241,9 @@ fn push_beside(text: &mut String, beside: &[Beside]) {
     if beside.is_empty() {
         return;
     }
-    text.push_str("\n## The other tasks\n\nWhat they write is theirs to build.\n\n");
+    text.push_str(
+        "\n## The other tasks\n\nWhat they write is theirs to build, and may not be there yet.\n\n",
+    );
     for task in beside {
         let when = if task.running {
             "running now"
@@ -274,26 +276,27 @@ fn push_pages(text: &mut String, pages: &str) {
 /// The brief of a prompt's polish task.
 pub(super) const POLISH: &str = "\
 Every other task of the request is done. Yours is the last: see the whole application as the \
-user will, and make it look better. You hold what the other tasks wrote.
+user will, and make it look better. You hold what the other tasks wrote. They worked side by \
+side, so most saw neither the final light and sky nor the parts next to theirs.
 
-1. Call `look`. It shows the application as it starts, through its own camera: the first \
-thing the user sees. When that is a menu or a title screen, it is a fine way to open and \
-stays: look again with `front` or `three-quarter`, which draw the world without its HUD and \
-screens, and judge that.
+1. Call `look` with the views `opening`, `front`, `three-quarter` and `top`. The first shows \
+the application as it starts, through its own camera: the first thing the user sees. When \
+that is a menu or a title screen, it is a fine way to open and stays. The others frame all of \
+it from outside, without its HUD and screens. When they show no more than the first, as when \
+a behavior moves the camera, judge the rest from the files.
 2. Judge the picture as someone new to it would, against the request and the look every task \
 was given. Does the first view show what the application is about, near and large enough to \
 read, or mostly empty ground or sky? Do the colors belong together? Does the light give the \
 shapes depth, or is it flat, dim or washed out? Are the sizes right beside each other and \
-beside the viewer? Is a large surface one flat color? Does anything float, sink, overlap or \
-go missing?
+beside the viewer? Is a large surface one flat color? Is a part too bright or too dark in this \
+light? Do parts meet where they should? Does anything float, sink, overlap or go missing?
 3. Read the files behind what looks wrong, starting with what the other tasks left unsolved \
 where it shows, and fix the few things that would most improve \
 what the user sees: where the camera starts and what it faces, where things stand and how \
 large they are, the light, the sky, the colors and the materials. Change how it looks, not \
 what it does: add no feature, keep every `$id`, and keep what the decisions below say \
 another part depends on. Remove no menu or screen.
-4. Look again to see that it is better. The views `front`, `three-quarter` and `top` frame \
-all of it at once, from outside.
+4. Look again, from the views that show what you changed, to see that it is better.
 5. Call `check`, then `done` with what you changed. When it looks right already, or a look \
 is refused, change nothing and call `done`. Never call `ask`: the request is built, and what \
 you are unsure of stays as it is.
@@ -407,9 +410,9 @@ pub(super) fn system(skill: &str, decisions: &[String], earlier: &str, about: Ab
             let _infallible = writeln!(
                 text,
                 "The request is for a new application, which was started for it in `{app}` and \
-                 holds nothing yet. New areas join it. Have a task give its `AppConfig` a name \
-                 that fits the request, which none of the project's other applications has. \
-                 Leave those as they are unless the request names them."
+                 holds nothing yet. New areas join it. Have the last task of the plan give its \
+                 `AppConfig` a name that fits the request, which none of the project's other \
+                 applications has. Leave those as they are unless the request names them."
             );
             if let Some(starter) = about.starter {
                 let _infallible = writeln!(
@@ -606,7 +609,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("theirs to build.\n\n- Market, running now: writes areas/market\n"),
+            text.contains("may not be there yet.\n\n- Market, running now: writes areas/market\n"),
             "{text}"
         );
         assert!(
