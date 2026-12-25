@@ -1,8 +1,8 @@
 //! End to end: one process opening and closing sessions, the way
 //! `cn mcp` does. A world is opened, stepped, asked a few verbs and
-//! closed, over and over; then an application is cooked and played, a session
-//! loses its device, and another opens after it. Last, a spawned server does
-//! the same over its pipes.
+//! closed, over and over; then an application is cooked and played, a world is
+//! ray traced while its meshes stream in, a session loses its device, and
+//! another opens after it. Last, a spawned server does the same over its pipes.
 //!
 //! Each session must log no errors and leave the process no project, and the heap
 //! must settle once the first round has filled the process's caches. A host that
@@ -18,7 +18,8 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use concinnity::dev::{Driver, GpuLock, Session, SessionEnd, SessionSpec, Source};
-use concinnity_engine::render::frame::submit::lose_device_on_next_draw;
+use concinnity_engine::launch::LaunchArgs;
+use concinnity_engine::render::frame::submit::{failed_frames, lose_device_on_next_draw};
 use concinnity_testing::TempTree;
 use concinnity_testing::suite::{self, Report};
 use serde_json::{Value, json};
@@ -40,6 +41,18 @@ const WORLD: &str = r#"["AppConfig",{"name":"Rounds"}]
 ["ProceduralMesh",{"$id":"block","generator":"box","half_extents":[0.5,0.5,0.5]}]
 ["Material",{"$id":"painted","roughness":0.4,"tint":[0.2,0.35,0.7]}]
 ["Prop",{"mesh":"block","material":"painted","position":[0.0,0.5,0.0]}]
+"#;
+// A pool and a pane, which trace, over a floor that streams in once the world
+// is already drawing.
+const TRACED: &str = "assets/traced.jsonl";
+const TRACED_WORLD: &str = r#"["Window",{"title":"Traced","width":640,"height":360}]
+["Camera3D",{"position":[0.0,2.2,9.0],"pitch":-0.14}]
+["DirectionalLight",{"direction":[-0.4,0.7,0.5]}]
+["StreamingConfig",{"mesh_budget":1}]
+["ProceduralMesh",{"$id":"slab","generator":"box","half_extents":[12.0,0.1,12.0]}]
+["Prop",{"mesh":"slab","position":[0.0,-0.1,0.0]}]
+["WaterSurface",{"center":[4.0,0.02,3.0],"extent":[2.0,2.0],"subdivisions":32}]
+["GlassPanel",{"center":[0.0,1.2,2.0],"half_size":[1.2,1.0],"opacity":0.35}]
 "#;
 
 fn main() -> ExitCode {
@@ -72,6 +85,15 @@ fn run() -> Report {
     }
     let app = SessionSpec::new(project.path(), Source::App(None));
     report.check("cooks_and_plays_the_application", visit(app));
+    project.write(TRACED, TRACED_WORLD.as_bytes());
+    let traced = SessionSpec {
+        launch: LaunchArgs {
+            rt_reflections: Some(true),
+            ..LaunchArgs::NONE
+        },
+        ..SessionSpec::new(project.path(), Source::File(TRACED.into()))
+    };
+    report.check("traces_a_world_that_streams_in", draws_every_frame(traced));
     report.check("loses_its_device", lose_device(project.path()));
     let next = visit(spec(project.path()));
     report.check("opens_after_a_lost_device", next);
@@ -112,6 +134,15 @@ fn use_session(driver: &Driver) -> Result<(), String> {
     driver.call("camera-set", json!({ "position": [1.0, 2.0, 5.0] }))?;
     driver.call("names", Value::Null)?;
     driver.frames(FRAMES)
+}
+
+fn draws_every_frame(spec: SessionSpec) -> Result<(), String> {
+    let before = failed_frames();
+    visit(spec)?;
+    match failed_frames() - before {
+        0 => Ok(()),
+        failed => Err(format!("{failed} frames failed to draw")),
+    }
 }
 
 fn lose_device(project: &Path) -> Result<(), String> {

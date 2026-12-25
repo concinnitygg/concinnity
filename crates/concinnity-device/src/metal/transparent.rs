@@ -381,6 +381,12 @@ impl MtlContext {
             self.clear_reactive_mask(cmd_buf, reactive)?;
             return Ok(0);
         }
+        // Every draw that traces reads the plan's block.
+        if rt_params.is_none() && self.reflection_path().rt_trace() {
+            return Err(RenderError::Other(
+                "transparent rt_live without an RT reflection block".to_string(),
+            ));
+        }
 
         // Snapshot the pre-transparent scene so refraction taps read a stable
         // copy instead of the attachment being written.

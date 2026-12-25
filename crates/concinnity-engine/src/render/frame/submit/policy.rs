@@ -49,7 +49,11 @@ impl FramePolicy {
             RenderError::OutOfDeviceMemory(_) => bump(&mut self.oom, OOM_BOUND, error),
             RenderError::ShaderCompile(_)
             | RenderError::Unsupported { .. }
-            | RenderError::Other(_) => bump(&mut self.other, OTHER_BOUND, error),
+            | RenderError::Other(_) => {
+                #[cfg(feature = "test-support")]
+                super::failed_frames::count();
+                bump(&mut self.other, OTHER_BOUND, error)
+            }
         }
     }
 }

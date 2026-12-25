@@ -13,12 +13,16 @@ use crate::render::backend::{FrameParams, RenderBackend, SkinnedFrame};
 use crate::render::frame::ops::ReplayOutcome;
 use crate::render::frame::snapshot::{RenderSnapshot, SceneOp};
 
+#[cfg(feature = "test-support")]
+mod failed_frames;
 mod go_timing;
 #[cfg(feature = "test-support")]
 mod lose_device;
 mod pace;
 mod policy;
 
+#[cfg(feature = "test-support")]
+pub use failed_frames::failed_frames;
 pub use go_timing::GoTiming;
 #[cfg(feature = "test-support")]
 pub use lose_device::lose_device_on_next_draw;
