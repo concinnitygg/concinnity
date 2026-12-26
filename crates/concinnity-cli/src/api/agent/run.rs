@@ -58,9 +58,14 @@ impl State {
 
 /// A question the agent asked the user, with the answers it offers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(clippy::struct_field_names, reason = "the page reads them so")]
 pub(in crate::api) struct Question {
     pub(super) question: String,
     pub(super) choices: Vec<String>,
+    /// Whether it says that what the user asked for will not be built as they
+    /// asked, rather than only wanting a detail. No task starts while one is
+    /// open.
+    pub(super) issue: bool,
 }
 
 /// How a run changed a file.
@@ -331,13 +336,26 @@ impl Run {
         None
     }
 
-    /// The agent asked the user `question`.
-    pub(super) fn ask(&mut self, question: Question) {
+    /// The agent asked the user `question`. One that takes the place of an
+    /// issue still open is that issue asked again.
+    pub(super) fn ask(&mut self, mut question: Question) {
         if self.view.state.is_over() {
             return;
         }
+        question.issue |= self.raises_issue();
         self.view.asked = Some(question);
         self.set(State::Asking);
+    }
+
+    /// Whether the question it waits on is an issue.
+    pub(super) fn raises_issue(&self) -> bool {
+        self.view.asked.as_ref().is_some_and(|asked| asked.issue)
+    }
+
+    /// Whether the turn going on began before the last message for it, so what
+    /// it does was decided without reading that.
+    pub(super) fn has_unread(&self) -> bool {
+        self.owed > 1
     }
 
     /// The user answered, and the answer went to the agent. False when no
@@ -729,6 +747,7 @@ mod tests {
         run.ask(Question {
             question: "Which color?".into(),
             choices: vec!["red".into(), "blue".into()],
+            issue: false,
         });
         assert_eq!(run.state(), State::Asking);
         assert_eq!(end(&mut run), Some(TurnEnd::AwaitAnswer));
@@ -746,6 +765,7 @@ mod tests {
         run.ask(Question {
             question: "Which?".into(),
             choices: Vec::new(),
+            issue: false,
         });
         assert!(run.answered());
         assert_eq!(end(&mut run), Some(TurnEnd::Pending));

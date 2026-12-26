@@ -1,4 +1,6 @@
 #[cfg(unix)]
+use std::cell::RefCell;
+#[cfg(unix)]
 use std::fs;
 #[cfg(unix)]
 use std::sync::mpsc::channel;
@@ -278,6 +280,11 @@ struct Fixture {
     started: Option<String>,
     // Whether the plan asks for a polish task.
     polish: bool,
+    // What the first task's worker asks as it starts, answered once the second
+    // task is over and what was ready then has started.
+    asks: Option<Question>,
+    // Each view of the prompt as it was published.
+    seen: RefCell<Vec<RunView>>,
 }
 
 #[cfg(unix)]
@@ -382,6 +389,8 @@ impl Fixture {
             app: None,
             started: None,
             polish: false,
+            asks: None,
+            seen: RefCell::default(),
         }
     }
 
@@ -429,12 +438,18 @@ impl Fixture {
         // The fixture's assets folder is directly in its project's.
         let project = folder.parent().unwrap().to_path_buf();
         let scope = Scope::of(&folder);
+        let (sender, events) = channel();
         let grant: Grant = {
+            let (asks, sender) = (self.asks.clone(), sender.clone());
             let (claims, folder, scope) = (Arc::clone(&claims), folder.clone(), scope.clone());
             let (project, app) = (project.clone(), self.app.clone());
             let store = self.store.path().to_path_buf();
             Box::new(move |task: &str, ask: &Ask| {
                 drop(fs::write(store.join(OPENING), open_records(&store)));
+                if let Some(question) = asks.clone().filter(|_| task == "1.1") {
+                    let asked = Told::Asked(question);
+                    drop(sender.send(RunEvent::Told(COORDINATOR + 1, asked)));
+                }
                 claims.grant(&project, &folder, app.as_deref(), task, ask, &scope)
             })
         };
@@ -460,7 +475,16 @@ impl Fixture {
             files: self.store.join("work/run"),
             cook: Arc::clone(&self.cook),
             grant,
-            release: Box::new(move |task: &str| claims.release(task)),
+            release: {
+                let sender = sender.clone();
+                Box::new(move |task: &str| {
+                    claims.release(task);
+                    if task == "1.2" {
+                        let text = "Yes".to_string();
+                        drop(sender.send(RunEvent::Answer { to: None, text }));
+                    }
+                })
+            },
             pages: |_| String::new(),
             stopping: Arc::default(),
         };
@@ -495,10 +519,8 @@ impl Fixture {
             polish: self.polish,
             ..Plan::default()
         };
-        let (sender, events) = channel();
-        sender
-            .send(RunEvent::Told(COORDINATOR, Told::Planned(plan)))
-            .unwrap();
+        let (agent, reply) = (COORDINATOR, channel().0);
+        sender.send(RunEvent::Plan { agent, plan, reply }).unwrap();
         for event in first {
             sender.send(event).unwrap();
         }
@@ -532,7 +554,9 @@ impl Fixture {
             });
         }
         let prompt = Prompt::new("1".into(), String::new(), "a market".into(), 1);
-        drive(prompt, context, &events, &sender, &|_| {})
+        drive(prompt, context, &events, &sender, &|view| {
+            self.seen.borrow_mut().push(view.clone());
+        })
     }
 
     // Whether the project is as it began.
@@ -856,6 +880,7 @@ fn a_failed_task_is_put_back_before_a_coordinator_plans_again() {
     let asked = Question {
         question: "Which style?".into(),
         choices: Vec::new(),
+        issue: false,
     };
     let view = fixture.run_after(
         &["market", "lamps"],
@@ -893,6 +918,66 @@ fn a_failed_task_is_put_back_before_a_coordinator_plans_again() {
     assert_eq!(taken::all(project, "app.jsonl"), [5]);
     assert!(view.files.is_empty());
     assert!(!view.undoable);
+}
+
+// The stand-in ends its turn after the answer with no plan of its own, so
+// nothing but the plan sent before the issue could start a task.
+#[cfg(unix)]
+#[test]
+fn a_plan_sent_before_an_issue_starts_no_task() {
+    let fixture = Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
+    let issue = Question {
+        question: "I can't build that. Build this?".into(),
+        choices: Vec::new(),
+        issue: true,
+    };
+    let view = fixture.run_after(
+        &["market"],
+        vec![
+            RunEvent::Told(COORDINATOR, Told::Asked(issue)),
+            RunEvent::Answer {
+                to: None,
+                text: "Yes".into(),
+            },
+        ],
+    );
+    assert_eq!(view.state, State::Failed);
+    assert_eq!(view.answers.len(), 1);
+    assert!(view.tasks.is_empty());
+    assert!(fixture.untouched());
+}
+
+// The market's worker raises an issue, and the lamps' is done before it is
+// answered, which leaves a worker free for the stalls.
+#[cfg(unix)]
+#[test]
+fn an_issue_a_worker_raises_holds_back_the_tasks_that_are_ready() {
+    let raising = |issue| Fixture {
+        workers: 2,
+        asks: Some(Question {
+            question: "I can't build that. Build this?".into(),
+            choices: Vec::new(),
+            issue,
+        }),
+        ..Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#)
+    };
+    // Whether the stalls started while the market's question was open.
+    let started = |fixture: &Fixture| {
+        let view = fixture.run(&["market", "lamps", "stalls"]);
+        assert_eq!(view.state, State::Done, "{:?}", view.error);
+        assert_eq!(states(&view), [State::Done; 3]);
+        let seen = fixture.seen.borrow();
+        let open = |view: &&RunView| view.tasks.first().is_some_and(|t| t.asked.is_some());
+        assert!(seen.iter().any(|view| open(&view)));
+        seen.iter()
+            .filter(open)
+            .any(|view| view.tasks[2].state != State::Pending)
+    };
+    assert!(!started(&raising(true)));
+    assert!(
+        started(&raising(false)),
+        "any other question holds back none"
+    );
 }
 
 #[cfg(unix)]

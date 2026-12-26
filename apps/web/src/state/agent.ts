@@ -22,6 +22,9 @@ export type RunState =
 export interface Question {
   question: string;
   choices: string[];
+  // Whether it says that what was asked for will not be built as asked, rather
+  // than only wanting a detail.
+  issue: boolean;
 }
 
 export type FileChangeKind = "added" | "changed" | "removed";

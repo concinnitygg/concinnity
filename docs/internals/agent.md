@@ -159,6 +159,18 @@ no tool call waits on a person. A question from either agent takes the page's
 line. When several wait, the page shows the one asked first (`RunView`'s
 `asker`) until it is answered.
 
+A question with `issue` set says that the request will not be built as asked:
+the agent can't or won't, or would build something materially different. Whether
+that is so is the agent's judgment, which the skill's coordinator part guides,
+and the rest is the server's. While an issue is open no task starts. One the
+coordinator raises drops the plan it sent before, and a plan is refused while
+that issue waits for its answer, or while any answer of the user's is still to
+be read, so no plan is made without the answer. An answer given while a turn
+goes on is held until that turn ends and then starts one of its own (each
+adapter's `held`), so the turns still owed (`Run::has_unread`) say whether every
+answer has been read. A question that takes the place of an open issue is an issue
+too. The mark is kept with the question and sent to the page (`asked.issue`).
+
 ## The plan
 
 `plan` takes the whole plan in one call: `tasks`, each with `title` (what the

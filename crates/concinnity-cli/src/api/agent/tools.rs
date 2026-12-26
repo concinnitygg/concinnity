@@ -243,14 +243,23 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "ask",
         topic: Topic::Agent,
-        description: "Ask the user one question, offering up to four short choices where they fit, then end your turn. Their answer comes as the next message.",
+        description: "Ask the user one question, offering up to four short choices where they fit, then end your turn. Their answer comes as the next message. With `issue`, no task starts until they have answered, and a plan sent before it is dropped.",
         access: Access::ReadOnly,
         params: &[
-            required("question", Kind::Name, "The question, in a sentence."),
+            required(
+                "question",
+                Kind::Name,
+                "The question, in a sentence. With `issue`, say first what will not be built as asked and why.",
+            ),
             optional(
                 "choices",
                 Kind::TextList,
                 "Short answers the user can pick, at most four.",
+            ),
+            optional(
+                "issue",
+                Kind::Flag,
+                "Whether you cannot or will not build what the user asked for, or would build something materially different. Leave it out for any other question.",
             ),
         ],
         run: AgentCall::Ask,
@@ -391,8 +400,6 @@ fn entries(role: Role, files: Files) -> Arc<[Value]> {
 
 /// What a prompt's agent asked or said through its tools.
 pub(in crate::api) enum Told {
-    /// The coordinator's plan, checked whole.
-    Planned(Plan),
     Asked(Question),
     Done(Report),
     /// A worker's own check found these problems of its task's.
@@ -408,6 +415,8 @@ pub(in crate::api) trait Runs: Send + Sync {
     /// when it names one.
     fn app(&self) -> Option<String>;
     fn tell(&self, pass: &Pass, told: Told) -> bool;
+    /// Take the coordinator's plan, checked whole, or say why not.
+    fn plan(&self, pass: &Pass, plan: Plan) -> Result<(), String>;
     /// Grant `ask` to the agent's task: all it now holds, or why not.
     fn claim(&self, pass: &Pass, ask: &Ask) -> Result<Claim, String>;
     /// What the agent's task's problems are told apart by.
@@ -485,7 +494,7 @@ impl<R: Runs> AgentCalls<R> {
                     topic,
                 )?;
                 let tasks = planned.tasks.len();
-                self.tell(Told::Planned(planned))?;
+                self.runs.plan(&self.pass, planned)?;
                 Ok(json!({
                     "planned": tasks,
                     "next": "End your turn now; the server runs the tasks and tells you if one fails.",
@@ -505,6 +514,7 @@ impl<R: Runs> AgentCalls<R> {
                 self.tell(Told::Asked(Question {
                     question: asked.question,
                     choices: asked.choices,
+                    issue: asked.issue,
                 }))?;
                 Ok(
                     json!({ "asked": true, "next": "End your turn now; the answer comes as the next message." }),
@@ -659,6 +669,8 @@ struct AskArgs {
     question: String,
     #[serde(default)]
     choices: Vec<String>,
+    #[serde(default)]
+    issue: bool,
 }
 
 #[derive(Deserialize)]
@@ -744,18 +756,12 @@ mod tests {
             self.app.clone()
         }
 
-        fn tell(&self, pass: &Pass, told: Told) -> bool {
+        fn tell(&self, _: &Pass, told: Told) -> bool {
             let line = match told {
-                Told::Planned(plan) => format!(
-                    "{:?} planned {:?} {:?}",
-                    pass.role,
-                    plan.tasks
-                        .iter()
-                        .map(|t| t.title.as_str())
-                        .collect::<Vec<_>>(),
-                    plan.answer
-                ),
-                Told::Asked(q) => format!("asked {} {:?}", q.question, q.choices),
+                Told::Asked(q) => {
+                    let issue = if q.issue { " as an issue" } else { "" };
+                    format!("asked {} {:?}{issue}", q.question, q.choices)
+                }
                 Told::Done(report) => format!(
                     "done {} {:?} {:?}",
                     report.summary, report.decisions, report.unsolved
@@ -764,6 +770,15 @@ mod tests {
             };
             self.told.lock().unwrap().push(line);
             true
+        }
+
+        fn plan(&self, pass: &Pass, plan: Plan) -> Result<(), String> {
+            let titles: Vec<&str> = plan.tasks.iter().map(|t| t.title.as_str()).collect();
+            self.told.lock().unwrap().push(format!(
+                "{:?} planned {titles:?} {:?}",
+                pass.role, plan.answer
+            ));
+            Ok(())
         }
 
         fn claim(&self, _: &Pass, ask: &Ask) -> Result<Claim, String> {
@@ -866,6 +881,12 @@ mod tests {
         .unwrap();
         call(
             &fake,
+            "ask",
+            json!({ "question": "Not that. This?", "issue": true }),
+        )
+        .unwrap();
+        call(
+            &fake,
             "done",
             json!({ "summary": "Added a lamp.", "decisions": ["warm"], "unsolved": ["dim"] }),
         )
@@ -874,6 +895,7 @@ mod tests {
             *fake.told.lock().unwrap(),
             [
                 r#"asked Which? ["red", "blue"]"#,
+                "asked Not that. This? [] as an issue",
                 r#"done Added a lamp. ["warm"] ["dim"]"#
             ]
         );

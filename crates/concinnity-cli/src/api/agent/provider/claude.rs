@@ -7,6 +7,7 @@
 //! command line: the token there would show in a process list, and the brief
 //! and the rules are too long for one on Windows.
 
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -215,6 +216,10 @@ pub(in crate::api::agent) struct Claude {
     // Each write it asked leave for whose result has not come: the tool
     // use, and the request.
     writing: Vec<(String, String)>,
+    // Whether a turn has been started and has not ended.
+    busy: bool,
+    // Messages waiting for the turn going on to end, in order.
+    held: VecDeque<String>,
 }
 
 impl Claude {
@@ -226,6 +231,8 @@ impl Claude {
             counted: None,
             asking: Vec::new(),
             writing: Vec::new(),
+            busy: false,
+            held: VecDeque::new(),
         }
     }
 
@@ -355,14 +362,11 @@ impl Adapter for Claude {
         })
     }
 
+    // One sent during a turn would join that turn, which would then end once
+    // for both, so each waits to start a turn of its own.
     fn message(&mut self, text: &str) -> Vec<String> {
-        vec![
-            json!({
-                "type": "user",
-                "message": { "role": "user", "content": text },
-            })
-            .to_string(),
-        ]
+        self.held.push_back(text.to_string());
+        self.next_turn()
     }
 
     // It has no line that ends a turn: a stop kills it.
@@ -396,14 +400,41 @@ impl Adapter for Claude {
                 ..Read::default()
             };
         }
+        let activities = self.activities(&line);
+        let replies = if line["type"] == "result" {
+            self.busy = false;
+            self.next_turn()
+        } else {
+            Vec::new()
+        };
         Read {
             done: self.done(&line),
-            ..self.activities(&line).into()
+            replies,
+            ..activities.into()
         }
     }
 }
 
 impl Claude {
+    // The line that starts a turn with the next held message, when no turn is
+    // going on.
+    fn next_turn(&mut self) -> Vec<String> {
+        if self.busy {
+            return Vec::new();
+        }
+        let Some(text) = self.held.pop_front() else {
+            return Vec::new();
+        };
+        self.busy = true;
+        vec![
+            json!({
+                "type": "user",
+                "message": { "role": "user", "content": text },
+            })
+            .to_string(),
+        ]
+    }
+
     // What its request `line` asks leave to do, its input kept for the answer.
     fn asked(&mut self, mut line: Value) -> Option<Permit> {
         let id = line["request_id"].as_str()?.to_string();
@@ -738,6 +769,22 @@ mod tests {
         let line: Value = serde_json::from_str(&claude().message("go")[0]).unwrap();
         assert_eq!(line["type"], "user");
         assert_eq!(line["message"]["content"], "go");
+    }
+
+    #[test]
+    fn a_message_sent_during_a_turn_waits_for_a_turn_of_its_own() {
+        let mut claude = claude();
+        assert_eq!(claude.message("go").len(), 1);
+        assert!(claude.message("first").is_empty());
+        assert!(claude.message("second").is_empty());
+        assert!(claude.read(SAID).replies.is_empty());
+        for text in ["first", "second"] {
+            let replies = claude.read(RESULT).replies;
+            assert_eq!(replies.len(), 1, "{replies:?}");
+            assert!(replies[0].contains(text), "{replies:?}");
+        }
+        assert!(claude.read(RESULT).replies.is_empty());
+        assert_eq!(claude.message("later").len(), 1);
     }
 
     fn after<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {

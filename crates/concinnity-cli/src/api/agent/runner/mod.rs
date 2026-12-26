@@ -35,6 +35,7 @@ use super::generated::Generated;
 use super::history::History;
 use super::journal::{Journal, Snapshot, TaskRecord};
 use super::left::Left;
+use super::plan::Plan;
 use super::process::Output;
 use super::prompt::{Prompt, RunView, Who};
 use super::provider::{Choice, Provider, Wants};
@@ -59,6 +60,13 @@ pub(super) enum RunEvent {
     Output(u32, Output),
     /// What one of its agents said through the server's tools.
     Told(u32, Told),
+    /// The coordinator's plan, checked whole: whether it is taken, or why not,
+    /// goes back on `reply`.
+    Plan {
+        agent: u32,
+        plan: Plan,
+        reply: Sender<Result<(), String>>,
+    },
     /// A worker asks to hold more: the answer goes back on `reply`, all its
     /// task holds, or why nothing was granted.
     Claim {
@@ -345,6 +353,13 @@ impl Drive<'_> {
                 }
             }
             RunEvent::Told(number, told) => self.told(number, told),
+            RunEvent::Plan { agent, plan, reply } => {
+                let taken = match self.who(agent) {
+                    Some(Who::Coordinator) => self.prompt.planned(plan),
+                    _ => Err("no coordinator is running".to_string()),
+                };
+                drop(reply.send(taken));
+            }
             // The claim is granted here, between the prompt's other events, so
             // a stop never leaves an area made that the task did not note.
             RunEvent::Claim { agent, ask, reply } => {
@@ -395,7 +410,6 @@ impl Drive<'_> {
             return;
         };
         match (who, told) {
-            (Who::Coordinator, Told::Planned(plan)) => self.prompt.planned(plan),
             (who, Told::Asked(question)) => self.prompt.ask(&who, question),
             (Who::Worker(id), Told::Done(report)) => {
                 if let Some(run) = self.prompt.worker(&id) {
