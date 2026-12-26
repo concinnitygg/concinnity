@@ -160,7 +160,7 @@ impl Claims {
         let wanted = wanted(folder, ask, scope)?;
         // The walk that finds the application is made before the claims are
         // locked, and not at all when the ask neither joins nor starts it.
-        let joins = !ask.new_areas.is_empty() || !area::has_top_app(folder);
+        let joins = !ask.new_areas.is_empty() || !area::has_app(folder);
         let found = joins.then(|| area::app_of(folder, app));
         let mut held = lock(&self.0);
         if let Some((other, shared)) = held
@@ -245,7 +245,10 @@ fn join(
     let starts = app.is_none();
     // A new area joins the application's file, which no other task may be
     // writing meanwhile.
-    let app = area::joined(folder, app);
+    let app = match app {
+        Some(app) => app.path,
+        None => area::app_file(project, folder, chosen)?,
+    };
     let name = named(folder, &app);
     if let Some(other) = held
         .iter()
@@ -258,9 +261,9 @@ fn join(
         ));
     }
     // The first task of a new project starts its application.
-    let started = starts
-        .then(|| area::start(project, folder, &app))
-        .transpose()?;
+    let started = starts.then(|| area::start(project, folder)).transpose()?;
+    let app = started.as_ref().map_or(app, |new| folder.join(&new.file));
+    let name = named(folder, &app);
     match area::create(folder, &app, new) {
         Ok(mut wrote) => {
             if !wrote.contains(&name) {
@@ -270,7 +273,7 @@ fn join(
         }
         Err(e) => {
             if let Some(started) = started {
-                started.take_back();
+                drop(started.take_away(folder));
             }
             Err(e)
         }
@@ -480,11 +483,12 @@ mod tests {
         let claims = Claims::default();
         let scope = Scope::default();
         let tree = TempTree::new();
-        let grant =
-            |run: &str, ask: &Ask| claims.grant(tree.path(), tree.path(), None, run, ask, &scope);
+        tree.write("garden/notes.txt", "");
+        let root = tree.join("garden");
+        let grant = |run: &str, ask: &Ask| claims.grant(&root, &root, None, run, ask, &scope);
         let granted = grant("1", &ask(&["market"], &[], &[])).unwrap();
-        assert_eq!(granted.wrote, ["areas/market/market.jsonl", "app.jsonl"]);
-        let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
+        assert_eq!(granted.wrote, ["areas/market/market.jsonl", "garden.jsonl"]);
+        let app = std::fs::read_to_string(root.join("garden.jsonl")).unwrap();
         let lines: Vec<&str> = app.lines().collect();
         assert!(lines[0].starts_with("[\"AppConfig\""), "{app}");
         assert_eq!(
@@ -495,22 +499,23 @@ mod tests {
         // The next one joins it.
         let joined = grant("2", &ask(&["lamps"], &[], &[])).unwrap();
         assert!(!joined.started);
-        let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
+        let app = std::fs::read_to_string(root.join("garden.jsonl")).unwrap();
         assert_eq!(app.matches("AppConfig").count(), 1, "{app}");
-        // A task on the application's own file finds it started too.
-        let tree = TempTree::new();
+        // A task on a file of its own finds it started too.
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::create_dir(&root).unwrap();
         let granted = Claims::default()
             .grant(
-                tree.path(),
-                tree.path(),
+                &root,
+                &root,
                 None,
                 "1",
-                &ask(&[], &[], &["app.jsonl"]),
+                &ask(&[], &[], &["sky.jsonl"]),
                 &scope,
             )
             .unwrap();
-        assert_eq!(granted.wrote, ["app.jsonl"]);
-        assert!(area::has_top_app(tree.path()));
+        assert_eq!(granted.wrote, ["garden.jsonl"]);
+        assert!(area::has_app(&root));
     }
 
     #[test]

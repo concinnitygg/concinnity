@@ -12,11 +12,11 @@ use concinnity_host::store::atomic::replace_durable;
 use concinnity_host::store::source::{LIBRARY_MARKER, TOOL_TRASHING_DIR};
 use serde::{Deserialize, Serialize};
 
-use super::{archive_dir, assets_in, there, under};
+use super::{assets_in, there, under};
 use crate::api::agent::{Generated, Made};
 use crate::authoring::named;
 use crate::command::stays_under;
-use crate::project::within_assets;
+use crate::project::{archive_dir, within_assets};
 
 // The file in a gathered folder that says what is in it.
 const CONTENTS: &str = "restore.json";

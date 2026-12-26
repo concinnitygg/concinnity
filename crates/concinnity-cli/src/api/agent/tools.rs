@@ -160,6 +160,11 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
                 "The tasks, at most 50, each started once the tasks its `after` names are done.",
             ),
             optional(
+                "title",
+                Kind::Text,
+                "For a request for a new application, in its first plan: what the application is called, a few words that fit the request, such as `Island Hop`. The server names its file and its `AppConfig` from it. Leave it out otherwise.",
+            ),
+            optional(
                 "direction",
                 Kind::Text,
                 "The look every task of the request keeps to, told to each worker: the style, the palette, the light, the scale, where things are and what the user first sees. A few sentences, at most 2000 characters. Give it when several tasks build what is seen or the request changes the look, and always whole, with where any new parts stand, as it replaces the look the application has. Leave it out otherwise.",
@@ -196,7 +201,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
             optional(
                 "files",
                 Kind::TextList,
-                "Files outside `areas/` to change or make, named from the assets folder, such as `app.jsonl`.",
+                "Files outside `areas/` to change or make, named from the assets folder, such as `arena.jsonl`.",
             ),
         ],
         run: AgentCall::Claim,
@@ -414,6 +419,9 @@ pub(in crate::api) trait Runs: Send + Sync {
     /// The file, in that folder, of the application the live prompt is about,
     /// when it names one.
     fn app(&self) -> Option<String>;
+    /// Whether the live prompt asks for a new application that has no file
+    /// yet.
+    fn unnamed(&self) -> bool;
     fn tell(&self, pass: &Pass, told: Told) -> bool;
     /// Take the coordinator's plan, checked whole, or say why not.
     fn plan(&self, pass: &Pass, plan: Plan) -> Result<(), String>;
@@ -489,6 +497,7 @@ impl<R: Runs> AgentCalls<R> {
                 plan::check(
                     &folder,
                     app.as_deref(),
+                    self.runs.unnamed(),
                     &planned,
                     &Scope::of(&folder),
                     topic,
@@ -754,6 +763,10 @@ mod tests {
 
         fn app(&self) -> Option<String> {
             self.app.clone()
+        }
+
+        fn unnamed(&self) -> bool {
+            false
         }
 
         fn tell(&self, _: &Pass, told: Told) -> bool {

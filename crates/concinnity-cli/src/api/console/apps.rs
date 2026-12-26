@@ -19,7 +19,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use concinnity_cook::build_only::include::file_root;
 use concinnity_host::scratch::Scratch;
 use concinnity_host::store::atomic;
-use concinnity_host::store::source::{LIBRARY_MARKER, TOOL_ARCHIVE_DIR, TOOL_THUMBNAILS_DIR};
+use concinnity_host::store::source::{LIBRARY_MARKER, TOOL_THUMBNAILS_DIR};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -30,7 +30,7 @@ use crate::api::host::projects::Projects;
 use crate::api::picture;
 use crate::authoring::named;
 use crate::command::{App, app_at, apps_under, stays_under};
-use crate::project::{assets_name, within_assets};
+use crate::project::{archive_dir, assets_name, within_assets};
 pub(super) use assets::assets;
 pub(super) use with_assets::{deletable, put_back};
 
@@ -376,11 +376,6 @@ fn archived_in(root: &Path, assets: &str, file: &str) -> Option<App> {
 // at `root` names it.
 fn archived_name(root: &Path, assets: &str, path: &Path) -> String {
     format!("{assets}/{}", named(&archive_dir(root), path))
-}
-
-/// The folder of the project at `root` that its archived applications are in.
-pub(in crate::api) fn archive_dir(root: &Path) -> PathBuf {
-    root.join(LIBRARY_MARKER).join(TOOL_ARCHIVE_DIR)
 }
 
 // The file the project at `root` names `file`, its parts pushed one by one, as

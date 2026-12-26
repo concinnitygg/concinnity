@@ -208,6 +208,14 @@ impl Halted<'_> {
         let mut written = BTreeSet::new();
         // Whether a task stays as it is.
         let mut stays = false;
+        // Its application, and whether its file has not changed since the
+        // prompt last ran, so half of it is the server's own doing.
+        let started = journal.started(self.id).map(|new| {
+            let changed =
+                |at| !Journal::later(at, [new.file.as_str()].into_iter(), folder).is_empty();
+            let since = journal.last_alive(self.id).is_none_or(changed);
+            (new, !since)
+        });
         let generated = Generated::of(self.project);
         let befores: Vec<Snapshot> = tasks.iter().map(|(open, _)| open.before.clone()).collect();
         for (n, (open, decision)) in tasks.into_iter().enumerate() {
@@ -238,6 +246,22 @@ impl Halted<'_> {
         if let Err(e) = journal.keep(self.id, TaskRecord::default(), &[]) {
             tracing::warn!("the prompt's record could not be settled: {e}");
         }
+        // The application started for the prompt goes when nothing of the
+        // prompt is kept, as it does when a prompt ends so, unless a task
+        // stays, whose files may be the application's.
+        if let Some((new, untouched)) = started
+            && !stays
+            && !journal.has(self.id)
+        {
+            let gone = if untouched {
+                new.take_away_partial(folder)
+            } else {
+                new.take_away(folder)
+            };
+            if let Err(e) = gone {
+                tracing::warn!("the unused application could not be taken away: {e}");
+            }
+        }
         journal.over(self.id);
         let Some(mut view) = view else {
             return;
@@ -249,20 +273,6 @@ impl Halted<'_> {
             }
         }
         view.undoable = journal.has(self.id);
-        // The application started for the prompt goes when nothing of the
-        // prompt is kept, as it does when a prompt ends so, unless a task
-        // stays, whose files may be the application's.
-        if !view.undoable
-            && !stays
-            && let (Some(file), Some(text)) = (self.app, view.new_app.clone())
-            && let Err(e) = (area::NewApp {
-                file: file.to_string(),
-                text,
-            })
-            .take_away(folder)
-        {
-            tracing::warn!("the unused application could not be taken away: {e}");
-        }
         view.rev += 1;
         if let Err(e) = history.save(&view, self.project) {
             tracing::warn!("the prompt could not be kept: {e}");
@@ -1593,6 +1603,7 @@ mod tests {
         view.app = Some("app.jsonl".into());
         view.new_app = Some(NAMED.into());
         view.rev += 1;
+        stopped.journal().starting("1", &named_app()).unwrap();
         stopped
             .history()
             .save(&view, stopped.project.path())
@@ -1602,6 +1613,69 @@ mod tests {
         assert!(!stopped.journal().has("1"));
         assert!(!stopped.has("app.jsonl"));
         assert!(!stopped.has("areas"));
+    }
+
+    // The application of the fixture, as started for its prompt.
+    fn named_app() -> area::NewApp {
+        area::NewApp {
+            file: "app.jsonl".into(),
+            text: NAMED.into(),
+        }
+    }
+
+    // A server may stop at any step of starting an application, before any
+    // task began: noted with no file yet, with half of it, or with all of it.
+    // What someone else put there meanwhile stays.
+    #[test]
+    fn an_application_being_started_goes_however_far_it_got() {
+        let half = &NAMED[..NAMED.len() / 2];
+        let new = area::NewApp {
+            file: "pong.jsonl".into(),
+            text: NAMED.into(),
+        };
+        // What is in the file, whether it was written after the server
+        // stopped, and whether it stays.
+        for (found, since, stays) in [
+            (None, false, false),
+            (Some(""), false, false),
+            (Some(half), false, false),
+            (Some(NAMED), false, false),
+            (Some(""), true, true),
+            (Some(half), true, true),
+            (Some(MINE), false, true),
+        ] {
+            let case = format!("{found:?}, since: {since}");
+            let stopped = Stopped::granted(&[], true);
+            fs::remove_file(stopped.store.join("journal/undo/1.json")).unwrap();
+            let journal = stopped.journal();
+            journal.alive("1");
+            journal.starting("1", &new).unwrap();
+            if let Some(text) = found {
+                let file = stopped.folder.join("pong.jsonl");
+                fs::write(&file, text).unwrap();
+                if since {
+                    let later = std::time::SystemTime::now() + Duration::from_secs(60);
+                    written_at(&file, later);
+                }
+            }
+            assert_eq!(stopped.wait_at(real_now()), Some(Wait::Moment), "{case}");
+            let view = stopped.recovered();
+            assert_eq!(view.state, State::Failed, "{case}");
+            assert_eq!(stopped.has("pong.jsonl"), stays, "{case}");
+            assert!(journal.interrupted().is_empty(), "{case}");
+            assert_eq!(stopped.app(), NAMED, "{case}");
+        }
+    }
+
+    // One whose task's work was kept is the Undo's to take away.
+    #[test]
+    fn an_application_stays_with_the_work_a_finished_task_did() {
+        let stopped = Stopped::granted(&[], true);
+        stopped.journal().alive("1");
+        stopped.journal().starting("1", &named_app()).unwrap();
+        let view = stopped.recovered();
+        assert!(view.undoable && stopped.has("app.jsonl"));
+        assert!(stopped.journal().interrupted().is_empty());
     }
 
     // Between the plan and the doing, someone may yet write an area's index.
@@ -1720,6 +1794,7 @@ mod tests {
             view.app = Some("app.jsonl".into());
             view.new_app = Some(NAMED.into());
             view.rev += 1;
+            stopped.journal().starting("1", &named_app()).unwrap();
             stopped
                 .history()
                 .save(&view, stopped.project.path())

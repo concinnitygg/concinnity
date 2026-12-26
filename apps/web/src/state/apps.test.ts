@@ -145,11 +145,12 @@ describe("missingTool", () => {
 });
 
 describe("appsRev", () => {
-  it("changes as a run writes files, ends or is undone, and not with its other news", () => {
+  it("changes as a run starts an application, writes files, ends or is undone, and not with its other news", () => {
     const run = { id: "1", folder: "/work", state: "running", ended: null, files: [], rev: 1 } as unknown as RunView;
     const rev = (change: object) => appsRev({ a: { ...run, ...change } as RunView });
     expect(rev({ rev: 2 })).toBe(rev({}));
     expect(rev({ state: "done" })).not.toBe(rev({}));
+    expect(rev({ app: "assets/pong.jsonl" })).not.toBe(rev({}));
     // An unused application goes between a run's last state and its end.
     expect(rev({ state: "failed", ended: 2 })).not.toBe(rev({ state: "failed" }));
     expect(rev({ files: [{ path: "app.jsonl" }] })).not.toBe(rev({}));

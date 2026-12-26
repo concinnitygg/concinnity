@@ -23,7 +23,8 @@ and the files they name. A `.jsonl` file directly in that folder that declares
 an `AppConfig` is an application. The commands below run at the top of the
 project and find the application there; with several, pick one with `--app
 NAME`, or name a file with `-f FILE`. With none, `cn add` makes the folder and
-starts one in `assets/app.jsonl`. A project whose `.concinnity/settings.json`
+starts one named after the project's folder, such as `assets/my-game.jsonl` in
+`my-game/`. A project whose `.concinnity/settings.json`
 sets `assets_dir` keeps all of this in the folder it names instead.
 {web}
 The folder you work in is the project's assets folder, which holds everything
@@ -184,12 +185,11 @@ none of what you write for the workers.
    - `after`: the numbers of the earlier tasks, from 1, it waits for, as step 3
      says. Leave it out when there is none.
    No task that makes a new area starts while another holds the application's
-   file. Give that file to a task only when its contents must change, as to
-   name the application. Then list that task last, and name in its `after`
-   every task that another one waits for, or it starts before those that wait
-   and holds them up. The exception is when other tasks wait for what it writes
-   there, such as `Variables` the file already holds: then list it first, and
-   have those name it in `after`.
+   file. Give that file to a task only when its contents must change. Then list
+   that task last, and name in its `after` every task that another one waits
+   for, or it starts before those that wait and holds them up. The exception is
+   when other tasks wait for what it writes there, such as `Variables` the file
+   already holds: then list it first, and have those name it in `after`.
 5. A request that needs no change, such as a question about the project, is a
    `plan` with no tasks and the reply in `answer`.
 

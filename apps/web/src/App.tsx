@@ -96,7 +96,6 @@ function Shell() {
   // While a prompt runs a file being written may not be listed.
   const settled = listed.known && !prompt.agent.runs.some((run) => isLive(run.state));
   const [drafts, draft] = useDrafts(at, settled ? had : null);
-  const setSent = useSentPrompt(open, settings);
   // The application the session is on, whose picture is taken as it plays.
   const on = onOf(control.starting, control.session, at, listed.apps);
   const playing = listed.apps.find((one) => one.file === on) ?? null;
@@ -122,6 +121,10 @@ function Shell() {
     runsTried: agents.tried,
     runsCurrent: agents.current,
   });
+  // The prompt going on for a new application, which stands in for the form it
+  // was asked in.
+  const planned = making && run && isLive(run.state) ? run.id : null;
+  const setSent = useSentPrompt(open, planned, settings);
   const covered = settings || setup.step !== null;
   const sidebar = useSidebar(SIDEBAR_ID, SIDEBAR_BUTTON_ID, covered || searching);
   const assets = useAssets(at, app);
@@ -151,7 +154,7 @@ function Shell() {
   const starting = drafts[draftKey(at)];
   // What the prompt is about, if the page has one.
   const asking: Asking | null = making
-    ? homeless || !folder
+    ? homeless || !folder || planned
       ? null
       : { starter: starterOf(starting?.starter) }
     : app
@@ -166,12 +169,13 @@ function Shell() {
     prompt.agent.forget();
   }
   // Stops the application's own prompt. The button pressed goes with it, so the
-  // keyboard is given the bar.
+  // keyboard is given the bar, or the one that comes back in its place.
+  const next = making ? draftKey(at) : about;
   const stop =
     own && isLive(own.state)
       ? (byKeyboard: boolean) => {
           void prompt.agent.stop(own);
-          if (byKeyboard && about !== null) setCue((cue) => ({ key: about, n: cue.n + 1 }));
+          if (byKeyboard && next !== null) setCue((cue) => ({ key: next, n: cue.n + 1 }));
         }
       : null;
   const askFor = (to: string, key: string) => {
@@ -260,6 +264,10 @@ function Shell() {
                 why={server?.unfit ?? null}
                 control={control}
                 bar={bar}
+                prompt={prompt}
+                run={folder && run}
+                pointed={pointed}
+                onRetried={retried}
                 draft={starting}
                 onDraft={(to) => draft(draftKey(at), to)}
                 onCue={() => setCue((cue) => ({ key: draftKey(at), n: cue.n + 1 }))}

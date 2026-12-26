@@ -17,6 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::area::NewApp;
 use super::claim::Claim;
 use super::run::{Change, FileChange};
 use super::scope::Scope;
@@ -36,6 +37,9 @@ const MANIFEST: &str = "manifest.json";
 const OPEN: &str = "open";
 // The file, among a run's open tasks, that says when its prompt last ran.
 const ALIVE: &str = "alive";
+// The file, among a run's open tasks, of the application started for its
+// prompt.
+const APP: &str = "app";
 // The file, among a run's open tasks, that says when putting them back was
 // last put off.
 const LATER: &str = "later";
@@ -596,8 +600,25 @@ impl Journal {
         }
     }
 
+    /// Note that `app` is about to be started for run `run`'s prompt, before
+    /// its file is made, so a server that stops from here on finds it.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written.
+    pub(super) fn starting(&self, run: &str, app: &NewApp) -> io::Result<()> {
+        write_json(&self.app_path(run), app)
+    }
+
+    /// The application started for run `run`'s prompt, while that is not
+    /// over: one about to be started may have no file, or half of it.
+    pub(super) fn started(&self, run: &str) -> Option<NewApp> {
+        read_json(&self.app_path(run))
+    }
+
     /// Run `run`'s prompt is over, so nothing of it is open.
     pub(super) fn over(&self, run: &str) {
+        drop(fs::remove_file(self.app_path(run)));
         drop(fs::remove_file(self.alive_path(run)));
         drop(fs::remove_file(self.later_path(run)));
     }
@@ -625,15 +646,21 @@ impl Journal {
         read_json::<(u128, u32)>(&self.later_path(run)).map_or(0, |(_, times)| times)
     }
 
-    /// The runs with a task still open, which no prompt running now accounts
-    /// for when the server stopped under them.
+    /// The runs with a task still open, or whose prompt an application was
+    /// started for, which no prompt running now accounts for when the server
+    /// stopped under them.
     pub(super) fn interrupted(&self) -> Vec<String> {
         let mut runs: Vec<String> = list(&self.dir.join(OPEN))
             .unwrap_or_default()
             .iter()
-            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-            .filter_map(|path| read_json::<Open>(path))
-            .filter_map(|open| Some(open.task.split_once('.')?.0.to_string()))
+            .filter_map(|path| match path.extension()?.to_str()? {
+                "json" => {
+                    let open = read_json::<Open>(path)?;
+                    Some(open.task.split_once('.')?.0.to_string())
+                }
+                APP => Some(path.file_stem()?.to_str()?.to_string()),
+                _ => None,
+            })
             .collect();
         runs.sort();
         runs.dedup();
@@ -880,6 +907,10 @@ impl Journal {
 
     fn alive_path(&self, run: &str) -> PathBuf {
         self.dir.join(OPEN).join(format!("{run}.{ALIVE}"))
+    }
+
+    fn app_path(&self, run: &str) -> PathBuf {
+        self.dir.join(OPEN).join(format!("{run}.{APP}"))
     }
 }
 

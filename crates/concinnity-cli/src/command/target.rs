@@ -2,9 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use concinnity_cook::authoring::world::APP_JSONL;
-
 use crate::command::app::{apps_under, no_application, select, stays_under};
+use crate::command::app_name::no_broken_link;
 
 /// What a command was pointed at: a file named with `-f`, or the project's
 /// application, picked by `--app` when there are several.
@@ -67,15 +66,16 @@ impl<'a> Target<'a> {
     /// # Errors
     ///
     /// As for [`resolve`](Self::resolve) and
-    /// [`find_to_change`](Self::find_to_change), and when the project's
-    /// `app.jsonl` is a link to nothing.
+    /// [`find_to_change`](Self::find_to_change), and when there is no
+    /// application but a link to nothing that may have been one.
     pub(crate) fn resolve_to_change(self) -> std::io::Result<PathBuf> {
         if let Some(path) = self.find_to_change()? {
             return Ok(path);
         }
-        // A link there says more than that no application was found.
-        let app = crate::project::root_or_cwd().join(APP_JSONL);
-        stays_under(&crate::project::folder_or_cwd(), &app)?;
+        no_broken_link(
+            &crate::project::folder_or_cwd(),
+            &crate::project::root_or_cwd(),
+        )?;
         Err(no_application())
     }
 
@@ -219,7 +219,7 @@ mod tests {
             "assets/shared/real.jsonl",
             "[\"AppConfig\",{\"name\":\"Arena\"}]\n",
         );
-        let app = dir.join("assets").join(APP_JSONL);
+        let app = dir.join("assets/app.jsonl");
         symlink("shared/real.jsonl", &app).unwrap();
         crate::project::open_at(dir.path());
         let window = ["Window".to_string()];
@@ -241,7 +241,7 @@ mod tests {
     fn an_app_file_linked_to_nothing_is_named() {
         crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
-        let app = dir.write("assets/x", "").with_file_name(APP_JSONL);
+        let app = dir.write("assets/x", "").with_file_name("app.jsonl");
         std::os::unix::fs::symlink("gone.jsonl", &app).unwrap();
         crate::project::open_at(dir.path());
         let link = app.to_string_lossy().into_owned();

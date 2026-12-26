@@ -82,7 +82,7 @@ impl Drive<'_> {
                 .map_err(|e| format!("the project could not be noted: {e}"))?;
         }
         self.note_strayed();
-        let granted = (self.context.grant)(id, ask);
+        let granted = (self.context.grant)(id, self.context.app.as_deref(), ask);
         self.left.settle(
             granted
                 .iter()

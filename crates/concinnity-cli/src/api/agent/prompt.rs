@@ -23,6 +23,10 @@ const POLISH: &str = "Polish";
 const UNANSWERED: &str = "you asked the user, and have not read their answer yet: end your \
                           turn, and plan once it has come as a message";
 
+// Why the first plan of a new application is refused that gives it no name.
+const UNTITLED: &str = "the plan needs a `title`, the new application's name: a few words that \
+                        fit the request, such as `Island Hop`; send the whole plan again with one";
+
 // Why a prompt kept while it ran never ended.
 pub(super) const CUT_SHORT: &str = "the server stopped before the prompt ended";
 
@@ -33,9 +37,13 @@ pub(in crate::api) struct RunView {
     pub(super) id: String,
     pub(super) folder: String,
     /// The file of the application it is about, as the project names it, when
-    /// it names one.
+    /// it names one: one that asks for a new application has none until its
+    /// first plan names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) app: Option<String>,
+    /// Whether it asks for a new application.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) new: bool,
     /// What that application's file was started with, when it was started for
     /// the prompt, which asked for a new one: its Undo takes the application
     /// away when the file reads so again.
@@ -196,11 +204,22 @@ pub(in crate::api) struct Heard {
     pub(super) answer: String,
 }
 
+// Whether a prompt asks for a new application, and how far that one is named.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NewApp {
+    No,
+    Asked,
+    // A plan that gave it no title was sent back once: the next is taken.
+    SentBack,
+    Named,
+}
+
 /// One prompt, folded from its agents and what the server does for it.
 pub(super) struct Prompt {
     id: String,
     folder: String,
     app: Option<String>,
+    new: NewApp,
     new_app: Option<String>,
     text: String,
     started: u64,
@@ -249,6 +268,7 @@ impl Prompt {
             id,
             folder,
             app: None,
+            new: NewApp::No,
             new_app: None,
             text,
             started: now,
@@ -283,11 +303,18 @@ impl Prompt {
         self
     }
 
-    /// This prompt, whose application was started for it with the text
-    /// `new_app`, when it has one.
-    pub(super) fn starting(mut self, new_app: Option<String>) -> Self {
-        self.new_app = new_app;
+    /// This prompt, which asks for a new application when `new`.
+    pub(super) fn for_new(mut self, new: bool) -> Self {
+        self.new = if new { NewApp::Asked } else { NewApp::No };
         self
+    }
+
+    /// The application it asks for was started in the file `app`, as the
+    /// project names it, with the text `new_app`.
+    pub(super) fn named(&mut self, app: String, new_app: String) {
+        self.new = NewApp::Named;
+        self.app = Some(app);
+        self.new_app = Some(new_app);
     }
 
     /// This prompt, whose application was given `look` before it, if any.
@@ -339,6 +366,7 @@ impl Prompt {
             id: self.id.clone(),
             folder: self.folder.clone(),
             app: self.app.clone(),
+            new: self.new != NewApp::No,
             new_app: self.new_app.clone(),
             prompt: self.text.clone(),
             state: self.state(),
@@ -437,10 +465,15 @@ impl Prompt {
     /// # Errors
     ///
     /// It raised an issue that waits for its answer, or has an answer of the
-    /// user's still to read.
+    /// user's still to read, or, once, when it names no title for the new
+    /// application its tasks build.
     pub(super) fn planned(&mut self, plan: Plan) -> Result<(), String> {
         if self.coordinator.raises_issue() || self.coordinator.has_unread() {
             return Err(UNANSWERED.to_string());
+        }
+        if self.new == NewApp::Asked && !plan.tasks.is_empty() && plan.title().is_none() {
+            self.new = NewApp::SentBack;
+            return Err(UNTITLED.to_string());
         }
         self.plan = Some(plan);
         Ok(())
@@ -928,6 +961,30 @@ mod tests {
         };
         run.finish(vec![file], &[]);
         prompt.task_over(&id, Vec::new());
+    }
+
+    #[test]
+    fn the_first_plan_of_a_new_application_is_sent_back_once_for_a_title() {
+        let asked = || Prompt::new("1".into(), String::new(), "pong".into(), 1).for_new(true);
+        let plan = |title: Option<&str>| Plan {
+            tasks: vec![Task::default()],
+            title: title.map(str::to_string),
+            ..Plan::default()
+        };
+        for untitled in [None, Some(" "), Some("!")] {
+            let mut prompt = asked();
+            let refused = prompt.planned(plan(untitled)).unwrap_err();
+            assert!(refused.contains("`title`"), "{refused}");
+            assert_eq!(prompt.planned(plan(None)), Ok(()));
+        }
+        assert_eq!(asked().planned(plan(Some("Pong"))), Ok(()));
+        // One with no task makes nothing to name, and one made has its name.
+        assert_eq!(asked().planned(Plan::default()), Ok(()));
+        let mut named = asked();
+        named.named("assets/pong.jsonl".into(), String::new());
+        assert_eq!(named.planned(plan(None)), Ok(()));
+        let view = named.view();
+        assert!(view.new && view.app.as_deref() == Some("assets/pong.jsonl"));
     }
 
     #[test]

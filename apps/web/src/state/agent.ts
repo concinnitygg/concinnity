@@ -85,8 +85,11 @@ export interface RunView {
   id: string;
   folder: string;
   // The file of the application it is about, as the project names it; none
-  // on a prompt about the folder at large.
+  // on a prompt about the folder at large, or on one for a new application
+  // until its plan names that.
   app?: string;
+  // Whether it asks for a new application; absent when not.
+  new?: boolean;
   // What that application's file was started with, when it was started for
   // the prompt, which asked for a new one.
   new_app?: string;
@@ -353,6 +356,15 @@ export function shownRun(runs: RunView[], had: string[] | null, current: boolean
   if (!latest || !worthShowing(latest)) return null;
   if (!had) return latest;
   return (latest.app && had.includes(latest.app)) || outlived(latest, current) ? null : latest;
+}
+
+// The run the page a new application is asked for on shows of `runs`, a
+// folder's with the newest first: the latest, when it asks for one and none is
+// made, until the user closes it. No application's page has it, and its words
+// are nowhere else.
+export function unmadeRunOf(runs: RunView[]): RunView | null {
+  const latest = runs[0];
+  return latest?.new && !latest.app && !latest.dismissed ? latest : null;
 }
 
 // The run the page of the application in `file` shows of `runs`, a folder's

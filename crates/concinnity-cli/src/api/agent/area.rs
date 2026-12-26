@@ -10,20 +10,19 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use concinnity_cook::Diagnostic;
-use concinnity_cook::authoring::world::{APP_JSONL, entry_id, entry_type_name, parse_world_lines};
+use concinnity_cook::authoring::world::{entry_id, entry_type_name, parse_world_lines};
 use concinnity_cook::build_only::include::file_root;
 use concinnity_host::store::atomic::create_afresh;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::scope::FOLDS_CASE;
 use crate::authoring::{named, slashed};
-use crate::command::{App, app_at, app_config_line, apps_under, declare_app, folder_name};
+use crate::command::{App, app_at, app_config_line, apps_under, first_app, free_names};
+use crate::project::archive_dir;
 
 /// The folder, at the top of the assets folder, that holds a project's areas.
 pub(super) const AREAS: &str = "areas";
-
-// How many files a new application is tried in before none is said to be free.
-const NEW_FILES: usize = 1000;
 
 // The longest name an area takes.
 const NAME_CHARS: usize = 32;
@@ -97,29 +96,30 @@ pub(super) fn application(root: &Path, chosen: Option<&str>) -> Result<App, Stri
         .ok_or_else(|| "the project has no application (no file declares an AppConfig)".to_string())
 }
 
-/// The file of the application new areas join in the project at `root`, by
-/// [`app_of`] and [`joined`].
+/// The file of the application new areas join in the project at `project`,
+/// whose assets are under `root`, by [`app_of`]. A project with none yet is a
+/// new one, whose application will be the one [`start`] makes.
 ///
 /// # Errors
 ///
-/// When [`app_of`] finds no application.
-pub(super) fn app_file(root: &Path, chosen: Option<&str>) -> Result<PathBuf, String> {
-    Ok(joined(root, app_of(root, chosen)?))
+/// When [`app_of`] finds no application, or the new one can have no name.
+pub(super) fn app_file(
+    project: &Path,
+    root: &Path,
+    chosen: Option<&str>,
+) -> Result<PathBuf, String> {
+    match app_of(root, chosen)? {
+        Some(app) => Ok(app.path),
+        None => first_app(project, root)
+            .map(|(path, _)| path)
+            .map_err(|e| e.to_string()),
+    }
 }
 
-/// The file new areas join in the project at `root`, whose application for
-/// them is `app`. A project with none yet is a new one, whose application
-/// will be the `app.jsonl` at the top of its assets folder, which [`start`]
-/// makes.
-pub(super) fn joined(root: &Path, app: Option<App>) -> PathBuf {
-    app.map_or_else(|| root.join(APP_JSONL), |app| app.path)
-}
-
-/// Whether the file new applications start in, at the top of the assets
-/// folder `root`, declares one, so the project is not a new one. Reads that file
-/// alone.
-pub(super) fn has_top_app(root: &Path) -> bool {
-    app_at(root, APP_JSONL).is_some()
+/// Whether a file at the top of the assets folder `root` declares an
+/// application, so the project is not a new one.
+pub(super) fn has_app(root: &Path) -> bool {
+    !apps_under(root).is_empty()
 }
 
 /// The application new areas join in the project at `root`: the one in the
@@ -152,47 +152,21 @@ pub(super) fn app_of(root: &Path, chosen: Option<&str>) -> Result<Option<App>, S
     }
 }
 
-/// An application just started, which can be taken back.
-pub(super) struct Started {
-    app: PathBuf,
-    // What its file held before, when it was there.
-    before: Option<Vec<u8>>,
-}
-
-impl Started {
-    /// Leave its file as it was.
-    pub(super) fn take_back(self) {
-        drop(match self.before {
-            Some(before) => std::fs::write(&self.app, before),
-            None => std::fs::remove_file(&self.app),
-        });
-    }
-}
-
-/// Start the application of the new project at `root` in the file `app`, named
-/// after the project's folder, keeping what that file already holds.
+/// Start the application of the new project at `project`, whose assets are
+/// under `root`, in a file of its own, both named after the project's folder.
 ///
 /// # Errors
 ///
-/// When the file cannot be written, does not parse, or is reached through a
-/// link, as for [`create`].
-pub(super) fn start(project: &Path, root: &Path, app: &Path) -> Result<Started, String> {
-    unlinked(root, app)?;
-    let failed = |e: std::io::Error| format!("the project's application could not be started: {e}");
-    let before = match std::fs::read(app) {
-        Ok(before) => Some(before),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(failed(e)),
-    };
-    declare_app(project, app).map_err(failed)?;
-    Ok(Started {
-        app: app.to_path_buf(),
-        before,
-    })
+/// When it can have no name or its file cannot be made.
+pub(super) fn start(project: &Path, root: &Path) -> Result<NewApp, String> {
+    let (_, name) = first_app(project, root).map_err(|e| e.to_string())?;
+    let new = NewApp::of(&name.file, &name.title);
+    new.make(root).map_err(|e| not_started(&e))?;
+    Ok(new)
 }
 
 /// An application started for a prompt that asks for a new one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct NewApp {
     /// Its file, as the assets folder names it.
     pub(super) file: String,
@@ -201,6 +175,23 @@ pub(super) struct NewApp {
 }
 
 impl NewApp {
+    fn of(file: &str, title: &str) -> Self {
+        Self {
+            file: file.to_string(),
+            text: format!("{}\n", app_config_line(title)),
+        }
+    }
+
+    // Make its file in the assets folder `root`, where none may be: the system
+    // makes it only when nothing has its name, a link included.
+    fn make(&self, root: &Path) -> std::io::Result<()> {
+        let path = root.join(&self.file);
+        let mut made = File::create_new(&path)?;
+        made.write_all(self.text.as_bytes()).inspect_err(|_| {
+            drop(std::fs::remove_file(&path));
+        })
+    }
+
     /// Take the application away from the assets folder `root`, when its
     /// file still reads as it was started. A file changed since, or another
     /// that took its place, is something else's and stays.
@@ -209,80 +200,64 @@ impl NewApp {
     ///
     /// When the file cannot be read or removed.
     pub(super) fn take_away(&self, root: &Path) -> std::io::Result<()> {
+        self.take_away_if(root, |text| text == self.text.as_bytes())
+    }
+
+    /// [`take_away`](Self::take_away), also when its file is only half written,
+    /// as a server that stopped while it made the file leaves it.
+    ///
+    /// # Errors
+    ///
+    /// As [`take_away`](Self::take_away).
+    pub(super) fn take_away_partial(&self, root: &Path) -> std::io::Result<()> {
+        self.take_away_if(root, |text| self.text.as_bytes().starts_with(text))
+    }
+
+    fn take_away_if(&self, root: &Path, its: impl FnOnce(&[u8]) -> bool) -> std::io::Result<()> {
         let path = root.join(&self.file);
         // A link is never the file that was started.
         if !path.symlink_metadata().is_ok_and(|at| at.is_file()) {
             return Ok(());
         }
-        if std::fs::read_to_string(&path)? == self.text {
+        if its(&std::fs::read(&path)?) {
             std::fs::remove_file(&path)?;
         }
         Ok(())
     }
 }
 
-/// Start another application of the project at `project`, for a prompt that
-/// asks for a new one: in the first file at the top of its assets folder
-/// `root` that nothing is in, there or in `archive`, where its archived
-/// applications are kept at the same paths, so restoring one never meets it.
-/// A file in `held`, which a prompt whose changes are kept started an
-/// application in, is passed over though the file is gone, so that prompt's
-/// undo never meets another's application. It is named after the project's
-/// folder, with a number when an application there or in the archive has that
-/// name.
+/// Start another application, called `title`, of the project at `project`,
+/// whose assets are under `root`: in the first file [`free_names`] gives, so
+/// it never meets one that is there, one that is archived, or one in `held`,
+/// which a prompt whose changes are kept started an application in and whose
+/// undo may take it away. `note` is told of each file before it is made, so a
+/// server that stops while making it knows what to take away.
 ///
 /// # Errors
 ///
-/// When no file is free, the file cannot be written, or the assets folder is
-/// reached through a link, as for [`create`].
+/// When `note` fails, no file is free or the file cannot be made.
 pub(super) fn start_new(
     project: &Path,
     root: &Path,
-    archive: &Path,
+    title: &str,
     held: &[String],
+    mut note: impl FnMut(&NewApp) -> Result<(), String>,
 ) -> Result<NewApp, String> {
-    let taken: Vec<String> = apps_under(root)
-        .into_iter()
-        .chain(apps_under(archive))
-        .map(|app| app.name)
-        .collect();
-    let base = folder_name(project);
-    let name = (2..=taken.len() + 1)
-        .map(|n| format!("{base} {n}"))
-        .find(|name| !taken.contains(name))
-        .filter(|_| taken.contains(&base))
-        .unwrap_or(base);
-    let text = format!("{}\n", app_config_line(&name));
-    let there = |path: PathBuf| path.symlink_metadata().is_ok();
-    let stem = APP_JSONL.strip_suffix(".jsonl").unwrap_or(APP_JSONL);
-    for n in 1..=NEW_FILES {
-        let file = if n == 1 {
-            APP_JSONL.to_string()
-        } else {
-            format!("{stem}-{n}.jsonl")
-        };
-        if held.contains(&file) || there(root.join(&file)) || there(archive.join(&file)) {
-            continue;
+    for name in free_names(title, root, &archive_dir(project), held) {
+        let new = NewApp::of(&name.file, &name.title);
+        note(&new)?;
+        match new.make(root) {
+            Ok(()) => return Ok(new),
+            // Something else made that file just now: the next one is tried.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(not_started(&e)),
         }
-        let path = root.join(&file);
-        unlinked(root, &path)?;
-        // Never written over: a file made by something else just now is not
-        // the prompt's, and the next one is tried.
-        let mut made = match File::create_new(&path) {
-            Ok(made) => made,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("the new application could not be started: {e}")),
-        };
-        if let Err(e) = made.write_all(text.as_bytes()) {
-            drop(made);
-            drop(std::fs::remove_file(&path));
-            return Err(format!("the new application could not be started: {e}"));
-        }
-        return Ok(NewApp { file, text });
     }
-    Err(format!(
-        "no file is free for a new application: {APP_JSONL} to {stem}-{NEW_FILES}.jsonl are taken"
-    ))
+    Err(format!("no file is free for an application called {title}"))
+}
+
+fn not_started(e: &std::io::Error) -> String {
+    format!("the new application could not be started: {e}")
 }
 
 /// Make the areas `names` in the project at `root` and join each to `app`:
@@ -784,65 +759,116 @@ mod tests {
         );
     }
 
+    // Start one called `title` in the project at `project`, whose assets are
+    // in its folder `content`, with nothing told of its files.
+    fn started(project: &Path, title: &str, held: &[&str]) -> NewApp {
+        let held: Vec<String> = held.iter().map(|file| (*file).to_string()).collect();
+        start_new(project, &project.join("content"), title, &held, |_| Ok(())).unwrap()
+    }
+
     #[test]
-    fn a_new_projects_application_starts_in_a_file_of_its_own_or_one_there() {
+    fn a_new_projects_application_is_named_after_its_folder() {
         let tree = TempTree::new();
-        let app = app_file(tree.path(), None).unwrap();
-        assert!(!has_top_app(tree.path()) && app == tree.join("app.jsonl"));
-        let started = start(tree.path(), tree.path(), &app).unwrap();
-        assert!(has_top_app(tree.path()));
-        started.take_back();
-        assert!(!app.exists());
         let light = "[\"PointLight\",{\"$id\":\"sun\"}]\n";
-        tree.write("app.jsonl", light);
-        let started = start(tree.path(), tree.path(), &app).unwrap();
-        let text = std::fs::read_to_string(&app).unwrap();
-        assert!(
-            text.starts_with("[\"AppConfig\"") && text.contains("sun"),
-            "{text}"
-        );
-        started.take_back();
-        assert_eq!(std::fs::read_to_string(&app).unwrap(), light);
+        tree.write("garden/content/garden.jsonl", light);
+        let project = tree.join("garden");
+        let root = project.join("content");
+        // The file there is no application, and is left as it is.
+        let app = app_file(&project, &root, None).unwrap();
+        assert!(!has_app(&root) && app == root.join("garden-2.jsonl"));
+        let started = start(&project, &root).unwrap();
+        assert_eq!(app_at(&root, "garden-2.jsonl").unwrap().name, "garden");
+        started.take_away(&root).unwrap();
+        assert!(!app.exists());
+        let text = std::fs::read_to_string(root.join("garden.jsonl")).unwrap();
+        assert_eq!(text, light);
     }
 
     #[test]
     fn a_new_application_takes_a_file_and_a_name_no_other_has() {
         let tree = TempTree::new();
+        tree.write("garden/content/notes.txt", "");
         let project = tree.join("garden");
-        let (root, archive) = (project.join("content"), project.join("kept"));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = project.join("content");
         let name = |file: &str| app_at(&root, file).unwrap().name;
-        let start = |held: &[String]| start_new(&project, &root, &archive, held).unwrap().file;
-        assert_eq!(start(&[]), "app.jsonl");
-        assert_eq!(name("app.jsonl"), "garden");
-        // A file that is no application is still not written over, one
-        // archived from a file keeps that file free for its return, and one
-        // a kept prompt started stays that prompt's though it is gone.
-        tree.write("garden/content/app-2.jsonl", "");
+        assert_eq!(started(&project, "Pong", &[]).file, "pong.jsonl");
+        assert_eq!(name("pong.jsonl"), "Pong");
+        // One archived from a file keeps that file free for its return, and
+        // one a kept prompt started stays that prompt's though it is gone.
         tree.write(
-            "garden/kept/app-3.jsonl",
-            "[\"AppConfig\",{\"name\":\"garden 2\"}]",
+            "garden/.concinnity/archive/pong-2.jsonl",
+            "[\"AppConfig\",{\"name\":\"Pong 2\"}]",
         );
-        assert_eq!(start(&["app-4.jsonl".to_string()]), "app-5.jsonl");
-        assert_eq!(name("app-5.jsonl"), "garden 3");
-        assert_eq!(apps_under(&root).len(), 2);
+        let third = started(&project, "Pong", &["pong-3.jsonl"]);
+        assert_eq!(third.file, "pong-4.jsonl");
+        assert_eq!(name("pong-4.jsonl"), "Pong 3");
+    }
+
+    // Something else may make the file between the look for a free one and
+    // the write: that one is never opened.
+    #[test]
+    fn a_file_made_just_before_the_application_is_passed_over() {
+        let tree = TempTree::new();
+        let root = tree.join("content");
+        std::fs::create_dir(&root).unwrap();
+        let mut noted = Vec::new();
+        let started = start_new(tree.path(), &root, "Pong", &[], |new| {
+            if noted.is_empty() {
+                std::fs::write(root.join(&new.file), "mine").unwrap();
+            }
+            noted.push(new.file.clone());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(noted, ["pong.jsonl", "pong-2.jsonl"]);
+        assert_eq!(started.file, "pong-2.jsonl");
+        let mine = std::fs::read_to_string(root.join("pong.jsonl")).unwrap();
+        assert_eq!(mine, "mine");
+        // One that cannot be noted is not made.
+        let refused = start_new(tree.path(), &root, "Chess", &[], |_| Err("full".into()));
+        assert_eq!(refused, Err("full".to_string()));
+        assert!(!root.join("chess.jsonl").exists());
+    }
+
+    #[test]
+    fn two_applications_started_at_once_take_two_files() {
+        let tree = TempTree::new();
+        std::fs::create_dir(tree.join("content")).unwrap();
+        let start = || started(tree.path(), "Pong", &[]).file;
+        let mut files: Vec<String> = std::thread::scope(|scope| {
+            #[expect(clippy::needless_collect, reason = "all start before one is waited on")]
+            let all: Vec<_> = (0..8).map(|_| scope.spawn(start)).collect();
+            all.into_iter().map(|one| one.join().unwrap()).collect()
+        });
+        files.sort();
+        files.dedup();
+        assert_eq!(files.len(), 8, "{files:?}");
     }
 
     #[test]
     fn a_new_application_goes_only_as_it_was_started() {
         let tree = TempTree::new();
-        let started = start_new(tree.path(), tree.path(), &tree.join("kept"), &[]).unwrap();
-        let path = tree.join(&started.file);
+        let root = tree.join("content");
+        std::fs::create_dir(&root).unwrap();
+        let started = started(tree.path(), "Race", &[]);
+        let path = root.join(&started.file);
         // Another application took the file since: it is not the prompt's.
         let other = "[\"AppConfig\",{\"name\":\"Pong\"}]\n";
         std::fs::write(&path, other).unwrap();
-        started.take_away(tree.path()).unwrap();
+        started.take_away(&root).unwrap();
+        started.take_away_partial(&root).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), other);
+        // Half of it goes only when that is asked for.
+        std::fs::write(&path, &started.text[..9]).unwrap();
+        started.take_away(&root).unwrap();
+        assert!(path.exists());
+        started.take_away_partial(&root).unwrap();
+        assert!(!path.exists());
         std::fs::write(&path, &started.text).unwrap();
-        started.take_away(tree.path()).unwrap();
+        started.take_away(&root).unwrap();
         assert!(!path.exists());
         // Gone already is no failure.
-        started.take_away(tree.path()).unwrap();
+        started.take_away(&root).unwrap();
     }
 
     #[cfg(unix)]
@@ -850,10 +876,11 @@ mod tests {
     fn a_new_application_is_never_written_through_a_link() {
         let tree = TempTree::new();
         let outside = TempTree::new();
-        std::os::unix::fs::symlink(outside.join("app.jsonl"), tree.join("app.jsonl")).unwrap();
-        let started = start_new(tree.path(), tree.path(), &tree.join("kept"), &[]).unwrap();
-        assert_eq!(started.file, "app-2.jsonl");
-        assert!(!outside.join("app.jsonl").exists());
+        tree.write("content/notes.txt", "");
+        let link = tree.join("content/pong.jsonl");
+        std::os::unix::fs::symlink(outside.join("pong.jsonl"), link).unwrap();
+        assert_eq!(started(tree.path(), "Pong", &[]).file, "pong-2.jsonl");
+        assert!(!outside.join("pong.jsonl").exists());
     }
 
     #[test]

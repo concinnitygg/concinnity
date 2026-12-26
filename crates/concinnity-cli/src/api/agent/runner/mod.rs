@@ -111,13 +111,17 @@ pub(super) struct Context {
     pub(super) project: PathBuf,
     /// The project's assets folder, which its agents work in.
     pub(super) folder: PathBuf,
+    /// What the project calls that folder.
+    pub(super) assets: String,
     /// The file, in that folder, of the application the prompt is about, when
     /// it names one: new areas join it.
     pub(super) app: Option<String>,
-    /// What that application's file was started with, when it was started
-    /// for the prompt, which asked for a new one: it goes when the prompt ends
+    /// Starts the new application the prompt asks for, when it does and until
+    /// its first plan names it.
+    pub(super) make: Option<Make>,
+    /// That application once it is started, which goes when the prompt ends
     /// with nothing kept.
-    pub(super) started: Option<String>,
+    pub(super) started: Option<area::NewApp>,
     /// What its workers may write.
     pub(super) scope: Scope,
     /// Where its agents reach their tools, and the token each live one
@@ -133,10 +137,10 @@ pub(super) struct Context {
     /// How many days a prompt that has ended can still be undone, zero for
     /// as long as it is kept.
     pub(super) undo_keep_days: u16,
-    /// The coordinator's instructions, written as each one starts so they
-    /// show the project as it is then, and a worker's.
-    pub(super) coordinator_system: Box<dyn Fn() -> String + Send>,
-    pub(super) worker_system: String,
+    /// The coordinator's instructions, and a worker's, written as each one
+    /// starts so they show the project as it is then.
+    pub(super) coordinator_system: System,
+    pub(super) worker_system: System,
     pub(super) journal: Journal,
     /// Where the files its agents make are listed.
     pub(super) generated: Generated,
@@ -156,23 +160,28 @@ pub(super) struct Context {
     pub(super) stopping: Arc<AtomicBool>,
 }
 
-impl Context {
-    /// The application started for the prompt, when one was.
-    pub(super) fn new_app(&self) -> Option<area::NewApp> {
-        Some(area::NewApp {
-            file: self.app.clone()?,
-            text: self.started.clone()?,
-        })
-    }
-}
+/// Writes an agent's instructions, given the file of the application the prompt
+/// is about, when it has one.
+pub(super) type System = Box<dyn Fn(Option<&str>) -> String + Send>;
+
+/// Starts an application by the title given, telling the function given of each
+/// file it is about to make.
+pub(super) type Make = Box<
+    dyn Fn(
+            &str,
+            &mut dyn FnMut(&area::NewApp) -> Result<(), String>,
+        ) -> Result<area::NewApp, String>
+        + Send,
+>;
 
 /// Cooks the project at a folder until the flag is set: nothing, or why it
 /// failed. Shared with the thread a check runs on.
 pub(super) type Cook = Arc<dyn Fn(&Path, &AtomicBool) -> Result<(), CookFailed> + Send + Sync>;
 
-/// Grants task `task` what it asks to hold, making any new areas: all it now
-/// holds and the files written for it, or why nothing was granted.
-pub(super) type Grant = Box<dyn Fn(&str, &Ask) -> Result<Granted, String> + Send>;
+/// Grants a task what it asks to hold, making any new areas in the application
+/// whose file is given, when the prompt is about one: all it now holds and the
+/// files written for it, or why nothing was granted.
+pub(super) type Grant = Box<dyn Fn(&str, Option<&str>, &Ask) -> Result<Granted, String> + Send>;
 
 // The project before a task: its files and folders, and what its check found.
 struct Before {
@@ -425,9 +434,11 @@ impl Drive<'_> {
         }
     }
 
-    // Note that the prompt still runs, while a task does.
+    // Note that the prompt still runs, while a task does or it has an
+    // application to take away.
     fn alive(&mut self) {
-        if !self.workers.is_empty() && self.alive.elapsed() >= ALIVE {
+        let leaves = !self.workers.is_empty() || self.context.started.is_some();
+        if leaves && self.alive.elapsed() >= ALIVE {
             self.context.journal.alive(self.prompt.id());
             self.alive = Instant::now();
         }

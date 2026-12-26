@@ -2,9 +2,6 @@ use super::line::parse_entry;
 use crate::authoring::registry::RegisteredType;
 use concinnity_engine::components::cook::AppConfig;
 
-/// The file a first `cn add` in a directory with no application starts one in.
-pub const APP_JSONL: &str = "app.jsonl";
-
 /// The application a file declares: what its own `AppConfig` line says of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeclaredApp {
