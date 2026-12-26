@@ -1,6 +1,6 @@
-//! The project as the coordinator is first shown it: its applications, its
+//! The project as the planner is first shown it: its applications, its
 //! areas, and each asset file's entries by type and the ids it declares, so
-//! a plan needs few reads.
+//! a plan needs few reads. The coordinator is shown its parts alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -19,7 +19,53 @@ const FILES: usize = 200;
 // The most ids it names in all, then how many more in each file.
 const IDS: usize = 400;
 
-/// The outline of the project at `at`, as a section of the coordinator's
+// The most files outside the areas the parts name, then how many more.
+const LOOSE: usize = 50;
+
+/// The parts of the project at `at`, its applications, its areas and its
+/// other asset files, as a section of the coordinator's instructions.
+pub(super) fn parts(at: &Layout) -> String {
+    let root = at.root();
+    let mut text = String::from("## The project's parts\n\n");
+    let apps: Vec<String> = apps_under(root)
+        .iter()
+        .map(|app| format!("{} (`{}`)", app.name, named(root, &app.path)))
+        .collect();
+    if apps.is_empty() {
+        text.push_str("No application yet.\n");
+        return text;
+    }
+    let _infallible = writeln!(text, "Applications: {}.", apps.join(", "));
+    let files: Vec<String> = at
+        .files()
+        .files
+        .iter()
+        .map(|file| named(root, file))
+        .collect();
+    let areas: BTreeSet<String> = files.iter().filter_map(|f| area::area_of(at, f)).collect();
+    if areas.is_empty() {
+        let _infallible = writeln!(text, "No areas yet under `{}/`.", area::areas_in(at));
+    } else {
+        let areas: Vec<String> = areas.into_iter().collect();
+        let _infallible = writeln!(text, "Areas: {}.", areas.join(", "));
+    }
+    let loose: Vec<String> = files
+        .iter()
+        .filter(|f| area::area_of(at, f).is_none())
+        .map(|f| format!("`{f}`"))
+        .collect();
+    if !loose.is_empty() {
+        let shown = loose.len().min(LOOSE);
+        let _infallible = write!(text, "Other files: {}", loose[..shown].join(", "));
+        if loose.len() > shown {
+            let _infallible = write!(text, " and {} more", loose.len() - shown);
+        }
+        text.push_str(".\n");
+    }
+    text
+}
+
+/// The outline of the project at `at`, as a section of the planner's
 /// instructions.
 pub(super) fn outline(at: &Layout) -> String {
     let root = at.root();

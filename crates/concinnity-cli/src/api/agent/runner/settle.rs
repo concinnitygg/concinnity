@@ -9,7 +9,7 @@ use super::{Context, Drive, Unmade, Worker};
 use crate::api::agent::area;
 use crate::api::agent::journal::{Journal, Recorded, TaskRecord, UndoError};
 use crate::api::agent::kept;
-use crate::api::agent::prompt::{RunView, Who};
+use crate::api::agent::prompt::RunView;
 use crate::api::agent::run::{Run, State};
 use crate::api::feed::now;
 
@@ -161,7 +161,7 @@ impl Drive<'_> {
         }
         self.keep_so_far();
         if self.prompt.is_over() {
-            self.close(&Who::Coordinator);
+            self.close_leads();
             return;
         }
         // A polish task that failed is put back and left at that.

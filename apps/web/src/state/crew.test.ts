@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunState, RunView, TaskView } from "./agent";
-import { crewOf, headline, plannedText, seated } from "./crew";
+import { crewOf, headline, plannedText, seated, sentText } from "./crew";
 
 const task = (id: string, state: RunState, plan = 1): TaskView => ({
   id,
@@ -29,7 +29,8 @@ const run = (state: RunState, planner: RunState, tasks: TaskView[]): RunView => 
   rev: 1,
   started: 1,
   ended: null,
-  coordinator: task("1", planner),
+  coordinator: task("1", "done"),
+  planner: task("1.plan", planner),
   tasks,
   spend: { tokens: 0 },
   summary: null,
@@ -47,7 +48,7 @@ const read = (view: RunView) => {
   const crew = crewOf(view);
   const ids = (tasks: TaskView[]) => tasks.map((one) => one.id).join(" ");
   return {
-    planner: crew.planner !== null,
+    lead: crew.lead?.id ?? null,
     cards: ids(crew.cards),
     waiting: ids(crew.waiting),
     over: ids(crew.over),
@@ -57,14 +58,14 @@ const read = (view: RunView) => {
 
 describe("a run's crew", () => {
   it("is the planner alone until there are tasks", () => {
-    expect(read(run("planning", "working", []))).toMatchObject({ planner: true, cards: "", says: "Planning the work" });
+    expect(read(run("planning", "working", []))).toMatchObject({ lead: "1.plan", cards: "", says: "Planning the work" });
     expect(read(run("asking", "asking", [])).says).toBe("Waiting for your answer");
   });
 
   it("has a card for each agent at work alone, and counts those not waiting on the person", () => {
     const tasks = [task("a", "done"), task("b", "working"), task("c", "asking"), task("d", "pending")];
     expect(read(run("asking", "done", tasks))).toEqual({
-      planner: false,
+      lead: null,
       cards: "b c",
       waiting: "d",
       over: "a",
@@ -92,6 +93,42 @@ describe("a run's crew", () => {
       over: "a b",
       rest: "1 of 2 tasks done",
     });
+  });
+});
+
+describe("the coordinator", () => {
+  const reading = (coordinator: RunState): RunView => ({
+    ...run("planning", "done", []),
+    coordinator: task("1", coordinator),
+    planner: null,
+  });
+
+  it("leads until it sends the prompt on", () => {
+    expect(read(reading("working"))).toMatchObject({ lead: "1", says: "Reading your message" });
+    expect(read(reading("asking")).says).toBe("Waiting for your answer");
+    expect(read({ ...reading("done"), planner: task("1.plan", "working") })).toMatchObject({
+      lead: "1.plan",
+      says: "Planning the work",
+    });
+  });
+
+  it("says where it sent the prompt", () => {
+    const fix: TaskView = { ...task("1.1", "working"), fix: "sent" };
+    expect(sentText({ ...reading("done"), tasks: [fix] })).toBe("Sent a small fix to a worker");
+    expect(sentText(reading("done"))).toBe("Sent it to the planner");
+  });
+
+  it("plans the work after a handed fix, and plans again after one that failed", () => {
+    const after = (fix: TaskView) => read({ ...run("planning", "working", [fix]) }).says;
+    expect(after({ ...task("1.1", "failed"), fix: "handed" })).toBe("Planning the work");
+    expect(after({ ...task("1.1", "failed"), fix: "sent" })).toBe("Planning again");
+  });
+
+  it("never counts a fix handed to the planner, which plans in its place", () => {
+    const handed: TaskView = { ...task("1.1", "failed"), fix: "handed" };
+    const view = { ...run("working", "done", [handed, task("1.2", "working", 2)]) };
+    expect(read(view)).toMatchObject({ cards: "1.2", over: "1.1", rest: "0 of 1 task done" });
+    expect(plannedText(crewOf(view))).toBe("Planned 1 task");
   });
 });
 

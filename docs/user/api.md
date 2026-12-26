@@ -113,7 +113,7 @@ Download one component's pinned release, check it against its pinned sha256 and 
 
 ## Page agent
 
-The tools the agents a prompt on the server's page starts are offered: the coordinator plans the prompt's tasks and a worker carries out each one. Each is offered its role's tools alone, and MCP clients none of them.
+The tools the agents a prompt on the server's page starts are offered: the coordinator reads the prompt and replies, sends a small fix to one worker or passes it on, the planner plans its tasks, and a worker carries out each one. Each is offered its role's tools alone, and MCP clients none of them.
 
 ### `docs`
 
@@ -122,15 +122,43 @@ Read the reference for this engine's version: the pages `topics` names, the page
 - `topics`: An array of strings. The pages to read, such as [`PointLight`](assets/PointLight.md) or `cli`.
 - `search`: A string. A word to find the pages of.
 
+### `reply`
+
+Coordinator only. Answer the message yourself, when it needs no change to the project, such as a question. The prompt ends with `text` as what the user is told.
+
+- `text`: A string. The reply for the user. Required.
+
+### `fix`
+
+Coordinator only. Send a small fix straight to one worker: a change to something the application already has, which needs no new part and leaves its overall look alone, such as a jump that is too low or a lamp's color. Name the areas and files it changes, which must be there already. A worker that finds it needs more hands it to the planner.
+
+- `title`: A string. What the user sees of the fix: a few words, at most 60 characters. Required.
+- `brief`: A string. What the worker changes, in full: what the user asked for and what you know of where it is. The user never sees it. Required.
+- `areas`: An array of strings. Areas already in `assets/areas/` the fix changes, by name.
+- `files`: An array of strings. Files already there outside `assets/areas/` the fix changes, such as the application's own file, `arena.jsonl`.
+- `docs`: An array of strings. The reference pages its worker needs, such as [`PointLight`](assets/PointLight.md).
+
+### `to_planner`
+
+Coordinator only. Pass the request to the planner, which splits it into tasks: a new application, a new part, a change to several parts or to the look, or anything you are unsure of.
+
+- `note`: A string. What the planner should know of the request that the request does not say, such as how you read it. Leave it out when there is nothing.
+
 ### `plan`
 
-Coordinator only. Plan the request in one call: the tasks workers carry out, each writing only what it names, and no area or file given to two tasks. Tasks run at once unless `after` says one waits for another. `direction` is the look every task keeps to, and `polish` adds a last task that looks at the whole application and improves what it sees. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.
+Planner only. Plan the request in one call: the tasks workers carry out, each writing only what it names, and no area or file given to two tasks. Tasks run at once unless `after` says one waits for another. `direction` is the look every task keeps to, and `polish` adds a last task that looks at the whole application and improves what it sees. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.
 
 - `tasks`: An array of objects with `title`, `brief`, `new_areas`, `areas`, `files`, `docs`, `after`. The tasks, at most 50, each started once the tasks its `after` names are done.
 - `title`: A string. For a request for a new application, in its first plan: what the application is called, a few words that fit the request, such as `Island Hop`. The server names its file and its [`AppConfig`](assets/AppConfig.md) from it. Leave it out otherwise.
 - `direction`: A string. The look every task of the request keeps to, told to each worker: the style, the palette, the light, the scale, where things are and what the user first sees. A few sentences, at most 2000 characters. Give it when several tasks build what is seen or the request changes the look, and always whole, with where any new parts stand, as it replaces the look the application has. Leave it out otherwise.
 - `polish`: True or false. Whether, once every task is done, a last task looks at the whole application through its own camera and improves how it looks, changing what the other tasks wrote. For a request with several tasks that build what is seen; leave it out for a small change.
 - `answer`: A string. With no tasks: the reply for the user, or why the request ends.
+
+### `hand_back`
+
+Small fix only. Hand the fix to the planner, when it needs more than a small change to what is there: a new part, a change to several parts, or to the look. What you changed is put back, and the planner plans the request with `why`.
+
+- `why`: A string. What the fix needs that a small change cannot give, in a sentence or two. Required.
 
 ### `claim`
 

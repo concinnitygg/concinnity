@@ -31,7 +31,9 @@ struct Agent {
     stage: Stage,
     scenario: Scenario,
     lines: Lines<StdinLock<'static>>,
-    // Whether it plans the prompt's tasks, rather than carrying one out.
+    // Whether it passes the prompt to the planner, or plans its tasks,
+    // rather than carrying one out.
+    coordinates: bool,
     plans: bool,
     // Where the server's tools are, and the header that admits it to them.
     address: String,
@@ -64,6 +66,7 @@ impl Agent {
             scenario: stage.scenario(),
             stage,
             lines: io::stdin().lines(),
+            coordinates: settings.contains("__to_planner"),
             plans: settings.contains("__plan"),
             address: address.to_string(),
             path: format!("/{path}"),
@@ -73,7 +76,10 @@ impl Agent {
 
     fn run(mut self) {
         let brief = self.lines.next().expect("a brief").expect("it reads");
-        if self.plans {
+        if self.coordinates {
+            self.tool("to_planner", &json!({}));
+            ends_turn();
+        } else if self.plans {
             let tasks: Vec<Value> = self.scenario.tasks.iter().map(Task::planned).collect();
             self.tool("plan", &json!({ "tasks": tasks }));
             ends_turn();

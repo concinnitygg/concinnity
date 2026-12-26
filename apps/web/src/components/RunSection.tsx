@@ -129,7 +129,7 @@ export function RunSection({
 
 // What of a run decides which cards and lines there are, and in what order.
 function signature(run: RunView, details: boolean): string {
-  const { planner, cards, waiting, over } = crewOf(run);
+  const { lead, cards, waiting, over } = crewOf(run);
   const ids = [cards, waiting, over].map((tasks) => tasks.map((task) => task.id).join());
-  return [isLive(run.state), planner !== null, askingAgent(run)?.id, details, ...ids].join(" ");
+  return [isLive(run.state), lead?.id, askingAgent(run)?.id, details, ...ids].join(" ");
 }

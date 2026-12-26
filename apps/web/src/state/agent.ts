@@ -1,8 +1,9 @@
 // The prompt's runs as the page knows them: from the feed's `agent` events and
 // from `agent/status`. Each run carries a revision the server raises on every
 // change, so an older copy never replaces a newer one. A run is one prompt: a
-// coordinator that plans its tasks, and the tasks, several at once where the
-// plan lets them.
+// coordinator that reads it first, a planner that plans its tasks once the
+// coordinator passes it on, and the tasks, several at once where the plan lets
+// them.
 
 import { fmtUptime } from "../utils";
 import type { Offers } from "./models";
@@ -46,9 +47,10 @@ export interface Spend {
   tokens: number;
 }
 
-// One of a run's agents: its coordinator, or one task's worker.
+// One of a run's agents: its coordinator, its planner, or one task's worker.
 export interface TaskView {
-  // The run's id for the coordinator; `RUN.N` for a task.
+  // The run's id for the coordinator, `RUN.plan` for the planner and `RUN.N`
+  // for a task.
   id: string;
   // What the user sees of the task.
   title: string;
@@ -58,6 +60,11 @@ export interface TaskView {
   // Whether it is the look at the whole that the server adds after the plan's
   // tasks; absent when not.
   polish?: boolean;
+  // Whether it is a small fix the coordinator sent straight to a worker, and
+  // whether that worker handed it to the planner; absent when not.
+  fix?: "sent" | "handed";
+  // How long its agent worked, in milliseconds; absent while it has not.
+  took?: number;
   state: RunState;
   rev: number;
   steps: string[];
@@ -99,8 +106,12 @@ export interface RunView {
   rev: number;
   started: number;
   ended: number | null;
-  // The agent that plans its tasks; none on a run kept before there was one.
+  // The agent that reads the prompt first; none on a run kept before there
+  // was one.
   coordinator?: TaskView | null;
+  // The agent that plans its tasks, once the coordinator passed the prompt on
+  // or a task failed.
+  planner?: TaskView | null;
   // Its tasks in the order they run.
   tasks?: TaskView[];
   // The id of the agent whose question is shown, while one waits: the one that
@@ -298,11 +309,11 @@ export function runningTasks(run: RunView): TaskView[] {
   return (run.tasks ?? []).filter((task) => isLive(task.state));
 }
 
-// The agent whose question is shown, the coordinator's or a task's: the server
-// names the one that has waited longest, so a later question never takes the
-// place of one being answered.
+// The agent whose question is shown, the coordinator's, the planner's or a
+// task's: the server names the one that has waited longest, so a later
+// question never takes the place of one being answered.
 export function askingAgent(run: RunView): TaskView | null {
-  const agents = [run.coordinator, ...(run.tasks ?? [])];
+  const agents = [run.coordinator, run.planner, ...(run.tasks ?? [])];
   return agents.find((agent) => agent?.asked && agent.id === run.asker) ?? null;
 }
 
@@ -423,6 +434,17 @@ export function tallyText({ files, spend }: Pick<TaskView, "files" | "spend">): 
   return [filesText(files), spendText(spend)].filter(Boolean).join(" \u00b7 ");
 }
 
+// How a task stands, to who sees it: a small fix handed to the planner did not
+// fail as such, so it shows as set aside, as a skipped task does.
+export function shownState(task: Pick<TaskView, "state" | "fix">): RunState {
+  return task.fix === "handed" ? "skipped" : task.state;
+}
+
+// How long an agent worked, or nothing while it has not.
+export function tookText({ took }: Pick<TaskView, "took">): string {
+  return took ? fmtUptime(took) : "";
+}
+
 // How many files changed, or nothing when none did.
 export function filesText(files: FileChange[]): string {
   if (files.length === 0) return "";
@@ -453,8 +475,10 @@ export function failureText(error: string | null): string {
 }
 
 // Why a task that failed did, in a few plain words: what the server says of it,
-// which may list every problem found, is kept for the detail.
-export function taskFailureText(error: string | null): string {
+// which may list every problem found, is kept for the detail. A small fix
+// handed to the planner did not fail as such.
+export function taskFailureText({ error, fix }: Pick<TaskView, "error" | "fix">): string {
+  if (fix === "handed") return "Passed to the planner, as it needed more";
   if (error?.startsWith("the check still fails")) return "It couldn't get past the project check";
   if (error?.includes("token limit")) return "It stopped at the token limit";
   return "It didn't finish";

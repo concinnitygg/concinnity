@@ -6,7 +6,7 @@
 // changed nothing has no line. It stays until the user dismisses it.
 
 import type { Ref } from "react";
-import { replyOf, resultDetail, resultLine, spendText, undoBarred, undoRefused, type RunView } from "../state/agent";
+import { replyOf, resultDetail, resultLine, spendText, undoBarred, undoRefused, type RunView, type TaskView } from "../state/agent";
 import { CloseButton } from "./CloseButton";
 import { Reply } from "./Reply";
 import { TaskLines } from "./TaskLines";
@@ -55,6 +55,8 @@ export function RunEnded({
   const spent = spendText(run.spend);
   const detail = [failed, resultDetail(run), spent && `Used ${spent}`].filter(Boolean).join("\n\n");
   const tasks = run.tasks ?? [];
+  // Every agent that ran, the coordinator and the planner first.
+  const agents = [run.coordinator, run.planner, ...tasks].filter((agent): agent is TaskView => !!agent);
   return (
     <section ref={ref} tabIndex={-1} className="run-ended" role="status" data-k="ended">
       {reply && <Reply text={reply} />}
@@ -64,7 +66,7 @@ export function RunEnded({
             <span className="strip-text" title={line}>
               {line}
             </span>
-            {(detail || tasks.length > 0) && (
+            {(detail || agents.length > 0) && (
               <button type="button" className="strip-link" aria-expanded={open} onClick={() => onOpen(!open)}>
                 Details
               </button>
@@ -96,7 +98,7 @@ export function RunEnded({
           {open && (
             <div className="strip-detail">
               {detail && <p>{detail}</p>}
-              {tasks.length > 0 && <TaskLines label="Tasks" tasks={tasks} />}
+              {agents.length > 0 && <TaskLines label="Agents" tasks={agents} />}
             </div>
           )}
         </div>

@@ -1,11 +1,21 @@
 // The agents of a run going on: how many work and how far they are, the
-// coordinator, a card for each agent at work on a branch from it, the tasks that
+// coordinator or the planner, a card for each agent at work on a branch from it, the tasks that
 // wait in a line that opens, and those that are over in a line each. A full card
 // is always an agent, so the cards can be counted.
 
 import { useState } from "react";
-import { claimText, isLive, stateLabel, tallyText, taskFailureText, type RunView, type TaskView } from "../state/agent";
-import { crewOf, headline, plannedText, plural, seated } from "../state/crew";
+import {
+  claimText,
+  isLive,
+  shownState,
+  stateLabel,
+  tallyText,
+  taskFailureText,
+  type RunState,
+  type RunView,
+  type TaskView,
+} from "../state/agent";
+import { crewOf, headline, plannedText, plural, seated, sentText } from "../state/crew";
 import { Fold } from "./Fold";
 import { TaskLines, TaskMark, TaskMore } from "./TaskLines";
 
@@ -34,7 +44,11 @@ export function CrewView({
         <strong role="status">{says}</strong>
         <span>{rest}</span>
       </div>
-      {run.coordinator && <CoordinatorCard task={run.coordinator} planned={plannedText(crew)} />}
+      {run.planner ? (
+        <LeadCard task={run.planner} title="Planner" doing="Planning" did={plannedText(crew)} />
+      ) : (
+        run.coordinator && <LeadCard task={run.coordinator} title="Coordinator" doing="Reading" did={sentText(run)} />
+      )}
       {cards.length > 0 && (
         <ul className="agents" aria-label="Agents at work">
           {seats.map((id, i) => {
@@ -71,19 +85,20 @@ function UpNext({ tasks }: { tasks: TaskView[] }) {
   );
 }
 
-// The agent that plans the tasks, which the others branch from: what it does
-// while it plans, and then how many it planned. It is as tall either way, so
-// nothing under it moves. It opens as an agent's card does.
-function CoordinatorCard({ task, planned }: { task: TaskView; planned: string }) {
+// The agent the others branch from, the coordinator until it passes the prompt
+// to the planner: what it is `doing` while it works, and then what it `did`. It
+// is as tall either way, so nothing under it moves. It opens as an agent's card
+// does.
+function LeadCard({ task, title, doing, did }: { task: TaskView; title: string; doing: string; did: string }) {
   const [open, setOpen] = useState(false);
   const planning = isLive(task.state);
-  const now = planning ? (task.steps.at(-1) ?? task.said ?? "Reading your request") : planned;
+  const now = planning ? (task.steps.at(-1) ?? task.said ?? "Reading your request") : did;
   return (
     <article className={`agent is-coordinator is-${task.state}`} data-k="coordinator" data-spawn="">
       <CardHead
-        task={task}
-        title="Coordinator"
-        says={planning && task.state !== "asking" ? stateLabel("planning") : stateLabel(task.state)}
+        state={task.state}
+        title={title}
+        says={planning && task.state !== "asking" ? doing : stateLabel(task.state)}
         open={open}
         onOpen={setOpen}
       />
@@ -101,13 +116,16 @@ function CoordinatorCard({ task, planned }: { task: TaskView; planned: string })
 
 // One agent at work: what it does now and just did, where, and what it has
 // used. It opens to its earlier steps, what it said and the files it changed.
+// A small fix handed to the planner reads as passed on, not as failed.
 function AgentCard({ task }: { task: TaskView }) {
   const [open, setOpen] = useState(false);
-  const failed = task.state === "failed";
-  const now = failed ? taskFailureText(task.error) : (task.steps.at(-1) ?? task.said ?? "Starting");
+  const state = shownState(task);
+  const ended = task.state === "failed";
+  const now = ended ? taskFailureText(task) : (task.steps.at(-1) ?? task.said ?? "Starting");
+  const says = task.fix === "handed" ? "Passed to the planner" : stateLabel(state);
   return (
-    <article className={`agent is-${task.state}`} data-k={task.id} data-spawn="">
-      <CardHead task={task} title={task.title} says={stateLabel(task.state)} open={open} onOpen={setOpen} />
+    <article className={`agent is-${state}`} data-k={task.id} data-spawn="">
+      <CardHead state={state} title={task.title} says={says} open={open} onOpen={setOpen} />
       <p key={now} className="agent-now" title={now}>
         {now}
       </p>
@@ -122,13 +140,13 @@ function AgentCard({ task }: { task: TaskView }) {
 
 // An agent's name and how it stands. All of the card opens it.
 function CardHead({
-  task,
+  state,
   title,
   says,
   open,
   onOpen,
 }: {
-  task: TaskView;
+  state: RunState;
   title: string;
   says: string;
   open: boolean;
@@ -136,7 +154,7 @@ function CardHead({
 }) {
   return (
     <header>
-      <TaskMark state={task.state} />
+      <TaskMark state={state} />
       <h3>
         <button type="button" aria-expanded={open} title={title} onClick={() => onOpen(!open)}>
           {title}

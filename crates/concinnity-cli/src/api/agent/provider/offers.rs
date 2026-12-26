@@ -76,6 +76,23 @@ impl Offers {
             })
     }
 
+    /// `choice`, the settled one, at the lowest effort its model takes: as
+    /// it is when the model takes none, or when the program could not list
+    /// its models, as nothing then says what it takes.
+    pub(in crate::api::agent) fn least(&self, provider: &Provider, choice: &Choice) -> Choice {
+        if self.models.is_empty() {
+            return choice.clone();
+        }
+        let least = self.model(choice.model.as_deref()).map_or_else(
+            || provider.efforts.first().map(|e| (*e).to_string()),
+            |model| model.efforts.first().map(|e| e.id.clone()),
+        );
+        Choice {
+            effort: least.or_else(|| choice.effort.clone()),
+            ..choice.clone()
+        }
+    }
+
     /// What `provider` runs for what was `asked`, with what that leaves out
     /// taken from `kept`, the settings, where its model takes it. When the
     /// program could not list its models, all of it goes to the program as is.
@@ -248,6 +265,24 @@ mod tests {
             settle(unlisted.clone(), AgentSettings::default()),
             Ok(unlisted)
         );
+    }
+
+    #[test]
+    fn the_least_effort_is_the_models_first() {
+        let claude = provider("claude").unwrap();
+        let at = |model: &str, effort: Option<&str>| Choice {
+            model: Some(model.into()),
+            effort: effort.map(str::to_string),
+            ..Choice::default()
+        };
+        let least = |choice: Choice| offers().least(claude, &choice);
+        assert_eq!(least(at("big-5", Some("max"))), at("big-5", Some("low")));
+        assert_eq!(least(at("small", None)), at("small", None));
+        // One it does not list takes the program's own lowest.
+        assert_eq!(least(at("big-6", Some("high"))), at("big-6", Some("low")));
+        // Nothing says what a program that could not list its models takes.
+        let unread = at("big-5", Some("max"));
+        assert_eq!(Offers::default().least(claude, &unread), unread);
     }
 
     #[test]

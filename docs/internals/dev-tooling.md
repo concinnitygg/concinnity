@@ -22,7 +22,7 @@ once per frame on the main thread with the live world.
 | Sessions         | `session/`                | A world run in process and driven from another thread, one at a time.                    |
 | API              | `api/`                    | The tools `cn serve` and `cn mcp` serve, the server, and its transports.                 |
 | Page export      | `api/export/`             | The page's export of an app, run as `cn export` in its own process.                      |
-| Page agent       | `api/agent/`              | The page prompt: a coordinator and its workers. See [Page agent](agent.md).              |
+| Page agent       | `api/agent/`              | The page prompt: a coordinator, a planner and workers. See [Page agent](agent.md).      |
 | Hot reload       | `hot_reload/`             | Watches sources and world files and applies saves to the running world.                  |
 | Reference docs   | `docs/`                   | Generates the reference pages under `docs/user/` from the build.                         |
 | Agent skill      | `command/skill/SKILL.md`  | The skill `cn` installs into an app project for coding agents.                           |

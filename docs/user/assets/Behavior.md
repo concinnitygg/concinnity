@@ -9,6 +9,16 @@ A behavior with an empty `scope` runs once per firing, world-scoped. A
 behavior with a `scope` runs once per matching entity, each with its own
 copy of `locals`, and `"self"` resolves to that entity.
 
+Every behavior reads the world as it was when the tick began. A node that
+changes it, such as `set`, `set_local` or `set_transform`, takes effect only
+after every behavior has run that tick, so an expression after it, in the
+same body or in another behavior, still reads the old value until the next
+tick. To use a new value at once, give
+it a name with `let` and read that with `bind`: a jump that sets
+`grounded` to `false` and then tests `{"local": "grounded"}` still sees
+`true` that tick. A `set` with `add` adds to the value as it is when the
+effect applies, so two of them in one tick both count.
+
 `locals` and `queries` are declared here and resolved to dense slots once,
 when the world starts, so nothing is looked up by name while it runs. A
 query naming an unknown component is a build error.

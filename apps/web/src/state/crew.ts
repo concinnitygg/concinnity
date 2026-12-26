@@ -4,8 +4,8 @@
 import { isLive, spendText, stateLabel, type RunView, type TaskView } from "./agent";
 
 export interface Crew {
-  // The agent that plans the tasks, while it does.
-  planner: TaskView | null;
+  // The agent that reads the prompt or plans its tasks, while one does.
+  lead: TaskView | null;
   // The tasks with a card: each one running, and one that just failed until
   // the rest is planned again.
   cards: TaskView[];
@@ -19,14 +19,18 @@ export interface Crew {
 
 export function crewOf(run: RunView): Crew {
   const tasks = run.tasks ?? [];
-  const planner = run.coordinator && isLive(run.coordinator.state) ? run.coordinator : null;
+  const live = (agent?: TaskView | null) => (agent && isLive(agent.state) ? agent : null);
+  const lead = live(run.planner) ?? live(run.coordinator);
   const newest = Math.max(0, ...tasks.map((task) => task.plan ?? 0));
   const fresh = (task: TaskView) =>
-    task.state === "failed" && !planner && isLive(run.state) && (task.plan ?? 0) === newest;
-  const madeUp = (task: TaskView) => task.state === "failed" && isLive(run.state) && !fresh(task);
+    task.state === "failed" && !lead && isLive(run.state) && (task.plan ?? 0) === newest;
+  // A fix handed to the planner never counts: the planner's tasks take its
+  // place.
+  const madeUp = (task: TaskView) =>
+    task.state === "failed" && (task.fix === "handed" || (isLive(run.state) && !fresh(task)));
   const cards = tasks.filter((task) => isLive(task.state) || fresh(task));
   return {
-    planner,
+    lead,
     cards,
     waiting: tasks.filter((task) => task.state === "pending"),
     over: tasks.filter((task) => !cards.includes(task) && task.state !== "pending" && task.state !== "skipped"),
@@ -42,12 +46,20 @@ export function plural(n: number, one: string): string {
 // What a run going on says of its agents: how many work, how far they are and
 // the tokens they have all used.
 export function headline(run: RunView, crew: Crew): { says: string; rest: string } {
-  const { planner, cards, counted } = crew;
+  const { lead, cards, counted } = crew;
   const spent = spendText(run.spend);
   const withSpent = (rest: string) => [rest, spent].filter(Boolean).join(" \u00b7 ");
-  if (planner) {
-    const again = (run.tasks?.length ?? 0) > 0;
-    const asks = planner.state === "asking";
+  if (lead && lead === run.coordinator) {
+    return {
+      says: lead.state === "asking" ? "Waiting for your answer" : "Reading your message",
+      rest: withSpent("One agent answers it, or sends it on"),
+    };
+  }
+  if (lead) {
+    // A fix handed to the planner was never planned, and one that failed on
+    // its own was the first plan.
+    const again = (run.tasks ?? []).some((task) => task.fix !== "handed");
+    const asks = lead.state === "asking";
     return {
       says: asks ? "Waiting for your answer" : again ? "Planning again" : "Planning the work",
       rest: withSpent(
@@ -67,12 +79,17 @@ export function headline(run: RunView, crew: Crew): { says: string; rest: string
   };
 }
 
-// What the coordinator's card says it did once the tasks are planned: those that
+// What the planner's card says it did once the tasks are planned: those that
 // count toward the whole, but for the look at the whole at the end, which is not
 // of its plan.
 export function plannedText({ counted }: Crew): string {
-  const planned = counted.filter((task) => !task.polish);
+  const planned = counted.filter((task) => !task.polish && !task.fix);
   return `Planned ${plural(planned.length, "task")}`;
+}
+
+// What the coordinator's card says it did once it sent the prompt on.
+export function sentText(run: RunView): string {
+  return (run.tasks ?? []).some((task) => task.fix) ? "Sent a small fix to a worker" : "Sent it to the planner";
 }
 
 // The places the cards are in, by task id or null for a free one, now that

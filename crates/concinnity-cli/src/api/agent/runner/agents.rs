@@ -144,6 +144,7 @@ impl Drive<'_> {
             if let Some(turn) = turn {
                 match who {
                     Who::Coordinator => self.coordinator_turn(turn),
+                    Who::Planner => self.planner_turn(turn),
                     Who::Worker(id) => self.worker_turn(id, turn),
                 }
             }
@@ -173,6 +174,13 @@ impl Drive<'_> {
         false
     }
 
+    // Close the coordinator's input and the planner's, once neither has
+    // anything more to do.
+    pub(super) fn close_leads(&mut self) {
+        self.close(&Who::Coordinator);
+        self.close(&Who::Planner);
+    }
+
     // Close agent `who`'s input, and let its token reach nothing more.
     pub(super) fn close(&mut self, who: &Who) {
         if let Some(live) = self.live(who) {
@@ -187,8 +195,10 @@ impl Drive<'_> {
         if let Some(run) = self.prompt.run_of(who) {
             run.exited(why.to_string());
         }
-        if *who == Who::Coordinator {
-            self.prompt.fail(format!("the coordinator stopped: {why}"));
+        match who {
+            Who::Coordinator => self.prompt.fail(format!("the coordinator stopped: {why}")),
+            Who::Planner => self.prompt.fail(format!("the planner stopped: {why}")),
+            Who::Worker(_) => {}
         }
     }
 
@@ -215,6 +225,7 @@ impl Drive<'_> {
         let lives = self
             .coordinator
             .iter_mut()
+            .chain(self.planner.iter_mut())
             .chain(self.workers.iter_mut().filter_map(|w| w.live.as_mut()));
         for live in lives {
             let lines = live.adapter.interrupt();
@@ -224,7 +235,7 @@ impl Drive<'_> {
     }
 
     pub(super) fn expire(&self) {
-        if let Some(live) = &self.coordinator {
+        for live in self.coordinator.iter().chain(&self.planner) {
             live.expire();
         }
         for live in self.workers.iter().filter_map(|w| w.live.as_ref()) {
@@ -261,7 +272,11 @@ impl Drive<'_> {
             system,
             tools_url: self.context.tools_url.clone(),
             token: token.as_str().to_string(),
-            choice: self.context.choice.clone(),
+            choice: if role == Role::Coordinator {
+                self.context.coordinator_choice.clone()
+            } else {
+                self.context.choice.clone()
+            },
             folder: self.context.root().to_path_buf(),
         };
         let context = &self.context;
@@ -314,16 +329,12 @@ impl Drive<'_> {
         Ok(live)
     }
 
-    // Start a coordinator and send it `message`: the prompt, or why a task
-    // failed. An earlier one has ended, or is ending, and is killed.
+    // Start the coordinator and send it `message`, the prompt.
     pub(super) fn start_coordinator(&mut self, message: &str) {
         let system = (self.context.coordinator_system)(self.context.app.as_deref());
         match self.launch(Role::Coordinator, None, system, message) {
             Ok(live) => {
-                if let Some(old) = self.coordinator.replace(live) {
-                    old.agent.kill();
-                }
-                self.prompt.coordinator.restarted();
+                self.coordinator = Some(live);
                 self.prompt.coordinator.sent();
             }
             Err(why) => {
@@ -333,22 +344,58 @@ impl Drive<'_> {
         }
     }
 
+    // Start a planner and send it `message`: the prompt, or why a task failed.
+    // An earlier one has ended, or is ending, and is killed.
+    pub(super) fn start_planner(&mut self, message: &str) {
+        let system = (self.context.planner_system)(self.context.app.as_deref());
+        match self.launch(Role::Planner, None, system, message) {
+            Ok(live) => {
+                if let Some(old) = self.planner.replace(live) {
+                    old.agent.kill();
+                }
+                self.prompt.planning();
+            }
+            Err(why) => {
+                self.prompt.planning();
+                if let Some(planner) = self.prompt.planner() {
+                    planner.exited(why.clone());
+                }
+                self.prompt.fail(why);
+            }
+        }
+    }
+
     // Agent `who`'s program ended, for `why`.
     pub(super) fn exited(&mut self, who: &Who, why: &str) {
         let live = match who {
             Who::Coordinator => self.coordinator.take(),
+            Who::Planner => self.planner.take(),
             Who::Worker(id) => self.worker(id).and_then(|w| w.live.take()),
         };
         if let Some(live) = live {
             self.retire(live.number);
         }
         match who {
-            // Ended between tasks, it cannot plan again; ended mid-turn, the
-            // prompt cannot go on.
+            // Ended once it sent the prompt on, it is not needed; ended
+            // mid-turn, the prompt cannot go on.
             Who::Coordinator => {
                 if !self.prompt.is_over() && !self.prompt.coordinator.state().is_over() {
                     let why = format!("the coordinator {why}");
                     self.prompt.coordinator.exited(why.clone());
+                    self.prompt.fail(why);
+                    self.kill();
+                }
+            }
+            Who::Planner => {
+                let planning = self
+                    .prompt
+                    .planner()
+                    .is_some_and(|run| !run.state().is_over());
+                if !self.prompt.is_over() && planning {
+                    let why = format!("the planner {why}");
+                    if let Some(run) = self.prompt.planner() {
+                        run.exited(why.clone());
+                    }
                     self.prompt.fail(why);
                     self.kill();
                 }
