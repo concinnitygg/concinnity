@@ -78,6 +78,25 @@ impl Project {
         self.dir.path()
     }
 
+    // The `.jsonl` files at the top of `folder`.
+    fn apps_in(&self, folder: &str) -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir(self.path().join(folder)) else {
+            return Vec::new();
+        };
+        entries
+            .map(|entry| entry.expect("read an entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+            .collect()
+    }
+
+    // The one file at the top of `folder`, of the application `cn add` started
+    // there, which it names after the project's folder.
+    fn started_in(&self, folder: &str) -> PathBuf {
+        let mut apps = self.apps_in(folder);
+        assert_eq!(apps.len(), 1, "one application was expected: {apps:?}");
+        apps.remove(0)
+    }
+
     // The path of the file `with_app` wrote, for the subcommands that take an
     // explicit `--file` instead of discovering one.
     fn app_path(&self) -> String {
@@ -745,12 +764,13 @@ fn a_project_that_renames_its_assets_folder_is_worked_on_there() {
 
     let out = project.cn(&["add", "content/intro.txt"]);
     expect_ok(&out, "cn add");
-    let app = std::fs::read_to_string(project.path().join("content/app.jsonl")).expect("the app");
-    assert!(app.contains("Hello"), "{app}");
+    let app = project.started_in("content");
+    let text = std::fs::read_to_string(&app).expect("the app");
+    assert!(text.contains("Hello"), "{text}");
 
     let out = project.cn(&["check"]);
     expect_ok(&out, "cn check");
-    let checked = Path::new("content").join("app.jsonl");
+    let checked = Path::new("content").join(app.file_name().expect("its name"));
     assert!(
         stdout(&out).contains(&*checked.to_string_lossy()),
         "{}",
@@ -927,28 +947,14 @@ fn add_edits_the_file_it_is_given() {
 // With no application, `cn add` makes the assets folder and starts one in its
 // `app.jsonl`, declaring its AppConfig.
 #[test]
-fn add_without_an_application_starts_one_in_app_jsonl() {
+fn add_without_an_application_starts_one() {
     let project = Project::empty();
     let out = project.cn(&["add", "PointLight"]);
     expect_ok(&out, "add into an empty project");
 
-    let app = std::fs::read_to_string(project.path().join("assets/app.jsonl")).expect("read app");
+    let app = std::fs::read_to_string(project.started_in("assets")).expect("read app");
     assert!(app.starts_with("[\"AppConfig\","), "{app}");
     assert!(app.contains("\"PointLight\""), "{app}");
-}
-
-// An `app.jsonl` that declares no AppConfig is not an application yet, so `cn
-// add` adds to it and declares one.
-#[test]
-fn add_declares_an_app_config_in_an_app_jsonl_without_one() {
-    let project = Project::with_app("[\"Logger\",{\"$id\":\"log\"}]\n");
-    let out = project.cn(&["add", "Window"]);
-    expect_ok(&out, "add into an app.jsonl without an AppConfig");
-
-    let app = std::fs::read_to_string(project.path().join("assets/app.jsonl")).expect("read app");
-    assert!(app.starts_with("[\"AppConfig\","), "{app}");
-    assert!(app.contains("\"log\""), "{app}");
-    assert!(app.contains("\"Window\""), "{app}");
 }
 
 // A target that does not resolve starts no application.
@@ -962,7 +968,7 @@ fn add_of_an_unresolvable_target_starts_no_application() {
         "{}",
         stderr(&out)
     );
-    assert!(!project.path().join("assets/app.jsonl").exists());
+    assert_eq!(project.apps_in("assets"), Vec::<PathBuf>::new());
 }
 
 // `cn docs` renders the rustdoc compiled into the binary, so it needs

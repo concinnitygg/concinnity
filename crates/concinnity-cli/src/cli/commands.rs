@@ -89,8 +89,8 @@ pub(crate) enum Commands {
     /// Add assets to a file
     ///
     /// Adds to the file `-f` names, else to the application. With no
-    /// application, makes the `assets/` folder and starts one in
-    /// `assets/app.jsonl`, named after the project's directory, and writes a
+    /// application, makes the `assets/` folder and starts one there, named
+    /// after the project's directory, as in `assets/pong.jsonl`, and writes a
     /// `.gitignore` for the folders the tools write to, unless the settings
     /// say not to.
     ///

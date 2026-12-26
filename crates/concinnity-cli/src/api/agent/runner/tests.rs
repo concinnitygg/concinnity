@@ -276,8 +276,10 @@ struct Fixture {
     provider: &'static str,
     // The file of the application the prompt is about.
     app: Option<String>,
-    // What that application was started with, when for the prompt.
-    started: Option<String>,
+    // Whether the prompt asks for a new application, and the title its plan
+    // gives that.
+    new: bool,
+    title: Option<String>,
     // Whether the plan asks for a polish task.
     polish: bool,
     // What the first task's worker asks as it starts, answered once the second
@@ -387,7 +389,8 @@ impl Fixture {
             claim: None,
             provider: "claude",
             app: None,
-            started: None,
+            new: false,
+            title: None,
             polish: false,
             asks: None,
             seen: RefCell::default(),
@@ -442,15 +445,15 @@ impl Fixture {
         let grant: Grant = {
             let (asks, sender) = (self.asks.clone(), sender.clone());
             let (claims, folder, scope) = (Arc::clone(&claims), folder.clone(), scope.clone());
-            let (project, app) = (project.clone(), self.app.clone());
+            let project = project.clone();
             let store = self.store.path().to_path_buf();
-            Box::new(move |task: &str, ask: &Ask| {
+            Box::new(move |task: &str, app: Option<&str>, ask: &Ask| {
                 drop(fs::write(store.join(OPENING), open_records(&store)));
                 if let Some(question) = asks.clone().filter(|_| task == "1.1") {
                     let asked = Told::Asked(question);
                     drop(sender.send(RunEvent::Told(COORDINATOR + 1, asked)));
                 }
-                claims.grant(&project, &folder, app.as_deref(), task, ask, &scope)
+                claims.grant(&project, &folder, app, task, ask, &scope)
             })
         };
         let context = Context {
@@ -459,7 +462,12 @@ impl Fixture {
             project,
             folder,
             app: self.app.clone(),
-            started: self.started.clone(),
+            assets: "assets".to_string(),
+            make: self.new.then(|| -> Make {
+                let (project, folder) = (self.project.path().to_path_buf(), self.folder.clone());
+                Box::new(move |title, note| area::start_new(&project, &folder, title, &[], note))
+            }),
+            started: None,
             scope,
             tools_url: "http://127.0.0.1:1/agent".into(),
             passes: Arc::clone(&self.passes),
@@ -467,8 +475,8 @@ impl Fixture {
             choice: Choice::default(),
             workers: self.workers,
             undo_keep_days: 0,
-            coordinator_system: Box::new(String::new),
-            worker_system: "WORKER".to_string(),
+            coordinator_system: Box::new(|_| String::new()),
+            worker_system: Box::new(|_| "WORKER".to_string()),
             journal: Journal::at(self.store.join("journal")),
             generated: Generated::of(self.folder.parent().unwrap()),
             history: History::at(self.store.join("history")),
@@ -515,11 +523,17 @@ impl Fixture {
                     }
                 })
                 .collect(),
+            title: self.title.clone(),
             answer: None,
             polish: self.polish,
             ..Plan::default()
         };
         let (agent, reply) = (COORDINATOR, channel().0);
+        if self.new && self.title.is_none() {
+            // Sent back once, for want of a title.
+            let (plan, reply) = (plan.clone(), channel().0);
+            sender.send(RunEvent::Plan { agent, plan, reply }).unwrap();
+        }
         sender.send(RunEvent::Plan { agent, plan, reply }).unwrap();
         for event in first {
             sender.send(event).unwrap();
@@ -553,7 +567,7 @@ impl Fixture {
                 drop(fs::write(store.join(CLAIMED), format!("{answered:?}")));
             });
         }
-        let prompt = Prompt::new("1".into(), String::new(), "a market".into(), 1);
+        let prompt = Prompt::new("1".into(), String::new(), "a market".into(), 1).for_new(self.new);
         drive(prompt, context, &events, &sender, &|view| {
             self.seen.borrow_mut().push(view.clone());
         })
@@ -583,16 +597,17 @@ fn a_prompt_in_a_new_project_starts_its_application_and_undoes_it() {
         workers: 2,
         ..Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#)
     };
-    let app = fixture.folder.join("app.jsonl");
-    fs::remove_file(&app).unwrap();
+    fs::remove_file(fixture.folder.join("app.jsonl")).unwrap();
     let view = fixture.run(&["market", "lamps"]);
     assert_eq!(view.state, State::Done, "{:?}", view.error);
+    let app = area::application(&fixture.folder, None).unwrap().path;
+    let file = app.file_name().unwrap().to_str().unwrap();
     let text = fs::read_to_string(&app).unwrap();
     assert!(text.starts_with("[\"AppConfig\""), "{text}");
     for area in ["market", "lamps"] {
         assert!(text.contains(&area::index_of(area)), "{text}");
     }
-    let added = view.files.iter().find(|f| f.path == "app.jsonl").unwrap();
+    let added = view.files.iter().find(|f| f.path == file).unwrap();
     assert_eq!(added.change, crate::api::agent::run::Change::Added);
     Journal::at(fixture.store.join("journal"))
         .undo("1", &fixture.folder)
@@ -650,24 +665,63 @@ fn a_new_area_joins_the_application_the_prompt_is_about_and_leaves_it_when_it_fa
 #[cfg(unix)]
 #[test]
 fn an_application_started_for_a_prompt_goes_when_the_prompt_keeps_nothing() {
-    let started = |line: &str| {
-        let mut fixture = Fixture::new(line);
-        fixture.app = Some("app-2.jsonl".into());
-        let app = "[\"AppConfig\",{\"name\":\"bench\"}]\n";
-        fixture.started = Some(app.to_string());
-        fixture.project.write("assets/app-2.jsonl", app);
-        fixture
+    let started = |line: &str| Fixture {
+        new: true,
+        title: Some("Night Market".into()),
+        ..Fixture::new(line)
     };
     let fixture = started(r#"["NotARealAssetType",{}]"#);
     let view = fixture.run(&["market"]);
     assert_eq!(view.state, State::Failed);
+    assert_eq!(view.app.as_deref(), Some("assets/night-market.jsonl"));
     assert!(!view.undoable);
-    assert!(!fixture.folder.join("app-2.jsonl").exists());
+    assert!(!fixture.folder.join("night-market.jsonl").exists());
     assert!(fixture.folder.join("app.jsonl").exists());
     let fixture = started(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
     let view = fixture.run(&["market"]);
     assert_eq!(view.state, State::Done, "{:?}", view.error);
-    assert!(view.undoable && fixture.folder.join("app-2.jsonl").exists());
+    assert!(view.undoable);
+    let app = fs::read_to_string(fixture.folder.join("night-market.jsonl")).unwrap();
+    let lines: Vec<&str> = app.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            r#"["AppConfig",{"name":"Night Market"}]"#,
+            r#"["Include",{"path":"areas/market/market.jsonl"}]"#
+        ]
+    );
+    // It had no file until its plan was in.
+    let seen = fixture.seen.borrow();
+    assert!(seen[0].new && seen[0].app.is_none(), "{:?}", seen[0]);
+    // The project's other application is as it was.
+    let other = fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap();
+    assert_eq!(other, APP);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_new_application_with_no_title_is_named_from_the_request() {
+    let fixture = Fixture {
+        new: true,
+        ..Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#)
+    };
+    let view = fixture.run(&["market"]);
+    assert_eq!(view.state, State::Done, "{:?}", view.error);
+    assert_eq!(view.app.as_deref(), Some("assets/a-market.jsonl"));
+}
+
+// What the user turned down, or only asked about, makes no application.
+#[cfg(unix)]
+#[test]
+fn a_prompt_for_a_new_application_that_plans_no_task_makes_no_file() {
+    let fixture = Fixture {
+        new: true,
+        ..Fixture::new("")
+    };
+    let view = fixture.run(&[]);
+    assert_eq!(view.state, State::Done, "{:?}", view.error);
+    assert!(view.new && view.app.is_none() && view.new_app.is_none());
+    assert_eq!(fs::read_dir(&fixture.folder).unwrap().count(), 1);
 }
 
 #[cfg(unix)]

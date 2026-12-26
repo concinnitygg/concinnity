@@ -66,22 +66,34 @@ with several it still runs, but a plan with a new area is refused, as nothing
 says which application the area joins.
 
 `agent/prompt` with `new: true`, and no `app`, asks for a new application,
-whatever the project already has. The server starts one before the prompt runs
-(`area::start_new`): an `AppConfig` alone, in the first of `app.jsonl`,
-`app-2.jsonl` and so on at the top of the assets folder that nothing is in,
-there or at the same path in the project's archive, so restoring an archived
-application never meets it. A file that a prompt whose changes are kept started
-an application in is passed over too, though the file is gone. It is named
-after the project's folder, with a number when an application there or in the
-archive has that name, and every agent is told to have a task name it for the
-request. From then on the prompt is about that file as if `app` had named it,
-and its `RunView` carries `new_app`, the text the file was started with. The
-file was there before any task began, so no task's record holds it: when the
-prompt ends with none of its changes kept, the server takes the file away, and
-`agent/undo` takes it away once the prompt's changes are put back. Either does
-so only while the file reads as it was started (`NewApp::take_away`), so a file
-changed since, or another application that took its place, stays. A prompt that
-kept some changes and then failed or was stopped keeps its application, as any
+whatever the project already has. Its `RunView` carries `new`. Nothing is made
+until the coordinator's first plan, which carries the application's `title`:
+a request that is answered, turned down, stopped or failed before that leaves
+the project as it was. A first plan with no title is sent back once, and then
+the request's own first words are the title. Before the first task the server
+starts the application (`area::start_new`): an `AppConfig` with the title as its
+name, alone in a file at the top of the assets folder. From then on the prompt is
+about that file as if `app` had named it, and its `RunView` carries `app`, and
+`new_app`, the text the file was started with.
+
+The file is named by the server alone (`command/app_name.rs`, which names the
+one `cn add` starts too): the title in lower case with a dash between words, in
+the letters of any alphabet, at most 48 characters cut at a word. One that
+Windows keeps for itself gets `-app` at its end, and one with no letter or digit
+is `app`. While the name is taken it gets a number, `pong-2.jsonl`. Taken means
+that anything at the top of the assets folder or of the project's archive has
+that name, whatever its ending or case, or that a prompt whose changes are kept
+started an application there, though the file is gone, as its undo still needs
+it. The title gets a number only when another application, there or archived,
+has the same one. The file is created only where there is none, so one that
+someone else makes at the same moment is left alone and the next name is tried.
+
+No task's record holds that file: when the prompt ends with none of its changes
+kept, the server takes the file away, and `agent/undo` takes it away once the
+prompt's changes are put back. Either does so only while the file reads as it
+was started (`NewApp::take_away`), so a file changed since, or another
+application that took its place, stays. A prompt that kept some changes and then
+failed or was stopped keeps its application, as any
 prompt keeps what its finished tasks did, until it is undone. An optional
 `starter`, one line of at most 60 characters and only with `new`, is what the
 person picked to start from on the page; the agents are told it as the kind of
@@ -302,8 +314,8 @@ It is extra, so it never costs the prompt what its tasks did:
 ## Areas and claims
 
 The agents work in the project's assets folder, and every file name they give
-or are given is relative to it, as an `Include` writes it: `app.jsonl` is
-`<project>/assets/app.jsonl`. A prompt makes the folder when the project has
+or are given is relative to it, as an `Include` writes it: `arena.jsonl` is
+`<project>/assets/arena.jsonl`. A prompt makes the folder when the project has
 none.
 
 An area is a folder of authored content, `areas/<slug>/` in the assets folder,
@@ -313,7 +325,7 @@ only one) by one `Include` of its index file
 is named for what it holds (`market`, `lamps`) and outlives the task that made
 it, so a later prompt changes it in place. Every `$id` declared in an area's
 files starts with `<slug>.`, which the check enforces, so two tasks never
-define the same id. Files outside `areas/` (such as `app.jsonl`) are loose
+define the same id. Files outside `areas/` (such as `arena.jsonl`) are loose
 files.
 
 A task's claim is the areas and loose files it may write, each held whole and
@@ -325,8 +337,8 @@ that writes the application's file, a new area is refused while another task
 holds that file, and a task with new areas waits to start until it is free.
 
 The first grant in a project with no application starts one (`area::start`): an
-`AppConfig` named after the project's folder, at the head of the `app.jsonl`
-at the top of the assets folder, as `cn add` does. The file counts as that task's, so the prompt's
+`AppConfig` named after the project's folder, in a file named after it as a new
+application's is, as `cn add` does. The file counts as that task's, so the prompt's
 Undo takes it away; when the task fails, its areas go but the application stays
 for the next plan.
 
@@ -681,7 +693,16 @@ task, so the prompt's record takes that file as it is with the lines out only
 where it held the file just as it was; otherwise its entry is left, or none is
 added, and an Undo that would take the other writing away is refused or leaves
 the file alone. An application started for the prompt stays while a task of it
-does. Each task is settled once. Putting one back rewrites files the tasks
+does.
+
+Before that file is made, the prompt's record is saved with its name and the
+journal keeps what is to be in it (`open/RUN.app`), until the prompt is over. A
+server that stops from there on, even with the file empty or half written, has
+the file taken away by the same recovery, unless a task's work stays. A half
+written one goes only when it did not change since the last stamp, and one that
+reads any other way is someone else's and stays.
+
+Each task is settled once. Putting one back rewrites files the tasks
 before it share, so those are noted again as they then are, and only those,
 before the next is put back. While a prompt waits, because it ran moments ago
 or was put off, `prompt` and `undo` are refused with a line to try again in a
@@ -710,8 +731,10 @@ The limits of this are known and lean toward leaving files alone:
 - A failed task's areas that waited to be taken away when the server stopped,
   as another task held the application's file, stay, empty, until the prompt's
   Undo.
-- A server that stops before a new project's first task begins leaves its
-  application's file, with only its `AppConfig`.
+- The first application of a project that has none, started for a prompt that
+  did not ask for a new one, stays with only its `AppConfig` when the server
+  stops while the grant starts it or while the first task runs. That task is
+  put back, and the prompt's Undo is refused.
 - Recovery that is itself cut off between two tasks leaves the rest in place:
   the files it had written read as changed since, so the tasks still open stay,
   and an area made for one of them can stay, empty.
@@ -882,9 +905,13 @@ there rewrites only the sentence the picks made: what the person typed after it
 stays, and in a prompt they made their own a modifier is added at the end,
 unless the end says it already, and only one added so is taken out again. The
 prompt is sent with `new` and the kind's label as `starter`; the modifiers reach
-the agents in the prompt's text alone. Once its run names the application, the
-page goes to that one's, if the person has not left it meanwhile. With no folder
-open, the page asks for one first.
+the agents in the prompt's text alone. Until its plan names the application the
+run is shown here (`unmadeRunOf`), in place of the form while it goes on, with
+what its coordinator asks, and on the home page too. Once named, the page goes to
+the application's, if the person has not left it meanwhile; which run it waits
+for is kept in the tab, so a reload loses nothing. A run that ended with no
+application stays over the form, with the words that were sent, until it is
+closed or another is sent. With no folder open, the page asks for one first.
 
 While no provider can run a prompt, a setup dialog opens over the page
 (`SetupDialog.tsx`, with `state/setup.ts`). It holds only what is the person's

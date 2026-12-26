@@ -21,6 +21,7 @@
 //! stays at the top of the project folder, which the tree names.
 
 use concinnity_host::store::paths::StateTree;
+use concinnity_host::store::source::{LIBRARY_MARKER, TOOL_ARCHIVE_DIR};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -68,6 +69,11 @@ pub fn assets_of(folder: &Path) -> std::io::Result<PathBuf> {
 /// follows that folder's name.
 pub(crate) fn within_assets<'a>(assets: &str, file: &'a str) -> Option<&'a str> {
     Path::new(file).strip_prefix(assets).ok()?.to_str()
+}
+
+/// The folder of the project in `folder` that its archived applications are in.
+pub(crate) fn archive_dir(folder: &Path) -> PathBuf {
+    folder.join(LIBRARY_MARKER).join(TOOL_ARCHIVE_DIR)
 }
 
 /// The folder among a project's outputs that the worlds previewing an agent's

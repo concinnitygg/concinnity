@@ -73,6 +73,34 @@ describe("an application's address", () => {
   });
 });
 
+describe("a prompt for a new application", () => {
+  const asked = { id: "1", state: "asking", new: true } as RunView;
+  const at = newPath("a1");
+
+  it("is on the page it was asked for on until its plan names the application", () => {
+    expect(page({ at, runs: [asked] })).toMatchObject({ making: true, run: asked, own: asked });
+    expect(page({ at, runs: [asked], runsKnown: false })).toMatchObject({ run: asked, own: null });
+    expect(page({ at, runs: [{ ...asked, app: "pong.jsonl" }] })).toMatchObject({ run: null, own: null });
+    expect(page({ at, runs: [live] }).run).toBeNull();
+  });
+
+  it("stays there once it ended with none, however it did, until it is closed or another is sent", () => {
+    for (const state of ["done", "failed", "stopped"] as const) {
+      const ended = { ...asked, state };
+      expect(page({ at, runs: [ended] }).run).toBe(ended);
+      expect(page({ at, runs: [{ ...ended, dismissed: true }] }).run).toBeNull();
+      expect(page({ at, runs: [{ ...live, id: "2" }, ended] }).run).toBeNull();
+    }
+  });
+
+  it("is on the home page too while it goes on, and on an empty folder's in either form", () => {
+    expect(page({ runs: [asked] })).toMatchObject({ making: false, latest: asked });
+    expect(page({ ...NONE, runs: [asked] })).toMatchObject({ making: false, latest: asked });
+    const stopped = { ...asked, state: "stopped" } as RunView;
+    expect(page({ ...NONE, runs: [stopped] })).toMatchObject({ making: true, run: stopped });
+  });
+});
+
 describe("a folder's address", () => {
   it("is missing when the folder is not listed, but gives way to home under the settings", () => {
     for (const at of [homePath("b2"), newPath("b2")]) {

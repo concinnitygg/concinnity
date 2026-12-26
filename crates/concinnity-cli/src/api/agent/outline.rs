@@ -29,9 +29,9 @@ pub(super) fn outline(root: &Path) -> String {
         .collect();
     if apps.is_empty() {
         text.push_str(
-            "This is a new project, with no application yet. The server starts one in \
-             `app.jsonl`, named after the folder, as the first task starts, so plan the request \
-             as for any project. Never ask the user to make one.\n",
+            "This is a new project, with no application yet. The server starts one before the \
+             first task does, so plan the request as for any project. Never ask the user to make \
+             one.\n",
         );
     } else {
         let _infallible = writeln!(text, "Applications: {}.", apps.join(", "));

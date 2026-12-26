@@ -380,9 +380,9 @@ declares. The CLI runs at the top of the project. With exactly one application
 it uses it, with several it lists them and asks for `--app <name>`, matched
 against `AppConfig.name`, and with none it says so (except `cn run`, which
 plays the blobs already cooked, and `cn add`, which makes the folder and starts
-an application in `assets/app.jsonl`). Only the file's own lines count, so a
-file that includes an application is not one itself. An application and
-everything it includes declare at most one `AppConfig`. `cn add`, `cn rm` and an
+an application in a file named after the project's folder). Only the file's own
+lines count, so a file that includes an application is not one itself. An
+application and everything it includes declare at most one `AppConfig`. `cn add`, `cn rm` and an
 upload refuse to change an application they found when a link leads its file out
 of the project. A file named with `-f` is changed wherever it is.
 

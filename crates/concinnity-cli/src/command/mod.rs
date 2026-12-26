@@ -9,6 +9,7 @@
 
 mod add;
 mod app;
+mod app_name;
 mod check;
 mod cook;
 mod data_files;
@@ -22,9 +23,10 @@ mod target;
 mod version;
 
 pub(crate) use add::{
-    add, add_to_project, app_config_line, app_file, declare_app, folder_name, write_gitignore,
+    add, add_to_project, app_config_line, app_file, folder_name, write_gitignore,
 };
 pub(crate) use app::{App, app_at, apps_under, no_application, stays_under};
+pub(crate) use app_name::{first_app, free_names, title_from};
 pub(crate) use check::check;
 pub(crate) use cook::{Verbosity, cook, cook_path};
 pub(crate) use data_files::{DATA_EXTENSION, data_files};

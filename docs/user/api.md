@@ -127,6 +127,7 @@ Read the reference for this engine's version: the pages `topics` names, the page
 Coordinator only. Plan the request in one call: the tasks workers carry out, each writing only what it names, and no area or file given to two tasks. Tasks run at once unless `after` says one waits for another. `direction` is the look every task keeps to, and `polish` adds a last task that looks at the whole application and improves what it sees. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.
 
 - `tasks`: An array of objects with `title`, `brief`, `new_areas`, `areas`, `files`, `docs`, `after`. The tasks, at most 50, each started once the tasks its `after` names are done.
+- `title`: A string. For a request for a new application, in its first plan: what the application is called, a few words that fit the request, such as `Island Hop`. The server names its file and its [`AppConfig`](assets/AppConfig.md) from it. Leave it out otherwise.
 - `direction`: A string. The look every task of the request keeps to, told to each worker: the style, the palette, the light, the scale, where things are and what the user first sees. A few sentences, at most 2000 characters. Give it when several tasks build what is seen or the request changes the look, and always whole, with where any new parts stand, as it replaces the look the application has. Leave it out otherwise.
 - `polish`: True or false. Whether, once every task is done, a last task looks at the whole application through its own camera and improves how it looks, changing what the other tasks wrote. For a request with several tasks that build what is seen; leave it out for a small change.
 - `answer`: A string. With no tasks: the reply for the user, or why the request ends.
@@ -137,7 +138,7 @@ Worker only. Claim more than your task holds, in one call: areas to make (`new_a
 
 - `new_areas`: An array of strings. Areas to make, each named for what it holds in lowercase words joined by dashes, such as `market`.
 - `areas`: An array of strings. Areas already in `areas/` to change.
-- `files`: An array of strings. Files outside `areas/` to change or make, named from the assets folder, such as `app.jsonl`.
+- `files`: An array of strings. Files outside `areas/` to change or make, named from the assets folder, such as `arena.jsonl`.
 
 ### `check`
 

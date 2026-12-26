@@ -3,7 +3,7 @@
 // judged by what has been read so far, so nothing shows a moment that is not to
 // stay.
 
-import { goneRunOf, ownRunOf, shownRun, shownRunOf, type RunView } from "./agent";
+import { goneRunOf, ownRunOf, shownRun, shownRunOf, unmadeRunOf, type RunView } from "./agent";
 import type { App } from "./apps";
 import { appRoute, folderOf, folderRoute, type AppRoute } from "./routes";
 
@@ -36,9 +36,10 @@ export interface Page {
   // The application its address names, when that is in the open folder.
   route: AppRoute | null;
   app: App | null;
-  // The run an application's page shows.
+  // The run an application's page shows, or the one that asks for a new one on
+  // the page for that.
   run: RunView | null;
-  // That run when it is about the application itself, once it is known to be
+  // That run when it is about what the page is for, once it is known to be
   // this folder's: another may have an application of the same file.
   own: RunView | null;
   // Whether it is an application's page, or is taken to be until that is known.
@@ -64,11 +65,10 @@ export function pageOf(read: PageRead): Page {
   // One that started the application stands in for it while the application is
   // not listed, before it is and after it went.
   const runOf = app ? shownRunOf : known ? goneRunOf : ownRunOf;
-  const run = route && runOf(runs, route.file);
-  const own = read.runsKnown && run?.app === route?.file ? run : null;
+  const shown = route && runOf(runs, route.file);
   const named = folderOf(read.at);
   const elsewhere = named !== null && named !== folder;
-  const gone = !app && !run && (asked !== null || elsewhere) && !(read.covering && elsewhere);
+  const gone = !app && !shown && (asked !== null || elsewhere) && !(read.covering && elsewhere);
   const missing = gone && known && read.runsKnown ? (asked ? "app" : "project") : null;
   // Shown once the folder's applications and runs were both asked for.
   const latest = read.tried && read.runsTried ? shownRun(runs, known ? had : null, read.runsCurrent) : null;
@@ -76,5 +76,7 @@ export function pageOf(read: PageRead): Page {
   // for its home page, the one a new application is asked for on.
   const empty = known && had.length === 0 && !latest && !read.homeless;
   const making = (!elsewhere && folderRoute(read.at)?.asksNew === true) || (!route && !missing && folder !== null && empty);
+  const run = making ? unmadeRunOf(runs) : shown;
+  const own = read.runsKnown && (making || run?.app === route?.file) ? run : null;
   return { route, app, run, own, inApp, missing, making, latest };
 }

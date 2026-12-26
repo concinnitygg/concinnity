@@ -1,20 +1,18 @@
 //! Target wrapper around `crate::authoring::add_to_path`.
 //!
 //! Adds to the file `-f` names, else the project's application. With no
-//! application, it adds to `app.jsonl` in the project's assets folder, making
-//! the folder, and declares the `AppConfig` that makes it one when the file
-//! lacks it; an application it starts gets a `.gitignore` at the top of the
-//! project, unless the settings say not to. The page's upload adds the same
-//! way to a project the server knows. An application found, rather than named,
-//! is not changed through a link out of the project.
+//! application, it starts one in a file of the project's assets folder named
+//! after the project's own folder, making the assets folder, and gives it a
+//! `.gitignore` at the top of the project, unless the settings say not to. The
+//! page's upload adds the same way to a project the server knows. An application
+//! found, rather than named, is not changed through a link out of the project.
 
-use concinnity_cook::authoring::world::{APP_JSONL, parse_entry, patch_world_jsonl_to};
+use concinnity_cook::authoring::world::parse_entry;
 
 use crate::authoring::{add_in, add_to_path};
 use crate::command::Target;
 use crate::command::app::{apps_under, select, stays_under};
-use std::fs::File;
-use std::io::Write as _;
+use crate::command::app_name::first_app;
 use std::path::{Component, Path, PathBuf};
 
 /// Add the assets `targets` name to the file `target` names. An application
@@ -31,9 +29,9 @@ pub(crate) fn add(
         return add_to_path(&path, name, targets, template);
     }
     let folder = crate::project::folder_or_cwd();
-    let path = crate::project::root_or_cwd().join(APP_JSONL);
+    let app = AppFile::first(&folder, &crate::project::root_or_cwd())?;
     let root = Path::new("");
-    for line in add_to_app(&folder, root, &path, name, targets, template, ignore)? {
+    for line in add_to_app(&folder, root, &app, name, targets, template, ignore)? {
         println!("{line}");
     }
     Ok(())
@@ -53,28 +51,58 @@ pub(crate) fn add_to_project(
     targets: &[String],
     ignore: Option<&[String]>,
 ) -> std::io::Result<Vec<String>> {
-    let path = app_file(folder)?;
     let assets = crate::project::assets_of(folder)?;
-    add_to_app(folder, &assets, &path, None, targets, None, ignore)
+    let app = AppFile::of(folder, &assets)?;
+    add_to_app(folder, &assets, &app, None, targets, None, ignore)
 }
 
-// Add `targets`, read against `root`, to the application at `path` of the
-// project in `folder`, declaring its `AppConfig` when it has none. An
-// application this starts gets its assets folder, and a `.gitignore` at the
-// top of the project with the folders in `ignore` too, unless that is `None`;
-// a failure leaves none of them behind.
+// The file of a project's application.
+struct AppFile {
+    path: PathBuf,
+    // What the application is called when it is yet to be started.
+    starts: Option<String>,
+}
+
+impl AppFile {
+    // The one the project in `folder` has in its assets folder `assets`, or
+    // the one it would start.
+    fn of(folder: &Path, assets: &Path) -> std::io::Result<Self> {
+        match select(apps_under(assets), None, folder)? {
+            Some(app) => Ok(Self {
+                path: app.path,
+                starts: None,
+            }),
+            None => Self::first(folder, assets),
+        }
+    }
+
+    // The one a project with none starts.
+    fn first(folder: &Path, assets: &Path) -> std::io::Result<Self> {
+        let (path, name) = first_app(folder, assets)?;
+        Ok(Self {
+            path,
+            starts: Some(name.title),
+        })
+    }
+}
+
+// Add `targets`, read against `root`, to the application `app` of the project
+// in `folder`. An application this starts gets its assets folder, and a
+// `.gitignore` at the top of the project with the folders in `ignore` too,
+// unless that is `None`; a failure leaves none of them behind.
 fn add_to_app(
     folder: &Path,
     root: &Path,
-    path: &Path,
+    app: &AppFile,
     name: Option<&str>,
     targets: &[String],
     template: Option<&str>,
     ignore: Option<&[String]>,
 ) -> std::io::Result<Vec<String>> {
+    let path = app.path.as_path();
     stays_under(folder, path)?;
-    let config = Some(app_config(&folder_name(folder))?);
-    let created = !path.exists();
+    let config = app.starts.as_deref().map(app_config).transpose()?;
+    let created = app.starts.is_some();
     let assets = path.parent().filter(|dir| created && !dir.exists());
     if let Some(assets) = assets {
         std::fs::create_dir(assets)?;
@@ -98,35 +126,15 @@ fn add_to_app(
 }
 
 /// The file of the application of the project in `folder`: the one its assets
-/// folder holds, or the `app.jsonl` there that an add would make.
+/// folder holds, or the one there that an add would make.
 ///
 /// # Errors
 ///
-/// When the project has several applications.
+/// When the project has several applications, or none and [`first_app`] names
+/// none.
 pub(crate) fn app_file(folder: &Path) -> std::io::Result<PathBuf> {
     let assets = crate::project::assets_of(folder)?;
-    Ok(select(apps_under(&assets), None, folder)?
-        .map_or_else(|| assets.join(APP_JSONL), |app| app.path))
-}
-
-/// Make the file at `path` an application of the project in `folder`, named
-/// after that folder, writing it when it is not there.
-///
-/// # Errors
-///
-/// When the file cannot be written, or does not parse.
-pub(crate) fn declare_app(folder: &Path, path: &Path) -> std::io::Result<()> {
-    let name = folder_name(folder);
-    if !path.exists() {
-        // A link to nothing is refused rather than written through.
-        return File::create_new(path)?
-            .write_all(format!("{}\n", app_config_line(&name)).as_bytes());
-    }
-    let entry = app_config(&name)?;
-    patch_world_jsonl_to(path, path, |assets| {
-        assets.insert(0, entry);
-        Ok(())
-    })
+    Ok(AppFile::of(folder, &assets)?.path)
 }
 
 // [`app_config_line`] as an entry.
@@ -213,7 +221,7 @@ mod tests {
         let root = dir.join("lamp");
         let report = add_to_project(&root, &["intro.txt".to_string()], None).unwrap();
         assert_eq!(report, ["Added TextLabel 'intro'"]);
-        let app = std::fs::read_to_string(root.join(ASSETS).join(APP_JSONL)).unwrap();
+        let app = std::fs::read_to_string(root.join(ASSETS).join("lamp.jsonl")).unwrap();
         assert!(app.starts_with(r#"["AppConfig",{"name":"lamp"}]"#), "{app}");
         assert!(app.contains("Hello"), "{app}");
         for missing in ["gone.glb", "notes.txt"] {
@@ -227,13 +235,15 @@ mod tests {
     #[test]
     fn a_first_add_makes_the_assets_folder_and_a_failed_one_leaves_none() {
         let dir = concinnity_testing::TempTree::new();
-        let assets = dir.join(ASSETS);
-        add_to_project(dir.path(), &["NotAType".to_string()], Some(&[])).unwrap_err();
+        dir.write("My Lamp/notes.txt", "");
+        let root = dir.join("My Lamp");
+        let assets = root.join(ASSETS);
+        add_to_project(&root, &["NotAType".to_string()], Some(&[])).unwrap_err();
         assert!(!assets.exists());
-        add_to_project(dir.path(), &["PointLight".to_string()], None).unwrap();
-        assert!(assets.join(APP_JSONL).is_file());
+        add_to_project(&root, &["PointLight".to_string()], None).unwrap();
+        assert!(assets.join("my-lamp.jsonl").is_file());
         // Told of no folders to leave out, it writes no `.gitignore`.
-        assert!(!dir.join(".gitignore").exists());
+        assert!(!root.join(".gitignore").exists());
     }
 
     #[cfg(unix)]
@@ -245,19 +255,12 @@ mod tests {
         // One application, and one file yet to be made one.
         let app = "[\"AppConfig\",{\"name\":\"Arena\"}]\n";
         dir.write("outside/app.jsonl", app);
-        dir.write("plain/app.jsonl", "");
         for (project, link, to, why) in [
             ("folder", "assets", "../outside", "leads out of"),
             (
                 "file",
                 "assets/app.jsonl",
                 "../../outside/app.jsonl",
-                "leads out of",
-            ),
-            (
-                "bare",
-                "assets/app.jsonl",
-                "../../plain/app.jsonl",
                 "leads out of",
             ),
             (
@@ -277,14 +280,12 @@ mod tests {
             assert!(!root.join(".gitignore").exists(), "{project}");
         }
         assert!(!dir.join("missing.jsonl").exists());
-        for (folder, text) in [("outside", app), ("plain", "")] {
-            let folder = dir.join(folder);
-            assert_eq!(
-                std::fs::read_to_string(folder.join(APP_JSONL)).unwrap(),
-                text
-            );
-            assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
-        }
+        let outside = dir.join("outside");
+        assert_eq!(
+            std::fs::read_to_string(outside.join("app.jsonl")).unwrap(),
+            app
+        );
+        assert_eq!(std::fs::read_dir(outside).unwrap().count(), 1);
     }
 
     #[cfg(unix)]
@@ -305,27 +306,24 @@ mod tests {
         let dir = concinnity_testing::TempTree::new();
         dir.write("lamp/assets/intro.txt", "Hello\n");
         let root = dir.join("lamp");
-        let app = root.join(ASSETS).join(APP_JSONL);
+        let app = root.join(ASSETS).join("app.jsonl");
         std::os::unix::fs::symlink("../../outside.jsonl", &app).unwrap();
-        assert!(declare_app(&root, &app).is_err());
         assert!(add_to_project(&root, &["intro.txt".to_string()], None).is_err());
         assert!(!dir.join("outside.jsonl").exists());
         assert!(app.is_symlink());
     }
 
     #[test]
-    fn a_new_application_file_declares_its_app_config_first() {
+    fn a_first_add_never_writes_to_a_file_that_is_there() {
         let dir = concinnity_testing::TempTree::new();
-        let path = dir.write(
-            "garden/assets/app.jsonl",
-            "[\"Logger\",{\"$id\":\"log\"}]\n",
-        );
-
-        declare_app(&dir.join("garden"), &path).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
+        let light = "[\"PointLight\",{\"$id\":\"sun\"}]\n";
+        let mine = dir.write("garden/assets/garden.jsonl", light);
+        add_to_project(&dir.join("garden"), &["PointLight".to_string()], None).unwrap();
+        assert_eq!(std::fs::read_to_string(mine).unwrap(), light);
+        let text = std::fs::read_to_string(dir.join("garden/assets/garden-2.jsonl")).unwrap();
         let first = text.lines().next().unwrap();
         assert_eq!(first, r#"["AppConfig",{"name":"garden"}]"#);
-        assert!(text.contains("\"log\""), "{text}");
+        assert!(text.contains("PointLight"), "{text}");
     }
 
     #[test]
@@ -392,7 +390,7 @@ mod tests {
         let root = dir.join("lamp");
         let e = add_to_project(&root, &["wrapper.jsonl".to_string()], Some(&[])).unwrap_err();
         assert!(e.to_string().contains("AppConfig"), "{e}");
-        assert!(!root.join(ASSETS).join(APP_JSONL).exists());
+        assert!(!root.join(ASSETS).join("lamp.jsonl").exists());
         assert!(!root.join(".gitignore").exists());
     }
 }

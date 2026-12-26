@@ -130,7 +130,9 @@ impl History {
         });
         let (mut own, mut others) = (Vec::new(), Vec::new());
         for (n, run) in runs.into_iter().enumerate() {
-            let its = app.is_none() || run.app.is_none() || run.app.as_deref() == app;
+            // One that asked for an application it never got is about none.
+            let any = run.app.is_none() && !run.new;
+            let its = app.is_none() || any || run.app.as_deref() == app;
             if its && n >= started.unwrap_or(0) {
                 own.push(run);
             } else {
@@ -284,14 +286,20 @@ mod tests {
         about("4", b, true, "racing");
         about("5", None, false, "any");
         about("6", a, false, "last");
+        // One that asked for an application it never got is about none.
+        let run = RunView {
+            new: true,
+            ..done("7", &["never made"])
+        };
+        history.save(&run, Path::new("/p")).unwrap();
         assert_eq!(history.decisions(a), ["first", "any", "last"]);
         assert_eq!(history.direction(a).as_deref(), Some("last look"));
         assert_eq!(history.decisions(b), ["racing", "any"]);
-        assert_eq!(history.decisions(None).len(), 6);
+        assert_eq!(history.decisions(None).len(), 7);
         let past = history.past(a);
         let ids = |runs: Vec<RunView>| runs.into_iter().map(|run| run.id).collect::<Vec<_>>();
         assert_eq!(ids(past.own), ["3", "5", "6"]);
-        assert_eq!(ids(past.others), ["1", "2", "4"]);
+        assert_eq!(ids(past.others), ["1", "2", "4", "7"]);
         assert_eq!(History::at(store.join("q")).direction(a), None);
     }
 

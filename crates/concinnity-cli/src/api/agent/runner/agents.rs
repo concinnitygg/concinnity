@@ -327,7 +327,7 @@ impl Drive<'_> {
     // Start a coordinator and send it `message`: the prompt, or why a task
     // failed. An earlier one has ended, or is ending, and is killed.
     pub(super) fn start_coordinator(&mut self, message: &str) {
-        let system = (self.context.coordinator_system)();
+        let system = (self.context.coordinator_system)(self.context.app.as_deref());
         match self.launch(Role::Coordinator, None, system, message) {
             Ok(live) => {
                 if let Some(old) = self.coordinator.replace(live) {

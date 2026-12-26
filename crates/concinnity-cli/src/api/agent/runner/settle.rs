@@ -193,7 +193,7 @@ impl Drive<'_> {
     }
 
     // Keep `view` of the prompt, with its tasks' briefs.
-    fn keep(&self, view: &RunView) -> std::io::Result<()> {
+    pub(super) fn keep(&self, view: &RunView) -> std::io::Result<()> {
         let context = &self.context;
         context
             .history
@@ -203,9 +203,9 @@ impl Drive<'_> {
     // The prompt is over: keep it, and tell `publish`.
     pub(super) fn end(mut self) -> RunView {
         let id = self.prompt.id().to_string();
-        self.context.journal.over(&id);
         let undoable = self.context.journal.has(&id);
         self.drop_unused_app(undoable);
+        self.context.journal.over(&id);
         self.prompt.close(now(), undoable);
         self.show();
         if let Err(e) = self.keep(&self.last) {
@@ -228,7 +228,7 @@ impl Drive<'_> {
         if kept {
             return;
         }
-        if let Some(started) = self.context.new_app()
+        if let Some(started) = &self.context.started
             && let Err(e) = started.take_away(&self.context.folder)
         {
             let app = &started.file;

@@ -49,7 +49,8 @@ const PAGES: usize = 60_000;
 pub(super) struct About<'a> {
     /// The file of the application it is about, when it names one.
     pub(super) app: Option<&'a str>,
-    /// Whether that application was started for it, as it asks for a new one.
+    /// Whether it asks for a new application, which has no file until the
+    /// first plan names it.
     pub(super) fresh: bool,
     /// What the user picked to start a new one from, if anything.
     pub(super) starter: Option<&'a str>,
@@ -403,32 +404,41 @@ pub(super) fn system(skill: &str, decisions: &[String], earlier: &str, about: Ab
         text.push_str("\n\n");
         text.push_str(earlier);
     }
-    if let Some(app) = about.app {
+    if about.app.is_some() || about.fresh {
         text.truncate(text.trim_end().len());
         text.push_str("\n\n## The application\n\n");
-        if about.fresh {
+    }
+    if about.fresh {
+        let _infallible = match about.app {
+            None => writeln!(
+                text,
+                "The request is for a new application, which has no file yet. Give the plan a \
+                 `title`, what the application is called: a few words that fit the request. The \
+                 server makes its file from that, with the title in its `AppConfig`, and new \
+                 areas join it, so no task names or makes that file. Leave the project's other \
+                 applications as they are unless the request names them."
+            ),
+            Some(app) => writeln!(
+                text,
+                "The request is for a new application, which was started for it in `{app}`, its \
+                 `AppConfig` with its name in it. New areas join it. Leave the project's other \
+                 applications as they are unless the request names them."
+            ),
+        };
+        if let Some(starter) = about.starter {
             let _infallible = writeln!(
                 text,
-                "The request is for a new application, which was started for it in `{app}` and \
-                 holds nothing yet. New areas join it. Have the last task of the plan give its \
-                 `AppConfig` a name that fits the request, which none of the project's other \
-                 applications has. Leave those as they are unless the request names them."
-            );
-            if let Some(starter) = about.starter {
-                let _infallible = writeln!(
-                    text,
-                    "\nThe user picked \"{}\" to start from: take it as the kind of application \
+                "\nThe user picked \"{}\" to start from: take it as the kind of application \
                      asked for, wherever the request's own words do not say otherwise.",
-                    line(starter)
-                );
-            }
-        } else {
-            let _infallible = writeln!(
-                text,
-                "The request is about the application in `{app}`. New areas join it. Leave the \
-                 project's other applications as they are unless the request names them."
+                line(starter)
             );
         }
+    } else if let Some(app) = about.app {
+        let _infallible = writeln!(
+            text,
+            "The request is about the application in `{app}`. New areas join it. Leave the \
+             project's other applications as they are unless the request names them."
+        );
     }
     text.truncate(text.trim_end().len());
     text.push('\n');
@@ -494,7 +504,7 @@ mod tests {
     #[test]
     fn a_prompt_for_a_new_application_names_its_file_and_what_was_picked() {
         let about = About {
-            app: Some("app-2.jsonl"),
+            app: Some("race.jsonl"),
             fresh: true,
             starter: Some("Racing"),
         };
@@ -502,11 +512,10 @@ mod tests {
         let (_, told) = text.split_once("\n\n## The application\n\n").unwrap();
         assert!(
             told.starts_with(
-                "The request is for a new application, which was started for it in `app-2.jsonl`"
+                "The request is for a new application, which was started for it in `race.jsonl`"
             ),
             "{told}"
         );
-        assert!(told.contains("give its `AppConfig` a name"), "{told}");
         assert!(
             told.ends_with("say otherwise.\n") && told.contains("picked \"Racing\""),
             "{told}"
@@ -521,6 +530,12 @@ mod tests {
             },
         );
         assert!(!plain.contains("picked"), "{plain}");
+        // Before its first plan it has no file, and the plan names it.
+        let unnamed = system("# Skill", &[], "", About { app: None, ..about });
+        assert!(
+            unnamed.contains("Give the plan a `title`") && unnamed.contains("picked \"Racing\""),
+            "{unnamed}"
+        );
     }
 
     #[test]

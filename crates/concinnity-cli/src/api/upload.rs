@@ -691,11 +691,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_to_nothing_is_a_clash_and_a_refused_upload_keeps_it() {
-        for (name, body, linked_out) in [
-            ("new.txt", "Hello\n", true),
-            ("new.xyz", "Hello\n", false),
-            ("app.jsonl", "[\"Window\",{}]\n", false),
-        ] {
+        for (name, body, linked_out) in
+            [("new.txt", "Hello\n", true), ("new.xyz", "Hello\n", false)]
+        {
             let fixture = Fixture::new();
             let lamp = fixture.assets();
             fs::remove_file(lamp.join("app.jsonl")).unwrap();

@@ -26,6 +26,9 @@ const DIRECTION_CHARS: usize = 2000;
 pub(in crate::api) struct Plan {
     #[serde(default)]
     pub(super) tasks: Vec<Task>,
+    /// What the new application the request asks for is called.
+    #[serde(default)]
+    pub(super) title: Option<String>,
     /// The look every task keeps to, which each worker is told.
     #[serde(default)]
     pub(super) direction: Option<String>,
@@ -36,6 +39,15 @@ pub(in crate::api) struct Plan {
     /// The reply to a request that needs no change, or why the request ends.
     #[serde(default)]
     pub(super) answer: Option<String>,
+}
+
+impl Plan {
+    /// Its title, when it says something.
+    pub(super) fn title(&self) -> Option<&str> {
+        self.title
+            .as_deref()
+            .filter(|title| title.chars().any(char::is_alphanumeric))
+    }
 }
 
 /// One task of a plan.
@@ -83,7 +95,8 @@ impl Task {
 
 /// Check `plan` for the project at `folder`, whose agents may write within
 /// `scope`, whole: `app` is the file of the application the prompt is about,
-/// if it names one, and `topic` says whether a reference page is there.
+/// if it names one, `new` whether it asks for one that has no file yet, and
+/// `topic` says whether a reference page is there.
 ///
 /// # Errors
 ///
@@ -91,6 +104,7 @@ impl Task {
 pub(super) fn check(
     folder: &Path,
     app: Option<&str>,
+    new: bool,
     plan: &Plan,
     scope: &Scope,
     topic: impl Fn(&str) -> bool,
@@ -142,6 +156,15 @@ pub(super) fn check(
                 named()
             ));
         }
+        // Its file would be a guess at the application's, which is made from
+        // the title.
+        if new && let Some(file) = ask.files.iter().find(|file| loose(folder, file)) {
+            return Err(format!(
+                "{}: {file} is not there; the server makes the new application's file from the \
+                 plan's `title`, so give the task an area instead",
+                named()
+            ));
+        }
         if let Some(other) = task.after.iter().find(|other| **other == 0 || **other > n) {
             return Err(format!(
                 "{}: `after` names task {other}; a task waits only for tasks before it, \
@@ -153,10 +176,19 @@ pub(super) fn check(
             return Err(format!("{}: there is no reference page {page}", named()));
         }
     }
-    if plan.tasks.iter().any(|task| !task.new_areas.is_empty()) {
-        area::app_file(folder, app)?;
+    if !new && plan.tasks.iter().any(|task| !task.new_areas.is_empty()) {
+        area::app_of(folder, app)?;
     }
     Ok(())
+}
+
+// Whether `file` names a file of assets at the top of `folder` that is not
+// there.
+fn loose(folder: &Path, file: &str) -> bool {
+    let file = Path::new(file.trim_start_matches("./"));
+    file.components().count() == 1
+        && file.extension().is_some_and(|ext| ext == "jsonl")
+        && !folder.join(file).exists()
 }
 
 /// The title of the first of `later`, the tasks not run yet, that is given a
@@ -190,7 +222,7 @@ mod tests {
     }
 
     fn checked(tree: &TempTree, plan: &Plan) -> Result<(), String> {
-        check(tree.path(), None, plan, &Scope::default(), |page| {
+        check(tree.path(), None, false, plan, &Scope::default(), |page| {
             page == "Prop"
         })
     }
@@ -207,6 +239,29 @@ mod tests {
             ..Plan::default()
         };
         assert_eq!(checked(&tree, &plan), Ok(()));
+    }
+
+    // The project has two applications, so a plan about neither is refused
+    // unless it makes one of its own, whose file no task may guess at.
+    #[test]
+    fn a_plan_of_a_new_application_needs_none_there_and_names_no_file_for_it() {
+        let tree = TempTree::new();
+        tree.write("app.jsonl", APP);
+        tree.write("bench.jsonl", APP);
+        let checked = |new, files: &[&str]| {
+            let plan = Plan {
+                tasks: vec![task("Market", &["market"], files)],
+                ..Plan::default()
+            };
+            check(tree.path(), None, new, &plan, &Scope::default(), |_| true)
+        };
+        assert!(checked(false, &[]).is_err());
+        assert_eq!(checked(true, &[]), Ok(()));
+        assert_eq!(checked(true, &["bench.jsonl"]), Ok(()));
+        for guess in ["pong.jsonl", "./pong.jsonl"] {
+            let refused = checked(true, &[guess]).unwrap_err();
+            assert!(refused.contains("from the plan's `title`"), "{refused}");
+        }
     }
 
     #[test]
@@ -361,7 +416,16 @@ mod tests {
         tree.write("b.jsonl", APP);
         let refused = checked(&tree, &plan).unwrap_err();
         assert!(refused.contains("several applications"), "{refused}");
-        let about = |app| check(tree.path(), Some(app), &plan, &Scope::default(), |_| true);
+        let about = |app| {
+            check(
+                tree.path(),
+                Some(app),
+                false,
+                &plan,
+                &Scope::default(),
+                |_| true,
+            )
+        };
         assert_eq!(about("b.jsonl"), Ok(()));
         assert_eq!(
             about("c.jsonl"),

@@ -6,16 +6,17 @@ use std::time::Instant;
 
 use super::agents::BUDGET;
 use super::{Before, Drive, Worker};
-use crate::api::agent::area;
+use crate::api::agent::area::{self, NewApp};
 use crate::api::agent::brief;
 use crate::api::agent::check::check;
 use crate::api::agent::claim::{Claim, Granted};
 use crate::api::agent::journal::Open;
 use crate::api::agent::plan::{Plan, Task};
-use crate::api::agent::prompt::Who;
+use crate::api::agent::prompt::{RunView, Who};
 use crate::api::agent::run::{State, TurnEnd};
 use crate::api::agent::tools::Role;
 use crate::authoring::named;
+use crate::command::title_from;
 
 // Why a prompt failed whose coordinator planned nothing and said nothing.
 const NO_PLAN: &str = "the coordinator ended its turn without a plan";
@@ -101,12 +102,60 @@ impl Drive<'_> {
             self.close(&Who::Coordinator);
             return;
         }
+        if let Err(why) = self.start_app(plan.title()) {
+            self.prompt.fail(why);
+            self.close(&Who::Coordinator);
+            return;
+        }
         self.prompt.directed(plan.direction, plan.polish);
         self.prompt.take_tasks(plan.tasks);
         // Its work is done until a task fails, when a new one, capped by what
         // the workers left, plans again.
         self.close(&Who::Coordinator);
         self.fill();
+    }
+
+    // Start the new application the prompt asks for, if it does and has none
+    // yet, called `title` or by the request's own words. The prompt is kept,
+    // and each file noted, before that file is made, so a server that stops
+    // from there on takes it away again.
+    fn start_app(&mut self, title: Option<&str>) -> Result<(), String> {
+        if self.prompt.is_over() {
+            return Ok(());
+        }
+        let Some(make) = self.context.make.take() else {
+            return Ok(());
+        };
+        let title = title.map_or_else(|| title_from(self.prompt.text()), str::to_string);
+        let id = self.prompt.id().to_string();
+        let named = |new: &NewApp| self.project_name(&new.file);
+        let started = make(&title, &mut |new| {
+            self.context.journal.alive(&id);
+            let view = RunView {
+                app: Some(named(new)),
+                new_app: Some(new.text.clone()),
+                ..self.prompt.view()
+            };
+            if let Err(e) = self.keep(&view) {
+                tracing::warn!("the prompt could not be kept: {e}");
+            }
+            self.context
+                .journal
+                .starting(&id, new)
+                .map_err(|e| format!("the new application could not be noted: {e}"))
+        })?;
+        let app = named(&started);
+        self.prompt.named(app, started.text.clone());
+        self.context.app = Some(started.file.clone());
+        self.context.started = Some(started);
+        self.alive = Instant::now();
+        self.show();
+        Ok(())
+    }
+
+    // The file the assets folder names `file`, as the project names it.
+    fn project_name(&self, file: &str) -> String {
+        format!("{}/{file}", self.context.assets)
     }
 
     // Start every task that is ready, while a worker is free and no issue is
@@ -188,7 +237,8 @@ impl Drive<'_> {
     // project.
     pub(super) fn app_name(&self) -> Option<String> {
         let folder = &self.context.folder;
-        let app = area::app_file(folder, self.context.app.as_deref()).ok()?;
+        let app =
+            area::app_file(&self.context.project, folder, self.context.app.as_deref()).ok()?;
         Some(named(folder, &app))
     }
 
@@ -252,7 +302,7 @@ impl Drive<'_> {
             waiting: false,
         });
         self.note_strayed();
-        let granted = (self.context.grant)(id, &task.ask());
+        let granted = (self.context.grant)(id, self.context.app.as_deref(), &task.ask());
         self.left.settle(
             granted
                 .iter()
@@ -281,7 +331,7 @@ impl Drive<'_> {
             beside: &self.prompt.beside(id),
             pages: &(self.context.pages)(&task.docs),
         });
-        let system = self.context.worker_system.clone();
+        let system = (self.context.worker_system)(self.context.app.as_deref());
         let live = self.launch(Role::Worker, Some(id.to_string()), system, &message)?;
         if let Some(worker) = self.worker(id) {
             worker.live = Some(live);

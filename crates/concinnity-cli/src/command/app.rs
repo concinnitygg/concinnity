@@ -132,13 +132,13 @@ pub(crate) fn no_application() -> Error {
     );
     let why = if root.is_dir() {
         format!(
-            "no application found in {assets}/: start one in {assets}/app.jsonl with `cn add`, \
+            "no application found in {assets}/: start one with `cn add`, \
              declare an AppConfig in a .jsonl file directly in {assets}/, or name a file with `-f`"
         )
     } else {
         format!(
             "no {assets}/ folder here, which is where a project's applications are: start one \
-             in {assets}/app.jsonl with `cn add`, or name a file with `-f`"
+             with `cn add`, or name a file with `-f`"
         )
     };
     Error::new(ErrorKind::NotFound, why)
