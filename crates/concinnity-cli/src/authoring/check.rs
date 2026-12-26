@@ -5,6 +5,7 @@
 //! `cn check`.
 
 use concinnity_cook::Diagnostic;
+use concinnity_host::store::source::Root;
 use std::path::Path;
 
 use super::locate::{Located, locate};
@@ -15,7 +16,7 @@ use super::locate::{Located, locate};
 /// summary of every failure (one per asset).
 pub(crate) fn check_at_path(
     world_path: &Path,
-    root: Option<&Path>,
+    root: Option<&Root>,
     label: &str,
 ) -> std::io::Result<()> {
     let located = check_located(world_path, root, label)?;
@@ -29,15 +30,14 @@ pub(crate) fn check_at_path(
 
 /// [`check_at_path`], printing each problem at the file and line it is
 /// written, and returning them: none when every asset passes. A file is named
-/// from the folder that holds `root`, the project's, as a command line names
-/// it.
+/// from the project's folder, as a command line names it.
 ///
 /// # Errors
 ///
 /// When the file cannot be read.
 pub(crate) fn check_located(
     world_path: &Path,
-    root: Option<&Path>,
+    root: Option<&Root>,
     label: &str,
 ) -> std::io::Result<Vec<Located>> {
     match validate(world_path, root)? {
@@ -48,7 +48,8 @@ pub(crate) fn check_located(
         Err(errors) => {
             eprintln!("failed: {label}");
             let located = locate(world_path, root, errors);
-            let project = crate::project::folder();
+            let project =
+                crate::project::folder().or_else(|| root.map(|root| root.dir().to_path_buf()));
             for e in &located {
                 eprintln!("error:   {}", e.shown(project.as_deref()));
             }
@@ -67,7 +68,7 @@ pub(crate) fn check_located(
 /// When the file cannot be read.
 pub(crate) fn validate(
     world_path: &Path,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> std::io::Result<Result<usize, Vec<Diagnostic>>> {
     let content = std::fs::read_to_string(world_path)?;
     let source = concinnity_cook::WorldSource::file(&content, world_path, root);
@@ -125,7 +126,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("world.jsonl");
         std::fs::write(&path, "[\"PhysicsConfig\",{\"$id\":\"phys\"}]\n").unwrap();
-        assert!(validate(&path, Some(dir.path())).unwrap().unwrap() > 0);
+        assert!(
+            validate(&path, Some(&Root::at(dir.path())))
+                .unwrap()
+                .unwrap()
+                > 0
+        );
     }
 
     #[test]
@@ -133,7 +139,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("world.jsonl");
         std::fs::write(&path, "[\"NotARealAssetType\",{\"$id\":\"odd\"}]\n").unwrap();
-        let errors = validate(&path, Some(dir.path())).unwrap().unwrap_err();
+        let errors = validate(&path, Some(&Root::at(dir.path())))
+            .unwrap()
+            .unwrap_err();
         assert!(!errors.is_empty());
     }
 
@@ -141,7 +149,7 @@ mod tests {
     fn check_at_path_reports_a_missing_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("missing.jsonl");
-        assert!(check_at_path(&path, Some(dir.path()), "missing.jsonl").is_err());
+        assert!(check_at_path(&path, Some(&Root::at(dir.path())), "missing.jsonl").is_err());
     }
 
     #[test]
@@ -149,6 +157,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("world.jsonl");
         std::fs::write(&path, "[\"PhysicsConfig\",{\"$id\":\"phys\"}]\n").unwrap();
-        check_at_path(&path, Some(dir.path()), "world.jsonl").unwrap();
+        check_at_path(&path, Some(&Root::at(dir.path())), "world.jsonl").unwrap();
     }
 }

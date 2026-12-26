@@ -60,10 +60,10 @@ impl Project {
         }
     }
 
-    // A project whose `assets/app.jsonl` holds `content`.
+    // A project whose `app.jsonl` holds `content`.
     fn with_app(content: &str) -> Self {
         let project = Self::empty();
-        project.write("assets/app.jsonl", content);
+        project.write("app.jsonl", content);
         project
     }
 
@@ -78,21 +78,19 @@ impl Project {
         self.dir.path()
     }
 
-    // The `.jsonl` files at the top of `folder`.
-    fn apps_in(&self, folder: &str) -> Vec<PathBuf> {
-        let Ok(entries) = std::fs::read_dir(self.path().join(folder)) else {
-            return Vec::new();
-        };
-        entries
+    // The `.jsonl` files at the top of the project.
+    fn apps(&self) -> Vec<PathBuf> {
+        std::fs::read_dir(self.path())
+            .expect("read the project")
             .map(|entry| entry.expect("read an entry").path())
             .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
             .collect()
     }
 
-    // The one file at the top of `folder`, of the application `cn add` started
-    // there, which it names after the project's folder.
-    fn started_in(&self, folder: &str) -> PathBuf {
-        let mut apps = self.apps_in(folder);
+    // The file of the application `cn add` started, which it names after the
+    // project's folder.
+    fn started(&self) -> PathBuf {
+        let mut apps = self.apps();
         assert_eq!(apps.len(), 1, "one application was expected: {apps:?}");
         apps.remove(0)
     }
@@ -100,10 +98,7 @@ impl Project {
     // The path of the file `with_app` wrote, for the subcommands that take an
     // explicit `--file` instead of discovering one.
     fn app_path(&self) -> String {
-        self.path()
-            .join("assets/app.jsonl")
-            .to_string_lossy()
-            .into_owned()
+        self.path().join("app.jsonl").to_string_lossy().into_owned()
     }
 
     fn cn(&self, args: &[&str]) -> Output {
@@ -116,7 +111,7 @@ impl Project {
     }
 
     // Write a source file into the project's `assets/`, which a line names as
-    // `<name>`.
+    // `assets/<name>`.
     fn write_asset(&self, name: &str, bytes: &[u8]) {
         let dir = self.path().join("assets");
         std::fs::create_dir_all(&dir).expect("create assets dir");
@@ -352,7 +347,7 @@ fn the_home_directory_is_not_a_project() {
     let left: Vec<_> = std::fs::read_dir(project.path())
         .expect("the folder reads")
         .map(|entry| entry.expect("an entry").file_name())
-        .filter(|name| name != "assets" && name != ".concinnity")
+        .filter(|name| name != "app.jsonl" && name != ".concinnity")
         .collect();
     assert!(left.is_empty(), "{left:?}");
 }
@@ -470,6 +465,40 @@ fn mcp_outlives_a_session_that_does_not_open() {
         assert!(text.contains(why), "{text}");
     }
     assert_ne!(replies[&4]["result"]["isError"], true, "{}", replies[&4]);
+}
+
+// A session a server opens is what an agent looks at and plays, so it reads the
+// applications' own files and the assets folder alone, as an agent does. The
+// open is refused as a file that does not validate is, before anything is drawn,
+// though all the file holds is valid.
+#[test]
+fn a_servers_session_reads_only_what_an_agent_sees() {
+    let project = Project::with_app(HELLO_APP);
+    let part = "[\"TextLabel\",{\"$id\":\"part\",\"content\":\"SECRET_MARK\"}]\n";
+    project.write("src/part.jsonl", part);
+    project.write("assets/.kept/part.jsonl", part);
+    for (file, path) in [
+        ("a.jsonl", "src/part.jsonl"),
+        ("b.jsonl", "assets/.kept/part.jsonl"),
+    ] {
+        project.write(
+            file,
+            &format!("{HELLO_APP}[\"Include\",{{\"path\":\"{path}\"}}]\n"),
+        );
+    }
+    let open = |file: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"session-open","arguments":{{"file":"{file}"}}}}}}"#
+        )
+    };
+    for file in ["a.jsonl", "b.jsonl"] {
+        let replies = mcp(&project, &[], &[&open(file)]);
+        let result = &replies[&1]["result"];
+        assert_eq!(result["isError"], true, "{result}");
+        let text = result["content"][0]["text"].to_string();
+        assert!(text.contains("validation failed"), "{text}");
+        assert!(!text.contains("SECRET_MARK"), "{text}");
+    }
 }
 
 // Ends the server however its test returns.
@@ -630,15 +659,14 @@ fn list_finds_the_application_and_prints_the_asset_table() {
 fn several_applications_are_picked_by_name() {
     let project = Project::with_app(HELLO_APP);
     project.write(
-        "assets/arena.jsonl",
+        "arena.jsonl",
         "[\"AppConfig\",{\"name\":\"Arena\"}]\n[\"Logger\",{\"$id\":\"arena_log\"}]\n",
     );
-    // Only a file directly in the assets folder is an application.
+    // Only a file directly in the project is an application.
     project.write(
         "assets/kits/deep.jsonl",
         "[\"AppConfig\",{\"name\":\"Deep\"}]\n",
     );
-    project.write("app.jsonl", "[\"AppConfig\",{\"name\":\"Top\"}]\n");
 
     let out = project.cn(&["list"]);
     assert!(!out.status.success(), "two applications need a name");
@@ -646,10 +674,7 @@ fn several_applications_are_picked_by_name() {
     assert!(failure.contains("--app"), "{failure}");
     assert!(failure.contains("Hello"), "{failure}");
     assert!(failure.contains("Arena"), "{failure}");
-    assert!(
-        !failure.contains("Deep") && !failure.contains("Top"),
-        "{failure}"
-    );
+    assert!(!failure.contains("Deep"), "{failure}");
 
     let out = project.cn(&["list", "--app", "Arena"]);
     expect_ok(&out, "cn list --app Arena");
@@ -660,21 +685,12 @@ fn several_applications_are_picked_by_name() {
     assert!(stderr(&out).contains("Nope"), "{}", stderr(&out));
 }
 
-// A project without an application says so rather than guessing at a file,
-// and one without an assets folder says that.
+// A project without an application says so rather than guessing at a file.
 #[test]
 fn a_project_without_an_application_is_reported() {
     let project = Project::empty();
-    project.write("app.jsonl", HELLO_APP);
-    let out = project.cn(&["list"]);
-    assert!(!out.status.success(), "no assets folder should fail");
-    assert!(
-        stderr(&out).contains("no assets/ folder"),
-        "{}",
-        stderr(&out)
-    );
-
-    project.write("assets/props/kit.jsonl", "[\"Logger\",{}]\n");
+    project.write("assets/app.jsonl", HELLO_APP);
+    project.write("kit.jsonl", "[\"Logger\",{}]\n");
     let out = project.cn(&["list"]);
     assert!(!out.status.success(), "no application should fail");
     assert!(
@@ -753,24 +769,24 @@ fn check_validates_the_files_under_the_directory() {
     assert!(stdout(&out).contains("passed"), "{}", stdout(&out));
 }
 
-// A project that names its assets folder is read from that folder alone:
-// what is in `assets/` is no longer its content.
+// A project that names its assets folder is checked there: what is in `assets/`
+// is no longer its content.
 #[test]
 fn a_project_that_renames_its_assets_folder_is_worked_on_there() {
     let project = Project::empty();
     project.write(".concinnity/settings.json", r#"{"assets_dir":"content"}"#);
-    project.write("assets/app.jsonl", "[\"NotARealAssetType\",{}]\n");
+    project.write("assets/old.jsonl", "[\"NotARealAssetType\",{}]\n");
     project.write("content/intro.txt", "Hello\n");
 
     let out = project.cn(&["add", "content/intro.txt"]);
     expect_ok(&out, "cn add");
-    let app = project.started_in("content");
+    let app = project.started();
     let text = std::fs::read_to_string(&app).expect("the app");
     assert!(text.contains("Hello"), "{text}");
 
     let out = project.cn(&["check"]);
     expect_ok(&out, "cn check");
-    let checked = Path::new("content").join(app.file_name().expect("its name"));
+    let checked = app.file_name().expect("its name");
     assert!(
         stdout(&out).contains(&*checked.to_string_lossy()),
         "{}",
@@ -778,15 +794,11 @@ fn a_project_that_renames_its_assets_folder_is_worked_on_there() {
     );
     let out = project.cn(&["list"]);
     expect_ok(&out, "cn list");
-    assert!(stdout(&out).contains("content"), "{}", stdout(&out));
-
-    let out = project.cn(&["add", "assets/app.jsonl"]);
-    assert!(!out.status.success(), "a file outside the named folder");
 
     // Settings that name no usable folder stop a command, which reads no
     // other folder in their place.
     project.write(".concinnity/settings.json", r#"{"assets_dir":"a/b"}"#);
-    project.write("assets/app.jsonl", HELLO_APP);
+    project.write("app.jsonl", HELLO_APP);
     for command in ["check", "list"] {
         let out = project.cn(&[command]);
         assert!(!out.status.success(), "cn {command}");
@@ -843,7 +855,7 @@ fn cook_compiles_the_application_and_an_explicit_file() {
         })
         .collect();
     left.sort();
-    assert_eq!(left, [HOME, "assets", "cook-lock.json", "data"]);
+    assert_eq!(left, [HOME, "app.jsonl", "cook-lock.json", "data"]);
     // The saves moved over, and the blobs no build reads are named once.
     assert_eq!(
         std::fs::read(outputs.join("saves/slot")).expect("saves"),
@@ -858,6 +870,61 @@ fn cook_compiles_the_application_and_an_explicit_file() {
     let out = project.cn(&["cook", "-f", &project.app_path()]);
     expect_ok(&out, "cn cook -f");
     assert!(!stderr(&out).contains("no longer used"), "{}", stderr(&out));
+}
+
+// The app with a `File` read from `path`.
+fn app_with_rock(path: &str) -> String {
+    let path = serde_json::to_string(path).expect("a path");
+    format!("{HELLO_APP}[\"File\",{{\"$id\":\"rock\",\"path\":{path},\"kind\":\"obj\"}}]\n")
+}
+
+// No cook reads a file from outside the project, by a full path, `..` or a
+// link. A cook of an agent's work reads the applications' own files and the
+// assets folder alone, whatever an earlier cook of the same file left cached.
+#[test]
+fn a_cook_reads_only_the_files_it_may() {
+    let outside = tempfile::tempdir().expect("a folder outside");
+    let outside = outside.path().canonicalize().expect("real");
+    std::fs::write(outside.join("rock.obj"), rock_obj(0.5)).expect("write");
+    let refused = |project: &Project, args: &[&str], said: &str| {
+        let out = project.cn(args);
+        assert!(!out.status.success(), "{args:?} read it");
+        assert!(stderr(&out).contains(said), "{}", stderr(&out));
+    };
+
+    let project = Project::with_app(&app_with_rock("src/rock.obj"));
+    project.write("src/rock.obj", &rock_obj(0.5));
+    expect_ok(&project.cn(&["cook"]), "cn cook");
+    refused(&project, &["cook", "--seen"], "may be used here");
+    refused(
+        &project,
+        &["cook", "--seen", "-f", "app.jsonl"],
+        "may be used here",
+    );
+    expect_ok(&project.cn(&["cook"]), "cn cook again");
+
+    project.write("assets/rock.obj", &rock_obj(0.5));
+    project.write("app.jsonl", &app_with_rock("assets/rock.obj"));
+    expect_ok(&project.cn(&["cook", "--seen"]), "cn cook --seen");
+
+    let full = outside.join("rock.obj");
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "the links are added on unix"))]
+    let mut ways = vec![full.to_string_lossy().into_owned()];
+    #[cfg(unix)]
+    {
+        // Up from the project's real folder, whatever the temp folder links to.
+        let real = project.path().canonicalize().expect("real");
+        let up = "../".repeat(real.components().count() - 1);
+        ways.push(format!("{up}{}", ways[0].trim_start_matches('/')));
+        std::os::unix::fs::symlink(&outside, project.path().join("assets/out")).expect("link");
+        ways.push("assets/out/rock.obj".to_string());
+    }
+    for way in ways {
+        project.write("app.jsonl", &app_with_rock(&way));
+        for command in ["cook", "check"] {
+            refused(&project, &[command], "content root");
+        }
+    }
 }
 
 // Removing a name the file does not declare reports the ones it does, so a typo
@@ -891,11 +958,16 @@ fn add_of_an_unresolvable_target_fails() {
 fn add_edits_the_application_with_every_target_and_cooks_nothing() {
     let project = Project::with_app(HELLO_APP);
     project.write("assets/notes.txt", "hello");
-    project.write("notes.txt", "elsewhere");
     // A file outside the assets folder is refused, and nothing is copied.
-    let out = project.cn(&["add", "notes.txt"]);
-    assert!(!out.status.success(), "a file outside the assets folder");
-    assert!(stderr(&out).contains("assets folder"), "{}", stderr(&out));
+    let elsewhere = Project::empty();
+    elsewhere.write("notes.txt", "elsewhere");
+    let outside = elsewhere.path().join("notes.txt");
+    project.write("README.txt", "the repository's");
+    for outside in [&*outside.to_string_lossy(), "README.txt"] {
+        let out = project.cn(&["add", outside]);
+        assert!(!out.status.success(), "a file outside the assets folder");
+        assert!(stderr(&out).contains("assets folder"), "{}", stderr(&out));
+    }
     // A path is read from the working directory, never found in the assets
     // folder instead.
     project.write("assets/only.txt", "there");
@@ -903,7 +975,7 @@ fn add_edits_the_application_with_every_target_and_cooks_nothing() {
     assert!(!out.status.success(), "a file only the assets folder holds");
     assert!(stderr(&out).contains("no such file"), "{}", stderr(&out));
     // A target is named from the working directory, and its line from the
-    // assets folder.
+    // project's folder.
     // A whole entry is taken as one, whatever its text holds, and so is a
     // type name.
     let out = project.cn(&[
@@ -911,15 +983,15 @@ fn add_edits_the_application_with_every_target_and_cooks_nothing() {
         "./assets/notes.txt",
         "Window",
         r#"["Camera3D",{"position":[0.0,4.0,22.5]}]"#,
-        r#"["Shader",{"$id":"water","fragment":"shaders/water.hlsl"}]"#,
+        r#"["Shader",{"$id":"water","fragment":"assets/shaders/water.hlsl"}]"#,
     ]);
     expect_ok(&out, "add");
 
-    let app = std::fs::read_to_string(project.path().join("assets/app.jsonl")).expect("read app");
+    let app = std::fs::read_to_string(project.path().join("app.jsonl")).expect("read app");
     assert!(app.contains("\"notes\""), "{app}");
     assert!(app.contains("\"Window\""), "{app}");
     assert!(app.contains("22.5"), "{app}");
-    assert!(app.contains("shaders/water.hlsl"), "{app}");
+    assert!(app.contains("assets/shaders/water.hlsl"), "{app}");
     assert!(!project.path().join("data").exists(), "add wrote blobs");
 }
 
@@ -940,19 +1012,19 @@ fn add_edits_the_file_it_is_given() {
 
     let kit = std::fs::read_to_string(project.path().join("props/kit.jsonl")).expect("read kit");
     assert!(kit.contains("\"kit_log\""), "{kit}");
-    let app = std::fs::read_to_string(project.path().join("assets/app.jsonl")).expect("read app");
+    let app = std::fs::read_to_string(project.path().join("app.jsonl")).expect("read app");
     assert!(!app.contains("kit_log"), "{app}");
 }
 
-// With no application, `cn add` makes the assets folder and starts one in its
-// `app.jsonl`, declaring its AppConfig.
+// With no application, `cn add` starts one at the top of the project,
+// declaring its AppConfig.
 #[test]
 fn add_without_an_application_starts_one() {
     let project = Project::empty();
     let out = project.cn(&["add", "PointLight"]);
     expect_ok(&out, "add into an empty project");
 
-    let app = std::fs::read_to_string(project.started_in("assets")).expect("read app");
+    let app = std::fs::read_to_string(project.started()).expect("read app");
     assert!(app.starts_with("[\"AppConfig\","), "{app}");
     assert!(app.contains("\"PointLight\""), "{app}");
 }
@@ -968,7 +1040,7 @@ fn add_of_an_unresolvable_target_starts_no_application() {
         "{}",
         stderr(&out)
     );
-    assert_eq!(project.apps_in("assets"), Vec::<PathBuf>::new());
+    assert_eq!(project.apps(), Vec::<PathBuf>::new());
 }
 
 // `cn docs` renders the rustdoc compiled into the binary, so it needs
@@ -1110,7 +1182,7 @@ fn install_skill_claude_writes_the_skill_without_an_application() {
     let skill = std::fs::read_to_string(project.path().join(".claude/skills/concinnity/SKILL.md"))
         .expect("no skill written");
     assert!(skill.starts_with("---\nname: concinnity\n"), "{skill}");
-    assert!(!project.path().join("assets/app.jsonl").exists());
+    assert!(!project.path().join("app.jsonl").exists());
 
     let out = project.cn(&["install-skill", "claude"]);
     expect_ok(&out, "cn install-skill claude again");
@@ -1131,7 +1203,7 @@ fn install_skill_codex_writes_the_skill_without_an_application() {
     assert!(skill.starts_with("---\nname: concinnity\n"), "{skill}");
     assert!(skill.contains("`cn install-skill codex`"), "{skill}");
     assert!(!project.path().join(".claude").exists());
-    assert!(!project.path().join("assets/app.jsonl").exists());
+    assert!(!project.path().join("app.jsonl").exists());
 
     let out = project.cn(&["install-skill", "codex"]);
     expect_ok(&out, "cn install-skill codex again");
@@ -1238,9 +1310,9 @@ const SKINNED_APP: &str = concat!(
     "\n",
     r#"["Material",{"$id":"skin_mat","roughness":0.55,"tint":[0.85,0.62,0.5]}]"#,
     "\n",
-    r#"["SkinnedMesh",{"$id":"body","source":"body.glb","material":"skin_mat","position":[0,0,0],"scale":[1,1,1]}]"#,
+    r#"["SkinnedMesh",{"$id":"body","source":"assets/body.glb","material":"skin_mat","position":[0,0,0],"scale":[1,1,1]}]"#,
     "\n",
-    r#"["SkinnedMesh",{"$id":"npc","source":"body.glb","material":"skin_mat","position":[2,0,0],"scale":[1,1,1],"capsule":{"half_height":0.9,"radius":0.35}}]"#,
+    r#"["SkinnedMesh",{"$id":"npc","source":"assets/body.glb","material":"skin_mat","position":[2,0,0],"scale":[1,1,1],"capsule":{"half_height":0.9,"radius":0.35}}]"#,
     "\n",
     r#"["CharacterShape",{"$id":"npc_shape","target":"npc","bake":true,"sliders":[{"name":"wide","value":0.5}],"proportions":[{"joint":"root","scale":1.2},{"joint":"tip","length":0.25}]}]"#,
     "\n",
@@ -1335,16 +1407,16 @@ const REFERENCES_APP: [&str; 18] = [
     r#"["Texture",{"$id":"brick_tex","generator":"brick","resolution":32}]"#,
     r#"["Material",{"$id":"brick_mat","albedo":"brick_tex"}]"#,
     r#"["Room",{"$id":"room","size":[16,20,3.5],"texture":"brick_tex"}]"#,
-    r#"["SkinnedMesh",{"$id":"body","source":"body.glb","material":"brick_mat"}]"#,
+    r#"["SkinnedMesh",{"$id":"body","source":"assets/body.glb","material":"brick_mat"}]"#,
     r#"["SkinnedMesh",{"$id":"npc","vertices":[{"pos":[0,0,0]},{"pos":[1,0,0]},{"pos":[0,1,0]}],"indices":[0,1,2],"skeleton":[{"name":"root","parent":-1}],"material":"second"}]"#,
     r#"["BlockType",{"$id":"stone","uv_min":[0,0],"uv_max":[1,1]}]"#,
     r#"["VoxelChunk",{"$id":"chunk","palette":["stone"],"dim":[1,1,1],"blocks":[0],"block_size":1.0}]"#,
     r#"["ProceduralMesh",{"$id":"ball","generator":"sphere","radius":1.0,"segments":16}]"#,
     r#"["Prop",{"$id":"ball_prop","mesh":"ball","material":"second"}]"#,
     r#"["Prop",{"$id":"chunk_prop","mesh":"chunk","material":"brick_mat"}]"#,
-    r#"["File",{"$id":"rock","path":"rock","kind":"obj"}]"#,
+    r#"["File",{"$id":"rock","path":"assets/rock","kind":"obj"}]"#,
     r#"["Prop",{"$id":"rock_prop","mesh":"rock","material":"brick_mat"}]"#,
-    r#"["SkinnedMesh",{"$id":"hero","source":"body.glb","material":"brick_mat","capsule":{"half_height":0.9,"radius":0.35}}]"#,
+    r#"["SkinnedMesh",{"$id":"hero","source":"assets/body.glb","material":"brick_mat","capsule":{"half_height":0.9,"radius":0.35}}]"#,
     r#"["CharacterShape",{"$id":"tall","target":"hero","bake":true,"proportions":[{"joint":"tip","length":0.25}]}]"#,
     r#"["CharacterShape",{"$id":"broad","target":"hero","bake":true,"proportions":[{"joint":"root","scale":1.2}]}]"#,
 ];
@@ -1395,7 +1467,7 @@ fn a_cook_after_an_edit_matches_a_clean_one_byte_for_byte() {
                 expect_ok(&project.cn(&["cook"]), "first cook");
                 let first = project.blob();
 
-                project.write("assets/app.jsonl", &after.join("\n"));
+                project.write("app.jsonl", &after.join("\n"));
                 if edit == "refiled" {
                     project.write_asset("rock", rock_obj(0.5).as_bytes());
                 }
@@ -1429,7 +1501,7 @@ fn every_build_names_what_a_scene_import_leaves_out() {
     let project = Project::with_app(concat!(
         r#"["AppConfig",{"name":"Imported"}]"#,
         "\n",
-        r#"["SceneImport",{"$id":"body","source":"body.glb"}]"#,
+        r#"["SceneImport",{"$id":"body","source":"assets/body.glb"}]"#,
         "\n",
     ));
     let json =

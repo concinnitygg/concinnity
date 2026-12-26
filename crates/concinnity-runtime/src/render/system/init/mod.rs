@@ -465,7 +465,7 @@ impl GraphicsSystem {
         draws: &SceneDraws,
         fx: &WorldFx,
     ) -> (HotReloadSources, TextureNameSlots) {
-        let sdf_fields = resolve_sdf_fields(&fx.sdf_volumes, self.content_root().as_deref());
+        let sdf_fields = resolve_sdf_fields(&fx.sdf_volumes, self.content_root());
         let sources =
             compose::take_hot_reload_sources(world, &draws.mesh_handle_to_draws, sdf_fields);
         compose::reserve_textures(ctx, world);
@@ -551,7 +551,7 @@ impl GraphicsSystem {
         let project = self
             .state
             .as_ref()
-            .map(|tree| tree.project_dir().to_path_buf());
+            .map(|tree| tree.content_root().to_path_buf());
         self.install_backend(
             ctx,
             BackendInputs {

@@ -368,19 +368,23 @@ generated assets are named `MainMenu#0_title` and so on.
 Line-oriented JSON is deliberate: it diffs cleanly, appends cheaply, and makes
 tooling (`cn add`, `cn rm`) a line edit rather than a document rewrite.
 
-**Applications.** A project keeps everything a person authors in its assets
-folder, `assets/` at its top unless the project's `assets_dir` setting names
-another, which is its content root (section 8): the tools
-look for content nowhere else, so a `.jsonl` file beside that folder is not
-read unless it is named with `-f`. A `.jsonl` file directly in the assets
-folder that declares an `AppConfig` line of its own is an application: the unit
+**Applications.** A `.jsonl` file directly in the project's folder that declares an
+`AppConfig` line of its own, on any of its lines, is an application: the unit
 `cn run`, `cn bench`, `cn cook` and `cn export` work on when no file is named.
-A file in a subfolder is what applications include, and is not one whatever it
-declares. The CLI runs at the top of the project. With exactly one application
+What applications are made of, the files they include and the files those name,
+is in the project's assets folder: `assets/` unless the project's `assets_dir`
+setting names another. The tools look for content nowhere else, so the project's
+folder may hold anything besides, as a whole repository does: a `.jsonl` file at
+its top with no `AppConfig` line is no part of the project, and one in a
+subfolder is no application whatever it declares. Finding the applications reads
+the files at the top a line at a time, and one whose size and modified time are
+as they were is not read again. An `AppConfig` line that does not read takes its
+application off every list until it is fixed, while its saves, pictures and
+prompts stay. The CLI runs at the top of the project. With exactly one application
 it uses it, with several it lists them and asks for `--app <name>`, matched
 against `AppConfig.name`, and with none it says so (except `cn run`, which
-plays the blobs already cooked, and `cn add`, which makes the folder and starts
-an application in a file named after the project's folder). Only the file's own
+plays the blobs already cooked, and `cn add`, which
+starts an application in a file named after the project's folder). Only the file's own
 lines count, so a file that includes an application is not one itself. An
 application and everything it includes declare at most one `AppConfig`. `cn add`, `cn rm` and an
 upload refuse to change an application they found when a link leads its file out
@@ -391,7 +395,7 @@ of the project. A file named with `-f` is changed wherever it is.
 `Include` stands for the entries of another file:
 
 ```json
-["Include",{"path":"kits/lighting.jsonl"}]
+["Include",{"path":"assets/kits/lighting.jsonl"}]
 ```
 
 The included file is written like any other and may include others. `path`
@@ -407,36 +411,46 @@ Every file path a line names (an `Include`, a shader, a texture, a model) is
 relative to a root, never to the file holding the line. A file's root is
 the nearest directory at or above it, and no higher than the content root,
 holding a `.concinnity/` directory, and otherwise the content root (section 8),
-which for a project is its assets folder: a line names `models/scene.glb` for
-the file at `assets/models/scene.glb`. The project's own `.concinnity/` is at
-its top, above the content root, so it marks nothing. An included file takes
+which for a project is the project's folder: a line names
+`assets/models/scene.glb` as a person at the top of the project would. The
+project's own `.concinnity/` is there, so it marks no other root. An included file takes
 its own root the same way, falling back to the root of the file that included
 it.
 
 So a library of asset files carries a `.concinnity/` at its top and names its
 files from there (`shaders/toon.hlsl`), and reads the same wherever in a
-project's assets folder it sits: at `assets/kit/`, an application includes
-`kit/shaders/shaders.jsonl`. Once the includes are resolved, the build sees
-every path rebased onto the content root (`kit/shaders/toon.hlsl`), so
+project it sits: at `assets/kit/`, an application includes
+`assets/kit/shaders/shaders.jsonl`. Once the includes are resolved, the build sees
+every path rebased onto the content root (`assets/kit/shaders/toon.hlsl`), so
 everything after it resolves against that one root. A name with no directory
 is a file at the root, never searched for. Presets are the exception: they are
-named, not pathed, and are found by name anywhere under the content root.
+named, not pathed, and are found by name anywhere under the assets folder.
 
 An `Include` path and every file path an entry names are held to the content
 root. One that names its own root or drive, one whose `..` climbs out of the
-content root, and one a link leads out of it are each a cook error naming the
+content root, one a link leads out of it, and one with a `..` after a link
+(which Windows would open another way) are each a cook error naming the
 path as written and its file, which `cn check` gives with its line. A library's
-files may name what is beside the library as long as it is in the assets
-folder, and a file named with `-f` may itself be anywhere: only the paths in it
-are held to the root. The rule covers the paths written in a line: what a
-source file names in turn, such as a shader's `#include` or a glTF's buffers,
-is left to whatever reads that file, and a build given no root holds nothing.
+files may name what is beside the library as long as it is in the project,
+and a file named with `-f` may itself be anywhere: only the paths in it
+are held to the root. Every read of a file an application names goes through
+the one check (`Root` in `concinnity-host`), so the rule also covers what a
+source file names in turn: the files beside a glTF or an FBX, a story's
+pictures and sounds, and a preset found by name. A shader may `#include`
+nothing. A build given no root holds nothing.
+
+A build of what an agent wrote, and a session a server opens for an agent to
+look at or play, is held further: it reads the applications' own files and the
+files in the assets folder that are not hidden, as the agents' file tools do,
+and anything else in the project is refused the same way. `cn` in a terminal
+reads the whole project, and so does a session of the demo, which no agent
+writes.
 
 A path on a command line is another matter: it is relative to the working
 directory, as any command's is. `cn add assets/models/scene.glb`, run at the
-top of the project, writes the line that names `models/scene.glb`. `cn add`
-refuses a file or directory that is not in the assets folder, and copies
-nothing.
+top of the project, writes the line that names it the same way. `cn add`
+refuses a file or directory that is not in the project's assets folder, the only
+place the page and its agents look, and copies nothing.
 
 ### 5.4 References
 
@@ -775,7 +789,8 @@ Everything the engine reads and writes for a project lives in one state tree.
 |-- cache/           regenerable, deletable at any time   see 8.2
 |   |-- 0            runtime cache segment                runtime-writable
 |   `-- 1            build cache segment                  cook only
-|-- assets/          asset files and what they name       authored (a project)
+|-- *.jsonl          applications                         authored (a project)
+|-- assets/          what they are made of                authored (a project)
 |-- saves/           runtime save files                   runtime-writable
 |-- crash.log        the latest run's crashes (25.1)      runtime-writable
 |-- crash.dmp        that crash's minidump (25.1)         runtime-writable
@@ -784,9 +799,10 @@ Everything the engine reads and writes for a project lives in one state tree.
 
 The tree has four roots, and a host that keeps them together, as an exported
 application does, gets the layout above. The **content** root holds what a
-person authors (the `.jsonl` files and the sources they name), and in a project
-it is the `assets` folder (8.1), where the tree also names the project's own
-folder, which no link may lead a run's screenshots out of; the **build**
+person authors (the `.jsonl` files and the sources they name), which no link may
+lead a run's screenshots out of, and in a project it is the project's folder
+(8.1), where the tree also names the assets folder in it, the one a preset is
+found in by its name; the **build**
 root holds what a build produces (`data/`, with `data/shaders` in an exported
 app, and `cook-lock.json`); the **writable** root holds what a run writes
 (`saves/`, `settings`, `crash.log`, `crash.dmp`); the **cache** root holds the
@@ -807,7 +823,7 @@ scatters state beside whatever directory it was launched from.
 
 | Host        | Root                                                                                                                                                                                                       |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Development | The CLI takes the directory it was run from as the project folder, and the server takes each project folder it opens the same way. The content root is the assets folder in it, `assets` unless the project's own `assets_dir` setting names another folder at its top (changing it moves no files), which holds the `.jsonl` files and every file they name; the tools read nothing a project authors from anywhere else, so a `.jsonl` file beside that folder is no part of the project. The build, writable, and cache roots are one folder of the project's own in the tool's per-user folder (below), so the project holds only what a person authors. `.concinnity/` in the project folder holds the project's [`settings.json`](../user/settings.md), the pictures the server's page takes for its application cards (`thumbnails/`, 26.2), the applications archived out of it (`archive/`) and the files on their way to the system's trash (`trashing/`), and holds no build or runtime output; it is above the content root, so it marks no root for a file's paths (5.3). With no `-f`, a command uses the application in the assets folder (5.1), and one run where there is no such folder says so. |
+| Development | The CLI takes the directory it was run from as the project folder, and the server takes each project folder it opens the same way. That folder is the content root. The tools look for content in two places in it: the applications' `.jsonl` files directly in it (5.1), and the assets folder, `assets` unless the project's own `assets_dir` setting names another folder at its top (changing it moves no files), which holds what they are made of. The build, writable, and cache roots are one folder of the project's own in the tool's per-user folder (below), so the project holds only what a person authors. `.concinnity/` in the project folder holds the project's [`settings.json`](../user/settings.md), the pictures the server's page takes for its application cards (`thumbnails/`, 26.2), the applications archived out of it (`archive/`) and the files on their way to the system's trash (`trashing/`), and holds no build or runtime output. With no `-f`, a command uses the application in the project's folder (5.1), and says so where there is none. |
 | Shipped     | The player installs the directory beside its own executable (or `Contents/Resources` inside a macOS bundle).                                                                                               |
 | Embedded    | A world loaded from a blob path anchors the tree beside that blob, stepping out of a directory named `data`. A host that names its own directory overrides that.                                          |
 
@@ -827,20 +843,17 @@ is not touched. The folder also holds the worlds the tools write for
 [an agent's looks](agent.md#look), in `preview/`, and the list of
 [the files agents made](agent.md#the-files-agents-made), `generated.json`. A
 run keeps its saves in `saves/<file>/`, `<file>` being the file it runs as the
-assets folder names it (`saves/app.jsonl/`), so every application has its own;
-a run of blobs alone, or of a file outside the assets folder, keeps them in
-`saves/` itself. Settings are the project's, whichever file runs. Only what reads as the tools' own is moved or named: `settings` as one
+project names it (`saves/pong.jsonl/`), so every application has its own; a run
+of blobs alone, or of a file outside the project, keeps them in `saves/` itself. Settings are the project's, whichever file runs. Only what reads as the tools' own is moved or named: `settings` as one
 file, `saves/` as files with no extension and the temporary files of writes
 that did not finish, `data/` as numbered files and `shaders`, `cache/` as `0`
 and `1`; a link never is. A `saves/` or `settings` that stays in such a project
 is named in a warning. What a world's `home` kept in a subfolder is not moved.
 On a machine with no home directory the project's own folder holds the
-build, writable, and cache roots; the content root is its assets folder all the
-same.
+build, writable, and cache roots.
 
 An application's `AppConfig.home` overrides where the runtime-writable half goes: an
-absolute path verbatim, a relative one against the project's folder (the
-content root, unless the tree names another), empty for
+absolute path verbatim, a relative one against the content root, empty for
 "beside the data". It applies to an exported application, which may write
 anywhere; a project run with the tools ignores it.
 
@@ -3013,7 +3026,7 @@ machine's.
 | Command         | Purpose                                                           |
 | --------------- | ----------------------------------------------------------------- |
 | `cook`          | Cook the application, or `-f` one file, into blobs.               |
-| `check`         | Validate every `.jsonl` file in the assets folder, or `-f` one.   |
+| `check`         | Validate every application and asset file, or `-f` one.           |
 | `run`           | Cook the application first, then run it, or `-f` in memory.       |
 | `bench`         | Benchmark an application, found the way `run` finds it (25.3).    |
 | `add`           | Append assets to the application, or `-f` one file.               |
@@ -3146,7 +3159,9 @@ refused.
 the folders listed under `projects` in the tool's `~/.concinnity/settings.json`, and
 any folder a bearer of the token names in its `Concinnity-Project` header, as
 each joining `cn mcp` names the folder it started in. The home directory is
-never one: its `.concinnity` is the tool's folder and not a project's. A
+never one: its `.concinnity` is the tool's folder and not a project's. Neither
+is that folder or any folder in it, the demo's included, which only
+`session-open` with `demo` opens. A
 server started there starts with no project of its own, a `cn serve` or
 `cn mcp` started there brings a running server none, and every other command
 that works on a project refuses to run in it. The page lists them
@@ -3169,17 +3184,15 @@ server started in. Asked for the `demo`, it
 opens the application in the concinnitygg/demo repository instead, downloaded
 over HTTPS at the commit the build is pinned to and unpacked into the assets
 folder of `demo` in the tool's folder. The page shows a card for each application in the
-project it is on (`apps/list`: every `.jsonl` file directly in its assets folder
-that declares an `AppConfig`, named from the project folder as
-`assets/<name>.jsonl`), with the PNG its `preview` names in the assets folder
-(`apps/preview`), and plays or
+project it is on (`apps/list`: every `.jsonl` file directly in its folder
+that declares an `AppConfig`, by the file's name), with the PNG its `preview`
+names (`apps/preview`), and plays or
 benchmarks it by name, or by file when two share a name. For an application
 that names no preview, the page takes a picture once its play has run a few
 seconds (`apps/capture`), never in a benchmark, which a picture would stall: the
 server screenshots the session, refusing one that is not playing that
 application, shrinks the picture to 640 pixels on its long edge and keeps it in
-`.concinnity/thumbnails/` under a hash of the file's path in the assets folder,
-a folder its own
+`.concinnity/thumbnails/` under a hash of the file's name, a folder its own
 `.gitignore` keeps out of version control. Neither that folder
 nor `.concinnity/` may be a link, and a capture also removes the pictures of
 applications that are no longer in the project or its archive, touching only
@@ -3195,10 +3208,8 @@ forgets those taken since it began, and a task that is put back, whether it
 failed or its server stopped, those taken since the task began, so the card goes
 back to the one before. With none from before, or once 12 have been taken since,
 it has no picture until the next. A card's menu archives its
-application (`apps/archive`): its file, and that file alone, moves to its path
-in the assets folder under the project's `.concinnity/archive`, where no command
-finds it and a renamed assets folder still has it; the
-page lists those apart (`apps/archived`) and puts one back (`apps/restore`).
+application (`apps/archive`): its file, and that file alone, moves to the project's
+`.concinnity/archive`, where no command finds it; the page lists those apart (`apps/archived`) and puts one back (`apps/restore`).
 Beside an open application the page lists what it is made of (`apps/assets`):
 every asset its file and the files it includes declare, by type.
 The menu also moves the file, from the project or the archive, to the system's

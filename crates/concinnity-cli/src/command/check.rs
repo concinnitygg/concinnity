@@ -1,59 +1,56 @@
-//! `cn check`: validate one named file, or every `.jsonl` file in the
-//! project's assets folder, each included file within the files that include
-//! it.
+//! `cn check`: validate one named file, or every `.jsonl` file of the project,
+//! its applications' and those in its assets folder, each included file within
+//! the files that include it. Any other `.jsonl` file is not the project's.
 
 use std::collections::HashSet;
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use crate::authoring::{check_at_path, check_located, top_files};
+use crate::authoring::{check_at_path, check_located, named, top_files};
 use crate::command::Target;
-use crate::command::data_files::{DATA_EXTENSION, data_files};
+use crate::command::app::project_files;
 
 /// Validate files of assets and report their errors without building blobs.
 ///
 /// `json_path` names one file, which must exist; `None` checks every `.jsonl`
-/// file in the assets folder of the project in the working directory.
+/// file of the project in the working directory.
 pub(crate) fn check(json_path: Option<&str>) -> std::io::Result<()> {
     match json_path {
         Some(file) => {
             let path = Target::file(file).resolve()?;
-            let root = crate::project::content_root();
-            check_at_path(&path, root.as_deref(), &path.display().to_string())
+            let root = crate::project::root();
+            check_at_path(&path, root.as_ref(), &path.display().to_string())
         }
-        None => check_tree(Path::new(&crate::project::assets_name(Path::new("."))?)),
+        None => check_tree(&crate::project::folder_or_cwd()),
     }
 }
 
-// Check every `.jsonl` file under `root`, with includes resolved against
-// `root`: each file no other one includes as a whole, which checks the files it
-// includes within it. Fail when any file holds a problem or a directory could
-// not be read.
+// Check every `.jsonl` file of the project in `root`, with includes resolved
+// against `root`: each file no other one includes as a whole, which checks the
+// files it includes within it. Fail when any file holds a problem or a directory
+// could not be read.
 fn check_tree(root: &Path) -> std::io::Result<()> {
-    if !root.is_dir() {
+    let assets = crate::project::assets_name(root)?;
+    let found = project_files(root, &root.join(&assets));
+    let total = found.files.len() + found.unreadable.len();
+    if total == 0 {
         let why = format!(
-            "no {} folder here, which is where a project's .{DATA_EXTENSION} files are",
-            root.display()
+            "nothing to check here: no .jsonl file directly in this folder declares an \
+             AppConfig, and there is none in {assets}/"
         );
         return Err(Error::new(ErrorKind::NotFound, why));
     }
-    let found = data_files(root);
-    let total = found.files.len() + found.unreadable.len();
-    if total == 0 {
-        let why = format!("no .{DATA_EXTENSION} files in {}", root.display());
-        return Err(Error::new(ErrorKind::NotFound, why));
-    }
-    // `root` is named from the project's folder, as a command line names a
-    // file, and so is each file under it.
-    let label = |path: &Path| path.display().to_string();
+    // Each file is named from `root`, as a command line names it.
+    let label = |path: &Path| named(root, path);
     for (dir, e) in &found.unreadable {
         eprintln!("failed: {}\nerror:   {e}", label(dir));
     }
     // Each file holding a problem, once, by its canonical path.
     let mut failed: HashSet<PathBuf> = HashSet::new();
-    for file in top_files(&found.files, root) {
+    let held = crate::project::root_of(root);
+    for file in top_files(&found.files, &held) {
         let label = label(&file);
-        match check_located(&file, Some(root), &label) {
+        match check_located(&file, Some(&held), &label) {
             Ok(located) => failed.extend(located.into_iter().map(|e| {
                 let at = e.file.unwrap_or_else(|| file.clone());
                 std::fs::canonicalize(&at).unwrap_or(at)
@@ -80,6 +77,7 @@ mod tests {
     use super::*;
 
     const VALID: &str = "[\"PhysicsConfig\",{\"$id\":\"phys\"}]\n";
+    const APP: &str = "[\"AppConfig\",{\"name\":\"Arena\"}]\n";
     const INVALID: &str = "[\"NotARealAssetType\",{\"$id\":\"x\"}]\n";
 
     fn write(root: &Path, rel: &str, contents: &str) {
@@ -117,17 +115,17 @@ mod tests {
     #[test]
     fn check_tree_passes_when_every_file_does() {
         let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "app.jsonl", VALID);
-        write(dir.path(), "kits/physics.jsonl", VALID);
+        write(dir.path(), "app.jsonl", APP);
+        write(dir.path(), "assets/kits/physics.jsonl", VALID);
         check_tree(dir.path()).unwrap();
     }
 
     #[test]
     fn check_tree_counts_the_files_that_fail() {
         let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "app.jsonl", VALID);
-        write(dir.path(), "kits/bad.jsonl", INVALID);
-        write(dir.path(), "kits/worse.jsonl", INVALID);
+        write(dir.path(), "app.jsonl", APP);
+        write(dir.path(), "assets/kits/bad.jsonl", INVALID);
+        write(dir.path(), "assets/kits/worse.jsonl", INVALID);
         let err = check_tree(dir.path()).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidData);
         assert!(err.to_string().contains("2 of 3"), "{err}");
@@ -138,9 +136,9 @@ mod tests {
     fn check_tree_fails_on_an_unreadable_directory_but_checks_the_rest() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "app.jsonl", VALID);
-        write(dir.path(), "locked/kit.jsonl", VALID);
-        let locked = dir.path().join("locked");
+        write(dir.path(), "app.jsonl", APP);
+        write(dir.path(), "assets/locked/kit.jsonl", VALID);
+        let locked = dir.path().join("assets/locked");
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
         let result = check_tree(dir.path());
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -151,11 +149,11 @@ mod tests {
     #[test]
     fn check_tree_resolves_includes_against_the_root() {
         let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "kits/physics.jsonl", VALID);
+        write(dir.path(), "assets/kits/physics.jsonl", VALID);
         write(
             dir.path(),
-            "apps/arena.jsonl",
-            "[\"Include\",{\"path\":\"kits/physics.jsonl\"}]\n",
+            "arena.jsonl",
+            "[\"AppConfig\",{\"name\":\"Arena\"}]\n[\"Include\",{\"path\":\"assets/kits/physics.jsonl\"}]\n",
         );
         check_tree(dir.path()).unwrap();
     }
@@ -166,11 +164,11 @@ mod tests {
         write(
             dir.path(),
             "app.jsonl",
-            "[\"Material\",{\"$id\":\"warm\"}]\n[\"ProceduralMesh\",{\"$id\":\"cube\",\"generator\":\"box\"}]\n[\"Include\",{\"path\":\"parts/lamps.jsonl\"}]\n",
+            "[\"AppConfig\",{\"name\":\"Arena\"}]\n[\"Material\",{\"$id\":\"warm\"}]\n[\"ProceduralMesh\",{\"$id\":\"cube\",\"generator\":\"box\"}]\n[\"Include\",{\"path\":\"assets/parts/lamps.jsonl\"}]\n",
         );
         write(
             dir.path(),
-            "parts/lamps.jsonl",
+            "assets/parts/lamps.jsonl",
             "[\"Prop\",{\"mesh\":\"cube\",\"material\":\"warm\"}]\n",
         );
         check_tree(dir.path()).unwrap();
@@ -182,16 +180,16 @@ mod tests {
         write(
             dir.path(),
             "app.jsonl",
-            "[\"Include\",{\"path\":\"kits/bad.jsonl\"}]\n",
+            "[\"AppConfig\",{\"name\":\"Arena\"}]\n[\"Include\",{\"path\":\"assets/kits/bad.jsonl\"}]\n",
         );
         write(
             dir.path(),
             "other.jsonl",
-            "[\"Include\",{\"path\":\"kits/bad.jsonl\"}]\n",
+            "[\"AppConfig\",{\"name\":\"Arena\"}]\n[\"Include\",{\"path\":\"assets/kits/bad.jsonl\"}]\n",
         );
         write(
             dir.path(),
-            "kits/bad.jsonl",
+            "assets/kits/bad.jsonl",
             "[\"Prop\",{\"mesh\":\"nowhere\"}]\n",
         );
         let err = check_tree(dir.path()).unwrap_err();
@@ -204,7 +202,9 @@ mod tests {
         write(dir.path(), "notes.txt", "");
         let err = check_tree(dir.path()).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::NotFound);
-        let err = check_tree(&dir.path().join("assets")).unwrap_err();
-        assert!(err.to_string().contains("folder here"), "{err}");
+        // A file at the top that is no application's is not the project's.
+        write(dir.path(), "events.jsonl", INVALID);
+        let err = check_tree(dir.path()).unwrap_err();
+        assert!(err.to_string().contains("none in assets/"), "{err}");
     }
 }

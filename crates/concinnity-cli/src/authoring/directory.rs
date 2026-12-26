@@ -45,7 +45,8 @@ pub(super) fn expand_directories<T: AsRef<str>>(
             ));
         }
         let mut files = files_under(root, world_path, target)?;
-        let included = includes(world_path, root);
+        let held = crate::project::root_of(root);
+        let included = includes(world_path, &held);
         files.retain(|file| {
             let new = !file.canonicalize().is_ok_and(|f| included.contains(&f));
             if !new {
@@ -54,7 +55,7 @@ pub(super) fn expand_directories<T: AsRef<str>>(
             }
             new
         });
-        for file in top_files(&files, root) {
+        for file in top_files(&files, &held) {
             expanded.targets.push(target_name(root, target, &file));
         }
     }
@@ -136,36 +137,47 @@ mod tests {
     #[test]
     fn a_directory_adds_each_file_under_it_once() {
         let tree = project();
-        tree.write("props/b.jsonl", "");
-        tree.write("props/a/deep.jsonl", "");
-        tree.write("props/notes.txt", "not an asset file");
-        add(&tree, "props/", None).unwrap();
-        assert_eq!(included(&tree), ["props/a/deep.jsonl", "props/b.jsonl"]);
+        tree.write("assets/props/b.jsonl", "");
+        tree.write("assets/props/a/deep.jsonl", "");
+        tree.write("assets/props/notes.txt", "not an asset file");
+        add(&tree, "assets/props/", None).unwrap();
+        assert_eq!(
+            included(&tree),
+            ["assets/props/a/deep.jsonl", "assets/props/b.jsonl"]
+        );
 
-        tree.write("props/c.jsonl", "");
-        let report = add(&tree, "./props", None).unwrap();
+        tree.write("assets/props/c.jsonl", "");
+        let report = add(&tree, "./assets/props", None).unwrap();
         assert_eq!(
             report,
             [
-                "Already includes props/a/deep.jsonl",
-                "Already includes props/b.jsonl",
+                "Already includes assets/props/a/deep.jsonl",
+                "Already includes assets/props/b.jsonl",
                 "Added Include"
             ]
         );
         assert_eq!(
             included(&tree),
-            ["props/a/deep.jsonl", "props/b.jsonl", "props/c.jsonl"]
+            [
+                "assets/props/a/deep.jsonl",
+                "assets/props/b.jsonl",
+                "assets/props/c.jsonl"
+            ]
         );
     }
 
     #[test]
-    fn the_project_directory_leaves_out_the_application() {
+    fn the_assets_folder_leaves_out_the_file_added_to() {
         let tree = project();
-        tree.write("lights.jsonl", "");
-        // No build writes into the project, so every folder in it is authored.
-        tree.write("data/built.jsonl", "");
-        add(&tree, ".", None).unwrap();
-        assert_eq!(included(&tree), ["data/built.jsonl", "lights.jsonl"]);
+        tree.write("assets/lights.jsonl", "");
+        // No build writes into the assets, so every folder in there is authored.
+        tree.write("assets/data/built.jsonl", "");
+        tree.write("assets/all.jsonl", "");
+        let all = tree.join("assets/all.jsonl");
+        let report = add_in(tree.path(), &all, None, &["assets"], None, None).unwrap();
+        assert_eq!(report, ["Added Include", "Added Include"]);
+        let all = std::fs::read_to_string(all).unwrap();
+        assert!(!all.contains("all.jsonl"), "{all}");
     }
 
     // Loading a file twice would double its entries.
@@ -173,37 +185,43 @@ mod tests {
     fn a_file_included_already_is_not_included_again() {
         let include = |path: &str| format!("[\"Include\",{{\"path\":\"{path}\"}}]\n");
         let tree = project();
-        tree.write("ui/a.jsonl", include("ui/b.jsonl"));
-        tree.write("ui/b.jsonl", "[\"TextLabel\",{\"content\":\"Hi\"}]\n");
-        add(&tree, "ui", None).unwrap();
-        assert_eq!(included(&tree), ["ui/a.jsonl"], "a brings b");
+        tree.write("assets/ui/a.jsonl", include("assets/ui/b.jsonl"));
+        tree.write(
+            "assets/ui/b.jsonl",
+            "[\"TextLabel\",{\"content\":\"Hi\"}]\n",
+        );
+        add(&tree, "assets/ui", None).unwrap();
+        assert_eq!(included(&tree), ["assets/ui/a.jsonl"], "a brings b");
 
         // The application reaches every file but one, each spelled its own way.
-        tree.write("kit.jsonl", include("./ui/a.jsonl"));
-        tree.write("app.jsonl", format!("{APP}{}", include("./kit.jsonl")));
-        tree.write("ui/c.jsonl", "");
+        tree.write("assets/kit.jsonl", include("./assets/ui/a.jsonl"));
+        tree.write(
+            "app.jsonl",
+            format!("{APP}{}", include("./assets/kit.jsonl")),
+        );
+        tree.write("assets/ui/c.jsonl", "");
         assert_eq!(
-            add(&tree, ".", None).unwrap(),
+            add(&tree, "assets", None).unwrap(),
             [
-                "Already includes kit.jsonl",
-                "Already includes ui/a.jsonl",
-                "Already includes ui/b.jsonl",
+                "Already includes assets/kit.jsonl",
+                "Already includes assets/ui/a.jsonl",
+                "Already includes assets/ui/b.jsonl",
                 "Added Include"
             ]
         );
-        assert_eq!(included(&tree), ["./kit.jsonl", "ui/c.jsonl"]);
+        assert_eq!(included(&tree), ["./assets/kit.jsonl", "assets/ui/c.jsonl"]);
     }
 
     #[test]
     fn a_directory_outside_the_assets_folder_is_refused() {
         let tree = project();
-        tree.write("props/a.jsonl", "");
+        tree.write("assets/props/a.jsonl", "");
         let outside = TempTree::new();
         outside.write("kit/b.jsonl", "");
         let before = app(&tree);
         for dir in [
             outside.join("kit").to_str().unwrap().to_string(),
-            "props/../..".to_string(),
+            "assets/..".to_string(),
         ] {
             let e = add(&tree, &dir, None).unwrap_err().to_string();
             assert!(e.contains("not in the project's assets folder"), "{e}");
@@ -211,26 +229,26 @@ mod tests {
         assert_eq!(app(&tree), before);
 
         // Named from its own root, one in there is added as its lines name it.
-        let dir = tree.join("props").to_str().unwrap().to_string();
+        let dir = tree.join("assets/props").to_str().unwrap().to_string();
         add(&tree, &dir, None).unwrap();
-        assert_eq!(included(&tree), ["props/a.jsonl"]);
+        assert_eq!(included(&tree), ["assets/props/a.jsonl"]);
     }
 
     #[test]
     fn a_directory_that_cannot_be_added_changes_nothing() {
         let tree = project();
-        std::fs::create_dir(tree.join("empty")).unwrap();
-        tree.write("props/a.jsonl", "");
-        tree.write("apps/a.jsonl", "");
-        tree.write("apps/other.jsonl", APP);
+        std::fs::create_dir_all(tree.join("assets/empty")).unwrap();
+        tree.write("assets/props/a.jsonl", "");
+        tree.write("assets/apps/a.jsonl", "");
+        tree.write("assets/apps/other.jsonl", APP);
 
-        let e = add(&tree, "empty", None).unwrap_err();
+        let e = add(&tree, "assets/empty", None).unwrap_err();
         assert!(e.to_string().contains("no .jsonl files"), "{e}");
-        let e = add(&tree, "props", Some("lamp")).unwrap_err();
+        let e = add(&tree, "assets/props", Some("lamp")).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::InvalidInput, "{e}");
-        let e = add(&tree, "apps", None).unwrap_err();
+        let e = add(&tree, "assets/apps", None).unwrap_err();
         assert!(
-            e.to_string().contains("apps/other.jsonl declares"),
+            e.to_string().contains("assets/apps/other.jsonl declares"),
             "names the application: {e}"
         );
         assert_eq!(app(&tree), APP);
@@ -241,20 +259,20 @@ mod tests {
     fn a_directory_that_cannot_be_read_throughout_adds_nothing() {
         use std::os::unix::fs::PermissionsExt;
         let tree = project();
-        tree.write("props/a.jsonl", "");
-        tree.write("props/locked/b.jsonl", "");
-        let locked = tree.join("props/locked");
+        tree.write("assets/props/a.jsonl", "");
+        tree.write("assets/props/locked/b.jsonl", "");
+        let locked = tree.join("assets/props/locked");
         let mode = |mode| {
             std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).unwrap();
         };
         mode(0o000);
         // Root reads it all the same, so there is nothing to refuse.
         let readable = std::fs::read_dir(&locked).is_ok();
-        let added = add(&tree, "props", None);
+        let added = add(&tree, "assets/props", None);
         mode(0o755);
         if !readable {
             let e = added.unwrap_err();
-            assert!(e.to_string().contains("props/locked"), "{e}");
+            assert!(e.to_string().contains("assets/props/locked"), "{e}");
             assert_eq!(app(&tree), APP);
         }
     }

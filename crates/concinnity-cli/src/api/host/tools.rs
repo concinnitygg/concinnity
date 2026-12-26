@@ -54,7 +54,7 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
             optional(
                 "file",
                 Kind::Name,
-                "A .jsonl file to open, relative to the project folder, such as `assets/arena.jsonl`. Defaults to the project's application.",
+                "A .jsonl file to open, relative to the project folder, such as `arena.jsonl`. Defaults to the project's application.",
             ),
             optional(
                 "app",

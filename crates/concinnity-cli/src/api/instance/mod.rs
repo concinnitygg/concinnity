@@ -110,8 +110,9 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, folder: &Path) -> 
                  server; stop it and run `cn serve --dev`"
             )));
         }
-        // Started in the home directory, it brings the server no project.
-        if !crate::per_user::is_home(folder) {
+        // Started in the home directory or the tool's own folder, it brings the
+        // server no project.
+        if !crate::per_user::is_no_project(folder) {
             running.join(folder).map_err(|e| {
                 io::Error::new(
                     e.kind(),
@@ -203,7 +204,7 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, folder: &Path) -> io::Res
     if let Some(mut running) = record.as_deref().and_then(record::running) {
         drop(startup);
         // Named once, so the calls that follow do not need the folder to last.
-        if !crate::per_user::is_home(&folder)
+        if !crate::per_user::is_no_project(&folder)
             && let Err(e) = running.join(&folder)
         {
             eprintln!("The running server did not take {}: {e}", folder.display());
@@ -289,7 +290,7 @@ fn host(
 ) -> Host<impl FnMut(&SessionSpec) -> io::Result<Spawned>> {
     crate::project::close();
     let folder = folder.to_path_buf();
-    let start = (!crate::per_user::is_home(&folder)).then(|| folder.clone());
+    let start = (!crate::per_user::is_no_project(&folder)).then(|| folder.clone());
     let projects = Projects::new(start);
     projects.configure(&hosting.settings.projects);
     Host::new(

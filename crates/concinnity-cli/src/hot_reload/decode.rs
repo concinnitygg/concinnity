@@ -182,7 +182,7 @@ pub(super) fn decode_asset_batch(
     // Helper: fetch (or parse + cache) the glTF doc for `source`. Returns a
     // cloned `GltfDoc`: the parsed document is reference-counted internally
     // and the resolved buffers are `Arc`-backed, so the clone is cheap.
-    let root = crate::project::content_root();
+    let root = crate::project::root();
     let load_glb = |source: &str| -> Result<concinnity_cook::import::gltf_source::GltfDoc, String> {
         if let Some(doc) = parsed_glb_cache
             .lock()
@@ -191,7 +191,7 @@ pub(super) fn decode_asset_batch(
         {
             return Ok(doc.clone());
         }
-        let doc = concinnity_cook::import::glb::parse_glb(source, root.as_deref())?;
+        let doc = concinnity_cook::import::glb::parse_glb(source, root.as_ref())?;
         parsed_glb_cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -225,7 +225,7 @@ pub(super) fn decode_asset_batch(
                 concinnity_cook::compile::texture::decode_source(
                     &entry.source,
                     entry.image_index,
-                    root.as_deref(),
+                    root.as_ref(),
                 )
                 .map_err(|e| e.to_string())
             };

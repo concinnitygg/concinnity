@@ -9,17 +9,18 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use super::area::{self, AREAS};
+use super::area;
 use super::lock;
-use super::provider::{Wants, in_project, project_path};
+use super::provider::{in_project, project_path};
 use super::scope::{FOLDS_CASE, Scope};
 use crate::authoring::named;
 use crate::command::App;
+use crate::project::Layout;
 
 /// What one task holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::api) struct Claim {
-    /// Its areas, by name.
+    /// Its areas, each by its folder, as the project names it.
     pub(super) areas: BTreeSet<String>,
     /// Its loose files, as the project names them.
     pub(super) files: BTreeSet<String>,
@@ -29,50 +30,43 @@ impl Claim {
     /// Whether it holds the project's file at `path`, which on a system whose
     /// file names ignore case is matched so too.
     pub(super) fn covers(&self, path: &str) -> bool {
-        let file = |held: &String| {
-            if FOLDS_CASE {
-                held.eq_ignore_ascii_case(path)
-            } else {
-                held == path
-            }
-        };
-        self.files.iter().any(file) || area::area_of(path).is_some_and(|a| self.areas.contains(&a))
+        self.files.iter().any(|held| same(held, path))
+            || self.areas.iter().any(|area| {
+                path.split_at_checked(area.len())
+                    .is_some_and(|(top, rest)| {
+                        same(top, area) && rest.starts_with('/') && rest.len() > 1
+                    })
+            })
     }
 
     /// What it holds, as other agents are told of it.
     pub(super) fn parts(&self) -> Vec<String> {
-        self.areas
-            .iter()
-            .map(|area| format!("{AREAS}/{area}"))
-            .chain(self.files.iter().cloned())
-            .collect()
+        self.areas.iter().chain(&self.files).cloned().collect()
     }
 
     /// The first area or file it shares with `other`, files matched as the
     /// system matches file names.
     fn shared(&self, other: &Self) -> Option<String> {
-        let same = |a: &String, b: &String| {
-            if FOLDS_CASE {
-                a.eq_ignore_ascii_case(b)
-            } else {
-                a == b
-            }
-        };
-        self.areas
-            .intersection(&other.areas)
-            .map(|a| format!("{AREAS}/{a}"))
-            .chain(
-                self.files
-                    .iter()
-                    .filter(|file| other.files.iter().any(|theirs| same(file, theirs)))
-                    .cloned(),
-            )
-            .next()
+        let mut areas = self.areas.intersection(&other.areas);
+        let mut files = self
+            .files
+            .iter()
+            .filter(|file| other.files.iter().any(|theirs| same(file, theirs)));
+        areas.next().or_else(|| files.next()).cloned()
     }
 
     fn take(&mut self, other: Self) {
         self.areas.extend(other.areas);
         self.files.extend(other.files);
+    }
+}
+
+// Whether `a` and `b` are one path to the system.
+fn same(a: &str, b: &str) -> bool {
+    if FOLDS_CASE {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
     }
 }
 
@@ -91,9 +85,10 @@ pub(in crate::api) struct Ask {
 }
 
 impl Ask {
-    /// The areas and files it names, each as `areas/NAME` or the file as the
-    /// project names it, folded to lowercase where file names ignore case.
-    pub(super) fn parts(&self) -> BTreeSet<String> {
+    /// The areas and files it names in the project at `at`, each area by its
+    /// folder, as the project names them, folded to lowercase where file names
+    /// ignore case.
+    pub(super) fn parts(&self, at: &Layout) -> BTreeSet<String> {
         let fold = |part: String| {
             if FOLDS_CASE {
                 part.to_ascii_lowercase()
@@ -104,7 +99,7 @@ impl Ask {
         self.new_areas
             .iter()
             .chain(&self.areas)
-            .map(|a| format!("{AREAS}/{a}"))
+            .map(|name| area::folder_of(at, name))
             .chain(
                 self.files
                     .iter()
@@ -138,10 +133,11 @@ struct Held {
 pub(super) struct Claims(Mutex<Vec<Held>>);
 
 impl Claims {
-    /// Grant `ask` to the task of run `run` in the assets folder `folder` of
-    /// the project at `project`, all or nothing, and make its new areas, and the application of a project that
-    /// has none yet. New areas join the application in the file `app`, which
-    /// the prompt is about, or the project's only one.
+    /// Grant `ask` to the task of run `run` in the project of `scope`, which
+    /// its agents may write within, all or nothing, and make its new areas, and
+    /// the application of a project that has none yet. New areas join the
+    /// application in the file `app`, which the prompt is about, or the
+    /// project's only one.
     ///
     /// # Errors
     ///
@@ -150,14 +146,14 @@ impl Claims {
     /// for a new area, the application's file.
     pub(super) fn grant(
         &self,
-        project: &Path,
-        folder: &Path,
         app: Option<&str>,
         run: &str,
         ask: &Ask,
         scope: &Scope,
     ) -> Result<Granted, String> {
-        let wanted = wanted(folder, ask, scope)?;
+        let at = scope.layout();
+        let folder = at.root();
+        let wanted = wanted(ask, scope)?;
         // The walk that finds the application is made before the claims are
         // locked, and not at all when the ask neither joins nor starts it.
         let joins = !ask.new_areas.is_empty() || !area::has_app(folder);
@@ -173,7 +169,7 @@ impl Claims {
             ));
         }
         let (wrote, started) = match found {
-            Some(found) => join(&held, project, folder, app, run, &ask.new_areas, found)?,
+            Some(found) => join(&held, at, app, run, &ask.new_areas, found)?,
             None => (Vec::new(), false),
         };
         let claim = if let Some(h) = held.iter_mut().find(|h| h.run == run) {
@@ -219,19 +215,18 @@ impl Claims {
     }
 }
 
-// Make areas `new` for run `run` and join them to the project at `folder`'s
-// application, `chosen` or its only one, found as `app`, starting the
-// application of a new project:
-// the files written, and whether it started one.
+// Make areas `new` for run `run` and join them to the application of the project
+// at `at`, `chosen` or its only one, found as `app`, starting the application of
+// a new project: the files written, and whether it started one.
 fn join(
     held: &[Held],
-    project: &Path,
-    folder: &Path,
+    at: &Layout,
     chosen: Option<&str>,
     run: &str,
     new: &[String],
     app: Result<Option<App>, String>,
 ) -> Result<(Vec<String>, bool), String> {
+    let folder = at.root();
     // A project with no application is looked at again now that no other task
     // can be starting it.
     let app = match app {
@@ -247,7 +242,7 @@ fn join(
     // writing meanwhile.
     let app = match app {
         Some(app) => app.path,
-        None => area::app_file(project, folder, chosen)?,
+        None => area::app_file(folder, chosen)?,
     };
     let name = named(folder, &app);
     if let Some(other) = held
@@ -261,10 +256,10 @@ fn join(
         ));
     }
     // The first task of a new project starts its application.
-    let started = starts.then(|| area::start(project, folder)).transpose()?;
+    let started = starts.then(|| area::start(folder)).transpose()?;
     let app = started.as_ref().map_or(app, |new| folder.join(&new.file));
     let name = named(folder, &app);
-    match area::create(folder, &app, new) {
+    match area::create(at, &app, new) {
         Ok(mut wrote) => {
             if !wrote.contains(&name) {
                 wrote.push(name);
@@ -280,41 +275,21 @@ fn join(
     }
 }
 
-/// Whether the agent may do what it `wants` in the project at `folder`, whose
-/// task holds `claim` and may write within `scope`: the project's file it
-/// writes, as the project names it, or why it may not. Only a write may be
-/// allowed: one to a file the claim holds.
-pub(super) fn permitted(
-    wants: &Wants,
-    folder: &Path,
-    claim: &Claim,
-    scope: &Scope,
-) -> Result<String, String> {
-    let path = match wants {
-        // A read in the project never asks; only one outside it does.
-        Wants::Read => {
-            return Err(
-                "that read reaches outside the project; read only the project's files".to_string(),
-            );
-        }
-        Wants::Other(tool) => return Err(format!("{tool} is not a tool this task may run")),
-        Wants::Write(None) => return Err("the write names no file".to_string()),
-        Wants::Write(Some(path)) => path,
-    };
+/// Whether the agent may write the file at `path`, whose task holds `claim` and
+/// may write within `scope`: that file as the project names it, or why it may
+/// not. Only one the claim holds may be written.
+pub(super) fn writable(path: &str, claim: &Claim, scope: &Scope) -> Result<String, String> {
     // The agent names every file in full; a relative name would be judged by
     // where the server runs, not where the write lands.
     if !Path::new(path).is_absolute() {
         return Err(format!("{path} is not a full path; name the file in full"));
     }
-    let path = project_path(path, folder);
+    let path = project_path(path, scope.layout().root());
     if !in_project(Path::new(&path)) {
         return Err(format!("{path} is outside the project"));
     }
     if !scope.allows(&path) {
-        return Err(format!(
-            "{path} is not a file an agent may write: only `.jsonl` files, `.hlsl` \
-             shaders and the story files the application names"
-        ));
+        return Err(scope.unwritable(&path));
     }
     if claim.covers(&path) {
         return Ok(path);
@@ -322,11 +297,7 @@ pub(super) fn permitted(
     let holding = if claim == &Claim::default() {
         "you hold nothing yet".to_string()
     } else {
-        let areas: Vec<String> = claim
-            .areas
-            .iter()
-            .map(|a| format!("{AREAS}/{a}/"))
-            .collect();
+        let areas: Vec<String> = claim.areas.iter().map(|area| format!("{area}/")).collect();
         let held: Vec<&str> = areas
             .iter()
             .map(String::as_str)
@@ -353,13 +324,13 @@ fn project_file(file: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-/// `ask` as a claim, once each part of it may be held in the project at
-/// `folder`.
+/// `ask` as a claim, once each part of it may be held in the project of `scope`.
 ///
 /// # Errors
 ///
 /// Why a part of it may not be held, or that it names nothing.
-pub(super) fn wanted(folder: &Path, ask: &Ask, scope: &Scope) -> Result<Claim, String> {
+pub(super) fn wanted(ask: &Ask, scope: &Scope) -> Result<Claim, String> {
+    let at = scope.layout();
     let mut claim = Claim::default();
     for (name, new) in ask
         .new_areas
@@ -373,31 +344,31 @@ pub(super) fn wanted(folder: &Path, ask: &Ask, scope: &Scope) -> Result<Claim, S
                  starting with a letter, at most 32"
             ));
         }
-        if new && !area::is_free(folder, name) {
+        if new && !area::is_free(at, name) {
             return Err(format!(
                 "area {name} is there already; claim it under `areas`"
             ));
         }
-        if !new && !area::exists(folder, name) {
+        if !new && !area::exists(at, name) {
             return Err(format!(
                 "there is no area {name}; claim it under `new_areas` to make it"
             ));
         }
-        if !claim.areas.insert(name.clone()) {
+        if !claim.areas.insert(area::folder_of(at, name)) {
             return Err(format!("area {name} is named twice"));
         }
     }
     for asked in &ask.files {
         let file =
             project_file(asked).ok_or_else(|| format!("{asked} is not a file in the project"))?;
-        if area::in_areas(&file).is_some() {
-            return Err(format!("{file} is in {AREAS}/; claim its area instead"));
+        if area::in_areas(at, &file).is_some() {
+            return Err(format!(
+                "{file} is in {}/; claim its area instead",
+                area::areas_in(at)
+            ));
         }
         if !scope.allows(&file) {
-            return Err(format!(
-                "{file} is not a file an agent may write: only `.jsonl` files, `.hlsl` \
-                 shaders and the story files the application names"
-            ));
+            return Err(scope.unwritable(&file));
         }
         claim.files.insert(file);
     }
@@ -412,6 +383,7 @@ mod tests {
     use concinnity_testing::TempTree;
 
     use super::*;
+    use crate::api::agent::scope::tests::scope;
 
     const APP: &str = "[\"AppConfig\",{\"name\":\"arena\"}]\n";
 
@@ -427,22 +399,23 @@ mod tests {
     fn project() -> TempTree {
         let tree = TempTree::new();
         tree.write("app.jsonl", APP);
-        tree.write("areas/hall/hall.jsonl", "");
+        tree.write("assets/areas/hall/hall.jsonl", "");
         tree
     }
 
     #[test]
     fn a_claim_covers_its_areas_and_its_files() {
         let claim = Claim {
-            areas: BTreeSet::from(["market".to_string()]),
+            areas: BTreeSet::from(["assets/areas/market".to_string()]),
             files: BTreeSet::from(["app.jsonl".to_string()]),
         };
-        assert!(claim.covers("areas/market/market.jsonl"));
-        assert!(claim.covers("areas/market/stalls/a.jsonl"));
+        assert!(claim.covers("assets/areas/market/market.jsonl"));
+        assert!(claim.covers("assets/areas/market/stalls/a.jsonl"));
         assert!(claim.covers("app.jsonl"));
-        assert!(!claim.covers("areas/hall/hall.jsonl"));
-        assert!(!claim.covers("areas/market"));
-        assert!(!claim.covers("scenes/app.jsonl"));
+        assert!(!claim.covers("assets/areas/hall/hall.jsonl"));
+        assert!(!claim.covers("assets/areas/market"));
+        assert!(!claim.covers("assets/areas/market-2/a.jsonl"));
+        assert!(!claim.covers("assets/scenes/app.jsonl"));
     }
 
     #[test]
@@ -451,49 +424,47 @@ mod tests {
         let claims = Claims::default();
         let granted = claims
             .grant(
-                tree.path(),
-                tree.path(),
                 None,
                 "1",
                 &ask(&["market"], &["hall"], &["app.jsonl"]),
-                &Scope::default(),
+                &scope(tree.path()),
             )
             .unwrap();
-        assert_eq!(granted.wrote, ["areas/market/market.jsonl", "app.jsonl"]);
-        assert!(granted.claim.covers("areas/hall/x.jsonl"));
+        assert_eq!(
+            granted.wrote,
+            ["assets/areas/market/market.jsonl", "app.jsonl"]
+        );
+        assert!(granted.claim.covers("assets/areas/hall/x.jsonl"));
         assert_eq!(claims.held("1"), granted.claim);
         // A second call adds to what is held.
         let more = claims
-            .grant(
-                tree.path(),
-                tree.path(),
-                None,
-                "1",
-                &ask(&["lamps"], &[], &[]),
-                &Scope::default(),
-            )
+            .grant(None, "1", &ask(&["lamps"], &[], &[]), &scope(tree.path()))
             .unwrap();
         assert!(
-            more.claim.covers("areas/hall/x.jsonl") && more.claim.covers("areas/lamps/l.jsonl")
+            more.claim.covers("assets/areas/hall/x.jsonl")
+                && more.claim.covers("assets/areas/lamps/l.jsonl")
         );
     }
 
     #[test]
     fn the_first_claim_in_a_new_project_starts_its_application() {
         let claims = Claims::default();
-        let scope = Scope::default();
         let tree = TempTree::new();
         tree.write("garden/notes.txt", "");
         let root = tree.join("garden");
-        let grant = |run: &str, ask: &Ask| claims.grant(&root, &root, None, run, ask, &scope);
+        let scope = scope(&root);
+        let grant = |run: &str, ask: &Ask| claims.grant(None, run, ask, &scope);
         let granted = grant("1", &ask(&["market"], &[], &[])).unwrap();
-        assert_eq!(granted.wrote, ["areas/market/market.jsonl", "garden.jsonl"]);
+        assert_eq!(
+            granted.wrote,
+            ["assets/areas/market/market.jsonl", "garden.jsonl"]
+        );
         let app = std::fs::read_to_string(root.join("garden.jsonl")).unwrap();
         let lines: Vec<&str> = app.lines().collect();
         assert!(lines[0].starts_with("[\"AppConfig\""), "{app}");
         assert_eq!(
             lines[1..],
-            [r#"["Include",{"path":"areas/market/market.jsonl"}]"#]
+            [r#"["Include",{"path":"assets/areas/market/market.jsonl"}]"#]
         );
         assert!(granted.started);
         // The next one joins it.
@@ -505,14 +476,7 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         std::fs::create_dir(&root).unwrap();
         let granted = Claims::default()
-            .grant(
-                &root,
-                &root,
-                None,
-                "1",
-                &ask(&[], &[], &["sky.jsonl"]),
-                &scope,
-            )
+            .grant(None, "1", &ask(&[], &[], &["assets/sky.jsonl"]), &scope)
             .unwrap();
         assert_eq!(granted.wrote, ["garden.jsonl"]);
         assert!(area::has_app(&root));
@@ -530,8 +494,14 @@ mod tests {
                 ask(&["market"], &[], &["notes.txt"]),
                 "not a file an agent may write",
             ),
-            (ask(&[], &[], &["areas/hall/hall.jsonl"]), "claim its area"),
-            (ask(&[], &[], &["./areas/hall/x.jsonl"]), "claim its area"),
+            (
+                ask(&[], &[], &["assets/areas/hall/hall.jsonl"]),
+                "claim its area",
+            ),
+            (
+                ask(&[], &[], &["./assets/areas/hall/x.jsonl"]),
+                "claim its area",
+            ),
             (
                 ask(&[], &[], &["../app.jsonl"]),
                 "not a file in the project",
@@ -541,54 +511,33 @@ mod tests {
             (ask(&[], &[], &[]), "names nothing"),
         ] {
             let refused = claims
-                .grant(tree.path(), tree.path(), None, "1", &bad, &Scope::default())
+                .grant(None, "1", &bad, &scope(tree.path()))
                 .unwrap_err();
             assert!(refused.contains(why), "{refused}");
         }
         assert_eq!(claims.held("1"), Claim::default());
-        assert!(!tree.join("areas/market").exists());
+        assert!(!tree.join("assets/areas/market").exists());
     }
 
     #[test]
     fn a_new_area_waits_while_another_task_holds_the_applications_file() {
         let tree = project();
         let claims = Claims::default();
-        let scope = Scope::default();
+        let scope = scope(tree.path());
         claims
-            .grant(
-                tree.path(),
-                tree.path(),
-                None,
-                "7.1",
-                &ask(&[], &[], &["app.jsonl"]),
-                &scope,
-            )
+            .grant(None, "7.1", &ask(&[], &[], &["app.jsonl"]), &scope)
             .unwrap();
         let refused = claims
-            .grant(
-                tree.path(),
-                tree.path(),
-                None,
-                "7.2",
-                &ask(&["market"], &[], &[]),
-                &scope,
-            )
+            .grant(None, "7.2", &ask(&["market"], &[], &[]), &scope)
             .unwrap_err();
         assert!(
             refused.starts_with("app.jsonl is held by the task of run 7.1"),
             "{refused}"
         );
-        assert!(!tree.join("areas/market").exists());
+        assert!(!tree.join("assets/areas/market").exists());
         claims.release("7.1");
         claims
-            .grant(
-                tree.path(),
-                tree.path(),
-                None,
-                "7.2",
-                &ask(&["market"], &[], &[]),
-                &scope,
-            )
+            .grant(None, "7.2", &ask(&["market"], &[], &[]), &scope)
             .unwrap();
     }
 
@@ -597,95 +546,59 @@ mod tests {
         let tree = project();
         let granted = Claims::default()
             .grant(
-                tree.path(),
-                tree.path(),
                 None,
                 "1",
-                &ask(&[], &[], &["./scenes//hall.jsonl"]),
-                &Scope::default(),
+                &ask(&[], &[], &["./assets//scenes/hall.jsonl"]),
+                &scope(tree.path()),
             )
             .unwrap();
         assert_eq!(
             granted.claim.files,
-            BTreeSet::from(["scenes/hall.jsonl".to_string()])
+            BTreeSet::from(["assets/scenes/hall.jsonl".to_string()])
         );
-        assert!(granted.claim.covers("scenes/hall.jsonl"));
-        assert_eq!(granted.claim.covers("Scenes/Hall.jsonl"), FOLDS_CASE);
+        assert!(granted.claim.covers("assets/scenes/hall.jsonl"));
+        assert_eq!(granted.claim.covers("assets/Scenes/Hall.jsonl"), FOLDS_CASE);
     }
 
     #[test]
     fn a_clash_is_refused_naming_the_holder_until_it_lets_go() {
         let tree = project();
         let claims = Claims::default();
-        let scope = Scope::default();
+        let scope = scope(tree.path());
         claims
-            .grant(
-                tree.path(),
-                tree.path(),
-                None,
-                "1",
-                &ask(&[], &["hall"], &["app.jsonl"]),
-                &scope,
-            )
+            .grant(None, "1", &ask(&[], &["hall"], &["app.jsonl"]), &scope)
             .unwrap();
         let refused = claims
-            .grant(
-                tree.path(),
-                tree.path(),
-                None,
-                "2",
-                &ask(&["market"], &["hall"], &[]),
-                &scope,
-            )
+            .grant(None, "2", &ask(&["market"], &["hall"], &[]), &scope)
             .unwrap_err();
         assert!(
-            refused.contains("areas/hall is held by the task of run 1"),
+            refused.contains("assets/areas/hall is held by the task of run 1"),
             "{refused}"
         );
-        assert!(!tree.join("areas/market").exists());
+        assert!(!tree.join("assets/areas/market").exists());
         let refused = claims
-            .grant(
-                tree.path(),
-                tree.path(),
-                None,
-                "2",
-                &ask(&[], &[], &["app.jsonl"]),
-                &scope,
-            )
+            .grant(None, "2", &ask(&[], &[], &["app.jsonl"]), &scope)
             .unwrap_err();
         assert!(refused.contains("app.jsonl is held"), "{refused}");
-        let folded = claims.grant(
-            tree.path(),
-            tree.path(),
-            None,
-            "2",
-            &ask(&[], &[], &["App.jsonl"]),
-            &scope,
-        );
-        assert_eq!(folded.is_err(), FOLDS_CASE, "{folded:?}");
+        let folded = claims.grant(None, "2", &ask(&[], &[], &["App.jsonl"]), &scope);
+        // In another case it is not the application's own file, whether or not
+        // the file system folds case.
+        let folded = folded.unwrap_err();
+        assert!(folded.contains("not a file an agent may write"), "{folded}");
         // Another project's claims never clash.
         let other = project();
         claims
             .grant(
-                other.path(),
-                other.path(),
                 None,
                 "3",
                 &ask(&[], &["hall"], &[]),
-                &scope,
+                &self::scope(other.path()),
             )
             .unwrap();
         claims.release("1");
         assert_eq!(claims.held("1"), Claim::default());
         claims
-            .grant(
-                tree.path(),
-                tree.path(),
-                None,
-                "2",
-                &ask(&[], &["hall"], &[]),
-                &scope,
-            )
+            .grant(None, "2", &ask(&[], &["hall"], &[]), &scope)
             .unwrap();
     }
 
@@ -693,44 +606,40 @@ mod tests {
     fn a_write_is_allowed_only_where_the_claim_holds_it() {
         let tree = project();
         let folder = tree.path().canonicalize().unwrap();
-        let scope = Scope::default();
-        let write = |path: &str| Wants::Write(Some(folder.join(path).to_string_lossy().into()));
+        let scope = scope(tree.path());
+        let full = |path: &str| folder.join(path).to_string_lossy().into_owned();
         let claim = Claim {
-            areas: BTreeSet::from(["market".to_string()]),
+            areas: BTreeSet::from(["assets/areas/market".to_string()]),
             files: BTreeSet::from(["app.jsonl".to_string()]),
         };
-        let answer = |wants: &Wants, claim: &Claim| permitted(wants, &folder, claim, &scope).err();
-        assert_eq!(
-            permitted(&write("areas/market/market.jsonl"), &folder, &claim, &scope),
-            Ok("areas/market/market.jsonl".to_string())
-        );
-        assert_eq!(answer(&write("app.jsonl"), &claim), None);
-        let refused = answer(&write("areas/hall/hall.jsonl"), &claim).unwrap();
+        let write = |path: &str| writable(&full(path), &claim, &scope);
+        let index = "assets/areas/market/market.jsonl";
+        assert_eq!(write(index).as_deref(), Ok(index));
+        assert_eq!(write("app.jsonl").as_deref(), Ok("app.jsonl"));
+        let refused = write("assets/areas/hall/hall.jsonl").unwrap_err();
         assert!(
-            refused.contains("outside your claim (you hold areas/market/, app.jsonl)"),
+            refused.contains("outside your claim (you hold assets/areas/market/, app.jsonl)"),
             "{refused}"
         );
-        let refused = answer(&write("app.jsonl"), &Claim::default()).unwrap();
+        let refused = writable(&full("app.jsonl"), &Claim::default(), &scope).unwrap_err();
         assert!(refused.contains("you hold nothing yet"), "{refused}");
-        let refused = answer(&write("areas/market/notes.txt"), &claim).unwrap();
-        assert!(
-            refused.contains("not a file an agent may write"),
-            "{refused}"
-        );
+        for other in ["assets/areas/market/notes.txt", "new.jsonl", "src/main.rs"] {
+            let refused = write(other).unwrap_err();
+            assert!(
+                refused.contains("not a file an agent may write"),
+                "{refused}"
+            );
+        }
         let elsewhere = TempTree::new();
-        let outside = Wants::Write(Some(elsewhere.join("x.jsonl").to_string_lossy().into()));
-        let refused = answer(&outside, &claim).unwrap();
-        assert!(refused.contains("outside the project"), "{refused}");
-        let refused = answer(&write("../x.jsonl"), &claim).unwrap();
-        assert!(refused.contains("outside the project"), "{refused}");
-        let refused = answer(&Wants::Other("Bash".into()), &claim).unwrap();
-        assert!(refused.contains("not a tool"), "{refused}");
-        let refused = answer(&Wants::Read, &claim).unwrap();
-        assert!(refused.contains("outside the project"), "{refused}");
-        let refused = answer(&Wants::Write(Some("app.jsonl".into())), &claim).unwrap();
+        for outside in [
+            elsewhere.join("x.jsonl").to_string_lossy().into_owned(),
+            full("../x.jsonl"),
+        ] {
+            let refused = writable(&outside, &claim, &scope).unwrap_err();
+            assert!(refused.contains("outside the project"), "{refused}");
+        }
+        let refused = writable("app.jsonl", &claim, &scope).unwrap_err();
         assert!(refused.contains("not a full path"), "{refused}");
-        let refused = answer(&Wants::Write(None), &claim).unwrap();
-        assert!(refused.contains("names no file"), "{refused}");
     }
 
     #[test]
@@ -740,22 +649,25 @@ mod tests {
         let bench = "[\"AppConfig\",{\"name\":\"bench\"}]\n";
         tree.write("b.jsonl", bench);
         let claims = Claims::default();
-        let scope = Scope::default();
+        let scope = scope(tree.path());
         let grant = |app: Option<&str>| {
             let ask = ask(&["market"], &[], &[]);
-            claims.grant(tree.path(), tree.path(), app, "1", &ask, &scope)
+            claims.grant(app, "1", &ask, &scope)
         };
         let refused = grant(None).unwrap_err();
         assert!(refused.contains("several applications"), "{refused}");
         let refused = grant(Some("c.jsonl")).unwrap_err();
         assert_eq!(refused, "no application is in c.jsonl");
         let granted = grant(Some("b.jsonl")).unwrap();
-        assert_eq!(granted.wrote, ["areas/market/market.jsonl", "b.jsonl"]);
+        assert_eq!(
+            granted.wrote,
+            ["assets/areas/market/market.jsonl", "b.jsonl"]
+        );
         assert!(!granted.started);
         assert_eq!(std::fs::read_to_string(tree.join("a.jsonl")).unwrap(), APP);
         assert_eq!(
             std::fs::read_to_string(tree.join("b.jsonl")).unwrap(),
-            format!("{bench}[\"Include\",{{\"path\":\"areas/market/market.jsonl\"}}]\n")
+            format!("{bench}[\"Include\",{{\"path\":\"assets/areas/market/market.jsonl\"}}]\n")
         );
     }
 }

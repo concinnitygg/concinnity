@@ -10,7 +10,10 @@ use crate::authoring::source_args::sdf_volume_source_path;
 use crate::compile::sdf_field::compile_sdf_field;
 
 // The on-disk path of a raw `fragment_shader` arg, under the build's root.
-pub(super) fn resolve_source_path(raw: &str, ctx: &BuildCtx<'_>) -> std::path::PathBuf {
+pub(super) fn resolve_source_path(
+    raw: &str,
+    ctx: &BuildCtx<'_>,
+) -> std::io::Result<std::path::PathBuf> {
     concinnity_host::store::source::resolve(raw, ctx.root)
 }
 
@@ -46,7 +49,7 @@ impl crate::asset::BuildAsset for SdfVolume {
             )
         })?;
 
-        let source_path = resolve_source_path(&raw, ctx);
+        let source_path = resolve_source_path(&raw, ctx)?;
         let field = std::fs::read_to_string(&source_path).map_err(|e| {
             std::io::Error::new(
                 e.kind(),
@@ -99,8 +102,8 @@ impl crate::asset::BuildAsset for SdfVolume {
         let Some(raw) = sdf_volume_source_path(args) else {
             return SourceFiles::Only(Vec::new());
         };
-        let path = resolve_source_path(&raw, ctx);
-        SourceFiles::Only(path.exists().then_some(path).into_iter().collect())
+        let found = concinnity_host::store::source::find_existing(&raw, ctx.root);
+        SourceFiles::Only(found.into_iter().collect())
     }
 }
 
@@ -113,7 +116,7 @@ mod tests {
         serde_json::json!({ "fragment_shader": source })
     }
 
-    fn ctx(root: Option<&std::path::Path>) -> BuildCtx<'_> {
+    fn ctx(root: Option<&concinnity_host::store::source::Root>) -> BuildCtx<'_> {
         BuildCtx::new("blob", PlatformSet::single(Platform::Metal), root, &[])
     }
 
@@ -153,22 +156,20 @@ SdfSurface shade(float3 p, float3 n, SdfParams params, float time, float2 uv) {
     }
 
     // A relative path names a file under the root, whether or not it is there
-    // yet; an absolute one names itself; nothing is searched for by name.
+    // yet; one that is not in the root is refused; nothing is searched for by name.
     #[test]
     fn a_field_path_resolves_under_the_root() {
-        let root = std::path::Path::new("/p");
-        assert_eq!(
-            resolve_source_path("fields/chrome.hlsl", &ctx(Some(root))),
-            root.join("fields/chrome.hlsl")
-        );
-        assert_eq!(
-            resolve_source_path("chrome.hlsl", &ctx(Some(root))),
-            root.join("chrome.hlsl")
-        );
-        assert_eq!(
-            resolve_source_path("/abs/chrome.hlsl", &ctx(Some(root))),
-            std::path::Path::new("/abs/chrome.hlsl")
-        );
+        let dir = std::path::Path::new("/cn-none/p");
+        let root = concinnity_host::store::source::Root::at(dir);
+        for field in ["fields/chrome.hlsl", "chrome.hlsl"] {
+            assert_eq!(
+                resolve_source_path(field, &ctx(Some(&root))).unwrap(),
+                dir.join(field)
+            );
+        }
+        for field in ["/abs/chrome.hlsl", "../chrome.hlsl"] {
+            assert!(resolve_source_path(field, &ctx(Some(&root))).is_err());
+        }
     }
 
     // The cache keys on the field only once it exists.
@@ -177,11 +178,13 @@ SdfSurface shade(float3 p, float3 n, SdfParams params, float time, float2 uv) {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("fields")).unwrap();
         std::fs::write(dir.path().join("fields/chrome.hlsl"), FIELD).unwrap();
-        let files =
-            |field: &str| match SdfVolume::source_files(&args(field), &ctx(Some(dir.path()))) {
-                SourceFiles::Only(files) => files,
-                SourceFiles::Extra(_) => panic!("a volume names its only input"),
-            };
+        let files = |field: &str| match SdfVolume::source_files(
+            &args(field),
+            &ctx(Some(&concinnity_host::store::source::Root::at(dir.path()))),
+        ) {
+            SourceFiles::Only(files) => files,
+            SourceFiles::Extra(_) => panic!("a volume names its only input"),
+        };
         assert_eq!(
             files("fields/chrome.hlsl"),
             [dir.path().join("fields/chrome.hlsl")]

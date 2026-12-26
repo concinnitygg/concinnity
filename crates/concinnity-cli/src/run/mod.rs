@@ -343,7 +343,7 @@ mod tests {
             RunSource::of(Target::default(), true).unwrap(),
             RunSource::of(Target::default(), false).unwrap_err().kind(),
         );
-        let app = dir.write("assets/app.jsonl", "[\"AppConfig\"]\n");
+        let app = dir.write("app.jsonl", "[\"AppConfig\"]\n");
         let sources = [
             RunSource::of(Target::file(&named), false).unwrap(),
             RunSource::of(Target::default(), true).unwrap(),

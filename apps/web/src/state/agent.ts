@@ -287,7 +287,7 @@ export function stateLabel(state: RunState): string {
 // Where a run's task works, as its line says it: its first area's folder, or
 // its first file, and how many more it holds. Null before it claims anything.
 export function claimText(claim: Claim): string | null {
-  const held = [...claim.areas.map((area) => `areas/${area}`), ...claim.files];
+  const held = [...claim.areas, ...claim.files];
   if (held.length === 0) return null;
   return held.length === 1 ? held[0] : `${held[0]} +${held.length - 1}`;
 }

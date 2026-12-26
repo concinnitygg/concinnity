@@ -1,7 +1,8 @@
 // The `BuildAsset` impls of the resource assets whose payload is one call into
 // their compiler: the decoders and generators in `crate::compile`.
 
-use std::path::{Path, PathBuf};
+use concinnity_host::store::source::Root;
+use std::path::PathBuf;
 
 use concinnity_core::platform::{Platform, PlatformSet};
 
@@ -14,13 +15,13 @@ use crate::asset::{BuildAsset, BuildCtx, SourceFiles};
 
 // The files a resource keyed by `source` reads under `root`: the source itself,
 // the files a text `.gltf` names beside it, and a character model's own source.
-pub(super) fn source_files(args: &serde_json::Value, root: Option<&Path>) -> SourceFiles {
+pub(super) fn source_files(args: &serde_json::Value, root: Option<&Root>) -> SourceFiles {
     let source = args
         .get("source")
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty());
     let mut files: Vec<PathBuf> = source
-        .map(|s| concinnity_host::store::source::resolve(s, root))
+        .and_then(|s| concinnity_host::store::source::resolve(s, root).ok())
         .into_iter()
         .collect();
     if let Some(src) = source
@@ -177,7 +178,7 @@ impl BuildAsset for Font {
             args.get("path")
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty())
-                .map(|s| concinnity_host::store::source::resolve(s, ctx.root))
+                .and_then(|s| concinnity_host::store::source::resolve(s, ctx.root).ok())
                 .into_iter()
                 .collect(),
         )

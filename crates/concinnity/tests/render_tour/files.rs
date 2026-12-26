@@ -8,18 +8,18 @@ use concinnity_testing::TempTree;
 use concinnity_testing::fixtures::{glb, png};
 use serde_json::json;
 
-/// The world entries that name the files [`write`] puts beside it.
-pub(crate) const ENTRIES: &str = r#"["Shader",{"$id":"standard","fragment":"shaders/standard.hlsl"}]
-["Shader",{"$id":"banded","fragment":"shaders/banded.hlsl","vertex":"shaders/sway.hlsl","params":["bands","reach"]}]
-["Texture",{"$id":"checker","source":"textures/checker.png"}]
+/// The world entries that name the files [`write`] puts in the project.
+pub(crate) const ENTRIES: &str = r#"["Shader",{"$id":"standard","fragment":"assets/shaders/standard.hlsl"}]
+["Shader",{"$id":"banded","fragment":"assets/shaders/banded.hlsl","vertex":"assets/shaders/sway.hlsl","params":["bands","reach"]}]
+["Texture",{"$id":"checker","source":"assets/textures/checker.png"}]
 ["Material",{"$id":"checkered","albedo":"checker","roughness":0.6}]
 ["Material",{"$id":"swaying","shader":"banded","tint":[0.7,0.3,0.2],"params":{"bands":3.0,"reach":0.15}}]
-["Mesh",{"$id":"cone","source":"meshes/cone.glb"}]
+["Mesh",{"$id":"cone","source":"assets/meshes/cone.glb"}]
 ["Prop",{"mesh":"cone","material":"checkered","position":[1.4,0.0,-1.2]}]
-["SkinnedMesh",{"source":"meshes/spire.glb","material":"checkered","position":[3.6,0.0,-1.5]}]
+["SkinnedMesh",{"source":"assets/meshes/spire.glb","material":"checkered","position":[3.6,0.0,-1.5]}]
 ["Prop",{"mesh":"block","material":"swaying","position":[-3.6,0.5,-1.5]}]
-["ColorLut",{"source":"luts/warm.cube","strength":0.5}]
-["EnvironmentMap",{"source":"env/sky.hdr","prefilter_face_size":32,"irradiance_face_size":8,"prefilter_samples":16,"background":false}]
+["ColorLut",{"source":"assets/luts/warm.cube","strength":0.5}]
+["EnvironmentMap",{"source":"assets/env/sky.hdr","prefilter_face_size":32,"irradiance_face_size":8,"prefilter_samples":16,"background":false}]
 "#;
 
 // The engine's own lighting, which every material without a shader takes.

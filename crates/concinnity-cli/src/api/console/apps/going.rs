@@ -7,20 +7,20 @@ use std::path::{Path, PathBuf};
 
 use concinnity_cook::authoring::world::parse_world_lines;
 use concinnity_cook::build_only::include::{file_root, is_include};
-use concinnity_host::store::source::{marked_root, resolve};
+use concinnity_host::store::source::{joined, marked_root};
 use serde_json::Value;
 
 use super::under;
 use crate::api::agent::{MadeFiles, hash_file};
 use crate::authoring::{named, slashed};
-use crate::command::{apps_under, data_files};
+use crate::command::{apps_under, data_files, project_files};
 
 /// The project an application is deleted from.
 pub(super) struct Place {
+    /// Where its folder really is.
+    pub(super) root: PathBuf,
     /// The name of its assets folder.
-    pub(super) name: String,
-    /// Where that folder really is.
-    pub(super) assets: PathBuf,
+    pub(super) assets: String,
     /// Its archive, or `None` without one of its own.
     pub(super) archive: Option<PathBuf>,
 }
@@ -28,7 +28,7 @@ pub(super) struct Place {
 /// A file that goes with the application.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct File {
-    /// Its path in the assets folder.
+    /// Its path in the project.
     pub(super) path: String,
     pub(super) hash: String,
     /// Whether someone changed it since an agent did.
@@ -46,8 +46,7 @@ pub(super) struct Going {
 
 impl Place {
     /// What of the files `made` lists goes with the application at `app`,
-    /// whose file in the assets folder is, or was before it was archived,
-    /// `file`.
+    /// whose file in the project is, or was before it was archived, `file`.
     ///
     /// # Errors
     ///
@@ -81,10 +80,10 @@ impl Place {
         Ok(going)
     }
 
-    // The files of the project's other applications, each with what a person is told uses a
-    // file, the archived ones last.
+    // The files of the project's other applications, each with what a person is
+    // told uses a file, the archived ones last.
     fn others(&self, app: &Path) -> Vec<(PathBuf, String)> {
-        let live = apps_under(&self.assets);
+        let live = apps_under(&self.root);
         let archived = self.archive.as_deref().map_or_default(apps_under);
         live.into_iter()
             .map(|other| (other.path, other.name))
@@ -98,7 +97,7 @@ impl Place {
     }
 
     // The files that may go: each where it really is, with its path in the
-    // assets folder.
+    // project.
     fn candidates(
         &self,
         app: &Path,
@@ -129,14 +128,16 @@ impl Place {
             .collect()
     }
 
-    // Where the file at `path` in the assets folder is: none when it is not a
-    // file there of the project's own, but a link, in a library or gone.
+    // Where the file at `path` in the project is: none when it is not a file of
+    // the project's own in its assets folder, but a link, in a library or gone.
     fn own_file(&self, path: &str) -> Option<PathBuf> {
-        let at = under(&self.assets, path);
+        let assets = canonical(&self.root.join(&self.assets))?;
+        let inside = Path::new(path).strip_prefix(&self.assets).ok()?;
+        let at = under(&assets, &inside.to_string_lossy());
         let own = at.symlink_metadata().is_ok_and(|meta| meta.is_file())
             && canonical(&at).as_ref() == Some(&at)
-            && at.starts_with(&self.assets)
-            && marked_root(&at, &self.assets).is_none();
+            && at.starts_with(&assets)
+            && marked_root(&at, &assets).is_none();
         own.then_some(at)
     }
 
@@ -163,7 +164,7 @@ impl Place {
         others: &[(PathBuf, String)],
         candidates: &BTreeMap<PathBuf, String>,
     ) -> Result<HashMap<PathBuf, String>, String> {
-        let mut data = data_files(&self.assets);
+        let mut data = project_files(&self.root, &self.root.join(&self.assets));
         if let Some(archive) = &self.archive {
             let archived = data_files(archive);
             data.files.extend(archived.files);
@@ -211,12 +212,12 @@ impl Place {
         let unread = |e: String| format!("{} cannot be read: {e}", self.shown(file));
         let text = std::fs::read_to_string(file).map_err(|e| unread(e.to_string()))?;
         let lines = parse_world_lines(&text).map_err(|e| unread(e.to_string()))?;
-        let root = file_root(Some(file), Some(&self.assets), Some(&self.assets));
+        let root = file_root(Some(file), Some(&self.root), Some(&self.root));
         for (line, entry) in lines {
             let args = &entry["args"];
             if is_include(&entry) {
                 let path = args["path"].as_str().unwrap_or_default();
-                let included = canonical(&resolve(path, root.as_deref()))
+                let included = canonical(&joined(path, root.as_deref()))
                     .filter(|included| included.is_file())
                     .ok_or_else(|| {
                         let file = self.shown(file);
@@ -228,8 +229,8 @@ impl Place {
                 if kind_is(Path::new(text), &["jsonl", "hlsl", "md"]) {
                     // A library names its own files, but the project's are
                     // looked for too, as a file kept too many is no loss.
-                    for from in [root.as_deref(), Some(self.assets.as_path())] {
-                        if let Some(at) = canonical(&resolve(text, from)) {
+                    for from in [root.as_deref(), Some(self.root.as_path())] {
+                        if let Some(at) = canonical(&joined(text, from)) {
                             let data = kind_is(&at, &["jsonl"]) && at.is_file();
                             *names.entry(at).or_default() |= data;
                         }
@@ -242,14 +243,14 @@ impl Place {
 
     // `path` as a person is shown it: as the project names it.
     fn shown(&self, path: &Path) -> String {
-        if let Ok(inside) = path.strip_prefix(&self.assets) {
-            return format!("{}/{}", self.name, slashed(inside));
-        }
         match &self.archive {
             Some(archive) if path.starts_with(archive) => {
                 format!("the archived {}", named(archive, path))
             }
-            _ => slashed(path),
+            _ => match path.strip_prefix(&self.root) {
+                Ok(inside) => slashed(inside),
+                Err(_) => path.display().to_string(),
+            },
         }
     }
 }

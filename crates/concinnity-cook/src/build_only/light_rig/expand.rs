@@ -1,7 +1,7 @@
 // Build-time expansion: LightRig -> DirectionalLight / PointLight assets.
 
 use crate::world_builder::Diagnostic;
-use std::path::Path;
+use concinnity_host::store::source::Root;
 
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::registry::build_only::LightRig;
@@ -10,7 +10,7 @@ use crate::build_only::preset::load_preset_obj;
 
 pub(crate) fn expand_light_rigs(
     asset_values: &mut Vec<serde_json::Value>,
-    assets_dir: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<(), Diagnostic> {
     let mut result: Vec<serde_json::Value> = Vec::new();
     for value in asset_values.drain(..) {
@@ -21,7 +21,7 @@ pub(crate) fn expand_light_rigs(
         let rig_name = asset_name(&value);
         let rig: LightRig = schema_args(RegisteredType::LightRig, &rig_name, value.get("args"))?;
         if !rig.preset.is_empty() {
-            result.extend(expand_light_rig_preset(&rig_name, &rig.preset, assets_dir));
+            result.extend(expand_light_rig_preset(&rig_name, &rig.preset, root));
         }
         // The lights a rig lists are declared on their own lines and pass
         // through untouched; the rig entry itself is consumed.
@@ -33,12 +33,12 @@ pub(crate) fn expand_light_rigs(
 fn expand_light_rig_preset(
     rig_name: &str,
     preset: &str,
-    assets_dir: Option<&Path>,
+    root: Option<&Root>,
 ) -> Vec<serde_json::Value> {
     let defs = {
         let hardcoded = rig_preset_lights(preset);
         if hardcoded.is_empty() {
-            load_preset_obj(preset, "light_rigs", assets_dir)
+            load_preset_obj(preset, "light_rigs", root)
                 .get("args")
                 .and_then(|a| a.get("lights"))
                 .and_then(|v| v.as_array())

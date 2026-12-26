@@ -36,6 +36,7 @@ use crate::compile::CompileError;
 use concinnity_engine::bake::environment_map::source::{bake_payload, generate_sky_equirect};
 use concinnity_engine::bake::environment_map::stars::generate_stars_equirect;
 use concinnity_engine::components::{EnvironmentMap, FramePriority};
+use concinnity_host::store::source::Root;
 use concinnity_host::thread::jobs;
 use serde::Deserialize;
 use std::path::Path;
@@ -141,7 +142,7 @@ fn load_equirect_source(resolved: &Path) -> Result<HdrImage, CompileError> {
 
 pub(crate) fn compile_environment_map_payload(
     args: &serde_json::Value,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<Vec<u8>, CompileError> {
     let map = resolve_args(args)?;
     let params = BakeInputs::of(&map);
@@ -157,8 +158,7 @@ pub(crate) fn compile_environment_map_payload(
             }
         }
     } else {
-        let resolved = concinnity_host::store::source::resolve(params.source, root);
-        load_equirect_source(&resolved)?
+        load_equirect_source(&CompileError::find(params.source, root)?)?
     };
     // A build-scoped pool, so a build never sizes the process-wide one before
     // the runtime configures it.

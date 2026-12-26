@@ -110,9 +110,9 @@ fn camera_frame(call: &Call<'_>, args: Args) -> Reply {
 // Which of `names` are a Prop that places a prefab in the world `file`
 // declares. The running world keeps no trace of one: only what it placed.
 fn prefab_props(file: &Path, names: &[String]) -> HashSet<String> {
-    let root = crate::project::content_root();
-    let root = root.as_deref().or_else(|| file.parent());
-    let Ok(sourced) = crate::authoring::sourced(file, root) else {
+    let root = crate::project::root()
+        .or_else(|| file.parent().map(concinnity_host::store::source::Root::at));
+    let Ok(sourced) = crate::authoring::sourced(file, root.as_ref()) else {
         return HashSet::new();
     };
     let entries: Vec<Value> = sourced.into_iter().map(|s| s.entry).collect();

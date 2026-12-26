@@ -13,8 +13,8 @@ use crate::command::{Target, provenance};
 pub(crate) fn explain(name: &str, target: Target<'_>) -> std::io::Result<()> {
     let json_path = target.resolve()?;
     let content = std::fs::read_to_string(&json_path)?;
-    let root = crate::project::content_root();
-    let source = concinnity_cook::WorldSource::file(&content, &json_path, root.as_deref());
+    let root = crate::project::root();
+    let source = concinnity_cook::WorldSource::file(&content, &json_path, root.as_ref());
 
     let loaded = concinnity_cook::prepare_world(source)
         .map_err(|errs| crate::authoring::report_validation_errors(errs.diagnostics()))?;

@@ -62,7 +62,8 @@ pub struct LoadedWorld {
 ///
 /// `source` is the world text, with the file it was read from and the root
 /// every path in it resolves against; presets are looked up by name under that
-/// root. With no root a relative path stays as written.
+/// root, or the folder in it the source names for them. With no root a
+/// relative path stays as written.
 ///
 /// # Errors
 ///
@@ -288,11 +289,23 @@ mod tests {
         let dim = rig_root(0.25);
 
         assert_eq!(
-            key_intensity(&prepare_world(WorldSource::text(content, Some(bright.path()))).unwrap()),
+            key_intensity(
+                &prepare_world(WorldSource::text(
+                    content,
+                    Some(&concinnity_host::store::source::Root::at(bright.path()))
+                ))
+                .unwrap()
+            ),
             Some(3.5)
         );
         assert_eq!(
-            key_intensity(&prepare_world(WorldSource::text(content, Some(dim.path()))).unwrap()),
+            key_intensity(
+                &prepare_world(WorldSource::text(
+                    content,
+                    Some(&concinnity_host::store::source::Root::at(dim.path()))
+                ))
+                .unwrap()
+            ),
             Some(0.25)
         );
         // No root: the preset is never found, so the rig expands to nothing.

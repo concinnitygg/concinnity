@@ -1,8 +1,8 @@
 //! `SkinnedMesh` assets read from a source file or a character model.
 
+use concinnity_host::store::source::Root;
 use std::collections::HashMap;
 use std::io;
-use std::path::Path;
 
 use super::super::skin_selector;
 use super::{MeshFormat, cached, invalid, is_built, source_arg, write_args};
@@ -22,7 +22,7 @@ use concinnity_engine::components::SkinSelector;
 pub(in crate::pipeline) fn desugar_skinned_meshes(
     assets: &mut [WorldJsonlAsset],
     mesh_cache: &HashMap<String, MeshCacheEntry>,
-    root: Option<&Path>,
+    root: Option<&Root>,
     progress: &StageProgress<'_>,
 ) -> io::Result<()> {
     for asset in assets.iter_mut() {
@@ -100,7 +100,7 @@ fn build_body(asset: &WorldJsonlAsset) -> io::Result<ImportedSkinnedMesh> {
 fn import_character(
     name: &str,
     arg: serde_json::Value,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> io::Result<ImportedSkinnedMesh> {
     let arg: crate::compile::character::import::CharacterModelArg = serde_json::from_value(arg)
         .map_err(|e| invalid(format!("Asset '{name}': character_model: {e}")))?;
@@ -113,7 +113,7 @@ fn import(
     format: MeshFormat,
     source: &str,
     selector: SkinSelector,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<ImportedSkinnedMesh, String> {
     match format {
         MeshFormat::Gltf => crate::import::gltf::import_skinned_glb(source, selector, root),
@@ -121,7 +121,8 @@ fn import(
             if selector != SkinSelector::whole(selector.skin_index) {
                 return Err("primitive_index and chunk_index need a glTF source".to_string());
             }
-            let path = concinnity_host::store::source::resolve(source, root);
+            let path =
+                concinnity_host::store::source::resolve(source, root).map_err(|e| e.to_string())?;
             crate::import::fbx::import_skinned_fbx(&path.to_string_lossy(), selector.skin_index)
         }
     }

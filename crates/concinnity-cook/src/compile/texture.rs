@@ -30,6 +30,7 @@ use concinnity_engine::bake::texture::{
     TextureFormat, TextureImage, TextureMip, downscale_rgba, serialize,
 };
 use concinnity_engine::components::Texture;
+use concinnity_host::store::source::Root;
 use serde::Deserialize;
 use std::path::Path;
 
@@ -48,7 +49,7 @@ pub(crate) fn validate_texture_generator(args: &serde_json::Value) -> Result<(),
 // takes textures in size classes (`classes`), reshaped to its class.
 pub(crate) fn compile_texture_payload(
     args: &serde_json::Value,
-    root: Option<&Path>,
+    root: Option<&Root>,
     classes: bool,
 ) -> Result<Vec<u8>, CompileError> {
     let tex = texture_args(args)?;
@@ -66,7 +67,7 @@ pub(crate) fn compile_texture_payload(
 // the GPU, which take an RGBA8 source only.
 pub(crate) fn texture_rgba8(
     args: &serde_json::Value,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<(u32, u32, Vec<u8>), CompileError> {
     let tex = texture_args(args)?;
     texture_image(&tex, root, tex.max_size)?
@@ -109,7 +110,7 @@ fn texture_args(args: &serde_json::Value) -> Result<Texture, CompileError> {
 // longest edge capped at `max_size` where it is not 0.
 fn texture_image(
     tex: &Texture,
-    root: Option<&Path>,
+    root: Option<&Root>,
     max_size: u32,
 ) -> Result<TextureImage, CompileError> {
     if let Some(sand) = &tex.sand {
@@ -173,10 +174,10 @@ fn compile_image_source(
     source: &str,
     image_index: u32,
     max_size: u32,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<TextureImage, CompileError> {
     let lower = source.to_lowercase();
-    let path = concinnity_host::store::source::resolve(source, root);
+    let path = CompileError::find(source, root)?;
     let image = if Path::new(&lower)
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("ktx2"))
@@ -272,7 +273,7 @@ fn cap_block_mips(mips: Vec<TextureMip>, max_size: u32) -> Vec<TextureMip> {
 pub fn decode_source(
     source: &str,
     image_index: u32,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<(u32, u32, Vec<u8>), CompileError> {
     let lower = source.to_lowercase();
     if Path::new(&lower)
@@ -284,7 +285,7 @@ pub fn decode_source(
     {
         return load_gltf_image(source, image_index, root);
     }
-    let path = concinnity_host::store::source::resolve(source, root);
+    let path = CompileError::find(source, root)?;
     let source = &*path.to_string_lossy();
     if Path::new(&lower)
         .extension()
@@ -516,7 +517,7 @@ fn decode_jpeg_bytes(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
 fn load_gltf_image(
     source: &str,
     image_index: u32,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<(u32, u32, Vec<u8>), CompileError> {
     let doc = crate::import::glb::parse_glb(source, root)?;
     decode_glb_image_from_doc(&doc, source, image_index)
@@ -1009,7 +1010,7 @@ mod tests {
     // The payload for a target that takes each texture as it is.
     fn compile_unclassed(
         args: &serde_json::Value,
-        root: Option<&Path>,
+        root: Option<&Root>,
     ) -> Result<Vec<u8>, CompileError> {
         compile_texture_payload(args, root, false)
     }
@@ -2075,7 +2076,7 @@ mod tests {
     fn a_block_compressed_source_reads_under_the_root() {
         let root = Path::new("/cn-none/project");
         for name in ["tex/bark.ktx2", "tex/bark.dds"] {
-            let err = compile_image_source(name, 0, 0, Some(root)).unwrap_err();
+            let err = compile_image_source(name, 0, 0, Some(&Root::at(root))).unwrap_err();
             let shown = root.join(name).display().to_string();
             assert!(err.to_string().contains(&shown), "{err}");
         }

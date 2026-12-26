@@ -9,6 +9,7 @@
 //! source's directory tree.
 
 use concinnity_core::math::SaturatingFrom;
+use concinnity_host::store::source::Root;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -49,20 +50,21 @@ pub struct GltfDoc {
     buffers: Vec<Option<Arc<[u8]>>>,
     // Directory external URIs resolve against; `None` for in-memory parses.
     base_dir: Option<PathBuf>,
+    // What holds every file those URIs name, when the build has a root.
+    root: Option<Root>,
 }
 
 impl GltfDoc {
-    // Parse a `.glb` or `.gltf` at `path`, which is read as given. A caller
-    // holding an authored `source` string resolves it against the build's
-    // asset search root first (see `crate::import::glb::resolve_source`).
-    pub(crate) fn parse_file(path: &Path) -> Result<Self, String> {
+    // Parse a `.glb` or `.gltf` at `path`, which is read as given: a caller
+    // holding an authored `source` string calls `crate::import::glb::parse_glb`.
+    pub(crate) fn parse_file(path: &Path, root: Option<&Root>) -> Result<Self, String> {
         let shown = path.display();
         let bytes = std::fs::read(path).map_err(|e| format!("failed to read '{shown}': {e}"))?;
         let base_dir = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .map(PathBuf::from);
-        Self::from_slice(&bytes, base_dir, &shown.to_string())
+        Self::parse(&bytes, base_dir, root.cloned(), &shown.to_string())
     }
 
     /// Parse from bytes already in memory. `base_dir` anchors external URIs;
@@ -77,6 +79,15 @@ impl GltfDoc {
         base_dir: Option<PathBuf>,
         origin: &str,
     ) -> Result<Self, String> {
+        Self::parse(bytes, base_dir, None, origin)
+    }
+
+    fn parse(
+        bytes: &[u8],
+        base_dir: Option<PathBuf>,
+        root: Option<Root>,
+        origin: &str,
+    ) -> Result<Self, String> {
         let mut doc = parse_container(bytes)
             .map_err(|e| format!("'{origin}': not a valid glTF/GLB file: {e}"))?;
         let blob: Option<Arc<[u8]>> = doc.blob.take().map(Arc::from);
@@ -86,7 +97,7 @@ impl GltfDoc {
             let resolved = match buffer.source() {
                 gltf::buffer::Source::Bin => blob.clone(),
                 gltf::buffer::Source::Uri(uri) => {
-                    let bytes = resolve_uri_bytes(uri, base_dir.as_deref())
+                    let bytes = resolve_uri_bytes(uri, base_dir.as_deref(), root.as_ref())
                         .map_err(|e| format!("'{}': buffer {}: {}", origin, buffer.index(), e))?;
                     Some(Arc::from(bytes))
                 }
@@ -98,6 +109,7 @@ impl GltfDoc {
             doc,
             buffers,
             base_dir,
+            root,
         })
     }
 
@@ -110,7 +122,7 @@ impl GltfDoc {
     // Read an external (non-buffer) URI, e.g. a glTF image file. Data URIs
     // decode inline; file URIs resolve against the source's directory.
     pub(crate) fn external_bytes(&self, uri: &str) -> Result<Vec<u8>, String> {
-        resolve_uri_bytes(uri, self.base_dir.as_deref())
+        resolve_uri_bytes(uri, self.base_dir.as_deref(), self.root.as_ref())
     }
 
     // Encoded bytes of one glTF image plus its MIME type, whether the image
@@ -187,7 +199,7 @@ fn mime_from_uri(uri: &str) -> Option<String> {
 
 // External buffers and images a `.gltf` references, for cache keys. Best effort:
 // a missing or unparsable source contributes nothing. Memoized by `FileStamp`.
-pub(crate) fn referenced_files(source: &str, root: Option<&Path>) -> Vec<PathBuf> {
+pub(crate) fn referenced_files(source: &str, root: Option<&Root>) -> Vec<PathBuf> {
     use crate::file_stamp::FileStamp;
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
@@ -195,7 +207,14 @@ pub(crate) fn referenced_files(source: &str, root: Option<&Path>) -> Vec<PathBuf
     type Memo = Mutex<HashMap<PathBuf, (FileStamp, Vec<PathBuf>)>>;
     static MEMO: OnceLock<Memo> = OnceLock::new();
 
-    let path = crate::import::glb::resolve_source(source, root);
+    // The memo is of what the file names, whatever each build may read of it.
+    let readable = |mut files: Vec<PathBuf>| {
+        files.retain(|file| root.is_none_or(|root| root.check(file).is_ok()));
+        files
+    };
+    let Ok(path) = concinnity_host::store::source::resolve(source, root) else {
+        return Vec::new();
+    };
     let Some(stamp) = FileStamp::read(&path) else {
         return Vec::new();
     };
@@ -209,7 +228,7 @@ pub(crate) fn referenced_files(source: &str, root: Option<&Path>) -> Vec<PathBuf
         .get(&path)
         && *s == stamp
     {
-        return files.clone();
+        return readable(files.clone());
     }
 
     let files = scan_referenced_files(&path);
@@ -218,7 +237,7 @@ pub(crate) fn referenced_files(source: &str, root: Option<&Path>) -> Vec<PathBuf
             .expect("glTF source memo lock is not poisoned")
             .insert(path, (stamp, files.clone()));
     }
-    files
+    readable(files)
 }
 
 fn scan_referenced_files(path: &Path) -> Vec<PathBuf> {
@@ -256,8 +275,12 @@ fn scan_referenced_files(path: &Path) -> Vec<PathBuf> {
 }
 
 // Resolve one URI to bytes: base64 data URIs decode inline, anything else is
-// a percent-encoded path relative to `base_dir`.
-fn resolve_uri_bytes(uri: &str, base_dir: Option<&Path>) -> Result<Vec<u8>, String> {
+// a percent-encoded path relative to `base_dir`, in `root` when there is one.
+fn resolve_uri_bytes(
+    uri: &str,
+    base_dir: Option<&Path>,
+    root: Option<&Root>,
+) -> Result<Vec<u8>, String> {
     if let Some(rest) = uri.strip_prefix("data:") {
         let Some((header, payload)) = rest.split_once(',') else {
             return Err("malformed data URI (no comma separator)".to_string());
@@ -274,7 +297,8 @@ fn resolve_uri_bytes(uri: &str, base_dir: Option<&Path>) -> Result<Vec<u8>, Stri
     let base = base_dir
         .ok_or_else(|| format!("external URI '{uri}' cannot resolve without a source directory"))?;
     let full = base.join(rel);
-    std::fs::read(&full)
+    root.map_or(Ok(()), |root| root.check(&full))
+        .and_then(|()| std::fs::read(&full))
         .map_err(|e| format!("failed to read external file '{}': {}", full.display(), e))
 }
 
@@ -537,25 +561,28 @@ mod tests {
 
     #[test]
     fn resolve_uri_decodes_a_base64_data_uri() {
-        let out = resolve_uri_bytes("data:application/octet-stream;base64,Zm9vYg==", None).unwrap();
+        let out =
+            resolve_uri_bytes("data:application/octet-stream;base64,Zm9vYg==", None, None).unwrap();
         assert_eq!(out, b"foob");
     }
 
     #[test]
     fn resolve_uri_rejects_non_base64_data_uris() {
-        let err = resolve_uri_bytes("data:text/plain,hello", None).unwrap_err();
+        let err = resolve_uri_bytes("data:text/plain,hello", None, None).unwrap_err();
         assert!(err.contains("only base64"), "got: {err}");
     }
 
     #[test]
     fn resolve_uri_rejects_a_data_uri_without_a_comma() {
-        let err = resolve_uri_bytes("data:application/octet-stream;base64", None).unwrap_err();
+        let err =
+            resolve_uri_bytes("data:application/octet-stream;base64", None, None).unwrap_err();
         assert_eq!(err, "malformed data URI (no comma separator)");
     }
 
     #[test]
     fn resolve_uri_reports_undecodable_base64() {
-        let err = resolve_uri_bytes("data:application/octet-stream;base64,Zm9!", None).unwrap_err();
+        let err =
+            resolve_uri_bytes("data:application/octet-stream;base64,Zm9!", None, None).unwrap_err();
         assert!(err.starts_with("invalid base64 data URI"), "got: {err}");
     }
 
@@ -563,27 +590,27 @@ mod tests {
     fn resolve_uri_reads_a_sibling_file() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("geo.bin"), b"payload").unwrap();
-        let out = resolve_uri_bytes("geo.bin", Some(dir.path())).unwrap();
+        let out = resolve_uri_bytes("geo.bin", Some(dir.path()), None).unwrap();
         assert_eq!(out, b"payload");
     }
 
     #[test]
     fn resolve_uri_reports_a_missing_sibling_file() {
         let dir = tempfile::tempdir().unwrap();
-        let err = resolve_uri_bytes("missing.bin", Some(dir.path())).unwrap_err();
+        let err = resolve_uri_bytes("missing.bin", Some(dir.path()), None).unwrap_err();
         assert!(err.contains("failed to read external file"), "got: {err}");
     }
 
     #[test]
     fn resolve_uri_rejects_a_path_escaping_the_source_directory() {
         let dir = tempfile::tempdir().unwrap();
-        let err = resolve_uri_bytes("../secrets.bin", Some(dir.path())).unwrap_err();
+        let err = resolve_uri_bytes("../secrets.bin", Some(dir.path()), None).unwrap_err();
         assert!(err.contains("escapes the source directory"), "got: {err}");
     }
 
     #[test]
     fn resolve_uri_without_a_base_dir_rejects_file_uris() {
-        let err = resolve_uri_bytes("geo.bin", None).unwrap_err();
+        let err = resolve_uri_bytes("geo.bin", None, None).unwrap_err();
         assert!(err.contains("without a source directory"), "got: {err}");
     }
 
@@ -609,7 +636,7 @@ mod tests {
         )
         .unwrap();
 
-        let doc = GltfDoc::parse_file(&gltf_path).expect("parse");
+        let doc = GltfDoc::parse_file(&gltf_path, None).expect("parse");
         let buffer = doc.doc.document.buffers().next().unwrap();
         assert_eq!(doc.buffer_bytes(&buffer), Some(bin.as_slice()));
     }
@@ -630,7 +657,7 @@ mod tests {
         )
         .unwrap();
 
-        let doc = GltfDoc::parse_file(&gltf_path).expect("parse");
+        let doc = GltfDoc::parse_file(&gltf_path, None).expect("parse");
         let buffer = doc.doc.document.buffers().next().unwrap();
         assert_eq!(doc.buffer_bytes(&buffer), Some(bin.as_slice()));
     }
@@ -644,7 +671,7 @@ mod tests {
             serde_json::to_vec(&triangle_gltf_json("missing.bin")).unwrap(),
         )
         .unwrap();
-        let err = GltfDoc::parse_file(&gltf_path).unwrap_err();
+        let err = GltfDoc::parse_file(&gltf_path, None).unwrap_err();
         assert!(err.contains("missing.bin"), "got: {err}");
         assert!(err.contains("buffer 0"), "got: {err}");
     }

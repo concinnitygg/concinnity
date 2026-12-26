@@ -198,7 +198,7 @@ fn write(path: &Path, lines: &[serde_json::Value]) {
 // Write the source file `name` in the open project, where a line names it
 // from: a build reads no file outside its root.
 fn in_project(name: &str, bytes: impl AsRef<[u8]>) -> PathBuf {
-    let path = crate::project::content_root().unwrap().join(name);
+    let path = crate::project::folder().unwrap().join(name);
     std::fs::write(&path, bytes).unwrap();
     path
 }

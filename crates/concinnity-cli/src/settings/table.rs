@@ -94,7 +94,7 @@ settings! {
         label: "Write .gitignore",
     }
     assets_dir: Option<String> = None,
-    "The folder at the top of the project that holds its `.jsonl` files and the files they name. Changing it moves no files." {
+    "The folder at the top of the project that holds what its apps are made of: the files they include and name. Changing it moves no files." {
         label: "Assets folder",
         kind: FieldKind::FolderName,
         unset: super::DEFAULT_ASSETS_DIR,

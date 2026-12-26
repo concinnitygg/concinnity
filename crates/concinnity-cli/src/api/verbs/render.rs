@@ -460,7 +460,7 @@ pub(super) fn clear_for_capture(call: &Call<'_>, paths: &[String]) -> Result<(),
     let folders = call.on_world(|world, _| {
         let project = world
             .resource::<StateTree>()
-            .map_or_else(Default::default, |tree| tree.project_dir().to_path_buf());
+            .map_or_else(Default::default, |tree| tree.content_root().to_path_buf());
         let dir = world
             .resource::<LaunchRequest>()
             .map_or(DEFAULT_SCREENSHOTS_DIR, LaunchRequest::screenshots_dir);
@@ -741,7 +741,7 @@ mod tests {
         std::fs::create_dir(&project).unwrap();
         std::os::unix::fs::symlink("../outside", project.join("pictures")).unwrap();
         let mut world = World::new();
-        world.insert_resource(StateTree::at(project.join("assets")).with_project(&project));
+        world.insert_resource(StateTree::at(&project));
         world.insert_resource(LaunchRequest {
             args: LaunchArgs {
                 screenshots_dir: Some(dir.to_str().unwrap().to_string()),

@@ -7,7 +7,7 @@ const asset = (type: string, id: string, area: string | null = null): Asset => (
   named: !id.includes("#"),
   shows: null,
   area,
-  file: "assets/arena.jsonl",
+  file: "arena.jsonl",
 });
 
 const labels = (assets: Asset[], search?: string) =>

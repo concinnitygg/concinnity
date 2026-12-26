@@ -38,7 +38,7 @@ use super::left::Left;
 use super::plan::Plan;
 use super::process::Output;
 use super::prompt::{Prompt, RunView, Who};
-use super::provider::{Choice, Provider, Wants};
+use super::provider::{Choice, Provider};
 use super::scope::Scope;
 use super::tools::Told;
 use agents::Live;
@@ -107,14 +107,8 @@ pub(super) struct Context {
     pub(super) program: PathBuf,
     /// Whose program it is, which says how its agents are driven.
     pub(super) provider: &'static Provider,
-    /// The project's folder, which its runs are kept for and its cooks run in.
-    pub(super) project: PathBuf,
-    /// The project's assets folder, which its agents work in.
-    pub(super) folder: PathBuf,
-    /// What the project calls that folder.
-    pub(super) assets: String,
-    /// The file, in that folder, of the application the prompt is about, when
-    /// it names one: new areas join it.
+    /// The file of the application the prompt is about, when it names one: new
+    /// areas join it.
     pub(super) app: Option<String>,
     /// Starts the new application the prompt asks for, when it does and until
     /// its first plan names it.
@@ -122,7 +116,7 @@ pub(super) struct Context {
     /// That application once it is started, which goes when the prompt ends
     /// with nothing kept.
     pub(super) started: Option<area::NewApp>,
-    /// What its workers may write.
+    /// What its agents may see and write, and where the project is.
     pub(super) scope: Scope,
     /// Where its agents reach their tools, and the token each live one
     /// presents.
@@ -160,6 +154,14 @@ pub(super) struct Context {
     pub(super) stopping: Arc<AtomicBool>,
 }
 
+impl Context {
+    // The project's folder, which its runs are kept for, its cooks run in and
+    // its agents work in.
+    fn root(&self) -> &Path {
+        self.scope.layout().root()
+    }
+}
+
 /// Writes an agent's instructions, given the file of the application the prompt
 /// is about, when it has one.
 pub(super) type System = Box<dyn Fn(Option<&str>) -> String + Send>;
@@ -178,10 +180,11 @@ pub(super) type Make = Box<
 /// failed. Shared with the thread a check runs on.
 pub(super) type Cook = Arc<dyn Fn(&Path, &AtomicBool) -> Result<(), CookFailed> + Send + Sync>;
 
-/// Grants a task what it asks to hold, making any new areas in the application
-/// whose file is given, when the prompt is about one: all it now holds and the
-/// files written for it, or why nothing was granted.
-pub(super) type Grant = Box<dyn Fn(&str, Option<&str>, &Ask) -> Result<Granted, String> + Send>;
+/// Grants a task what it asks to hold within a scope, making any new areas in
+/// the application whose file is given, when the prompt is about one: all it
+/// now holds and the files written for it, or why nothing was granted.
+pub(super) type Grant =
+    Box<dyn Fn(&str, Option<&str>, &Ask, &Scope) -> Result<Granted, String> + Send>;
 
 // The project before a task: its files and folders, and what its check found.
 struct Before {
@@ -209,7 +212,7 @@ pub(super) fn drive(
         checks: Checks::default(),
         replan: false,
         started: 0,
-        left: Left::of(&context.folder),
+        left: Left::of(context.root()),
         context,
         noted: 0,
         unmade: Vec::new(),
@@ -291,8 +294,8 @@ struct Unmade {
     // The failed task.
     id: String,
     names: Vec<String>,
-    // Whether the folder of areas was made for them.
-    all: bool,
+    // The folders above them that were made for them, deepest first.
+    above: Vec<String>,
     // What the task changed in the application's file and the areas' index
     // files, which the prompt's record takes once they are taken away.
     taken: TaskRecord,
@@ -380,10 +383,7 @@ impl Drive<'_> {
             }
             RunEvent::Write { agent, full, reply } => {
                 let allowed = match self.who(agent) {
-                    Some(who) => {
-                        let full = full.to_string_lossy().into_owned();
-                        self.allow(&who, "", &Wants::Write(Some(full)))
-                    }
+                    Some(who) => self.allow(&who, &full.to_string_lossy()),
                     None => Err("no task is running".to_string()),
                 };
                 drop(reply.send(allowed));

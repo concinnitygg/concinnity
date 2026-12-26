@@ -3,37 +3,21 @@
 
 use super::Drive;
 use crate::api::agent::area;
-use crate::api::agent::claim::{Ask, Claim, Granted, permitted};
+use crate::api::agent::claim::{Ask, Claim, Granted, writable};
 use crate::api::agent::journal::Open;
 use crate::api::agent::plan;
 use crate::api::agent::prompt::Who;
-use crate::api::agent::provider::{Activity, Wants};
+use crate::api::agent::provider::Activity;
 
 impl Drive<'_> {
-    // Answer agent `who`'s `request` for what it `wants`: a write the task's
-    // claim holds is allowed, and is the task's from then on; anything else
-    // is refused with why. The coordinator writes nothing.
-    pub(super) fn permit(&mut self, who: &Who, request: &str, wants: &Wants) {
-        let answer = self.allow(who, request, wants).err();
-        self.say(who, "an answer", |adapter| {
-            adapter.permit(request, answer.as_deref())
-        });
-    }
-
-    // Whether agent `who` may do what it `wants`: the project's file it
-    // writes, now the task's, or why not, which shows as its step. The
+    // Whether agent `who` may write the file at `path`: the project's name of
+    // it, now the task's, or why not, which shows as its step. The
     // coordinator holds nothing, so it may write nothing. A file something
     // else changed since the prompt left it is noted, as the write is over
-    // that change. A write of the agent's own is let under `request`.
-    pub(super) fn allow(
-        &mut self,
-        who: &Who,
-        request: &str,
-        wants: &Wants,
-    ) -> Result<String, String> {
-        let (folder, scope) = (&self.context.folder, &self.context.scope);
+    // that change.
+    pub(super) fn allow(&mut self, who: &Who, path: &str) -> Result<String, String> {
         let run = self.prompt.run_of(who).ok_or("no task is running")?;
-        let allowed = permitted(wants, folder, run.claim(), scope);
+        let allowed = writable(path, run.claim(), &self.context.scope);
         // Kept with the open task too, so a server that stops knows what
         // was the agent's to put back.
         if let (Ok(path), Who::Worker(id)) = (&allowed, who) {
@@ -44,7 +28,7 @@ impl Drive<'_> {
                 .find(|w| w.id == *id)
                 .and_then(|w| w.before.files.get(path))
                 .map(|entry| entry.hash().to_string());
-            if self.left.let_write(path, id, request, began.as_deref()) {
+            if self.left.let_write(path, id, began.as_deref()) {
                 self.strayed(path);
             }
         }
@@ -59,7 +43,7 @@ impl Drive<'_> {
     // Task `id`'s worker asks to hold more: granted unless a task of the
     // prompt not run yet writes part of it, or another live task holds it.
     pub(super) fn widen(&mut self, id: &str, ask: &Ask) -> Result<Claim, String> {
-        if let Some(title) = plan::owner(self.prompt.later(), ask) {
+        if let Some(title) = plan::owner(self.prompt.later(), ask, self.context.scope.layout()) {
             return Err(format!(
                 "the task '{title}' comes after you and writes that; leave it to that task, \
                  and say in `unsolved` what it needs"
@@ -82,12 +66,7 @@ impl Drive<'_> {
                 .map_err(|e| format!("the project could not be noted: {e}"))?;
         }
         self.note_strayed();
-        let granted = (self.context.grant)(id, self.context.app.as_deref(), ask);
-        self.left.settle(
-            granted
-                .iter()
-                .flat_map(|g| g.wrote.iter().map(String::as_str)),
-        );
+        let granted = self.grant(id, ask);
         if granted.is_err()
             && let Err(e) = self.reopen(id, &[])
         {
@@ -102,6 +81,20 @@ impl Drive<'_> {
         Ok(claim)
     }
 
+    // Grant task `id` what it asks to hold. A file directly in the project's
+    // folder written for it is the application's, which its agents may see from
+    // then on.
+    pub(super) fn grant(&mut self, id: &str, ask: &Ask) -> Result<Granted, String> {
+        let context = &mut self.context;
+        let granted = (context.grant)(id, context.app.as_deref(), ask, &context.scope);
+        let wrote = granted.iter().flat_map(|granted| &granted.wrote);
+        for file in wrote.clone().filter(|path| !path.contains('/')) {
+            context.scope.add_app(file);
+        }
+        self.left.settle(wrote.map(String::as_str));
+        granted
+    }
+
     // Keep running task `id`'s open record again, as the task stands now,
     // with the areas `more` about to be made for it.
     fn reopen(&mut self, id: &str, more: &[String]) -> std::io::Result<()> {
@@ -112,9 +105,8 @@ impl Drive<'_> {
         let wrote = run.wrote().iter().cloned().collect();
         // Only a name nothing is under: an area that is there is not the
         // task's, and the grant refuses it.
-        let free = more
-            .iter()
-            .filter(|name| area::is_free(&self.context.folder, name));
+        let at = self.context.scope.layout();
+        let free = more.iter().filter(|name| area::is_free(at, name));
         let made = run.made().iter().chain(free).cloned().collect();
         let Some(worker) = self.workers.iter().find(|w| w.id == id) else {
             return Ok(());
@@ -133,8 +125,9 @@ impl Drive<'_> {
 
     // The area of `ask` that a failed task made and is to be taken away.
     fn unmaking(&self, ask: &Ask) -> Option<String> {
-        ask.parts().into_iter().find_map(|part| {
-            let name = area::in_areas(&part)?.split('/').next()?;
+        let at = self.context.scope.layout();
+        ask.parts(at).into_iter().find_map(|part| {
+            let name = area::in_areas(at, &part)?.split('/').next()?;
             self.unmade
                 .iter()
                 .flat_map(|unmade| &unmade.names)

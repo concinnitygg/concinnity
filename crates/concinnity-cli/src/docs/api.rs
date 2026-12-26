@@ -17,7 +17,7 @@ pub(super) const PAGE: &str = "docs/user/api.md";
 
 // The JSON-RPC messages the page shows a client posting.
 const EXAMPLES: [&str; 2] = [
-    r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"session-open","arguments":{"file":"assets/arena.jsonl"}}}"#,
+    r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"session-open","arguments":{"file":"arena.jsonl"}}}"#,
     r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"camera-set","arguments":{"position":[0,2,5]}}}"#,
 ];
 

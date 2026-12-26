@@ -4,7 +4,7 @@
 //! `concinnity_engine::environment::terrain`'s.
 
 use crate::compile::CompileError;
-use std::path::Path;
+use concinnity_host::store::source::Root;
 
 use concinnity_engine::components::{Terrain, validate};
 use concinnity_engine::environment::terrain::payload::TerrainPayload;
@@ -57,7 +57,7 @@ pub(crate) fn compile_terrain_payload<'a>(
     name: &str,
     args: &serde_json::Value,
     texture: impl Fn(&str) -> Option<&'a serde_json::Value>,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<Vec<u8>, CompileError> {
     let scalars = without_references(args);
     let terrain: Terrain = schema_args(RegisteredType::Terrain, name, Some(&scalars))?;

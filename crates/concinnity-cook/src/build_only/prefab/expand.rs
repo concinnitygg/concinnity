@@ -5,7 +5,7 @@
 
 use crate::world_builder::Diagnostic;
 use concinnity_core::math::narrow_f32;
-use std::path::Path;
+use concinnity_host::store::source::Root;
 
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::registry::build_only::{Prefab, PrefabEntry, PrefabKind};
@@ -28,7 +28,7 @@ pub(crate) fn expand_prefabs(
     asset_values: &mut Vec<serde_json::Value>,
     authored: &std::collections::HashMap<String, RegisteredType>,
     report: &mut ExpandReport,
-    assets_dir: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<(), Diagnostic> {
     // Collect all Prefab definitions.
     let mut prefab_defs: std::collections::HashMap<String, Prefab> =
@@ -78,7 +78,7 @@ pub(crate) fn expand_prefabs(
         let inst_rot = f32_arr3(&args, "rotation_deg", [0.0, 0.0, 0.0]);
         let inst_scale = f32_arr3(&args, "scale", [1.0, 1.0, 1.0]);
 
-        let Some(prefab_def) = lookup_prefab(prefab_ref, &prefab_defs, assets_dir)? else {
+        let Some(prefab_def) = lookup_prefab(prefab_ref, &prefab_defs, root)? else {
             return Err(Diagnostic::asset(
                 "Prop",
                 &instance_name,
@@ -104,7 +104,7 @@ pub(crate) fn expand_prefabs(
             &prefab_def,
             &prefab_defs,
             &mut call_stack,
-            assets_dir,
+            root,
         )?;
         scope_to_scene(&mut expanded, &inst_scene);
         for entry in expanded {
@@ -187,12 +187,12 @@ fn resolve_generated(
 fn lookup_prefab(
     name: &str,
     prefab_defs: &std::collections::HashMap<String, Prefab>,
-    assets_dir: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<Option<Prefab>, Diagnostic> {
     if let Some(def) = prefab_defs.get(name) {
         return Ok(Some(def.clone()));
     }
-    let loaded = load_preset_obj(name, "prefabs", assets_dir);
+    let loaded = load_preset_obj(name, "prefabs", root);
     if loaded.is_null() {
         return Ok(None);
     }
@@ -206,7 +206,7 @@ fn expand_prefab_entries(
     prefab_def: &Prefab,
     prefab_defs: &std::collections::HashMap<String, Prefab>,
     call_stack: &mut Vec<String>,
-    assets_dir: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<Vec<serde_json::Value>, Diagnostic> {
     let (inst_pos, inst_rot, inst_scale) =
         (instance.position, instance.rotation_deg, instance.scale);
@@ -265,7 +265,7 @@ fn expand_prefab_entries(
                         format!("cycle detected (via '{nested_ref}')"),
                     ));
                 }
-                let Some(nested_def) = lookup_prefab(nested_ref, prefab_defs, assets_dir)? else {
+                let Some(nested_def) = lookup_prefab(nested_ref, prefab_defs, root)? else {
                     return Err(Diagnostic::world(format!(
                         "Prefab entry '{expanded_name}': nested prefab '{nested_ref}' not found"
                     )));
@@ -281,7 +281,7 @@ fn expand_prefab_entries(
                     &nested_def,
                     prefab_defs,
                     call_stack,
-                    assets_dir,
+                    root,
                 )?;
                 call_stack.pop();
                 result.extend(nested);

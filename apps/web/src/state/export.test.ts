@@ -16,7 +16,7 @@ import type { StatusLine } from "./status";
 const RUNNING: ExportView = {
   run: 3,
   folder: "/work",
-  file: "assets/arena.jsonl",
+  file: "arena.jsonl",
   name: "Arena",
   state: "running",
   path: null,
@@ -42,9 +42,9 @@ describe("an export", () => {
   });
 
   it("is of one app, by its folder and file", () => {
-    expect(exportOf(DONE, "/work", "assets/arena.jsonl")).toBe(DONE);
-    expect(exportOf(DONE, "/work", "assets/garden.jsonl")).toBeNull();
-    expect(exportOf(DONE, "/other", "assets/arena.jsonl")).toBeNull();
+    expect(exportOf(DONE, "/work", "arena.jsonl")).toBe(DONE);
+    expect(exportOf(DONE, "/work", "garden.jsonl")).toBeNull();
+    expect(exportOf(DONE, "/other", "arena.jsonl")).toBeNull();
   });
 
   it("shows the latest of its own status lines", () => {

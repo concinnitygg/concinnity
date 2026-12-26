@@ -8,9 +8,10 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use super::area::{self, AREAS};
+use super::area;
 use super::claim::{Ask, wanted};
 use super::scope::Scope;
+use crate::project::Layout;
 
 /// The most tasks one plan holds.
 pub(super) const TASKS: usize = 50;
@@ -82,19 +83,20 @@ impl Task {
         }
     }
 
-    /// What it writes, as other agents are told of it.
-    pub(super) fn writes(&self) -> Vec<String> {
+    /// What it writes in the project at `at`, as other agents are told of it.
+    pub(super) fn writes(&self, at: &Layout) -> Vec<String> {
+        let folder = |name: &String| area::folder_of(at, name);
         self.new_areas
             .iter()
-            .map(|area| format!("{AREAS}/{area} (new)"))
-            .chain(self.areas.iter().map(|area| format!("{AREAS}/{area}")))
+            .map(|name| format!("{} (new)", folder(name)))
+            .chain(self.areas.iter().map(folder))
             .chain(self.files.iter().cloned())
             .collect()
     }
 }
 
-/// Check `plan` for the project at `folder`, whose agents may write within
-/// `scope`, whole: `app` is the file of the application the prompt is about,
+/// Check `plan` for the project of `scope`, which its agents may write within,
+/// whole: `app` is the file of the application the prompt is about,
 /// if it names one, `new` whether it asks for one that has no file yet, and
 /// `topic` says whether a reference page is there.
 ///
@@ -102,13 +104,14 @@ impl Task {
 ///
 /// What is wrong with it, naming the task.
 pub(super) fn check(
-    folder: &Path,
     app: Option<&str>,
     new: bool,
     plan: &Plan,
     scope: &Scope,
     topic: impl Fn(&str) -> bool,
 ) -> Result<(), String> {
+    let at = scope.layout();
+    let folder = at.root();
     if plan.tasks.is_empty() {
         return if plan.answer.as_deref().is_some_and(|a| !a.trim().is_empty()) {
             Ok(())
@@ -144,24 +147,24 @@ pub(super) fn check(
             return Err(format!("{}: the brief is empty", named()));
         }
         let ask = task.ask();
-        wanted(folder, &ask, scope).map_err(|e| format!("{}: {e}", named()))?;
-        if let Some(part) = ask
-            .parts()
-            .into_iter()
-            .find(|part| !taken.insert(part.clone()))
-        {
-            return Err(format!(
-                "{}: {part} is given to an earlier task; no two tasks write the same area or \
-                 file, so join them",
-                named()
-            ));
-        }
         // Its file would be a guess at the application's, which is made from
         // the title.
         if new && let Some(file) = ask.files.iter().find(|file| loose(folder, file)) {
             return Err(format!(
                 "{}: {file} is not there; the server makes the new application's file from the \
                  plan's `title`, so give the task an area instead",
+                named()
+            ));
+        }
+        wanted(&ask, scope).map_err(|e| format!("{}: {e}", named()))?;
+        if let Some(part) = ask
+            .parts(at)
+            .into_iter()
+            .find(|part| !taken.insert(part.clone()))
+        {
+            return Err(format!(
+                "{}: {part} is given to an earlier task; no two tasks write the same area or \
+                 file, so join them",
                 named()
             ));
         }
@@ -182,8 +185,7 @@ pub(super) fn check(
     Ok(())
 }
 
-// Whether `file` names a file of assets at the top of `folder` that is not
-// there.
+// Whether `file` names a `.jsonl` file directly in `folder` that is not there.
 fn loose(folder: &Path, file: &str) -> bool {
     let file = Path::new(file.trim_start_matches("./"));
     file.components().count() == 1
@@ -192,12 +194,16 @@ fn loose(folder: &Path, file: &str) -> bool {
 }
 
 /// The title of the first of `later`, the tasks not run yet, that is given a
-/// part of `ask`.
-pub(super) fn owner<'a>(later: impl IntoIterator<Item = &'a Task>, ask: &Ask) -> Option<String> {
-    let parts = ask.parts();
+/// part of `ask` in the project at `at`.
+pub(super) fn owner<'a>(
+    later: impl IntoIterator<Item = &'a Task>,
+    ask: &Ask,
+    at: &Layout,
+) -> Option<String> {
+    let parts = ask.parts(at);
     later
         .into_iter()
-        .find(|task| !task.ask().parts().is_disjoint(&parts))
+        .find(|task| !task.ask().parts(at).is_disjoint(&parts))
         .map(|task| task.title.clone())
 }
 
@@ -206,6 +212,7 @@ mod tests {
     use concinnity_testing::TempTree;
 
     use super::*;
+    use crate::api::agent::scope::tests::{layout, scope};
 
     const APP: &str = "[\"AppConfig\",{\"name\":\"arena\"}]\n";
 
@@ -222,7 +229,7 @@ mod tests {
     }
 
     fn checked(tree: &TempTree, plan: &Plan) -> Result<(), String> {
-        check(tree.path(), None, false, plan, &Scope::default(), |page| {
+        check(None, false, plan, &scope(tree.path()), |page| {
             page == "Prop"
         })
     }
@@ -253,7 +260,7 @@ mod tests {
                 tasks: vec![task("Market", &["market"], files)],
                 ..Plan::default()
             };
-            check(tree.path(), None, new, &plan, &Scope::default(), |_| true)
+            check(None, new, &plan, &scope(tree.path()), |_| true)
         };
         assert!(checked(false, &[]).is_err());
         assert_eq!(checked(true, &[]), Ok(()));
@@ -291,7 +298,7 @@ mod tests {
     fn two_tasks_may_not_share_an_area_or_a_file() {
         let tree = TempTree::new();
         tree.write("app.jsonl", APP);
-        tree.write("areas/market/market.jsonl", "");
+        tree.write("assets/areas/market/market.jsonl", "");
         let mut stalls = task("Stalls", &[], &[]);
         stalls.areas = vec!["market".into()];
         let plan = Plan {
@@ -307,7 +314,7 @@ mod tests {
         };
         let refused = checked(&tree, &plan).unwrap_err();
         assert!(
-            refused.starts_with("task 2 ('Stalls'): areas/market"),
+            refused.starts_with("task 2 ('Stalls'): assets/areas/market"),
             "{refused}"
         );
         let plan = Plan {
@@ -416,16 +423,7 @@ mod tests {
         tree.write("b.jsonl", APP);
         let refused = checked(&tree, &plan).unwrap_err();
         assert!(refused.contains("several applications"), "{refused}");
-        let about = |app| {
-            check(
-                tree.path(),
-                Some(app),
-                false,
-                &plan,
-                &Scope::default(),
-                |_| true,
-            )
-        };
+        let about = |app| check(Some(app), false, &plan, &scope(tree.path()), |_| true);
         assert_eq!(about("b.jsonl"), Ok(()));
         assert_eq!(
             about("c.jsonl"),
@@ -435,6 +433,8 @@ mod tests {
 
     #[test]
     fn a_part_a_later_task_is_given_names_that_task() {
+        let tree = TempTree::new();
+        let at = layout(tree.path());
         let later = [
             task("Lamps", &["lamps"], &[]),
             task("Hall", &[], &["hall.jsonl"]),
@@ -443,11 +443,11 @@ mod tests {
             areas: vec!["lamps".into()],
             ..Ask::default()
         };
-        assert_eq!(owner(&later, &ask), Some("Lamps".to_string()));
+        assert_eq!(owner(&later, &ask, &at), Some("Lamps".to_string()));
         let ask = Ask {
             files: vec!["app.jsonl".into()],
             ..Ask::default()
         };
-        assert_eq!(owner(&later, &ask), None);
+        assert_eq!(owner(&later, &ask, &at), None);
     }
 }

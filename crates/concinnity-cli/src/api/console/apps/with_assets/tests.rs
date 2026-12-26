@@ -12,7 +12,7 @@ use crate::api::console::settings::LiveSettings;
 use crate::api::feed::Feed;
 use crate::settings::ToolSettings;
 
-const ARENA: &str = "assets/arena.jsonl";
+const ARENA: &str = "arena.jsonl";
 
 fn app(name: &str, includes: &[&str]) -> String {
     let mut text = format!("[\"AppConfig\",{{\"name\":\"{name}\"}}]\n");
@@ -37,12 +37,12 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let tree = TempTree::new();
-        tree.write(ARENA, app("Arena", &["areas/hall/hall.jsonl"]));
+        tree.write(ARENA, app("Arena", &["assets/areas/hall/hall.jsonl"]));
         tree.write(
             "assets/areas/hall/hall.jsonl",
             format!(
-                "{}[\"Shader\",{{\"source\":\"areas/hall/glow.hlsl\"}}]\n",
-                include("areas/hall/mine.jsonl")
+                "{}[\"Shader\",{{\"source\":\"assets/areas/hall/glow.hlsl\"}}]\n",
+                include("assets/areas/hall/mine.jsonl")
             ),
         );
         tree.write("assets/areas/hall/glow.hlsl", "// glow\n");
@@ -63,7 +63,10 @@ impl Fixture {
             projects,
             agents,
         };
-        for path in ["areas/hall/hall.jsonl", "areas/hall/glow.hlsl"] {
+        for path in [
+            "assets/areas/hall/hall.jsonl",
+            "assets/areas/hall/glow.hlsl",
+        ] {
             fixture.made(path, Some("arena.jsonl"));
         }
         fixture
@@ -71,7 +74,7 @@ impl Fixture {
 
     // List the file at `path` as an agent just left it, made for `app`.
     fn made(&self, path: &str, app: Option<&str>) {
-        let hash = hash_file(&self.root.join("assets").join(path)).unwrap();
+        let hash = hash_file(&self.root.join(path)).unwrap();
         let made: Made = serde_json::from_value(json!({ "app": app, "left": [hash] })).unwrap();
         Generated::of(&self.root).change(|files| {
             files.insert(path.to_string(), made);
@@ -199,10 +202,10 @@ fn files_another_app_uses_stay_with_all_they_use() {
     project
         .tree
         .write("assets/areas/hall/lone.jsonl", "[\"PointLight\",{}]\n");
-    project.made("areas/hall/lone.jsonl", Some("arena.jsonl"));
-    let uses = app("Market", &["areas/hall/hall.jsonl"]);
+    project.made("assets/areas/hall/lone.jsonl", Some("arena.jsonl"));
+    let uses = app("Market", &["assets/areas/hall/hall.jsonl"]);
     for (file, by) in [
-        ("assets/market.jsonl", "Market"),
+        ("market.jsonl", "Market"),
         (".concinnity/archive/market.jsonl", "Market (archived)"),
         ("assets/areas/spare.jsonl", "assets/areas/spare.jsonl"),
     ] {
@@ -219,28 +222,27 @@ fn files_another_app_uses_stay_with_all_they_use() {
 fn files_another_app_reaches_through_a_file_no_search_lists_stay() {
     let project = Fixture::new();
     for between in [
-        "areas/.priv/u.jsonl",
-        "areas/.u.jsonl",
-        "areas/tag/u.jsonl",
-        "areas/up/u.JSONL",
-        "areas/up/u.inc",
-        "../shared/u.jsonl",
+        "assets/areas/.priv/u.jsonl",
+        "assets/areas/.u.jsonl",
+        "assets/areas/tag/u.jsonl",
+        "assets/areas/up/u.JSONL",
+        "assets/areas/up/u.inc",
+        "shared/u.jsonl",
     ] {
         project.tree.write("assets/areas/tag/CACHEDIR.TAG", "");
         project
             .tree
-            .write("assets/market.jsonl", app("Market", &[between]));
-        let at = format!("assets/{between}");
+            .write("market.jsonl", app("Market", &[between]));
         // One that includes itself in turn is read once.
-        let text = include("areas/hall/hall.jsonl") + &include(between);
+        let text = include("assets/areas/hall/hall.jsonl") + &include(between);
         std::fs::create_dir_all(project.root.join("assets/areas/up")).unwrap();
         std::fs::create_dir_all(project.root.join("assets/areas/.priv")).unwrap();
         std::fs::create_dir_all(project.root.join("shared")).unwrap();
-        std::fs::write(project.root.join(&at), text).unwrap();
+        std::fs::write(project.root.join(between), text).unwrap();
         let seen = project.deletable(ARENA);
         assert_eq!(seen["files"], 0, "{between}: {seen}");
         assert_eq!(seen["shared"], json!([{ "by": "Market", "files": 2 }]));
-        std::fs::remove_file(project.root.join(&at)).unwrap();
+        std::fs::remove_file(project.root.join(between)).unwrap();
     }
 }
 
@@ -248,10 +250,10 @@ fn files_another_app_reaches_through_a_file_no_search_lists_stay() {
 fn what_a_deleted_app_left_goes_with_the_app_that_uses_it() {
     let project = Fixture::new();
     project.tree.write(
-        "assets/market.jsonl",
-        app("Market", &["areas/hall/hall.jsonl"]),
+        "market.jsonl",
+        app("Market", &["assets/areas/hall/hall.jsonl"]),
     );
-    let market = "assets/market.jsonl";
+    let market = "market.jsonl";
     // Made for an app that is there, or only archived, it is not another's.
     assert_eq!(project.deletable(market)["files"], 0);
     let archive = |method: fn(&Projects, &Agents, &Value) -> Result<Value, String>| {
@@ -279,7 +281,10 @@ fn what_a_deleted_app_left_goes_with_the_app_that_uses_it() {
 fn nothing_goes_when_what_others_use_is_not_known() {
     let project = Fixture::new();
     for (text, why) in [
-        (include("areas/gone.jsonl"), "includes areas/gone.jsonl"),
+        (
+            include("assets/areas/gone.jsonl"),
+            "includes assets/areas/gone.jsonl",
+        ),
         ("[\"Prop\",\n".to_string(), "cannot be read"),
     ] {
         project.tree.write("assets/notes.jsonl", text);
@@ -315,7 +320,7 @@ fn everything_goes_back_when_the_trash_refuses_it() {
     let before = project.contents();
     let seen = project.deletable(ARENA);
     let refused = project.delete(ARENA, &seen, |folder| {
-        assert!(folder.join("assets/arena.jsonl").exists());
+        assert!(folder.join("arena.jsonl").exists());
         assert!(!project.has(ARENA));
         Err("the trash is full".to_string())
     });
@@ -331,7 +336,7 @@ fn everything_goes_back_when_a_file_cannot_be_moved() {
 
     let project = Fixture::new();
     let locked = project.tree.write("assets/areas/vault/vault.jsonl", "");
-    project.made("areas/vault/vault.jsonl", Some("arena.jsonl"));
+    project.made("assets/areas/vault/vault.jsonl", Some("arena.jsonl"));
     let before = project.contents();
     let seen = project.deletable(ARENA);
     assert_eq!(seen["files"], 3);
@@ -453,8 +458,12 @@ fn nothing_goes_to_the_trash_or_back_through_a_link() {
     std::fs::remove_dir_all(&planted).unwrap();
 
     // An app whose file is a link would not come back, so its assets stay.
-    std::fs::rename(project.root.join(ARENA), project.root.join("arena.jsonl")).unwrap();
-    symlink("../arena.jsonl", project.root.join(ARENA)).unwrap();
+    std::fs::rename(
+        project.root.join(ARENA),
+        project.root.join("assets/moved.jsonl"),
+    )
+    .unwrap();
+    symlink("assets/moved.jsonl", project.root.join(ARENA)).unwrap();
     let blocked = project.deletable(ARENA);
     assert!(
         blocked["blocked"].as_str().unwrap().contains(ARENA),

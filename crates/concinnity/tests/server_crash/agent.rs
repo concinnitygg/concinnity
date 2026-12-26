@@ -45,8 +45,9 @@ impl Agent {
             let at = args.iter().position(|arg| arg == flag).expect(flag);
             args[at + 1].as_str()
         };
-        // It is started in the project's assets folder.
-        let stage = Stage::around(&std::env::current_dir().expect("a working directory"));
+        // Its files are kept in the stage's home folder.
+        let stage = Stage::around(Path::new(value("--mcp-config")));
+        let settings = fs::read_to_string(value("--settings")).expect("its settings");
         let config = fs::read(value("--mcp-config")).expect("the tools' configuration");
         let config: Value = serde_json::from_slice(&config).expect("the configuration is JSON");
         let servers = config["mcpServers"].as_object().expect("the servers");
@@ -63,7 +64,7 @@ impl Agent {
             scenario: stage.scenario(),
             stage,
             lines: io::stdin().lines(),
-            plans: !value("--tools").contains("Write"),
+            plans: settings.contains("__plan"),
             address: address.to_string(),
             path: format!("/{path}"),
             admits: format!("Authorization: {bearer}\r\nContent-Type: application/json\r\n"),
@@ -92,7 +93,7 @@ impl Agent {
             .expect("a task of the scenario");
         self.stage.mark(Event::Began(task.title));
         for step in &task.steps {
-            self.step(task, step);
+            self.step(step);
         }
         if task.end == End::Done {
             self.tool(
@@ -105,43 +106,28 @@ impl Agent {
         }
     }
 
-    fn step(&mut self, task: &Task, step: &Step) {
+    fn step(&self, step: &Step) {
         match step {
-            Step::Write(path, text) => self.write(task, path, text),
+            Step::Write(path, text) => self.write(path, text),
             Step::Append(path, line) => {
                 let text = fs::read_to_string(self.file(path)).expect("the file reads");
-                self.write(task, path, &(text + line));
+                self.write(path, &(text + line));
             }
             Step::Claim(ask) => self.tool("claim", ask),
             Step::Await(event) => self.stage.wait_for(*event),
         }
     }
 
-    // Ask the server to let it write the project's file at `path`, and write it.
-    fn write(&mut self, task: &Task, path: &str, text: &str) {
-        let file = self.file(path);
-        says(&json!({
-            "type": "control_request",
-            "request_id": path,
-            "request": {
-                "subtype": "can_use_tool",
-                "tool_name": "Write",
-                "input": { "file_path": file, "content": text },
-            },
-        }));
-        let answer = self.lines.next().expect("an answer").expect("it reads");
-        let answer: Value = serde_json::from_str(&answer).expect("the answer is JSON");
-        let allowed = answer["response"]["response"]["behavior"] == "allow";
-        assert!(allowed, "{}: {path} was refused: {answer}", task.title);
-        fs::create_dir_all(file.parent().expect("a folder")).expect("the folder is made");
-        fs::write(&file, text).expect("the file is written");
+    // Have the server write the project's file at `path`.
+    fn write(&self, path: &str, text: &str) {
+        self.tool("write", &json!({ "path": path, "content": text }));
     }
 
     // The project's file at the `/`-separated `path`, in full.
     fn file(&self, path: &str) -> PathBuf {
-        let assets: &Path = self.stage.assets();
+        let project: &Path = self.stage.project();
         path.split('/')
-            .fold(assets.to_path_buf(), |at, part| at.join(part))
+            .fold(project.to_path_buf(), |at, part| at.join(part))
     }
 
     // Call the server's tool `name`, which must succeed.

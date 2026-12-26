@@ -29,26 +29,26 @@ const TRIES: usize = 1000;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AppName {
     pub(crate) title: String,
-    /// Its file, directly in the assets folder.
+    /// Its file, directly in the project's folder.
     pub(crate) file: String,
 }
 
 /// The names an application called `title` may take, the best first, in the
-/// project whose assets folder is `root` and whose archived applications are in
-/// `archive`. A file is taken when anything at the top of either has its name,
-/// whatever its extension and case, or when `held` names it. The title gets a
-/// number when another application there has it.
+/// project in `folder`, whose archived applications are in `archive`. A file is
+/// taken when anything at the top of either has its name, whatever its
+/// extension and case, or when `held` names it. The title gets a number when
+/// another application there has it.
 pub(crate) fn free_names(
     title: &str,
-    root: &Path,
+    folder: &Path,
     archive: &Path,
     held: &[String],
 ) -> impl Iterator<Item = AppName> + use<> {
-    let taken: BTreeSet<String> = stems(root)
+    let taken: BTreeSet<String> = stems(folder)
         .chain(stems(archive))
         .chain(held.iter().filter_map(|file| stem(OsStr::new(file))))
         .collect();
-    let titles: BTreeSet<String> = apps_under(root)
+    let titles: BTreeSet<String> = apps_under(folder)
         .into_iter()
         .chain(apps_under(archive))
         .map(|app| app.name.to_lowercase())
@@ -70,31 +70,29 @@ pub(crate) fn free_names(
 }
 
 /// The name the first application of the project in `folder` takes, after that
-/// folder, and its file in the project's assets folder `root`, which is not
-/// there yet.
+/// folder, and its file there, which is not there yet.
 ///
 /// # Errors
 ///
-/// When a file of assets there is a link to nothing, which may be the
+/// When a `.jsonl` file there is a link to nothing, which may be the
 /// application, or no name is free.
-pub(crate) fn first_app(folder: &Path, root: &Path) -> std::io::Result<(PathBuf, AppName)> {
-    no_broken_link(folder, root)?;
+pub(crate) fn first_app(folder: &Path) -> std::io::Result<(PathBuf, AppName)> {
+    no_broken_link(folder)?;
     let archive = crate::project::archive_dir(folder);
-    let name = free_names(&folder_name(folder), root, &archive, &[])
+    let name = free_names(&folder_name(folder), folder, &archive, &[])
         .next()
         .ok_or_else(|| std::io::Error::other("no file is free for a new application"))?;
-    Ok((root.join(&name.file), name))
+    Ok((folder.join(&name.file), name))
 }
 
-/// Check that no file of assets directly in `root`, the assets folder of the
-/// project in `folder`, is a link to nothing: that says more than that no
-/// application was found.
+/// Check that no `.jsonl` file directly in the project's `folder` is a link to
+/// nothing: that says more than that no application was found.
 ///
 /// # Errors
 ///
 /// Naming the first that is.
-pub(crate) fn no_broken_link(folder: &Path, root: &Path) -> std::io::Result<()> {
-    let Ok(entries) = std::fs::read_dir(root) else {
+pub(crate) fn no_broken_link(folder: &Path) -> std::io::Result<()> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
         return Ok(());
     };
     let mut broken: Vec<PathBuf> = entries
@@ -215,7 +213,7 @@ mod tests {
 
     fn first(title: &str, tree: &TempTree, held: &[&str]) -> (String, String) {
         let held: Vec<String> = held.iter().map(|file| (*file).to_string()).collect();
-        let name = free_names(title, &tree.join("assets"), &tree.join("kept"), &held)
+        let name = free_names(title, &tree.join("arena"), &tree.join("kept"), &held)
             .next()
             .unwrap();
         (name.title, name.file)
@@ -268,7 +266,7 @@ mod tests {
         let named = |title: &str, file: &str| (title.to_string(), file.to_string());
         assert_eq!(first("Pong", &tree, &[]), named("Pong", "pong.jsonl"));
         // Whatever the extension and the case, and an Undo that still needs it.
-        tree.write("assets/PONG.md", "");
+        tree.write("arena/PONG.md", "");
         assert_eq!(first("Pong", &tree, &[]), named("Pong", "pong-2.jsonl"));
         assert_eq!(
             first("Pong", &tree, &["pong-2.jsonl"]),
@@ -278,7 +276,7 @@ mod tests {
         tree.write("kept/pong-2.jsonl", CONFIG);
         assert_eq!(first("Pong", &tree, &[]), named("Pong 2", "pong-3.jsonl"));
         tree.write(
-            "assets/other.jsonl",
+            "arena/other.jsonl",
             "[\"AppConfig\",{\"name\":\"pong 2\"}]\n",
         );
         assert_eq!(first("Pong", &tree, &[]), named("Pong 3", "pong-3.jsonl"));
@@ -288,10 +286,10 @@ mod tests {
     #[test]
     fn a_link_to_nothing_holds_its_name() {
         let tree = TempTree::new();
-        tree.write("assets/x", "");
-        std::os::unix::fs::symlink("gone", tree.join("assets/pong.jsonl")).unwrap();
+        tree.write("arena/x", "");
+        std::os::unix::fs::symlink("gone", tree.join("arena/pong.jsonl")).unwrap();
         assert_eq!(first("Pong", &tree, &[]).1, "pong-2.jsonl");
-        let refused = first_app(tree.path(), &tree.join("assets")).unwrap_err();
+        let refused = first_app(&tree.join("arena")).unwrap_err();
         assert!(refused.to_string().contains("pong.jsonl"), "{refused}");
     }
 
@@ -300,9 +298,8 @@ mod tests {
         let tree = TempTree::new();
         let folder = tree.join("My Game");
         std::fs::create_dir(&folder).unwrap();
-        let root = folder.join("assets");
-        let (path, name) = first_app(&folder, &root).unwrap();
-        assert_eq!(path, root.join("my-game.jsonl"));
+        let (path, name) = first_app(&folder).unwrap();
+        assert_eq!(path, folder.join("my-game.jsonl"));
         assert_eq!(name.title, "My Game");
     }
 }

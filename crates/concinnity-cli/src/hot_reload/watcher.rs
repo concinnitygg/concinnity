@@ -67,7 +67,7 @@ pub(super) fn spawn_watcher(
     // Build the unique-dir set across textures + the optional LUT + the
     // optional EnvironmentMap so the watcher subscribes to each path at most
     // once.
-    let root = crate::project::content_root().unwrap_or_else(|| PathBuf::from("."));
+    let root = crate::project::folder().unwrap_or_else(|| PathBuf::from("."));
     let mut dirs: BTreeSet<PathBuf> = map.watch_dirs(&root).into_iter().collect();
     if let Some(lut) = color_lut
         && let Some(parent) = Path::new(&lut.resolved_path).parent()
@@ -100,7 +100,7 @@ pub(super) fn spawn_watcher(
     };
     watch.add(dirs);
     if let Some(path) = world_jsonl_path {
-        watch.track(world_files(path, crate::project::content_root().as_deref()));
+        watch.track(world_files(path, crate::project::root().as_ref()));
     }
     // None of the directories could be watched (likely a packaged binary run
     // from outside its checkout). The `reload-shaders` verb still works.

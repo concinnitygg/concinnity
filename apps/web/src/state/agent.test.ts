@@ -180,9 +180,9 @@ describe("resultLine", () => {
       "Added a market.\n\nNot cooked, as these are left elsewhere:\nscenes/mine.jsonl:1: Prop 'Prop#0': mesh 'cone' not found",
     );
     expect(resultDetail(run("5", 5, { state: "done" }))).toBeUndefined();
-    const unused = run("7", 5, { state: "done", unused: ["areas/car", "areas/coins"] });
+    const unused = run("7", 5, { state: "done", unused: ["assets/areas/car", "assets/areas/coins"] });
     expect(resultLine(unused)).toBe("Done");
-    expect(resultDetail(unused)).toBe("Not used by any current app: areas/car, areas/coins");
+    expect(resultDetail(unused)).toBe("Not used by any current app: assets/areas/car, assets/areas/coins");
     const many = run("6", 5, {
       state: "done",
       elsewhere: [...Array.from({ length: 50 }, (_, i) => `problem ${i}`), "and 70 more"],
@@ -195,9 +195,9 @@ describe("resultLine", () => {
 describe("claimText", () => {
   it("names the first area or file a task holds and counts the rest", () => {
     expect(claimText({ areas: [], files: [] })).toBeNull();
-    expect(claimText({ areas: ["market"], files: [] })).toBe("areas/market");
+    expect(claimText({ areas: ["assets/areas/market"], files: [] })).toBe("assets/areas/market");
     expect(claimText({ areas: [], files: ["app.jsonl"] })).toBe("app.jsonl");
-    expect(claimText({ areas: ["market", "lamps"], files: ["app.jsonl"] })).toBe("areas/market +2");
+    expect(claimText({ areas: ["assets/areas/market", "assets/areas/lamps"], files: ["app.jsonl"] })).toBe("assets/areas/market +2");
   });
 });
 
@@ -387,12 +387,12 @@ describe("pickedProvider", () => {
 });
 
 describe("shownRun", () => {
-  const file = "assets/app-2.jsonl";
+  const file = "app-2.jsonl";
   const files = [{ path: "app-2.jsonl", change: "changed" as const }];
   const made = run("2", 1, { app: file, new_app: "", state: "done", files, undoable: true });
   const since = { changed_since: ["app-2.jsonl"] };
   const shows = (more: Partial<RunView>, had: string[] | null = [], current = true) =>
-    shownRun([{ ...made, ...more }, run("1", 1, { app: "assets/app.jsonl", state: "done" })], had, current)?.id ?? null;
+    shownRun([{ ...made, ...more }, run("1", 1, { app: "app.jsonl", state: "done" })], had, current)?.id ?? null;
 
   it("is none while the folder has its application, whose page shows it", () => {
     expect(shows({}, [file])).toBe(null);
@@ -402,17 +402,15 @@ describe("shownRun", () => {
 
   it("is none once its application was deleted, even where another is left", () => {
     expect(shows(since)).toBe(null);
-    expect(shows(since, ["assets/app.jsonl"])).toBe(null);
+    expect(shows(since, ["app.jsonl"])).toBe(null);
     expect(shows({ undoable: false })).toBe(null);
     expect(shows({ ...since, state: "stopped" })).toBe(null);
   });
 
   it("stays while its undo would work, though its application is not listed", () => {
-    // The assets folder was renamed, so its files are as they were elsewhere.
-    expect(shows({}, ["content/app-2.jsonl"])).toBe("2");
     // The run moved the application to another file.
     const moved = [...files, { path: "main.jsonl", change: "added" as const }];
-    expect(shows({ files: moved }, ["assets/main.jsonl"])).toBe("2");
+    expect(shows({ files: moved }, ["main.jsonl"])).toBe("2");
   });
 
   it("waits for a read of its undo once its application is gone, but not to say it goes on or failed", () => {
@@ -438,18 +436,18 @@ describe("shownRun", () => {
 });
 
 describe("shownRunOf", () => {
-  const ARENA = "assets/arena.jsonl";
+  const ARENA = "arena.jsonl";
   const about = (id: string, app: string | undefined, state: RunView["state"] = "done"): RunView =>
     run(id, 1, { app, state });
 
   it("is the application's own latest prompt, passing by the others'", () => {
-    const runs = [about("4", "assets/garden.jsonl"), about("3", undefined), about("2", ARENA), about("1", ARENA)];
+    const runs = [about("4", "garden.jsonl"), about("3", undefined), about("2", ARENA), about("1", ARENA)];
     expect(shownRunOf(runs, ARENA)?.id).toBe("2");
-    expect(shownRunOf(runs, "assets/bench.jsonl")).toBeNull();
+    expect(shownRunOf(runs, "bench.jsonl")).toBeNull();
   });
 
   it("is the prompt going on now, whatever it is about", () => {
-    const runs = [about("3", "assets/garden.jsonl", "working"), about("2", ARENA)];
+    const runs = [about("3", "garden.jsonl", "working"), about("2", ARENA)];
     expect(shownRunOf(runs, ARENA)?.id).toBe("3");
   });
 

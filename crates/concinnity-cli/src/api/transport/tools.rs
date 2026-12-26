@@ -60,15 +60,42 @@ pub(in crate::api) fn error_result(error: &str, fields: Value) -> Value {
 }
 
 /// The result of a call that answers in pictures: `text`, then each of
-/// `pictures`, which are PNG files.
+/// `pictures`, each a file's bytes.
 pub(in crate::api) fn picture_result(text: &str, pictures: &[Vec<u8>]) -> Value {
     let mut result = text_result(text, false);
     if let Some(content) = result["content"].as_array_mut() {
-        content.extend(pictures.iter().map(
-            |png| json!({ "type": "image", "data": BASE64.encode(png), "mimeType": "image/png" }),
-        ));
+        content.extend(pictures.iter().map(|picture| {
+            let kind = picture_type(picture).unwrap_or("image/png");
+            json!({ "type": "image", "data": BASE64.encode(picture), "mimeType": kind })
+        }));
     }
     result
+}
+
+/// The media type of the picture a file starting with `head` is, when it is one
+/// that agents can be shown.
+pub(in crate::api) fn picture_type(head: &[u8]) -> Option<&'static str> {
+    match head {
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some("image/webp"),
+        _ => None,
+    }
 }
 
 /// A tool result carrying one text block.

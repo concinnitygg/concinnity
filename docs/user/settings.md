@@ -89,7 +89,7 @@ the app's own settings menu.
 | `open_browser` | boolean | `true` |  | User | Yes | Open the server's page when a bare `cn` starts the server. |
 | `theme` | `"system"`, `"light"`, `"dark"` | `"system"` |  | User | Yes | How the server's page looks. |
 | `write_gitignore` | boolean | `true` |  | User | Yes | Write a `.gitignore` for the screenshots and export folders when `cn add`, an upload or an agent starts an application in a folder that has none. |
-| `assets_dir` | string, one folder name | Unset: `assets` |  | Project | Yes | The folder at the top of the project that holds its `.jsonl` files and the files they name. Changing it moves no files. |
+| `assets_dir` | string, one folder name | Unset: `assets` |  | Project | Yes | The folder at the top of the project that holds what its apps are made of: the files they include and name. Changing it moves no files. |
 | `projects` | array of strings | `[]` |  | User | No | The project folders sessions may open, beside the one the server started in. The page adds and removes them. |
 | `setup_hidden` | boolean | `false` |  | User | No | Whether the setup on the server's page stays closed until it is asked for from the settings: it then neither opens by itself nor says a step is still to do. The page sets it. |
 

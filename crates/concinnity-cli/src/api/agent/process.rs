@@ -3,13 +3,13 @@
 //! come, and ended by closing its input or by killing it.
 
 use std::collections::VecDeque;
-use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use super::provider::Launch;
 use crate::api::host::{Exit, Process, start};
 
 // How many of the last lines it wrote to stderr are kept.
@@ -30,19 +30,23 @@ pub(super) struct Agent {
 }
 
 impl Agent {
-    /// Start `program` with `args` in `folder`, with the server's own
-    /// environment but for the variables `unset` names, handing what it writes
-    /// to `output` as `wrap` makes it into the run's events.
+    /// Start `program` as `launch` says, in `folder` unless that names another,
+    /// with the server's own environment but for the variables `unset` names,
+    /// handing what it writes to `output` as `wrap` makes it into the run's
+    /// events.
     pub(super) fn launch<E: Send + 'static>(
         program: &Path,
-        args: &[OsString],
+        launch: &Launch,
         unset: &[&str],
         folder: &Path,
         output: Sender<E>,
         wrap: impl Fn(Output) -> E + Send + 'static,
     ) -> io::Result<Self> {
         let mut command = Command::new(program);
-        command.args(args).current_dir(folder);
+        command
+            .args(&launch.args)
+            .current_dir(launch.folder.as_deref().unwrap_or(folder))
+            .envs(launch.env.iter().copied());
         for name in unset {
             command.env_remove(name);
         }

@@ -34,7 +34,7 @@ use crate::import::gltf_source::GltfDoc;
 /// file that fails to parse is not a panorama; the geometry import path
 /// reports the real parse error.
 pub fn file_is_panorama_sphere(path: &std::path::Path) -> bool {
-    GltfDoc::parse_file(path).is_ok_and(|doc| detect(&doc).is_ok())
+    GltfDoc::parse_file(path, None).is_ok_and(|doc| detect(&doc).is_ok())
 }
 
 // Decode the panorama image embedded in the `.glb` / `.gltf` at `path` into a
@@ -44,7 +44,7 @@ pub fn file_is_panorama_sphere(path: &std::path::Path) -> bool {
 pub(crate) fn load_panorama_file(
     path: &std::path::Path,
 ) -> Result<crate::codec::hdr::HdrImage, String> {
-    let doc = GltfDoc::parse_file(path)?;
+    let doc = GltfDoc::parse_file(path, None)?;
     let shown = path.display().to_string();
     let panorama = detect(&doc).map_err(|e| format!("'{shown}': {e}"))?;
     load_equirect(&doc, &shown, panorama.image_index)

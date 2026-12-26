@@ -19,7 +19,7 @@ changes each time it starts:
 RECORD="$HOME/.concinnity/server.json"
 PORT=$(jq .port "$RECORD")
 TOKEN=$(jq -r .token "$RECORD")
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"session-open","arguments":{"file":"assets/arena.jsonl"}}}'
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"session-open","arguments":{"file":"arena.jsonl"}}}'
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/mcp -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"camera-set","arguments":{"position":[0,2,5]}}}'
 ```
 
@@ -65,7 +65,7 @@ Opening, stepping and closing the session every other tool acts on.
 
 Open a session in a process of its own and draw its first frame: a .jsonl file compiled in memory, each save applied to the running world or restarting it, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, each frame a sixtieth of a second to the world however long it took, unless `play` or `bench` is set.
 
-- `file`: A string. A .jsonl file to open, relative to the project folder, such as `assets/arena.jsonl`. Defaults to the project's application.
+- `file`: A string. A .jsonl file to open, relative to the project folder, such as `arena.jsonl`. Defaults to the project's application.
 - `app`: A string. The application to open, by its [`AppConfig`](assets/AppConfig.md) name. Defaults to the project's only one.
 - `project`: A string. The project's folder, one the server knows: the folder it was started in, one listed in the tool's settings, or the one an MCP client was started in. Defaults to the folder the server was started in.
 - `demo`: True or false. Open the demo in place of a project, downloaded first when this machine does not have it. Defaults to false.
@@ -134,11 +134,11 @@ Coordinator only. Plan the request in one call: the tasks workers carry out, eac
 
 ### `claim`
 
-Worker only. Claim more than your task holds, in one call: areas to make (`new_areas`), areas already there (`areas`), and files outside `areas/` (`files`), such as the application's file. All of it is granted or none; a part a later task of the request writes, or another task holds, is refused, naming it. A new area is the folder `areas/NAME/` with the index file `areas/NAME/NAME.jsonl`, which the server makes and includes from the application. Each call adds to what you hold.
+Worker only. Claim more than your task holds, in one call: areas to make (`new_areas`), areas already there (`areas`), and files outside `assets/areas/` (`files`), such as the application's file. All of it is granted or none; a part a later task of the request writes, or another task holds, is refused, naming it. A new area is the folder `assets/areas/NAME/` with the index file `assets/areas/NAME/NAME.jsonl`, which the server makes and includes from the application. Each call adds to what you hold.
 
 - `new_areas`: An array of strings. Areas to make, each named for what it holds in lowercase words joined by dashes, such as `market`.
-- `areas`: An array of strings. Areas already in `areas/` to change.
-- `files`: An array of strings. Files outside `areas/` to change or make, named from the assets folder, such as `arena.jsonl`.
+- `areas`: An array of strings. Areas already in `assets/areas/` to change, by name.
+- `files`: An array of strings. Files outside `assets/areas/` to change or make, named from the project's folder, such as `arena.jsonl` or `assets/sky.jsonl`. A new one goes in `assets/`.
 
 ### `check`
 
@@ -146,7 +146,7 @@ Worker only. Validate every `.jsonl` file in the project without cooking, each i
 
 ### `look`
 
-Worker only. Draw what your task has made and see it: its areas alone on a stage with a floor and a sky, framed from each view in `views`. With the view `opening`, or when you hold only files outside `areas/`, it is the whole application instead, as far as every task has built it: `opening` is what the user first sees, through the application's own camera, and the other views frame what you hold within it, drawn without its HUD and screens. Answers with a picture for each. A task gets three looks, and one waits up to a minute while the user plays. Read-only.
+Worker only. Draw what your task has made and see it: its areas alone on a stage with a floor and a sky, framed from each view in `views`. With the view `opening`, or when you hold only files outside `assets/areas/`, it is the whole application instead, as far as every task has built it: `opening` is what the user first sees, through the application's own camera, and the other views frame what you hold within it, drawn without its HUD and screens. Answers with a picture for each. A task gets three looks, and one waits up to a minute while the user plays. Read-only.
 
 - `views`: An array of strings. The views to take: `opening`, `front`, `three-quarter` and `top`. Defaults to `front` and `three-quarter`, or to `opening` for a task that looks at the whole application.
 
@@ -179,15 +179,15 @@ Worker only. Finish your task: a short summary for the user, the decisions later
 
 ### `read`
 
-Read a file of the project, each line numbered: from line `offset`, `limit` lines, at most 2000. Paths are named from the assets folder, such as `areas/market/market.jsonl`. Read-only.
+Read a file of the project, each line numbered: from line `offset`, `limit` lines, at most 2000. A PNG, JPEG, GIF or WebP picture is shown. Paths are named from the project's folder, such as `assets/areas/market/market.jsonl`. Only the files in `assets/` and the applications' own can be read. Read-only.
 
-- `path`: A string. The file, named from the assets folder. Required.
+- `path`: A string. The file, named from the project's folder. Required.
 - `offset`: A non-negative integer. The line to start at, counted from 1.
 - `limit`: A non-negative integer. How many lines to read.
 
 ### `find`
 
-Name the project's files whose path matches `pattern`: `*` and `?` within a name, `**` across folders, such as `areas/**/*.jsonl`. A pattern with no `/` matches a file's name in any folder. Hidden entries are passed by. Read-only.
+Name the project's files whose path matches `pattern`: `*` and `?` within a name, `**` across folders, such as `assets/areas/**/*.jsonl`. A pattern with no `/` matches a file's name in any folder. Hidden entries are passed by. Read-only.
 
 - `pattern`: A string. The pattern, such as `*.jsonl`. Required.
 
@@ -202,14 +202,14 @@ List each line of the project's files that holds `text`, as `path:line: line`, a
 
 Worker only. Write a whole file, making it and its folders if need be. Only a file your task holds may be written: one in your areas, or a file you hold outside them. A refusal says why; `claim` holds more.
 
-- `path`: A string. The file, named from the assets folder. Required.
+- `path`: A string. The file, named from the project's folder. Required.
 - `content`: A string. All of the file's text. Required.
 
 ### `edit`
 
 Worker only. Replace `old` with `new` in a file your task holds: the one place `old` is, or every place with `all`. Copy `old` exactly from a read, with enough of the lines around it to be found once.
 
-- `path`: A string. The file, named from the assets folder. Required.
+- `path`: A string. The file, named from the project's folder. Required.
 - `old`: A string. The text to replace, exactly as it is. Required.
 - `new`: A string. The text to put in its place. Required.
 - `all`: True or false. Replace every place `old` is.

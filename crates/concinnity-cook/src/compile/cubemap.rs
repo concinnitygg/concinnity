@@ -21,6 +21,7 @@ use crate::codec::hdr::{
 };
 use crate::compile::CompileError;
 use concinnity_core::math::SaturatingFrom;
+use concinnity_host::store::source::Root;
 
 // The `source` path a `CubemapTexture`'s args declare, checked for extension.
 fn cubemap_source(args: &serde_json::Value) -> Result<&str, String> {
@@ -59,7 +60,7 @@ pub(crate) fn validate_cubemap_args(args: &serde_json::Value) -> Result<(), Stri
 // Compile a CubemapTexture component's JSON args into a packed binary payload.
 pub(crate) fn compile_cubemap_payload(
     args: &serde_json::Value,
-    root: Option<&std::path::Path>,
+    root: Option<&Root>,
 ) -> Result<Vec<u8>, CompileError> {
     validate_cubemap_args(args)?;
     let source = cubemap_source(args)?;
@@ -69,7 +70,7 @@ pub(crate) fn compile_cubemap_payload(
             .unwrap_or(256),
     );
 
-    let hdr = crate::codec::hdr::load_file(&concinnity_host::store::source::resolve(source, root))?;
+    let hdr = crate::codec::hdr::load_file(&CompileError::find(source, root)?)?;
     let faces = equirect_to_cube(&hdr, face_size);
     Ok(serialize_faces(face_size, &faces))
 }

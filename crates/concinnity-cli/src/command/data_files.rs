@@ -1,6 +1,6 @@
-//! Every `.jsonl` file under a directory, the walk `check` validates and
-//! application discovery reads the top of: a project's assets folder, which
-//! holds nothing a build or a run writes.
+//! Finding `.jsonl` files: every one under a directory, as a project's assets
+//! folder is walked, and those directly in one, as the project's own folder,
+//! which may hold anything else, is read for its applications.
 
 use std::collections::HashSet;
 use std::io::Error;
@@ -21,16 +21,23 @@ pub(crate) struct DataFiles {
     pub(crate) unreadable: Vec<(PathBuf, Error)>,
 }
 
+impl DataFiles {
+    /// Leave each file once, where it is first listed, however many links lead
+    /// to it.
+    pub(crate) fn keep_first(&mut self) {
+        let mut seen = HashSet::new();
+        self.files
+            .retain(|f| seen.insert(std::fs::canonicalize(f).unwrap_or_else(|_| f.clone())));
+    }
+}
+
 /// Every `.jsonl` file under `root`, sorted, each file and directory once.
 /// Hidden entries are skipped, as is any directory tagged as a cache with a
 /// `CACHEDIR.TAG`. Symlinks are followed.
 pub(crate) fn data_files(root: &Path) -> DataFiles {
     let mut found = DataFiles::default();
     collect(root, &mut HashSet::new(), &mut found);
-    let mut seen = HashSet::new();
-    found
-        .files
-        .retain(|f| seen.insert(std::fs::canonicalize(f).unwrap_or_else(|_| f.clone())));
+    found.keep_first();
     found
 }
 

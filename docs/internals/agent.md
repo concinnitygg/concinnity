@@ -20,7 +20,7 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `provider` | The agent programs (`PROVIDERS`), and each one's protocol (`Adapter`).                         |
 | `process`  | The running program: spawn with the session child's guard, read its output, kill its tree.     |
 | `locate`   | Finds a provider's program (its configured path, else `PATH` and its installer's folders).     |
-| `files`    | The server's own file tools, for a provider whose own are off.                                 |
+| `files`    | The file tools of every agent, whose program's own are off.                                    |
 | `runner`   | One prompt on its own thread: drives the coordinator and the workers over one event channel.   |
 | `prompt`   | The prompt's state as the page sees it (`RunView`), its tasks, replans, summary and spend.     |
 | `run`      | One agent's state (`Run`, shown as a `TaskView`): steps, said text, question, claim, files.    |
@@ -54,8 +54,8 @@ is found and signed in, so the page says why and holds Send (`blocked` in
 application is not one of them: it is a new project.
 
 `agent/prompt` takes an optional `app`: the file of the application the prompt
-is about, as `apps/list` names it (`assets/arena.jsonl`). It must be an
-application at the top of the assets folder, spelled as the folder spells it,
+is about, as `apps/list` names it (`arena.jsonl`). It must be an
+application directly in the project's folder, spelled as the folder spells it,
 or the prompt is refused. The
 prompt's `RunView` carries it as `app`, so the page can tell each
 application's prompts apart. The server uses that application wherever a
@@ -72,7 +72,7 @@ a request that is answered, turned down, stopped or failed before that leaves
 the project as it was. A first plan with no title is sent back once, and then
 the request's own first words are the title. Before the first task the server
 starts the application (`area::start_new`): an `AppConfig` with the title as its
-name, alone in a file at the top of the assets folder. From then on the prompt is
+name, alone in a file directly in the project's folder. From then on the prompt is
 about that file as if `app` had named it, and its `RunView` carries `app`, and
 `new_app`, the text the file was started with.
 
@@ -81,7 +81,7 @@ one `cn add` starts too): the title in lower case with a dash between words, in
 the letters of any alphabet, at most 48 characters cut at a word. One that
 Windows keeps for itself gets `-app` at its end, and one with no letter or digit
 is `app`. While the name is taken it gets a number, `pong-2.jsonl`. Taken means
-that anything at the top of the assets folder or of the project's archive has
+that anything directly in the project's folder or its archive has
 that name, whatever its ending or case, or that a prompt whose changes are kept
 started an application there, though the file is gone, as its undo still needs
 it. The title gets a number only when another application, there or archived,
@@ -139,21 +139,30 @@ running at once never reach each other's. The runner also numbers each
 agent it starts, and drops anything a program that is no longer the live one
 still writes.
 
-| Role        | Server tools                                            | File tools, `Files::Own`                | File tools, `Files::Server`               |
-| ----------- | ------------------------------------------------------- | --------------------------------------- | ----------------------------------------- |
-| Coordinator | `docs`, `plan`, `ask`                                   | `Read`, `Glob`, `Grep`                  | `read`, `find`, `search`                  |
-| Worker      | `docs`, `claim`, `check`, `look`, `play`, `ask`, `done` | `Read`, `Write`, `Edit`, `Glob`, `Grep` | `read`, `find`, `search`, `write`, `edit` |
+| Role        | Tools                                                   | File tools                                |
+| ----------- | ------------------------------------------------------- | ----------------------------------------- |
+| Coordinator | `docs`, `plan`, `ask`                                   | `read`, `find`, `search`                  |
+| Worker      | `docs`, `claim`, `check`, `look`, `play`, `ask`, `done` | `read`, `find`, `search`, `write`, `edit` |
 
-A provider's `files` says which: Claude Code uses its own file tools, each
-write asked of the server (below); Codex has its shell and its own file tools
-off and uses the server's, which read and write only inside the project and
-never a hidden entry. `Role::tools` in `tools.rs` names the server's tools for
-both; the adapter writes the command line from them.
+An agent program's own shell and file tools are off, so all an agent sees and
+changes goes through the server's file tools (`files.rs`). They see the
+applications' own files and what is in the assets folder, never a hidden entry,
+and nothing else of the project's folder, which may be a whole repository.
+What an agent checks, looks at, plays and has cooked reads the same files and
+no others (`Layout::seen`, `Scope::root`): a line naming anything else in the
+project, or anything outside it, is a problem the agent is told of by its path
+alone.
+`read` shows a picture as a picture, and ends a long answer in time for the
+agent to be shown it, saying which line to read on from. `Role::tools` in
+`tools.rs` names each role's tools; the adapter writes the command line from
+them.
 
 Each adapter confines its program to the server's tools. Claude runs with
 `--restricted` (no shell, no web, the user's settings, plugins and hooks
-ignored, file tools confined to the project), `--strict-mcp-config` with only
-this server, and slash commands off. Codex runs as `codex app-server`, with a
+ignored), an empty `--tools`, `--strict-mcp-config` with only this server, and
+slash commands off. It also adds to its request, unasked, each file a message
+names with `@` and what git says of the folder it runs in, so its attachments
+are off and it is started in an empty folder among the run's files. Codex runs as `codex app-server`, with a
 thread started with a read-only sandbox, no approvals, no web search, its
 shell, apps, plugins, memories, skills and other features off, the user's own
 MCP servers turned off and only this one on. Its token reaches it as this
@@ -313,20 +322,24 @@ It is extra, so it never costs the prompt what its tasks did:
 
 ## Areas and claims
 
-The agents work in the project's assets folder, and every file name they give
-or are given is relative to it, as an `Include` writes it: `arena.jsonl` is
-`<project>/assets/arena.jsonl`. A prompt makes the folder when the project has
-none.
+The agents work in the project's folder, and every file name they give or are
+given starts there, as an `Include` writes it: `assets/areas/market/market.jsonl`.
+The folder may be a whole repository, and the agents are to have none of the
+rest of it, so all they can read or list is a **scope** (`api/agent/scope.rs`):
+the files under the assets folder, and the applications' files. A `.jsonl` file
+at the top with no `AppConfig` line is not one of those, nor is anything hidden
+or what a link leads out to. The journal, the check and the outline look at the
+same files.
 
-An area is a folder of authored content, `areas/<slug>/` in the assets folder,
+An area is a folder of authored content, `assets/areas/<slug>/`,
 joined to the application (the one the prompt is about, else the project's
 only one) by one `Include` of its index file
-`areas/<slug>/<slug>.jsonl`. It
+`assets/areas/<slug>/<slug>.jsonl`. It
 is named for what it holds (`market`, `lamps`) and outlives the task that made
 it, so a later prompt changes it in place. Every `$id` declared in an area's
 files starts with `<slug>.`, which the check enforces, so two tasks never
-define the same id. Files outside `areas/` (such as `arena.jsonl`) are loose
-files.
+define the same id. Files outside `assets/areas/` (such as
+`arena.jsonl`) are loose files.
 
 A task's claim is the areas and loose files it may write, each held whole and
 exclusively. It is granted when the task starts, all or nothing, and released
@@ -349,16 +362,10 @@ refused, naming that task, and the worker leaves it and says what it needs in
 
 ## Writes
 
-Every write a worker makes is asked of the server first. Claude runs with
-`--permission-prompts host --permission-prompt-tool stdio`, so each `Write` or
-`Edit` comes out as a permission request with its path, and the runner answers
-it. The server's own `write` and `edit` ask the runner the same way before they
-write. A write is allowed only when `scope` allows the file (a `.jsonl` file,
-an `.hlsl` shader, or a story `.md` an application names, in the assets folder
-and never a hidden entry) and the task's claim covers it. A refusal says why
-and names `claim`, and shows as a step. The coordinator is refused every write.
-Reads in the assets folder never ask. Claude Code itself refuses one outside it,
-which shows as skipped, as nothing is lost by it.
+`write` and `edit` ask the runner before they write. A write is allowed only when `scope` allows the file (a `.jsonl`
+file, an `.hlsl` shader, or a story `.md` an application names, in the assets
+folder and never a hidden entry, or an application's own file) and the task's claim covers it. A refusal says why
+and names `claim`, and shows as a step. The coordinator has neither tool.
 
 A task's files are the writes the server let through, plus the files it made
 for its new areas. A write the agent only tried is not the task's, so a user's
@@ -371,8 +378,8 @@ writes it to `preview/<area>.jsonl` in the project's
 [outputs folder](spec.md#81-root-resolution), named after all of the
 task's areas (`lamps+market.jsonl`), so tasks share one only when they hold the
 same areas. It holds a camera, a sun, a sky, a floor just under height 0, the
-copies below and an `Include` of each area's index file, whose path resolves
-against the assets folder as any file's does. A part a world has
+copies below and an `Include` of each area's index file, whose path starts at the
+project's folder as any file's does. A part a world has
 only one of, and the floor, are left out when the area has its own. The stage
 is outside the project, so no agent may write it and the check, the outline and
 the journal never see it. `session-open` takes an absolute file only when it
@@ -791,8 +798,8 @@ a server that stopped partway or once the folder was restored from the trash,
 and lists it as it was. It never replaces a file, but for an empty one: when one
 is in the way nothing of that folder moves, and the page names it. Such a folder
 can come with a project from anyone, so only an asset file, a shader or a
-Markdown file goes back, only into the assets folder or the archive, and never
-into a hidden folder or through a link. An application that is a link, or is
+Markdown file goes back, only into the assets folder, or directly
+into the project's folder or the archive when it is a `.jsonl` file, and never into a hidden folder or through a link. An application that is a link, or is
 reached through one, can only be deleted alone. Both wait for what a prompt that
 was cut short left to be put back.
 
@@ -982,11 +989,10 @@ A program is a module under `provider/` and an entry in `PROVIDERS`; nothing
 outside `provider/` names one. Its `Provider` says what the page shows (name,
 its setup steps, each with the one command that does it on this machine,
 what its program offers), the environment variables its sign-in
-reads, where it is looked for, how its sign-in is read, which file tools it
-uses, and its `Adapter`, which turns a `Brief` into a `Launch` (arguments and
-first lines), a message into lines and each line it writes into a `Read`
-(`Activity` values, replies and `Permit` requests), answers those requests and
-interrupts its turn. A coordinator and a worker are two briefs to the same
+reads, where it is looked for, how its sign-in is read, and its `Adapter`,
+which turns a `Brief` into a `Launch` (arguments, first lines, and the folder
+and environment it starts with), a message into lines and each line it writes
+into a `Read` (`Activity` values and replies), and interrupts its turn. A coordinator and a worker are two briefs to the same
 adapter.
 
 What a program offers (`Offers`) is asked of the program itself with each
@@ -999,12 +1005,8 @@ default. A program that cannot say within 10 seconds is offered with its default
 and a model named by hand, with the efforts its `Provider` names, and the options
 already set go to it as they are.
 
-The adapter speaks the server's terms, not the program's. A permission request
-is a `Permit` in its `Read`, whose `Wants` says what it asks: a read outside the
-project, a write to a full path, or another tool by the program's name; the
-adapter keeps whatever it needs to answer it. A step is named with `step` for
-the server's tools and `file_step` or `SEARCHING` for the program's own file
-tools, which the adapter maps from its own tool names. Each message is one
+The adapter speaks the server's terms, not the program's. A step is named with
+`step`, from the server's name for the tool. Each message is one
 turn: an adapter whose program would refuse a message mid-turn holds it until
 the turn ends, as Codex's does.
 
@@ -1015,9 +1017,8 @@ top, as the journal does.
 
 It must offer streamed turns with later messages into the same context, MCP
 tools over HTTP with a bearer token, a way to turn off everything but those
-tools (or to confine its own file tools to the project), and token counts
-that tell fresh input from cached, reported during a turn. A program whose own writes cannot be asked of the
-server uses `Files::Server`. The settings keep each provider's settings under
+tools, and token counts that tell fresh input from cached, reported during a
+turn. The settings keep each provider's settings under
 its id in `agents`, so a new one adds no setting.
 
 ## Changing it

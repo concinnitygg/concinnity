@@ -19,15 +19,15 @@ import {
 } from "./apps";
 
 const app = (name: string, file: string): App => ({ name, file, preview: null });
-const ARENA = app("Arena", "assets/arena.jsonl");
-const GARDEN = app("Garden", "assets/garden.jsonl");
+const ARENA = app("Arena", "arena.jsonl");
+const GARDEN = app("Garden", "garden.jsonl");
 const APPS = [GARDEN, ARENA];
 
 describe("opens", () => {
   it("names an application, or its file when another shares the name", () => {
     expect(opens(ARENA, APPS)).toEqual({ app: "Arena" });
-    const copy = app("Arena", "assets/copy.jsonl");
-    expect(opens(copy, [...APPS, copy])).toEqual({ file: "assets/copy.jsonl" });
+    const copy = app("Arena", "copy.jsonl");
+    expect(opens(copy, [...APPS, copy])).toEqual({ file: "copy.jsonl" });
   });
 });
 
@@ -35,13 +35,13 @@ describe("appOf", () => {
   const on = (asked: object) => appOf({ open: true, project: "/work", ...asked }, "/work", APPS);
 
   it("finds the card of what the session was asked to run, open or ended", () => {
-    expect(on({ app: "Arena", file: null })).toBe("assets/arena.jsonl");
-    expect(on({ app: null, file: "assets/garden.jsonl" })).toBe("assets/garden.jsonl");
-    expect(on({ open: false, app: "Garden" })).toBe("assets/garden.jsonl");
+    expect(on({ app: "Arena", file: null })).toBe("arena.jsonl");
+    expect(on({ app: null, file: "garden.jsonl" })).toBe("garden.jsonl");
+    expect(on({ open: false, app: "Garden" })).toBe("garden.jsonl");
   });
 
   it("takes an open that named none to be on the only application", () => {
-    expect(appOf({ open: true, project: "/work" }, "/work", [ARENA])).toBe("assets/arena.jsonl");
+    expect(appOf({ open: true, project: "/work" }, "/work", [ARENA])).toBe("arena.jsonl");
     expect(on({})).toBeNull();
   });
 
@@ -49,7 +49,7 @@ describe("appOf", () => {
     expect(on({ project: "/other", app: "Arena" })).toBeNull();
     expect(on({ file: "/home/me/.concinnity/projects/work-0123456789ab/preview/lamps.jsonl" })).toBeNull();
     expect(on({ demo: true, app: "Arena" })).toBeNull();
-    expect(on({ look: true, file: "assets/arena.jsonl" })).toBeNull();
+    expect(on({ look: true, file: "arena.jsonl" })).toBeNull();
     expect(appOf(null, "/work", APPS)).toBeNull();
   });
 });
@@ -58,9 +58,9 @@ describe("onOf", () => {
   const session = { open: true, project: "/work", app: "Arena" };
 
   it("puts what is being started before what the session runs", () => {
-    expect(onOf(null, session, "/work", APPS)).toBe("assets/arena.jsonl");
-    expect(onOf({ folder: "/work", file: "assets/garden.jsonl" }, session, "/work", APPS)).toBe("assets/garden.jsonl");
-    expect(onOf({ folder: "/other", file: "assets/garden.jsonl" }, session, "/work", APPS)).toBeNull();
+    expect(onOf(null, session, "/work", APPS)).toBe("arena.jsonl");
+    expect(onOf({ folder: "/work", file: "garden.jsonl" }, session, "/work", APPS)).toBe("garden.jsonl");
+    expect(onOf({ folder: "/other", file: "garden.jsonl" }, session, "/work", APPS)).toBeNull();
   });
 });
 
@@ -110,7 +110,7 @@ describe("startBlocked", () => {
 describe("sessionName", () => {
   it("names what the session runs", () => {
     expect(sessionName({ open: true, app: "Arena", project: "/work" })).toBe("Arena");
-    expect(sessionName({ open: true, file: "areas/lamps.jsonl", project: "/work" })).toBe("lamps.jsonl");
+    expect(sessionName({ open: true, file: "assets/areas/lamps.jsonl", project: "/work" })).toBe("lamps.jsonl");
     expect(sessionName({ open: true, project: "/work" })).toBe("work");
     expect(sessionName({ open: true, demo: true, project: "/kept/demo" })).toBe("Demo");
   });
@@ -150,7 +150,7 @@ describe("appsRev", () => {
     const rev = (change: object) => appsRev({ a: { ...run, ...change } as RunView });
     expect(rev({ rev: 2 })).toBe(rev({}));
     expect(rev({ state: "done" })).not.toBe(rev({}));
-    expect(rev({ app: "assets/pong.jsonl" })).not.toBe(rev({}));
+    expect(rev({ app: "pong.jsonl" })).not.toBe(rev({}));
     // An unused application goes between a run's last state and its end.
     expect(rev({ state: "failed", ended: 2 })).not.toBe(rev({ state: "failed" }));
     expect(rev({ files: [{ path: "app.jsonl" }] })).not.toBe(rev({}));
@@ -190,7 +190,7 @@ describe("workOf", () => {
   });
 
   it("leaves out an area's file of an application's name", () => {
-    const runs = { a: run({ files: [{ path: "areas/arena/arena.jsonl" }] }) };
+    const runs = { a: run({ files: [{ path: "assets/areas/arena/arena.jsonl" }] }) };
     expect(workOf(null, runs, "/work", APPS).size).toBe(0);
   });
 

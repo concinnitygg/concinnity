@@ -452,8 +452,13 @@ fn a_relative_fbx_source_reads_under_the_root() {
         RegisteredType::Mesh,
         serde_json::json!({"source": "models/scene.fbx", "primitive_index": 0}),
     )];
-    desugar_meshes(&mut meshes, &HashMap::default(), Some(dir.path()), &quiet())
-        .expect("mesh desugar");
+    desugar_meshes(
+        &mut meshes,
+        &HashMap::default(),
+        Some(&concinnity_host::store::source::Root::at(dir.path())),
+        &quiet(),
+    )
+    .expect("mesh desugar");
     assert_eq!(meshes[0].args["vertices"].as_array().unwrap().len(), 3);
     let mut skinned = vec![wja(
         "hero",
@@ -463,7 +468,7 @@ fn a_relative_fbx_source_reads_under_the_root() {
     desugar_skinned_meshes(
         &mut skinned,
         &HashMap::default(),
-        Some(dir.path()),
+        Some(&concinnity_host::store::source::Root::at(dir.path())),
         &quiet(),
     )
     .expect("skinned desugar");

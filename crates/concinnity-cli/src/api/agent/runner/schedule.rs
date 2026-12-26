@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use super::agents::BUDGET;
 use super::{Before, Drive, Worker};
-use crate::api::agent::area::{self, NewApp};
+use crate::api::agent::area;
 use crate::api::agent::brief;
 use crate::api::agent::check::check;
 use crate::api::agent::claim::{Claim, Granted};
@@ -128,11 +128,10 @@ impl Drive<'_> {
         };
         let title = title.map_or_else(|| title_from(self.prompt.text()), str::to_string);
         let id = self.prompt.id().to_string();
-        let named = |new: &NewApp| self.project_name(&new.file);
         let started = make(&title, &mut |new| {
             self.context.journal.alive(&id);
             let view = RunView {
-                app: Some(named(new)),
+                app: Some(new.file.clone()),
                 new_app: Some(new.text.clone()),
                 ..self.prompt.view()
             };
@@ -144,18 +143,14 @@ impl Drive<'_> {
                 .starting(&id, new)
                 .map_err(|e| format!("the new application could not be noted: {e}"))
         })?;
-        let app = named(&started);
-        self.prompt.named(app, started.text.clone());
+        self.prompt
+            .named(started.file.clone(), started.text.clone());
+        self.context.scope.add_app(&started.file);
         self.context.app = Some(started.file.clone());
         self.context.started = Some(started);
         self.alive = Instant::now();
         self.show();
         Ok(())
-    }
-
-    // The file the assets folder names `file`, as the project names it.
-    fn project_name(&self, file: &str) -> String {
-        format!("{}/{file}", self.context.assets)
     }
 
     // Start every task that is ready, while a worker is free and no issue is
@@ -176,9 +171,9 @@ impl Drive<'_> {
                 if self.workers.is_empty() {
                     // The polish is extra, so it is left out sooner than it
                     // ends the prompt for its tokens.
-                    let folder = &self.context.folder;
+                    let at = self.context.scope.layout();
                     if !self.short_of_tokens()
-                        && self.prompt.add_polish(|name| area::exists(folder, name))
+                        && self.prompt.add_polish(|name| area::exists(at, name))
                     {
                         continue;
                     }
@@ -236,9 +231,8 @@ impl Drive<'_> {
     // has several and the prompt is about none. Finding it may walk the whole
     // project.
     pub(super) fn app_name(&self) -> Option<String> {
-        let folder = &self.context.folder;
-        let app =
-            area::app_file(&self.context.project, folder, self.context.app.as_deref()).ok()?;
+        let folder = self.context.root();
+        let app = area::app_file(folder, self.context.app.as_deref()).ok()?;
         Some(named(folder, &app))
     }
 
@@ -253,13 +247,13 @@ impl Drive<'_> {
 
     // Note the project, grant the task its claim, and start its worker.
     fn start_worker(&mut self, id: &str, task: &Task) -> Result<(), String> {
-        let folder = self.context.folder.clone();
+        let at = self.context.scope.layout().clone();
         // Noted afresh for each task: the one started just before has made its
         // areas, and its agent may be writing.
         let (files, folders) = self
             .context
             .journal
-            .noted(&folder, &self.context.scope)
+            .noted(&self.context.scope)
             .map_err(|e| format!("the project could not be noted: {e}"))?;
         self.noted += 1;
         // Kept before anything is written for the task, so a server that
@@ -276,7 +270,7 @@ impl Drive<'_> {
             made: task
                 .new_areas
                 .iter()
-                .filter(|name| area::is_free(&folder, name))
+                .filter(|name| area::is_free(&at, name))
                 .cloned()
                 .collect(),
         };
@@ -296,18 +290,13 @@ impl Drive<'_> {
             before: Before {
                 files,
                 folders,
-                known: check(&folder).known(),
+                known: check(&at).known(),
             },
             strayed: BTreeSet::new(),
             waiting: false,
         });
         self.note_strayed();
-        let granted = (self.context.grant)(id, self.context.app.as_deref(), &task.ask());
-        self.left.settle(
-            granted
-                .iter()
-                .flat_map(|g| g.wrote.iter().map(String::as_str)),
-        );
+        let granted = self.grant(id, &task.ask());
         let Granted { claim, wrote, .. } =
             granted.map_err(|why| format!("its claim was refused: {why}"))?;
         open.claim = claim.clone();
@@ -328,7 +317,7 @@ impl Drive<'_> {
             task,
             claim: &claim,
             earlier: &self.prompt.earlier_for(id),
-            beside: &self.prompt.beside(id),
+            beside: &self.prompt.beside(id, &at),
             pages: &(self.context.pages)(&task.docs),
         });
         let system = (self.context.worker_system)(self.context.app.as_deref());
@@ -370,6 +359,7 @@ impl Drive<'_> {
             earlier: &self.prompt.earlier(),
             failures: self.prompt.failures(),
             pending: &pending,
+            at: self.context.scope.layout(),
         });
         self.start_coordinator(&message);
     }

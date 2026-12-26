@@ -27,6 +27,7 @@ use super::sessions::Sessions;
 use super::stage::{self, Stage};
 use crate::api::console::apps;
 use crate::api::picture;
+use crate::project::Layout;
 
 pub(in crate::api) use play::Play;
 
@@ -226,7 +227,7 @@ pub(super) struct Looker<'a> {
     pub(super) sessions: &'a Sessions,
     pub(super) looks: &'a Looks,
     /// The project.
-    pub(super) root: &'a Path,
+    pub(super) at: &'a Layout,
     /// The file of the application its prompt is about, when it names one.
     pub(super) app: Option<&'a str>,
     pub(super) task: &'a str,
@@ -259,7 +260,7 @@ impl Looker<'_> {
         let whole = self.whole || views.contains(&View::Opening);
         let usual: &[View] = if whole { &View::WHOLE } else { &View::USUAL };
         let views = if views.is_empty() { usual } else { views };
-        let stage = stage::prepare(self.root, self.app, claim, whole)?;
+        let stage = stage::prepare(self.at, self.app, claim, whole)?;
         let held = self.hold(&stage, true)?;
         let look = match held {
             Held::Own => self.draw(&stage, held, views),
@@ -293,7 +294,7 @@ impl Looker<'_> {
     // Get hold of a session on `stage`: when it `shares`, the one someone else
     // has open on it, or a new one once no other is open.
     fn hold(&self, stage: &Stage, shares: bool) -> Result<Held, String> {
-        let world = self.root.join(&stage.file);
+        let world = self.at.root().join(&stage.file);
         let deadline = Instant::now() + self.wait;
         loop {
             if self.stopping.load(Ordering::Relaxed) {
@@ -337,7 +338,7 @@ impl Looker<'_> {
     // Open `stage` to draw only when asked, for the task's looks.
     fn open(&self, stage: &Stage, world: &Path) -> Result<Held, String> {
         let asked = json!({
-            "project": self.root,
+            "project": self.at.root(),
             "file": stage.file,
             "width": WIDTH,
             "height": HEIGHT,
@@ -447,7 +448,7 @@ impl Looker<'_> {
     // task whose changes are put back after.
     fn card(&self, stage: &Stage) -> Result<Vec<u8>, String> {
         let shot = self.shot(true)?;
-        let keep = |_: &mut Looking| apps::keep_look(self.root, &stage.file, &shot);
+        let keep = |_: &mut Looking| apps::keep_look(self.at.root(), &stage.file, &shot);
         if let Err(e) = self.looks.of(self.task, keep).ok_or(OVER)? {
             tracing::warn!("a look was not kept as a picture: {e}");
         }

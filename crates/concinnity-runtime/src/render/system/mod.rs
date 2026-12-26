@@ -148,10 +148,8 @@ impl GraphicsSystem {
     // The root a source path resolves under: the running world's content
     // root, or nothing for a world with no state tree (which leaves a path as
     // written).
-    pub(crate) fn content_root(&self) -> Option<std::path::PathBuf> {
-        self.state
-            .as_ref()
-            .map(|tree| tree.content_root().to_path_buf())
+    pub(crate) fn content_root(&self) -> Option<&concinnity_host::store::source::Root> {
+        self.state.as_ref().map(StateTree::root)
     }
 
     // Detect the GPU performance profile for quality auto-config and what the

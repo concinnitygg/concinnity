@@ -6,9 +6,9 @@ use concinnity_engine::blob::{BlobAssetDef, ResourceRecord};
 use concinnity_engine::blob::{MeshBoundsRecord, SceneGroup};
 use concinnity_engine::components::FileKind;
 use concinnity_engine::resource::TextureRole;
+use concinnity_host::store::source::Root;
 use concinnity_host::thread::asset_id::{self, BuildScope, BuildTables};
 use rayon::prelude::*;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -50,7 +50,7 @@ pub(in crate::pipeline) struct MeshCacheEntry {
 // regular per-asset cache path inside compile_and_pack_payloads is sufficient.
 pub(in crate::pipeline) fn probe_mesh_payload_cache(
     assets: &[WorldJsonlAsset],
-    root: Option<&Path>,
+    root: Option<&Root>,
     targets: concinnity_core::platform::PlatformSet,
 ) -> std::collections::HashMap<String, MeshCacheEntry> {
     let mut out = std::collections::HashMap::new();
@@ -169,7 +169,7 @@ pub(in crate::pipeline) struct PackContext<'a> {
     pub(in crate::pipeline) partition: &'a crate::compile::scene_partition::ScenePartition,
     pub(in crate::pipeline) mesh_source_handles: &'a concinnity_engine::resource::ResourceHandles,
     pub(in crate::pipeline) max_blob_bytes: u64,
-    pub(in crate::pipeline) root: Option<&'a Path>,
+    pub(in crate::pipeline) root: Option<&'a Root>,
     pub(in crate::pipeline) targets: concinnity_core::platform::PlatformSet,
     pub(in crate::pipeline) mesh_cache: &'a std::collections::HashMap<String, MeshCacheEntry>,
     pub(in crate::pipeline) progress: Progress<'a>,
@@ -404,7 +404,7 @@ type ComponentJob = (usize, String, RegisteredType, u8);
 struct CompileShared<'a> {
     assets: &'a [WorldJsonlAsset],
     named_src: &'a [usize],
-    root: Option<&'a Path>,
+    root: Option<&'a Root>,
     targets: concinnity_core::platform::PlatformSet,
     mesh_cache: &'a std::collections::HashMap<String, MeshCacheEntry>,
     stage: &'a StageProgress<'a>,

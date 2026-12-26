@@ -7,7 +7,10 @@ use crate::asset::BuildCtx;
 use crate::compile::shader::{compile_world_shader, read_shader_source};
 
 // The on-disk path the build reads a declared source path from.
-pub(super) fn resolve_source_path_for(raw: &str, ctx: &BuildCtx<'_>) -> std::path::PathBuf {
+pub(super) fn resolve_source_path_for(
+    raw: &str,
+    ctx: &BuildCtx<'_>,
+) -> std::io::Result<std::path::PathBuf> {
     concinnity_host::store::source::resolve(raw, ctx.root)
 }
 
@@ -55,11 +58,11 @@ impl crate::asset::BuildAsset for Shader {
                 ),
             )
         })?;
-        let fragment = read_shader_source(&resolve_source_path_for(&fragment_raw, ctx))?;
+        let fragment = read_shader_source(&resolve_source_path_for(&fragment_raw, ctx)?)?;
         let vertex_raw = declared_path(args, ShaderStage::Vertex);
         let vertex = vertex_raw
             .as_deref()
-            .map(|raw| read_shader_source(&resolve_source_path_for(raw, ctx)))
+            .map(|raw| read_shader_source(&resolve_source_path_for(raw, ctx)?))
             .transpose()?;
         let params = crate::authoring::material_params::names(args);
         // Diagnostics name each file as the world declared it.
@@ -104,10 +107,9 @@ impl crate::asset::BuildAsset for Shader {
             let Some(raw) = declared_path(args, stage) else {
                 continue;
             };
-            let path = resolve_source_path_for(&raw, ctx);
-            if path.exists() {
-                inputs.push(path);
-            }
+            inputs.extend(concinnity_host::store::source::find_existing(
+                &raw, ctx.root,
+            ));
         }
         SourceFiles::Only(inputs)
     }
@@ -123,7 +125,7 @@ mod tests {
         with_root(None)
     }
 
-    fn with_root(root: Option<&std::path::Path>) -> BuildCtx<'_> {
+    fn with_root(root: Option<&concinnity_host::store::source::Root>) -> BuildCtx<'_> {
         BuildCtx::new("s", PlatformSet::single(Platform::Metal), root, &[])
     }
 
@@ -209,13 +211,15 @@ mod tests {
     // left as authored.
     #[test]
     fn a_declared_path_resolves_under_the_root() {
-        let root = std::path::Path::new("/p");
+        let dir = std::path::Path::new("/cn-none/p");
+        let root = concinnity_host::store::source::Root::at(dir);
         assert_eq!(
-            resolve_source_path_for("shaders/x.hlsl", &with_root(Some(root))),
-            root.join("shaders/x.hlsl")
+            resolve_source_path_for("shaders/x.hlsl", &with_root(Some(&root))).unwrap(),
+            dir.join("shaders/x.hlsl")
         );
+        assert!(resolve_source_path_for("../x.hlsl", &with_root(Some(&root))).is_err());
         assert_eq!(
-            resolve_source_path_for("shaders/x.hlsl", &ctx()),
+            resolve_source_path_for("shaders/x.hlsl", &ctx()).unwrap(),
             std::path::Path::new("shaders/x.hlsl")
         );
     }

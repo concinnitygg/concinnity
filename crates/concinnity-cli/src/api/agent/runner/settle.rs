@@ -26,7 +26,8 @@ impl Drive<'_> {
             return;
         }
         let prompt_id = self.prompt.id().to_string();
-        let folder = &self.context.folder;
+        let at = self.context.scope.layout();
+        let folder = at.root();
         let kept = Kept::of(&self.context, &prompt_id, &self.workers);
         let mut left = Vec::new();
         for unmade in std::mem::take(&mut self.unmade) {
@@ -34,11 +35,11 @@ impl Drive<'_> {
             // gone already is.
             let (stayed, gone): (Vec<String>, Vec<String>) =
                 unmade.names.into_iter().partition(|name| {
-                    fs::metadata(folder.join(area::index_of(name))).is_ok_and(|m| m.len() > 0)
+                    fs::metadata(folder.join(area::index_of(at, name))).is_ok_and(|m| m.len() > 0)
                 });
             let taken = area::application(folder, self.context.app.as_deref())
-                .and_then(|app| area::unmake(folder, &app.path, &gone, unmade.all));
-            kept.keep_now(unmade.taken, folder);
+                .and_then(|app| area::unmake(at, &app.path, &gone, &unmade.above));
+            kept.keep_now(unmade.taken);
             match taken {
                 Err(e) => left.push((
                     unmade.id,
@@ -61,7 +62,8 @@ impl Drive<'_> {
     // Say on task `id`, which is over, that areas `names` it made stay, for
     // `why`.
     fn left_behind(&mut self, id: &str, why: &str, names: &[String]) {
-        let files: Vec<String> = names.iter().map(|name| area::index_of(name)).collect();
+        let at = self.context.scope.layout();
+        let files: Vec<String> = names.iter().map(|name| area::index_of(at, name)).collect();
         self.prompt
             .left_behind(id, &format!("{why}: {}", files.join(", ")), &files);
     }
@@ -80,10 +82,10 @@ impl Drive<'_> {
         let strayed = worker
             .as_ref()
             .map_or_else(BTreeSet::new, |w| w.strayed.clone());
-        // Whether the folder of areas was made while the task ran.
-        let areas_made = worker
-            .as_ref()
-            .is_some_and(|w| !w.before.folders.contains(area::AREAS));
+        // The folders above the areas that were made while the task ran.
+        let above = worker.as_ref().map_or_else(Vec::new, |w| {
+            area::folders_since(self.context.scope.layout(), &w.before.folders)
+        });
         let prompt_id = self.prompt.id().to_string();
         let app = self.app_name();
         let Some(run) = self.prompt.worker(id) else {
@@ -127,14 +129,7 @@ impl Drive<'_> {
                 kept.kept_back(record, run, UndoError::Changed(edited));
                 PutBack::default()
             }
-            Some(run) if puts_back => kept.put_back(
-                record,
-                run,
-                &self.context.folder,
-                app_held,
-                areas_made,
-                Ended::Failed,
-            ),
+            Some(run) if puts_back => kept.put_back(record, run, app_held, &above, Ended::Failed),
             _ => {
                 kept.keep(record);
                 PutBack::default()
@@ -144,7 +139,7 @@ impl Drive<'_> {
             self.unmade.push(Unmade {
                 id: id.to_string(),
                 names,
-                all: areas_made,
+                above,
                 taken,
             });
         }
@@ -197,7 +192,7 @@ impl Drive<'_> {
         let context = &self.context;
         context
             .history
-            .save_with(view, self.prompt.briefs(), &context.project)
+            .save_with(view, self.prompt.briefs(), context.root())
     }
 
     // The prompt is over: keep it, and tell `publish`.
@@ -229,7 +224,7 @@ impl Drive<'_> {
             return;
         }
         if let Some(started) = &self.context.started
-            && let Err(e) = started.take_away(&self.context.folder)
+            && let Err(e) = started.take_away(self.context.root())
         {
             let app = &started.file;
             tracing::warn!("the unused application in {app} could not be taken away: {e}");
@@ -246,7 +241,7 @@ fn note(context: &Context, worker: Option<Worker>, run: &mut Run) -> (TaskRecord
         return Default::default();
     };
     let scope = &context.scope;
-    match context.journal.snapshot(&context.folder, scope) {
+    match context.journal.snapshot(scope) {
         Ok(after) => {
             let wrote = |path: &str| run.wrote().contains(path);
             let (record, recorded) =

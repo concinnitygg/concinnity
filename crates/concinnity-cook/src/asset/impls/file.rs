@@ -14,7 +14,7 @@ impl crate::asset::BuildAsset for File {
             )
         })?;
         crate::compile::file::compile_file_payload(
-            &concinnity_host::store::source::resolve(path, ctx.root),
+            &concinnity_host::store::source::resolve(path, ctx.root)?,
             &kind,
         )
         .map_err(std::io::Error::from)
@@ -29,7 +29,7 @@ impl crate::asset::BuildAsset for File {
         let path = args.get("path").and_then(|v| v.as_str());
         crate::asset::SourceFiles::Extra(
             path.filter(|p| !p.is_empty())
-                .map(|p| concinnity_host::store::source::resolve(p, ctx.root))
+                .and_then(|p| concinnity_host::store::source::resolve(p, ctx.root).ok())
                 .into_iter()
                 .collect(),
         )

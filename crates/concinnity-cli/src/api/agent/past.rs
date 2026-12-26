@@ -444,7 +444,7 @@ mod tests {
         };
         let past = Past {
             own: Vec::new(),
-            others: vec![about("assets/app.jsonl"), about("assets/app-2.jsonl")],
+            others: vec![about("app.jsonl"), about("app-2.jsonl")],
         };
         // The second was in the file the new application has now.
         let text = coordinator(&past, Some("app-2.jsonl"));

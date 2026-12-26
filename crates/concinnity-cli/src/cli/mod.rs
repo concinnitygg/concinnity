@@ -113,6 +113,7 @@ impl Invocation {
             None if self.cli.command.exports_for_a_server() => {
                 crate::project::tree_building_apart(folder)
             }
+            None if self.cli.command.builds_for_an_agent() => crate::project::tree_seen(folder),
             None => crate::project::tree_for(folder),
         }
     }
@@ -140,12 +141,18 @@ fn with_default_command(mut argv: Vec<OsString>, terminal: bool) -> (Vec<OsStrin
 }
 
 // A command that works on the project in the folder it runs in refuses the
-// home directory, before anything reads a project's settings out of it.
+// home directory and the tool's own folder, before anything reads a project's
+// settings out of it. A session a server started may be the demo's, which is
+// kept in the tool's folder.
 fn refuse_home(cli: &Cli) -> std::io::Result<()> {
-    if cli.command.opens_project() {
-        crate::per_user::refuse_home(Path::new("."))?;
+    let here = Path::new(".");
+    if !cli.command.opens_project() {
+        Ok(())
+    } else if cli.session_spec(here).is_some() {
+        crate::per_user::refuse_home(here)
+    } else {
+        crate::per_user::refuse_as_project(here)
     }
-    Ok(())
 }
 
 // The tool's settings for the command in the folder it runs in. A command that

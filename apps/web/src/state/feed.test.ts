@@ -72,7 +72,7 @@ describe("export", () => {
     const view: ExportView = {
       run: 3,
       folder: ARENA.path,
-      file: "assets/app.jsonl",
+      file: "app.jsonl",
       name: "Arena",
       state: "running",
       path: null,

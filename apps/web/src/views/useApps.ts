@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { rpc } from "../api/client";
-import { APPS_MOVED, appsRev, type App, type ArchivedApp } from "../state/apps";
+import { appsRev, type App, type ArchivedApp } from "../state/apps";
 import { useFeed } from "../state/context";
 import { putBackNote, SAVES_KEPT, type PutBack } from "../state/deletable";
 
@@ -41,11 +41,7 @@ export function useApps(folder: string | null): Apps {
 
   useEffect(() => {
     window.addEventListener("focus", reread);
-    window.addEventListener(APPS_MOVED, reread);
-    return () => {
-      window.removeEventListener("focus", reread);
-      window.removeEventListener(APPS_MOVED, reread);
-    };
+    return () => window.removeEventListener("focus", reread);
   }, [reread]);
 
   useEffect(() => {

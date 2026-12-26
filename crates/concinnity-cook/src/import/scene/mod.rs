@@ -58,6 +58,7 @@ use crate::authoring::world::args_with_id;
 use bounds::{Bounds, include_point};
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::SkinSelector;
+use concinnity_host::store::source::Root;
 use graph::{ModelPart, SceneGraph, SceneModel};
 use rig::{SkinnedPart, rig_entries};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -101,17 +102,14 @@ pub(crate) struct SceneExpansion {
 pub(crate) fn expand_scene(
     source: &str,
     opts: &ImportOptions,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> std::io::Result<SceneExpansion> {
     let ext = Path::new(source)
         .extension()
         .and_then(|e| e.to_str())
         .map_or_default(str::to_ascii_lowercase);
     match ext.as_str() {
-        "fbx" => expand_fbx(
-            &concinnity_host::store::source::resolve(source, root).to_string_lossy(),
-            opts,
-        ),
+        "fbx" => expand_fbx(source, opts, root),
         "glb" | "gltf" => expand_glb(source, opts, root),
         other => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -141,8 +139,24 @@ pub(crate) fn sanitize_name(input: &str) -> String {
     }
 }
 
-// FBX -> asset entries.
-fn expand_fbx(path: &str, opts: &ImportOptions) -> std::io::Result<SceneExpansion> {
+// FBX -> asset entries, which name the source as the world declared it and each
+// texture from `root`, as a world names a file.
+fn expand_fbx(
+    source: &str,
+    opts: &ImportOptions,
+    root: Option<&Root>,
+) -> std::io::Result<SceneExpansion> {
+    let path = concinnity_host::store::source::resolve(source, root)?;
+    let path = &*path.to_string_lossy();
+    // A texture's path is the root's with `/` separators and the rest after it,
+    // which on Windows no longer reads as the same path.
+    let dir = root.map(|root| root.dir().to_string_lossy().replace('\\', "/"));
+    let from_root = |texture: &str| {
+        dir.as_deref()
+            .and_then(|dir| texture.strip_prefix(dir)?.strip_prefix('/'))
+            .unwrap_or(texture)
+            .to_string()
+    };
     let scene = crate::import::fbx::parse_fbx(path).map_err(|e| {
         std::io::Error::new(std::io::ErrorKind::InvalidData, format!("'{path}': {e}"))
     })?;
@@ -179,7 +193,7 @@ fn expand_fbx(path: &str, opts: &ImportOptions) -> std::io::Result<SceneExpansio
         for (field, map, srgb) in maps {
             let Some(map) = map else { continue };
             let texture = intern_texture(
-                map,
+                &from_root(map),
                 srgb,
                 prefix,
                 opts.texture_max_size,
@@ -249,7 +263,7 @@ fn expand_fbx(path: &str, opts: &ImportOptions) -> std::io::Result<SceneExpansio
             continue;
         }
         let chunks = (prim.vertices.len() > U16_CAPACITY).then(|| u16_chunks(&prim.indices).len());
-        primitive_meshes[i] = push_mesh_entries(prefix, path, i, chunks, &mut entries);
+        primitive_meshes[i] = push_mesh_entries(prefix, source, i, chunks, &mut entries);
     }
 
     let material_of = |primitive: usize| {
@@ -275,7 +289,7 @@ fn expand_fbx(path: &str, opts: &ImportOptions) -> std::io::Result<SceneExpansio
         parts.sort_by_key(|p| p.selector.skin_index);
         let clips = crate::import::fbx::fbx_animation_names(path)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        entries.extend(rig_entries(prefix, path, &parts, &clips));
+        entries.extend(rig_entries(prefix, source, &parts, &clips));
     }
 
     let graph = fbx_nodes::scene_graph(&scene, &|primitive| {
@@ -291,12 +305,10 @@ fn expand_fbx(path: &str, opts: &ImportOptions) -> std::io::Result<SceneExpansio
 fn expand_glb(
     path: &str,
     opts: &ImportOptions,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> std::io::Result<SceneExpansion> {
-    let doc = crate::import::gltf_source::GltfDoc::parse_file(&crate::import::glb::resolve_source(
-        path, root,
-    ))
-    .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let doc = crate::import::glb::parse_glb(path, root)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
 
     let prefix = &opts.name_prefix;
     let mut entries: Vec<serde_json::Value> = Vec::new();
@@ -555,7 +567,7 @@ mod tests {
     fn entries_from_scene(
         source: &str,
         opts: &ImportOptions,
-        root: Option<&Path>,
+        root: Option<&Root>,
     ) -> std::io::Result<Vec<serde_json::Value>> {
         expand_scene(source, opts, root).map(|e| e.entries)
     }
@@ -1467,6 +1479,34 @@ mod tests {
             light_intensity_scale: 1.0,
             emit_camera: true,
         }
+    }
+
+    // Under a root, what an FBX import writes names each file from it, as an
+    // application does, so the files are read through the same check.
+    #[test]
+    fn an_fbx_under_a_root_names_its_files_from_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(folder.join("models")).unwrap();
+        write_scene_fbx(&folder.join("models/scene.fbx"));
+        let root = Root::at(&folder);
+        let entries =
+            entries_from_scene("models/scene.fbx", &scene_opts(), Some(&root)).expect("expand");
+        let tex = find(&entries, "scn_tex_0", "Texture");
+        assert_eq!(tex["args"]["source"], "models/tex/stone_albedo.png");
+        let sources: Vec<&str> = entries
+            .iter()
+            .filter(|entry| entry["type"] == "Mesh")
+            .filter_map(|entry| entry["args"]["source"].as_str())
+            .collect();
+        assert!(!sources.is_empty());
+        assert!(sources.iter().all(|source| *source == "models/scene.fbx"));
+
+        let err = entries_from_scene("../scene.fbx", &scene_opts(), Some(&root)).unwrap_err();
+        assert!(
+            err.to_string().contains("outside the content root"),
+            "{err}"
+        );
     }
 
     #[test]

@@ -12,7 +12,7 @@ use concinnity_cook::authoring::world::{duplicate_id_message, entry_handles, par
 use concinnity_cook::build_only::include::{
     BrokenLine, SourcedEntry, is_include, with_includes_lenient,
 };
-use concinnity_host::store::source::resolve;
+use concinnity_host::store::source::{Root, joined};
 
 /// A validation error, with where the asset it names is written when that is
 /// known.
@@ -85,7 +85,7 @@ pub(crate) fn named(root: &Path, path: &Path) -> String {
 /// unlocated.
 pub(crate) fn locate(
     world_path: &Path,
-    root: Option<&Path>,
+    root: Option<&Root>,
     errors: Vec<Diagnostic>,
 ) -> Vec<Located> {
     let places = places(world_path, root).unwrap_or_default();
@@ -137,7 +137,7 @@ impl Places {
 
 // Each entry's handle in the world at `world_path`, with the file and line it
 // is written at.
-fn places(world_path: &Path, root: Option<&Path>) -> Option<Places> {
+fn places(world_path: &Path, root: Option<&Root>) -> Option<Places> {
     let text = std::fs::read_to_string(world_path).ok()?;
     let lines = parse_world_lines(&text).ok()?;
     let (sourced, broken) = with_includes_lenient(lines, Some(world_path), root);
@@ -183,7 +183,7 @@ fn place_of<'a>(places: &'a HashMap<String, Place>, name: &str) -> Option<&'a Pl
 /// resolved against `root`: those no other file includes, and any left out of
 /// all of those, as the files of an include cycle are. An `Include` that does
 /// not resolve includes nothing, and leaves the file's other includes to it.
-pub(crate) fn top_files(files: &[PathBuf], root: &Path) -> Vec<PathBuf> {
+pub(crate) fn top_files(files: &[PathBuf], root: &Root) -> Vec<PathBuf> {
     let canonical: Vec<Option<PathBuf>> = files
         .iter()
         .map(|file| std::fs::canonicalize(file).ok())
@@ -204,7 +204,7 @@ pub(crate) fn top_files(files: &[PathBuf], root: &Path) -> Vec<PathBuf> {
 
 /// Every file `file` includes, however deep, resolved against `root`, as
 /// canonical paths.
-pub(crate) fn includes(file: &Path, root: &Path) -> HashSet<PathBuf> {
+pub(crate) fn includes(file: &Path, root: &Root) -> HashSet<PathBuf> {
     let Some(lines) = std::fs::read_to_string(file)
         .ok()
         .and_then(|text| parse_world_lines(&text).ok())
@@ -217,7 +217,7 @@ pub(crate) fn includes(file: &Path, root: &Path) -> HashSet<PathBuf> {
         .filter(|sourced| is_include(&sourced.entry))
         .filter_map(|sourced| {
             let path = sourced.entry["args"]["path"].as_str()?;
-            std::fs::canonicalize(resolve(path, sourced.root.as_deref())).ok()
+            std::fs::canonicalize(joined(path, sourced.root.as_deref())).ok()
         })
         .collect()
 }
@@ -229,7 +229,7 @@ pub(crate) fn includes(file: &Path, root: &Path) -> HashSet<PathBuf> {
 /// # Errors
 ///
 /// When the file cannot be read, or a line of it is no entry.
-pub(crate) fn sourced(path: &Path, root: Option<&Path>) -> std::io::Result<Vec<SourcedEntry>> {
+pub(crate) fn sourced(path: &Path, root: Option<&Root>) -> std::io::Result<Vec<SourcedEntry>> {
     Ok(sourced_and_broken(path, root)?.0)
 }
 
@@ -240,7 +240,7 @@ pub(crate) fn sourced(path: &Path, root: Option<&Path>) -> std::io::Result<Vec<S
 /// Those of [`sourced`].
 pub(crate) fn sourced_and_broken(
     path: &Path,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> std::io::Result<(Vec<SourcedEntry>, Vec<BrokenLine>)> {
     let text = std::fs::read_to_string(path)?;
     let lines = parse_world_lines(&text).map_err(|e| {
@@ -268,8 +268,10 @@ mod tests {
 
     fn errors(tree: &TempTree, file: &str) -> Vec<Located> {
         let path = tree.join(file);
-        let errors = validate(&path, Some(tree.path())).unwrap().unwrap_err();
-        locate(&path, Some(tree.path()), errors)
+        let errors = validate(&path, Some(&Root::at(tree.path())))
+            .unwrap()
+            .unwrap_err();
+        locate(&path, Some(&Root::at(tree.path())), errors)
     }
 
     #[test]
@@ -369,7 +371,7 @@ mod tests {
             "parts/lamps.jsonl",
         ]
         .map(|file| tree.join(file));
-        assert_eq!(top_files(&files, tree.path()), files[..3]);
+        assert_eq!(top_files(&files, &Root::at(tree.path())), files[..3]);
     }
 
     #[test]
@@ -384,7 +386,7 @@ mod tests {
             "[\"Prop\",{\"$id\":\"lamp\",\"mesh\":\"cube\",\"material\":\"warm\"}]\n",
         );
         let files = ["app.jsonl", "parts/lamps.jsonl"].map(|file| tree.join(file));
-        assert_eq!(top_files(&files, tree.path()), files[..1]);
+        assert_eq!(top_files(&files, &Root::at(tree.path())), files[..1]);
         let lines: Vec<String> = errors(&tree, "app.jsonl")
             .iter()
             .map(|e| e.shown(Some(tree.path())).to_string())
@@ -443,6 +445,6 @@ mod tests {
         tree.write("a.jsonl", "[\"Include\",{\"path\":\"b.jsonl\"}]\n");
         tree.write("b.jsonl", "[\"Include\",{\"path\":\"a.jsonl\"}]\n");
         let files = ["a.jsonl", "b.jsonl"].map(|file| tree.join(file));
-        assert_eq!(top_files(&files, tree.path()), files);
+        assert_eq!(top_files(&files, &Root::at(tree.path())), files);
     }
 }

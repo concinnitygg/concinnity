@@ -1,6 +1,7 @@
 // Cache keys: SHA-256 over an entry's args, source contents and compile target.
 // The segment header covers the binary that produced it (see `identity`).
 
+use concinnity_host::store::source::Root;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -79,9 +80,16 @@ pub(crate) fn payload_key(
 // Cache key for a SceneImport expansion, from where the source is, its contents
 // and the import options. The expansion's entries name files by path, so equal
 // contents at another path are another expansion.
-pub(crate) fn expand_key(source: &str, args: &serde_json::Value, root: Option<&Path>) -> String {
+//
+// A source that `root` does not let a build read is an error, before anything cached
+// for it is looked up.
+pub(crate) fn expand_key(
+    source: &str,
+    args: &serde_json::Value,
+    root: Option<&Root>,
+) -> std::io::Result<String> {
     let mut hasher = Sha256::new();
-    let path = concinnity_host::store::source::resolve(source, root);
+    let path = concinnity_host::store::source::resolve(source, root)?;
     let path_bytes = path.as_os_str().as_encoded_bytes();
     hasher.update((path_bytes.len() as u64).to_le_bytes());
     hasher.update(path_bytes);
@@ -101,7 +109,7 @@ pub(crate) fn expand_key(source: &str, args: &serde_json::Value, root: Option<&P
     let args_bytes = serde_json::to_vec(args).unwrap_or_default();
     hasher.update((args_bytes.len() as u64).to_le_bytes());
     hasher.update(&args_bytes);
-    hex::encode(hasher.finalize())
+    Ok(hex::encode(hasher.finalize()))
 }
 
 // Key for what a bake derived from geometry its target's payload replaces: the
@@ -438,9 +446,9 @@ mod tests {
         let src = file.to_str().unwrap();
         let args = json!({ "prefix": "scn", "texture_max_size": 512 });
 
-        let base = expand_key(src, &args, None);
+        let base = expand_key(src, &args, None).unwrap();
         // Stable for identical inputs.
-        assert_eq!(base, expand_key(src, &args, None));
+        assert_eq!(base, expand_key(src, &args, None).unwrap());
         // Changing an option busts the key.
         assert_ne!(
             base,
@@ -449,10 +457,11 @@ mod tests {
                 &json!({ "prefix": "scn", "texture_max_size": 256 }),
                 None
             )
+            .unwrap()
         );
         // Editing the source file busts the key.
         std::fs::write(&file, b"second").unwrap();
-        assert_ne!(base, expand_key(src, &args, None));
+        assert_ne!(base, expand_key(src, &args, None).unwrap());
     }
 
     // An import's source is relative to its app's root: replacing the file there
@@ -466,7 +475,7 @@ mod tests {
             std::fs::write(app.join("car.glb"), b"red").unwrap();
         }
         let args = json!({ "prefix": "car" });
-        let key = |root: &Path| expand_key("car.glb", &args, Some(root));
+        let key = |root: &Path| expand_key("car.glb", &args, Some(&Root::at(root))).unwrap();
 
         let before = key(&a);
         assert_eq!(before, key(&a));
@@ -494,12 +503,12 @@ mod tests {
         let src = gltf.to_str().unwrap();
         let args = json!({ "prefix": "scn" });
 
-        let before = expand_key(src, &args, None);
-        assert_eq!(before, expand_key(src, &args, None));
+        let before = expand_key(src, &args, None).unwrap();
+        assert_eq!(before, expand_key(src, &args, None).unwrap());
         std::fs::write(dir.path().join("geo.bin"), b"second").unwrap();
         assert_ne!(
             before,
-            expand_key(src, &args, None),
+            expand_key(src, &args, None).unwrap(),
             "editing a referenced .bin must bust the expansion key"
         );
     }
@@ -578,10 +587,11 @@ mod tests {
         let nested = dir.path().join("hdri");
         std::fs::create_dir_all(&nested).expect("assets tree");
         std::fs::write(nested.join("sky.hdr"), b"radiance").expect("write source");
+        let root = Root::at(dir.path());
         let assets_ctx = BuildCtx::new(
             "test",
             PlatformSet::single(Platform::Metal),
-            Some(dir.path()),
+            Some(&root),
             &[],
         );
 
@@ -593,6 +603,18 @@ mod tests {
             "no search by name"
         );
         assert_eq!(resolve_source("hdri/missing.hdr", &assets_ctx), None);
+        // What the root does not hold is no input, there or not.
+        std::fs::write(dir.path().join("sky.hdr"), b"radiance").expect("write source");
+        let held = Root::at(&nested);
+        let nested_ctx = BuildCtx::new(
+            "test",
+            PlatformSet::single(Platform::Metal),
+            Some(&held),
+            &[],
+        );
+        assert!(resolve_source("sky.hdr", &nested_ctx).is_some());
+        assert_eq!(resolve_source("../sky.hdr", &nested_ctx), None);
+        assert!(expand_key("../sky.hdr", &json!({}), Some(&held)).is_err());
 
         let args = json!({"maps": [{"source": "hdri/sky.hdr"}]});
         let files = referenced_files(&args, &assets_ctx);
@@ -607,10 +629,11 @@ mod tests {
         // that exact name exists under the asset search root.
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("chrome"), b"x").unwrap();
+        let root = Root::at(dir.path());
         let assets_ctx = BuildCtx::new(
             "test",
             PlatformSet::single(Platform::Metal),
-            Some(dir.path()),
+            Some(&root),
             &[],
         );
         assert_eq!(resolve_source("chrome", &assets_ctx), None);
@@ -621,12 +644,12 @@ mod tests {
         // A missing source file contributes no hash; the key is still a
         // deterministic function of the remaining inputs.
         let args = json!({ "prefix": "scn" });
-        let a = expand_key("/no/such/scene.glb", &args, None);
-        let b = expand_key("/no/such/scene.glb", &args, None);
+        let a = expand_key("/no/such/scene.glb", &args, None).unwrap();
+        let b = expand_key("/no/such/scene.glb", &args, None).unwrap();
         assert_eq!(a, b);
         assert_ne!(
             a,
-            expand_key("/no/such/scene.glb", &json!({ "prefix": "x" }), None)
+            expand_key("/no/such/scene.glb", &json!({ "prefix": "x" }), None).unwrap()
         );
     }
 }

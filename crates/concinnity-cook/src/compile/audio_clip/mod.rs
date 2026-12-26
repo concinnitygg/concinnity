@@ -7,6 +7,7 @@ mod tone;
 
 use crate::compile::CompileError;
 use concinnity_engine::components::Tone;
+use concinnity_host::store::source::Root;
 use kira::sound::static_sound::StaticSoundData;
 use std::io::Cursor;
 
@@ -14,7 +15,7 @@ use std::io::Cursor;
 // synthesized `tone`.
 pub(crate) fn compile_audio_clip_payload(
     args: &serde_json::Value,
-    root: Option<&std::path::Path>,
+    root: Option<&Root>,
 ) -> Result<Vec<u8>, CompileError> {
     let source = args
         .get("source")
@@ -35,9 +36,9 @@ pub(crate) fn compile_audio_clip_payload(
     }
 }
 
-fn source_payload(source: &str, root: Option<&std::path::Path>) -> Result<Vec<u8>, CompileError> {
+fn source_payload(source: &str, root: Option<&Root>) -> Result<Vec<u8>, CompileError> {
     let bytes = CompileError::read(
-        concinnity_host::store::source::resolve(source, root),
+        CompileError::find(source, root)?,
         "AudioClip: failed to read",
     )?;
     // Decode-and-discard: a clip the engine cannot decode fails the build.

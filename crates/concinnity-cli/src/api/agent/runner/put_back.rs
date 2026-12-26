@@ -1,7 +1,6 @@
 //! Putting back what a failed task changed, or keeping it for the prompt's undo.
 
 use std::fs;
-use std::path::Path;
 
 use super::{Context, Worker};
 use crate::api::agent::area;
@@ -10,6 +9,7 @@ use crate::api::agent::journal::{Journal, Snapshot, TaskRecord, UndoError};
 use crate::api::agent::run::Run;
 use crate::api::console::apps::forget_pictures;
 use crate::authoring::named;
+use crate::project::Layout;
 
 // What became of a failed task's areas as it was put back: those to take
 // away once no running task holds the application's file, with what the task
@@ -35,7 +35,8 @@ pub(in crate::api::agent) enum Ended {
 // Where a prompt's tasks' changes are kept: the journal, the prompt, and
 // what the tasks still running began with, which they may yet put back.
 pub(in crate::api::agent) struct Kept<'a> {
-    pub(in crate::api::agent) project: &'a Path,
+    // The project they are made in.
+    pub(in crate::api::agent) at: &'a Layout,
     // The file of the application the prompt is about, when it names one.
     pub(in crate::api::agent) app: Option<&'a str>,
     pub(in crate::api::agent) journal: &'a Journal,
@@ -49,7 +50,7 @@ impl<'a> Kept<'a> {
     // are kept.
     pub(super) fn of(context: &'a Context, prompt: &'a str, workers: &'a [Worker]) -> Self {
         Self {
-            project: &context.project,
+            at: context.scope.layout(),
             app: context.app.as_deref(),
             journal: &context.journal,
             generated: &context.generated,
@@ -62,8 +63,8 @@ impl<'a> Kept<'a> {
     // in the prompt's record when a file changed since, saying so on the run.
     // The areas it made joined the application's file, which another task may
     // have changed since, so that file is never put back whole: the areas are
-    // taken away, their lines and all, with the folder of areas when `all`
-    // says it was made for them, and the prompt's record keeps that file as
+    // taken away, their lines and all, with the folders `above`
+    // them that were made for them, and the prompt's record keeps that file as
     // it is then. While `app_held` says another running task holds
     // that file, whose agent may be writing it, each area's index stays,
     // empty, and the areas to take away later are returned, with what the
@@ -73,11 +74,11 @@ impl<'a> Kept<'a> {
         &self,
         mut record: TaskRecord,
         run: &mut Run,
-        folder: &Path,
         app_held: bool,
-        all: bool,
+        above: &[String],
         ended: Ended,
     ) -> PutBack {
+        let (at, folder) = (self.at, self.at.root());
         let made = run.made().to_vec();
         let halted = matches!(ended, Ended::Halted { .. });
         let joined = area::application(folder, self.app).ok().and_then(|app| {
@@ -92,7 +93,7 @@ impl<'a> Kept<'a> {
                 let taken = record.take(&app_name);
                 let mut indexes = TaskRecord::default();
                 for name in &made {
-                    indexes.join(record.take(&area::index_of(name)));
+                    indexes.join(record.take(&area::index_of(at, name)));
                 }
                 // With a task a server stopped under, whoever else wrote the
                 // file while it ran cannot be told from the task: the
@@ -112,7 +113,7 @@ impl<'a> Kept<'a> {
                 if app_held {
                     return Ok(());
                 }
-                area::unjoin(folder, app, &made).map_err(|e| {
+                area::unjoin(at, app, &made).map_err(|e| {
                     UndoError::Io(format!(
                         "its areas could not be taken out of the application's file: {e}"
                     ))
@@ -123,7 +124,7 @@ impl<'a> Kept<'a> {
         // The pictures go first, so a server that stops meanwhile leaves none
         // of what is put back.
         let back = ready.and_then(|()| {
-            self.forget_pictures(&run.view().id, folder);
+            self.forget_pictures(&run.view().id);
             self.journal.put_back(&record, folder)
         });
         match back {
@@ -136,7 +137,7 @@ impl<'a> Kept<'a> {
                     taken.join(indexes);
                     if app_held {
                         for name in &made {
-                            if let Err(e) = fs::write(folder.join(area::index_of(name)), "") {
+                            if let Err(e) = fs::write(folder.join(area::index_of(at, name)), "") {
                                 back.stayed = Some((
                                     format!("its areas could not be emptied: {e}"),
                                     made.clone(),
@@ -146,14 +147,14 @@ impl<'a> Kept<'a> {
                         // Kept now as well, so the contents it began with
                         // are kept meanwhile, and an undo takes the areas
                         // away should the server end before they go.
-                        self.keep_now(taken.clone(), folder);
+                        self.keep_now(taken.clone());
                         back.later = Some((made, taken));
                     } else {
-                        if let Err(e) = area::unmake(folder, &app, &made, all) {
+                        if let Err(e) = area::unmake(at, &app, &made, above) {
                             back.stayed =
                                 Some((format!("its areas could not be taken away: {e}"), made));
                         }
-                        self.keep_now(taken, folder);
+                        self.keep_now(taken);
                     }
                 }
                 run.put_back(None);
@@ -178,11 +179,12 @@ impl<'a> Kept<'a> {
 
     // Remove the pictures taken of the application since task `task` began,
     // which show what is put back with it.
-    fn forget_pictures(&self, task: &str, folder: &Path) {
+    fn forget_pictures(&self, task: &str) {
+        let folder = self.at.root();
         if let Some(began) = self.journal.began(task)
             && let Ok(app) = area::application(folder, self.app)
         {
-            forget_pictures(self.project, &named(folder, &app.path), began);
+            forget_pictures(folder, &named(folder, &app.path), began);
         }
     }
 
@@ -192,10 +194,9 @@ impl<'a> Kept<'a> {
         self.keep(record);
     }
 
-    // Add `record` to the prompt's, each file's after as it is under
-    // `folder` now.
-    pub(super) fn keep_now(&self, record: TaskRecord, folder: &Path) {
-        match self.journal.noted_now(record, folder) {
+    // Add `record` to the prompt's, each file's after as it is now.
+    pub(super) fn keep_now(&self, record: TaskRecord) {
+        match self.journal.noted_now(record, self.at.root()) {
             Ok(record) => self.keep(record),
             Err(e) => tracing::warn!("what a task changed could not be noted: {e}"),
         }

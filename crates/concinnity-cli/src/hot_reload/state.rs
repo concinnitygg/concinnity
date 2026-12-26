@@ -256,9 +256,8 @@ impl AssetHotReloadState {
     pub(crate) fn watch_world_dirs(&mut self) {
         if let (Some(watch), Some(path)) = (self.watcher.as_mut(), self.world_jsonl_path.as_deref())
         {
-            let root = crate::project::content_root();
-            watch.track(world_files(path, root.as_deref()));
-            let root = root.unwrap_or_else(|| PathBuf::from("."));
+            watch.track(world_files(path, crate::project::root().as_ref()));
+            let root = crate::project::folder_or_cwd();
             let mut dirs = self.map.watch_dirs(&root);
             dirs.extend(self.skinned_meshes.watch_dirs(&root));
             watch.add(dirs.into_iter().collect());

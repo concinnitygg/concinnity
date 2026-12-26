@@ -17,10 +17,10 @@ pub(crate) fn tree_running(tree: &StateTree, file: Option<&Path>) -> StateTree {
     }
 }
 
-/// The folder that holds the saves of the file a project names `file` in its
-/// assets folder, among the outputs of the project in `folder`, when its runs
-/// kept any. A link is none, and neither is anything in a saves directory that
-/// is one: only folders of the tools' own are theirs to move.
+/// The folder that holds the saves of the file a project names `file`, among
+/// the outputs of the project in `folder`, when its runs kept any. A link is
+/// none, and neither is anything in a saves directory that is one: only folders
+/// of the tools' own are theirs to move.
 pub(crate) fn kept(folder: &Path, file: &str) -> Option<PathBuf> {
     kept_in(&super::outputs::outputs_of(folder).join(SAVES_DIR), file)
 }
@@ -55,26 +55,26 @@ mod tests {
     #[test]
     fn each_file_a_project_runs_keeps_its_own_saves() {
         let dir = TempTree::new();
-        dir.write("arena/assets/app.jsonl", "");
+        dir.write("arena/app.jsonl", "");
         dir.write("arena/assets/areas/hall.jsonl", "");
-        dir.write("arena/other.jsonl", "");
-        let assets = dir.join("arena/assets");
-        let tree = StateTree::at(&assets).with_writable(dir.join("out"));
+        dir.write("other.jsonl", "");
+        let project = dir.join("arena");
+        let tree = StateTree::at(&project).with_writable(dir.join("out"));
         let saves = dir.join("out/saves");
         let running = |file: &Path| tree_running(&tree, Some(file)).saves_dir();
 
-        assert_eq!(running(&assets.join("app.jsonl")), saves.join("app.jsonl"));
+        assert_eq!(running(&project.join("app.jsonl")), saves.join("app.jsonl"));
         assert_eq!(
-            running(&assets.join("areas/hall.jsonl")),
-            saves.join("areas/hall.jsonl")
+            running(&project.join("assets/areas/hall.jsonl")),
+            saves.join("assets/areas/hall.jsonl")
         );
         // Named another way, it is the same file.
         assert_eq!(
-            running(&assets.join("areas/../app.jsonl")),
+            running(&project.join("assets/../app.jsonl")),
             saves.join("app.jsonl")
         );
         // Outside the content root, and with no file at all.
-        assert_eq!(running(&dir.join("arena/other.jsonl")), saves);
+        assert_eq!(running(&dir.join("other.jsonl")), saves);
         assert_eq!(tree_running(&tree, None).saves_dir(), saves);
     }
 

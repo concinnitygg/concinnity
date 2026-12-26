@@ -200,9 +200,9 @@ fn build_app(app: &AppChoice<'_>, targets: PlatformSet) -> io::Result<Built> {
     };
 
     let content = fs::read_to_string(&world_path)?;
-    let root = crate::project::content_root();
+    let root = crate::project::root();
     let meta = world_app_meta(
-        WorldSource::file(&content, &world_path, root.as_deref()),
+        WorldSource::file(&content, &world_path, root.as_ref()),
         app.name,
         app.version,
     )?;

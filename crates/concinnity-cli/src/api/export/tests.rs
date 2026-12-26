@@ -12,7 +12,7 @@ struct Fixture {
     dir: TempTree,
 }
 
-const FILE_ASKED: &str = "assets/app.jsonl";
+const FILE_ASKED: &str = "app.jsonl";
 
 // A project with one app, whose exports run `script` with `sh`: it is the file
 // `export` at the top of the project, the first argument `cn` would be given.

@@ -6,6 +6,7 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_core::platform::PlatformSet;
 use concinnity_engine::blob::BlobAssetDef;
 use concinnity_engine::ecs::asset_id::AssetId;
+use concinnity_host::store::source::Root;
 use concinnity_host::thread::asset_id;
 use std::path::Path;
 
@@ -38,8 +39,7 @@ pub fn build_from_path(
     targets: PlatformSet,
 ) -> Result<BuildReport, WorldBuildError> {
     let content = std::fs::read_to_string(json_path).map_err(WorldBuildError::Build)?;
-    let source =
-        crate::authoring::world::WorldSource::file(&content, json_path, Some(tree.content_root()));
+    let source = crate::authoring::world::WorldSource::file(&content, json_path, Some(tree.root()));
     let loaded = crate::build_only::prepare_world(source)?;
     build_loaded(tree, loaded, targets, None)
 }
@@ -87,7 +87,7 @@ pub fn build_loaded(
     targets: PlatformSet,
     progress: Option<ProgressFn<'_>>,
 ) -> Result<BuildReport, WorldBuildError> {
-    let root = tree.content_root();
+    let root = tree.root();
     let result = build_compiled_with_progress(loaded.assets, Some(root), targets, progress)?;
     let mut report =
         write_build_outputs(tree, &result, &loaded.injected, &loaded.shadowed, progress)?;
@@ -199,7 +199,7 @@ fn write_outputs(
 /// Returns an error if the world fails validation or an asset fails to compile.
 pub fn build_pipeline_from_str(
     content: &str,
-    root: Option<&Path>,
+    root: Option<&Root>,
     targets: PlatformSet,
 ) -> Result<PipelineResult, WorldBuildError> {
     let loaded = crate::build_only::prepare_world(crate::authoring::world::WorldSource::text(
@@ -219,7 +219,7 @@ pub fn build_pipeline_from_str(
 /// Returns an error if an asset fails to import or compile.
 pub fn build_compiled(
     assets: Vec<WorldJsonlAsset>,
-    root: Option<&Path>,
+    root: Option<&Root>,
     targets: PlatformSet,
 ) -> Result<PipelineResult, WorldBuildError> {
     build_compiled_with_progress(assets, root, targets, None)
@@ -233,7 +233,7 @@ pub fn build_compiled(
 /// Returns an error if an asset fails to import or compile.
 pub fn build_compiled_with_progress(
     assets: Vec<WorldJsonlAsset>,
-    root: Option<&Path>,
+    root: Option<&Root>,
     targets: PlatformSet,
     progress: Option<ProgressFn<'_>>,
 ) -> Result<PipelineResult, WorldBuildError> {
@@ -242,7 +242,7 @@ pub fn build_compiled_with_progress(
 
 fn compile_world(
     mut assets: Vec<WorldJsonlAsset>,
-    root: Option<&Path>,
+    root: Option<&Root>,
     targets: PlatformSet,
     progress: Option<ProgressFn<'_>>,
 ) -> std::io::Result<PipelineResult> {

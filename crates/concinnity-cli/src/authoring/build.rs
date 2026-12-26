@@ -25,9 +25,9 @@ use crate::status::{CookLines, Reporter};
 // `concinnity_cook::build_compiled`. Shared front half of every in-memory build.
 pub(crate) fn prepare(source: WorldSource<'_>) -> std::io::Result<LoadedWorld> {
     // A world named without a root builds under the open project's.
-    let root = crate::project::content_root();
+    let root = crate::project::root();
     let source = WorldSource {
-        root: source.root.or(root.as_deref()),
+        root: source.root.or(root.as_ref()),
         ..source
     };
     let loaded = concinnity_cook::prepare_world(source)
@@ -92,7 +92,7 @@ pub(crate) fn world_from_assets(assets: Vec<WorldJsonlAsset>) -> std::io::Result
 
     let mut result = build_compiled(
         assets,
-        crate::project::content_root().as_deref(),
+        crate::project::root().as_ref(),
         crate::cook_platform().into(),
     )?;
 
@@ -208,8 +208,8 @@ pub(crate) fn isolated<T>(
 
 fn prepare_path(world_path: &Path) -> std::io::Result<LoadedWorld> {
     let content = std::fs::read_to_string(world_path)?;
-    let root = crate::project::content_root();
-    prepare(WorldSource::file(&content, world_path, root.as_deref()))
+    let root = crate::project::root();
+    prepare(WorldSource::file(&content, world_path, root.as_ref()))
 }
 
 // Compile the file at `json_path` into the project's state tree, showing
@@ -246,7 +246,7 @@ fn build_world(
     let tree = crate::project::prepare_open()?;
     let content = std::fs::read_to_string(json_path)?;
     let board = BuildStatus::start(&shown.display().to_string(), targets, verbosity);
-    let source = WorldSource::file(&content, json_path, Some(tree.content_root()));
+    let source = WorldSource::file(&content, json_path, Some(tree.root()));
     let loaded = match concinnity_cook::prepare_world(source) {
         Ok(loaded) => loaded,
         Err(errs) => {

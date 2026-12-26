@@ -720,30 +720,6 @@ fn parse_glb_reports_invalid_content() {
     assert!(err.contains("not a valid glTF/GLB file"), "got: {err}");
 }
 
-#[test]
-fn resolve_source_joins_a_relative_path_onto_the_root() {
-    let root = Path::new("/p");
-    assert_eq!(
-        resolve_source("sub/f.glb", Some(root)),
-        root.join("sub/f.glb")
-    );
-    assert_eq!(resolve_source("f.glb", Some(root)), root.join("f.glb"));
-    assert_eq!(
-        resolve_source("/abs/f.glb", Some(root)),
-        Path::new("/abs/f.glb")
-    );
-}
-
-// With no root there is nowhere to anchor a relative path, so it comes back
-// untouched rather than joined onto a guessed directory.
-#[test]
-fn resolve_source_without_a_root_returns_the_path() {
-    assert_eq!(
-        resolve_source("cn_test_no_such_model.glb", None),
-        Path::new("cn_test_no_such_model.glb")
-    );
-}
-
 // Geometry attributes and topology
 
 #[test]

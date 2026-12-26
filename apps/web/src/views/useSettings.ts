@@ -5,7 +5,6 @@
 import { useEffect, useState } from "react";
 import { rpc, setSettings } from "../api/client";
 import { useFeed } from "../state/context";
-import { APPS_MOVED } from "../state/apps";
 import { ALL_PROJECTS, type Described } from "../state/settings";
 import { why } from "../utils";
 
@@ -47,10 +46,6 @@ export function useSettings(scope: string): SettingsForm {
         await know(() => setSettings(params.values ?? {}));
       } else {
         const described = await rpc<Described>("settings/set", { scope, ...params });
-        // The cards name each application by its path, the folder included.
-        if ("assets_dir" in (params.values ?? {}) || params.reset?.includes("assets_dir")) {
-          window.dispatchEvent(new Event(APPS_MOVED));
-        }
         // The person may have turned to another scope meanwhile.
         setRead((kept) => (kept && kept.scope !== scope ? kept : { scope, described }));
       }

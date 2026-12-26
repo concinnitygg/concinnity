@@ -12,7 +12,7 @@ mod io;
 mod line;
 mod source;
 
-pub use app::{DeclaredApp, declared_app};
+pub use app::{Declared, DeclaredApp, declared_app};
 pub use entry_check::entry_errors;
 pub use identity::{
     ID_KEY, anonymous_label, args_with_id, args_without_id, entry_handle, entry_handles, entry_id,
@@ -166,7 +166,12 @@ mod tests {
         let world = dir.path().join("world.jsonl");
         std::fs::write(dir.path().join("props.jsonl"), "[\"Prop\"]\n[\"Prop\"]\n").unwrap();
         let text = "[\"Prop\",{\"mesh\":\"first\"}]\n[\"Include\",{\"path\":\"props.jsonl\"}]\n[\"Prop\",{\"mesh\":\"last\"}]\n";
-        let raw = load_world(WorldSource::file(text, &world, Some(dir.path()))).unwrap();
+        let raw = load_world(WorldSource::file(
+            text,
+            &world,
+            Some(&concinnity_host::store::source::Root::at(dir.path())),
+        ))
+        .unwrap();
         let ids: Vec<Option<&str>> = raw.iter().map(entry_id).collect();
         assert_eq!(
             ids,
@@ -187,7 +192,7 @@ mod tests {
         let errs = load_world(WorldSource::file(
             "[\"Include\",{\"path\":\"missing.jsonl\"}]\n",
             &world,
-            Some(dir.path()),
+            Some(&concinnity_host::store::source::Root::at(dir.path())),
         ))
         .unwrap_err();
         assert!(errs[0].to_string().contains("missing.jsonl"), "{errs:?}");

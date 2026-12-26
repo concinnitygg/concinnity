@@ -3,7 +3,7 @@
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_core::math::narrow_f32;
-use std::path::Path;
+use concinnity_host::store::source::Root;
 
 use super::skin_selector;
 use crate::authoring::registry::RegisteredType;
@@ -26,7 +26,7 @@ fn skin_index_by_target(assets: &[WorldJsonlAsset]) -> std::collections::HashMap
 // clip by `animation_name` or `animation_index`. Inline clips are untouched.
 pub(in crate::pipeline) fn desugar_animation_imports(
     assets: &mut [WorldJsonlAsset],
-    root: Option<&Path>,
+    root: Option<&Root>,
     progress: &StageProgress<'_>,
 ) -> std::io::Result<()> {
     let skin_by_target = skin_index_by_target(assets);
@@ -73,7 +73,7 @@ pub(in crate::pipeline) fn desugar_animation_imports(
                 .and_then(serde_json::Value::as_f64)
                 .map_or(30.0, narrow_f32);
             crate::import::fbx::import_fbx_animation(
-                &concinnity_host::store::source::resolve(&source, root).to_string_lossy(),
+                &concinnity_host::store::source::resolve(&source, root)?.to_string_lossy(),
                 u32::saturating_from(animation_index),
                 &animation_name,
                 sample_rate,

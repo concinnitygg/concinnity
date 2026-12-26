@@ -7,10 +7,11 @@ use concinnity_cook::authoring::world::{entry_handles, entry_id, entry_type_name
 use concinnity_cook::build_only::include::BrokenLine;
 use serde_json::{Value, json};
 
-use super::{asked, assets_in};
+use super::asked;
 use crate::api::agent::area_of;
 use crate::api::host::projects::Projects;
 use crate::authoring::{named, sourced_and_broken};
+use crate::project::Layout;
 
 // The args that say what an asset with no name of its own shows, in the order
 // they are looked for.
@@ -33,12 +34,12 @@ pub(in crate::api::console) fn assets(
     params: &Value,
 ) -> Result<Value, String> {
     let (root, app) = asked(projects, params)?;
-    let top = root.join(assets_in(&root)?);
+    let at = Layout::of(&root).map_err(|e| e.to_string())?;
     // A problem names its file in full, where the page names one from the project.
     let folder = format!("{}{MAIN_SEPARATOR}", root.display());
     let short = |problem: &str| problem.replace(&folder, "");
-    let (sourced, broken) =
-        sourced_and_broken(&app.path, Some(&top)).map_err(|e| short(&e.to_string()))?;
+    let (sourced, broken) = sourced_and_broken(&app.path, Some(&crate::project::root_of(&root)))
+        .map_err(|e| short(&e.to_string()))?;
     let entries: Vec<Value> = sourced.iter().map(|one| one.entry.clone()).collect();
     let assets: Vec<Value> = sourced
         .iter()
@@ -56,7 +57,7 @@ pub(in crate::api::console) fn assets(
                 "id": id,
                 "named": entry_id(&one.entry).is_some(),
                 "shows": shows,
-                "area": area_of(&named(&top, path)),
+                "area": area_of(&at, &named(&root, path)),
                 "file": named(&root, path),
             }))
         })
@@ -93,10 +94,10 @@ mod tests {
     fn an_applications_assets_are_those_of_every_file_it_includes() {
         let tree = TempTree::new();
         tree.write(
-            "assets/arena.jsonl",
+            "arena.jsonl",
             concat!(
                 "[\"AppConfig\",{\"name\":\"Arena\"}]\n",
-                "[\"Include\",{\"path\":\"areas/car/car.jsonl\"}]\n",
+                "[\"Include\",{\"path\":\"assets/areas/car/car.jsonl\"}]\n",
                 "[\"Include\",{\"path\":\"gone.jsonl\"}]\n",
                 "[\"Prop\",{\"model\":\"car.body\"}]\n",
             ),
@@ -106,7 +107,7 @@ mod tests {
             "[\"Prop\",{}]\n[\"Model\",{\"$id\":\"car.body\"}]\n[\"Texture\",{\"source\":\"/out.png\"}]\n",
         );
         tree.write("assets/areas/tree/tree.jsonl", "[\"Prop\",{}]\n");
-        let top = "assets/arena.jsonl";
+        let top = "arena.jsonl";
         let car = "assets/areas/car/car.jsonl";
         let answer = ask(&tree, top).unwrap();
         let problems = answer["problems"].as_array().unwrap();

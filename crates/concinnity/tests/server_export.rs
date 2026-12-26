@@ -16,7 +16,7 @@ use concinnity_testing::TempTree;
 use serde_json::{Value, json};
 use server_support::{homed, post, served};
 
-const APP: &str = "assets/app.jsonl";
+const APP: &str = "app.jsonl";
 
 // What the folder of an export is called until it is done.
 const UNFINISHED: &str = "Hello (unfinished)";
@@ -155,7 +155,6 @@ fn an_export_from_the_page_leaves_the_earlier_ones_alone() {
     let project = tree.path();
     let home = project.join("home");
     fs::create_dir_all(&home).expect("a home directory");
-    fs::create_dir_all(project.join("assets")).expect("an assets folder");
     fs::write(
         project.join(APP),
         "[\"AppConfig\",{\"name\":\"Hello\",\"version\":\"0.1.0\"}]\n",

@@ -97,7 +97,7 @@ mod tests {
 
         assert!(root.is_absolute(), "{root:?} should be anchored to the cwd");
         assert!(outputs.starts_with(home.join("projects")), "{outputs:?}");
-        assert!(root.ends_with(concinnity_cli::project::ASSETS_DIR));
+        assert_eq!(root, super::project_folder());
         assert_eq!(tree.writable_root(), outputs);
         assert_eq!(tree.data_dir(), outputs.join("data"));
         assert_eq!(tree.cook_lock_path().parent(), Some(outputs));

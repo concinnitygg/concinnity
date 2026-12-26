@@ -26,6 +26,8 @@ use crate::api::agent::run::{FileChange, Question, State};
 use crate::api::console::apps::taken;
 #[cfg(unix)]
 use crate::api::feed::now;
+#[cfg(unix)]
+use crate::project::Layout;
 
 // The first agent a prompt starts.
 #[cfg(unix)]
@@ -47,6 +49,10 @@ const KEPT: &str = "kept.json";
 const ORDER: &str = "order";
 #[cfg(unix)]
 const COOKING: &str = "cooking";
+// The writes the stand-in asks for as the server's tools do, and the answers, in
+// the store: a file each.
+#[cfg(unix)]
+const ASKED: &str = "asked";
 // The answer to the test's claim, in the store.
 #[cfg(unix)]
 const CLAIMED: &str = "claimed";
@@ -78,7 +84,7 @@ fn open_records(store: &Path) -> String {
 }
 
 // A stand-in for Claude Code in both roles, which notes each token it is
-// given. As the coordinator, which is given only the reading tools, it
+// given. As the coordinator, which alone is given the tool that plans, it
 // notes how it was started and each message, and ends each turn. As a
 // worker, it first copies the prompt's kept record, then asks to write
 // its area's index file and writes `line` there once allowed, then ends
@@ -96,15 +102,9 @@ fn agent(project: &Path, store: &Path, line: &str, used: u64, lose: bool, pair: 
         let file = if area == "app" {
             project.join("app.jsonl")
         } else {
-            project.join(format!("areas/{area}/{area}.jsonl"))
+            project.join(format!("assets/areas/{area}/{area}.jsonl"))
         };
-        let input = serde_json::json!({ "file_path": file, "content": "" });
-        serde_json::json!({
-            "type": "control_request",
-            "request_id": "r1",
-            "request": { "subtype": "can_use_tool", "tool_name": "Write", "input": input },
-        })
-        .to_string()
+        format!("let_write '{}'", file.display())
     };
     let result = |used: u64| {
         format!(
@@ -114,11 +114,21 @@ fn agent(project: &Path, store: &Path, line: &str, used: u64, lose: bool, pair: 
     format!(
             r#"#!/bin/sh
 for arg in "$@"; do
-  [ "$prev" = --mcp-config ] && grep -o 'Bearer [0-9a-f]*' "$arg" >> '{tokens}'
+  [ "$prev" = --mcp-config ] && token=$(grep -o 'Bearer [0-9a-f]*' "$arg")
+  [ "$prev" = --settings ] && may=$(cat "$arg")
   prev="$arg"
 done
-case "$*" in
-*Read,Glob,Grep*)
+echo "$token" >> '{tokens}'
+cd '{project}'
+let_write() {{
+  printf '%s\n%s' "${{token#Bearer }}" "$1" > "{asked}/$$.part"
+  mv "{asked}/$$.part" "{asked}/$$.ask"
+  while [ ! -f "{asked}/$$.answer" ]; do sleep 0.02; done
+  answer=$(cat "{asked}/$$.answer")
+  rm "{asked}/$$.answer"
+}}
+case "$may" in
+*__plan*)
   echo "$*" >> '{coordinators}'
   while read message; do
     echo "$message" >> '{woken}'
@@ -129,18 +139,23 @@ esac
 cp '{history}' '{kept}' 2>/dev/null
 read brief
 case "$brief" in
-*'`areas/stalls/`'*) area=stalls; echo '{stalls}';;
-*'`areas/market/`'*) area=market; echo '{market}';;
-*'`areas/lamps/`'*) area=lamps; echo '{lamps}';;
-*) area=app; echo '{app}';;
+*'`assets/areas/stalls/`'*) area=stalls;;
+*'`assets/areas/market/`'*) area=market;;
+*'`assets/areas/lamps/`'*) area=lamps;;
+*) area=app;;
 esac
 echo "start $area" >> '{order}'
-read answer
-case "$answer" in *'"allow"'*)
+case $area in
+stalls) {stalls};;
+market) {market};;
+lamps) {lamps};;
+app) {app};;
+esac
+case "$answer" in allowed)
   if [ $area = app ]; then
     printf '%s\n' '{line}' | sed "s/AREA/$area/" >> app.jsonl
   else
-    printf '%s\n' '{line}' | sed "s/AREA/$area/" > areas/$area/$area.jsonl
+    printf '%s\n' '{line}' | sed "s/AREA/$area/" > assets/areas/$area/$area.jsonl
   fi;;
 esac
 {lose}
@@ -154,19 +169,21 @@ while read more; do echo '{worker}'; done
             lamps = ask("lamps"),
             app = ask("app"),
             order = store.join(ORDER).display(),
+            project = project.display(),
+            asked = store.join(ASKED).display(),
             meet = match pair {
                 Pair::Apart => String::new(),
-                Pair::Meet => "if [ $area != stalls ]; then\n  n=0\n  while [ $n -lt 200 ] && ! { [ -s areas/market/market.jsonl ] && [ -s areas/lamps/lamps.jsonl ]; }; do sleep 0.05; n=$((n+1)); done\nfi".to_string(),
+                Pair::Meet => "if [ $area != stalls ]; then\n  n=0\n  while [ $n -lt 200 ] && ! { [ -s assets/areas/market/market.jsonl ] && [ -s assets/areas/lamps/lamps.jsonl ]; }; do sleep 0.05; n=$((n+1)); done\nfi".to_string(),
                 Pair::Hold => "if [ $area != stalls ]; then\n  n=0\n  while [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done\nfi".to_string(),
                 Pair::Outlast => format!(
-                    "if [ $area = app ]; then\n  n=0\n  while [ $n -lt 200 ] && ! grep -q 'end market' '{order}'; do sleep 0.05; n=$((n+1)); done\n  while [ $n -lt 400 ] && [ -s areas/market/market.jsonl ]; do sleep 0.05; n=$((n+1)); done\n  cat '{open}'/*.{beside} > '{noted}' 2>/dev/null\nfi",
+                    "if [ $area = app ]; then\n  n=0\n  while [ $n -lt 200 ] && ! grep -q 'end market' '{order}'; do sleep 0.05; n=$((n+1)); done\n  while [ $n -lt 400 ] && [ -s assets/areas/market/market.jsonl ]; do sleep 0.05; n=$((n+1)); done\n  cat '{open}'/*.{beside} > '{noted}' 2>/dev/null\nfi",
                     order = store.join(ORDER).display(),
                     open = store.join("journal/open").display(),
                     beside = "beside",
                     noted = store.join(BESIDE).display(),
                 ),
                 Pair::Claimed => format!(
-                    "n=0\nif [ $area = app ]; then\n  while [ $n -lt 200 ] && ! grep -q 'end market' '{order}'; do sleep 0.05; n=$((n+1)); done\n  while [ $n -lt 400 ] && [ -s areas/market/market.jsonl ]; do sleep 0.05; n=$((n+1)); done\nfi\nif [ $area = stalls ]; then\n  while [ $n -lt 400 ] && {{ [ -d areas/market ] || ! grep -q 'end market' '{order}'; }}; do sleep 0.05; n=$((n+1)); done\nfi\nif [ $area != market ]; then\n  while [ $n -lt 600 ] && [ ! -f '{claimed}' ]; do sleep 0.05; n=$((n+1)); done\nfi\nif [ $area = stalls ]; then\n  echo '{app}'\n  read again\n  case \"$again\" in *'\"allow\"'*) printf '%s\\n' '{line}' | sed s/AREA/app/ >> app.jsonl;; esac\nfi",
+                    "n=0\nif [ $area = app ]; then\n  while [ $n -lt 200 ] && ! grep -q 'end market' '{order}'; do sleep 0.05; n=$((n+1)); done\n  while [ $n -lt 400 ] && [ -s assets/areas/market/market.jsonl ]; do sleep 0.05; n=$((n+1)); done\nfi\nif [ $area = stalls ]; then\n  while [ $n -lt 400 ] && {{ [ -d assets/areas/market ] || ! grep -q 'end market' '{order}'; }}; do sleep 0.05; n=$((n+1)); done\nfi\nif [ $area != market ]; then\n  while [ $n -lt 600 ] && [ ! -f '{claimed}' ]; do sleep 0.05; n=$((n+1)); done\nfi\nif [ $area = stalls ]; then\n  {app}\n  case \"$answer\" in allowed) printf '%s\\n' '{line}' | sed s/AREA/app/ >> app.jsonl;; esac\nfi",
                     order = store.join(ORDER).display(),
                     claimed = store.join(CLAIMED).display(),
                     app = ask("app"),
@@ -222,7 +239,7 @@ while IFS= read -r line; do
   esac
 done
 "#,
-        index = project.join("areas/market/market.jsonl").display(),
+        index = project.join("assets/areas/market/market.jsonl").display(),
         threads = store.join(THREADS).display(),
         order = store.join(ORDER).display(),
     )
@@ -252,6 +269,44 @@ enum Pair {
     // then asks to write the application's file and adds `line` to it,
     // for the app.
     Claimed,
+}
+
+// Answer each write the stand-in agents ask for in `asked` as a run's tools do,
+// while the prompt whose agents `passes` admits is `live`.
+#[cfg(unix)]
+fn answer_writes(
+    asked: &Path,
+    passes: &Mutex<Passes>,
+    events: &Sender<RunEvent>,
+    live: &std::sync::Weak<()>,
+) {
+    while live.strong_count() > 0 {
+        for entry in fs::read_dir(asked).into_iter().flatten().flatten() {
+            let ask = entry.path();
+            if ask.extension().is_none_or(|end| end != "ask") {
+                continue;
+            }
+            let text = fs::read_to_string(&ask).unwrap();
+            let (token, file) = text.split_once('\n').unwrap();
+            let pass = passes.lock().unwrap().admits(token);
+            let allowed = pass.and_then(|pass| {
+                let (reply, answer) = channel();
+                let (agent, full) = (pass.agent, PathBuf::from(file));
+                events.send(RunEvent::Write { agent, full, reply }).ok()?;
+                answer.recv_timeout(Duration::from_secs(10)).ok()?.ok()
+            });
+            fs::remove_file(&ask).unwrap();
+            let said = if allowed.is_some() {
+                "allowed"
+            } else {
+                "refused"
+            };
+            let part = ask.with_extension("said");
+            fs::write(&part, said).unwrap();
+            fs::rename(part, ask.with_extension("answer")).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 // A claim a test asks for, once the first holds of the store and the
@@ -312,7 +367,7 @@ impl Fixture {
     // market's ids while the market's index holds anything.
     fn failing_market(line: &str, pair: Pair) -> Self {
         let fixture = Self::with(line, 1_000, false, pair);
-        let index = fixture.folder.join("areas/market/market.jsonl");
+        let index = fixture.folder.join("assets/areas/market/market.jsonl");
         Self {
             workers: 2,
             cook: Arc::new(move |_, _| {
@@ -367,10 +422,11 @@ impl Fixture {
     fn with(line: &str, used: u64, lose: bool, pair: Pair) -> Self {
         use std::os::unix::fs::PermissionsExt;
         let project = TempTree::new();
-        project.write("assets/app.jsonl", APP);
+        project.write("app.jsonl", APP);
+        project.write("assets/notes.txt", "");
         let store = TempTree::new();
         // Where its agents work.
-        let folder = project.path().canonicalize().unwrap().join("assets");
+        let folder = project.path().canonicalize().unwrap();
         store.write(
             "work/agent.sh",
             agent(&folder, store.path(), line, used, lose, pair),
@@ -438,34 +494,30 @@ impl Fixture {
     fn run_plan(&self, tasks: &[(&str, &[usize])], first: Vec<RunEvent>) -> RunView {
         let claims = Arc::new(Claims::default());
         let folder = self.folder.clone();
-        // The fixture's assets folder is directly in its project's.
-        let project = folder.parent().unwrap().to_path_buf();
-        let scope = Scope::of(&folder);
+        let layout = Layout::of(&folder).unwrap();
+        let scope = Scope::of(layout.clone());
         let (sender, events) = channel();
         let grant: Grant = {
             let (asks, sender) = (self.asks.clone(), sender.clone());
-            let (claims, folder, scope) = (Arc::clone(&claims), folder.clone(), scope.clone());
-            let project = project.clone();
+            let claims = Arc::clone(&claims);
             let store = self.store.path().to_path_buf();
-            Box::new(move |task: &str, app: Option<&str>, ask: &Ask| {
-                drop(fs::write(store.join(OPENING), open_records(&store)));
-                if let Some(question) = asks.clone().filter(|_| task == "1.1") {
-                    let asked = Told::Asked(question);
-                    drop(sender.send(RunEvent::Told(COORDINATOR + 1, asked)));
-                }
-                claims.grant(&project, &folder, app, task, ask, &scope)
-            })
+            Box::new(
+                move |task: &str, app: Option<&str>, ask: &Ask, scope: &Scope| {
+                    drop(fs::write(store.join(OPENING), open_records(&store)));
+                    if let Some(question) = asks.clone().filter(|_| task == "1.1") {
+                        let asked = Told::Asked(question);
+                        drop(sender.send(RunEvent::Told(COORDINATOR + 1, asked)));
+                    }
+                    claims.grant(app, task, ask, scope)
+                },
+            )
         };
         let context = Context {
             program: self.store.join("work/agent.sh"),
             provider: provider::provider(self.provider).unwrap(),
-            project,
-            folder,
             app: self.app.clone(),
-            assets: "assets".to_string(),
             make: self.new.then(|| -> Make {
-                let (project, folder) = (self.project.path().to_path_buf(), self.folder.clone());
-                Box::new(move |title, note| area::start_new(&project, &folder, title, &[], note))
+                Box::new(move |title, note| area::start_new(&folder, title, &[], note))
             }),
             started: None,
             scope,
@@ -478,7 +530,7 @@ impl Fixture {
             coordinator_system: Box::new(|_| String::new()),
             worker_system: Box::new(|_| "WORKER".to_string()),
             journal: Journal::at(self.store.join("journal")),
-            generated: Generated::of(self.folder.parent().unwrap()),
+            generated: Generated::of(&self.folder),
             history: History::at(self.store.join("history")),
             files: self.store.join("work/run"),
             cook: Arc::clone(&self.cook),
@@ -504,7 +556,7 @@ impl Fixture {
                     // is, and any other is made.
                     // `app` stands for a task that edits the
                     // application's file.
-                    let had = area::exists(&self.folder, area);
+                    let had = area::exists(&layout, area);
                     let (new_areas, areas, files) = if *area == "app" {
                         (Vec::new(), Vec::new(), vec!["app.jsonl".to_string()])
                     } else if had {
@@ -568,15 +620,23 @@ impl Fixture {
             });
         }
         let prompt = Prompt::new("1".into(), String::new(), "a market".into(), 1).for_new(self.new);
-        drive(prompt, context, &events, &sender, &|view| {
+        let asked = self.store.join(ASKED);
+        fs::create_dir_all(&asked).unwrap();
+        let running = Arc::new(());
+        let (passes, live) = (Arc::clone(&self.passes), Arc::downgrade(&running));
+        let events_in = sender.clone();
+        std::thread::spawn(move || answer_writes(&asked, &passes, &events_in, &live));
+        let view = drive(prompt, context, &events, &sender, &|view| {
             self.seen.borrow_mut().push(view.clone());
-        })
+        });
+        drop(running);
+        view
     }
 
     // Whether the project is as it began.
     fn untouched(&self) -> bool {
         fs::read_to_string(self.folder.join("app.jsonl")).unwrap() == APP
-            && !self.folder.join("areas").exists()
+            && !self.folder.join("assets/areas").exists()
     }
 }
 
@@ -605,14 +665,17 @@ fn a_prompt_in_a_new_project_starts_its_application_and_undoes_it() {
     let text = fs::read_to_string(&app).unwrap();
     assert!(text.starts_with("[\"AppConfig\""), "{text}");
     for area in ["market", "lamps"] {
-        assert!(text.contains(&area::index_of(area)), "{text}");
+        assert!(
+            text.contains(&format!("assets/areas/{area}/{area}.jsonl")),
+            "{text}"
+        );
     }
     let added = view.files.iter().find(|f| f.path == file).unwrap();
     assert_eq!(added.change, crate::api::agent::run::Change::Added);
     Journal::at(fixture.store.join("journal"))
         .undo("1", &fixture.folder)
         .unwrap();
-    assert!(!app.exists() && !fixture.folder.join("areas").exists());
+    assert!(!app.exists() && !fixture.folder.join("assets/areas").exists());
 }
 
 #[cfg(unix)]
@@ -624,7 +687,7 @@ fn a_new_area_joins_the_application_the_prompt_is_about_and_leaves_it_when_it_fa
             app: Some("bench.jsonl".into()),
             ..Fixture::new(line)
         };
-        fixture.project.write("assets/bench.jsonl", BENCH);
+        fixture.project.write("bench.jsonl", BENCH);
         fixture
     };
     let fixture = about(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
@@ -632,7 +695,7 @@ fn a_new_area_joins_the_application_the_prompt_is_about_and_leaves_it_when_it_fa
     assert_eq!(view.state, State::Done, "{:?}", view.error);
     assert_eq!(
         paths(&view.files),
-        ["areas/market/market.jsonl", "bench.jsonl"]
+        ["assets/areas/market/market.jsonl", "bench.jsonl"]
     );
     // The application's own file is not one an agent made.
     let made = |fixture: &Fixture| Generated::of(fixture.project.path()).files().unwrap();
@@ -640,12 +703,12 @@ fn a_new_area_joins_the_application_the_prompt_is_about_and_leaves_it_when_it_fa
         .into_iter()
         .map(|(path, made)| (path, made.app))
         .collect();
-    let market = "areas/market/market.jsonl".to_string();
+    let market = "assets/areas/market/market.jsonl".to_string();
     assert_eq!(listed, [(market, Some("bench.jsonl".to_string()))]);
     let bench = fs::read_to_string(fixture.folder.join("bench.jsonl")).unwrap();
     assert_eq!(
         bench,
-        format!("{BENCH}[\"Include\",{{\"path\":\"areas/market/market.jsonl\"}}]\n")
+        format!("{BENCH}[\"Include\",{{\"path\":\"assets/areas/market/market.jsonl\"}}]\n")
     );
     assert_eq!(
         fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap(),
@@ -673,7 +736,7 @@ fn an_application_started_for_a_prompt_goes_when_the_prompt_keeps_nothing() {
     let fixture = started(r#"["NotARealAssetType",{}]"#);
     let view = fixture.run(&["market"]);
     assert_eq!(view.state, State::Failed);
-    assert_eq!(view.app.as_deref(), Some("assets/night-market.jsonl"));
+    assert_eq!(view.app.as_deref(), Some("night-market.jsonl"));
     assert!(!view.undoable);
     assert!(!fixture.folder.join("night-market.jsonl").exists());
     assert!(fixture.folder.join("app.jsonl").exists());
@@ -687,7 +750,7 @@ fn an_application_started_for_a_prompt_goes_when_the_prompt_keeps_nothing() {
         lines,
         [
             r#"["AppConfig",{"name":"Night Market"}]"#,
-            r#"["Include",{"path":"areas/market/market.jsonl"}]"#
+            r#"["Include",{"path":"assets/areas/market/market.jsonl"}]"#
         ]
     );
     // It had no file until its plan was in.
@@ -707,7 +770,7 @@ fn a_new_application_with_no_title_is_named_from_the_request() {
     };
     let view = fixture.run(&["market"]);
     assert_eq!(view.state, State::Done, "{:?}", view.error);
-    assert_eq!(view.app.as_deref(), Some("assets/a-market.jsonl"));
+    assert_eq!(view.app.as_deref(), Some("a-market.jsonl"));
 }
 
 // What the user turned down, or only asked about, makes no application.
@@ -721,7 +784,7 @@ fn a_prompt_for_a_new_application_that_plans_no_task_makes_no_file() {
     let view = fixture.run(&[]);
     assert_eq!(view.state, State::Done, "{:?}", view.error);
     assert!(view.new && view.app.is_none() && view.new_app.is_none());
-    assert_eq!(fs::read_dir(&fixture.folder).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&fixture.folder).unwrap().count(), 2);
 }
 
 #[cfg(unix)]
@@ -757,14 +820,14 @@ fn a_prompt_runs_its_planned_tasks_in_turn_and_undoes_as_one() {
     );
     assert_eq!(
         paths(&view.tasks[1].files),
-        ["app.jsonl", "areas/lamps/lamps.jsonl"]
+        ["app.jsonl", "assets/areas/lamps/lamps.jsonl"]
     );
     assert_eq!(
         paths(&view.files),
         [
             "app.jsonl",
-            "areas/market/market.jsonl",
-            "areas/lamps/lamps.jsonl"
+            "assets/areas/market/market.jsonl",
+            "assets/areas/lamps/lamps.jsonl"
         ]
     );
     assert!(view.undoable);
@@ -794,7 +857,7 @@ fn a_plan_that_asks_for_it_ends_with_a_polish_task_holding_the_others_areas() {
     );
     assert!(polish.polish);
     let held: Vec<&str> = polish.claim.areas.iter().map(String::as_str).collect();
-    assert_eq!(held, ["lamps", "market"]);
+    assert_eq!(held, ["assets/areas/lamps", "assets/areas/market"]);
     // It ran once the others had ended, and wrote where they had.
     assert_eq!(
         fixture.noted(ORDER).lines().collect::<Vec<_>>()[4..],
@@ -821,7 +884,7 @@ fn a_file_changed_between_two_tasks_that_wrote_it_is_not_undone() {
     let script = fs::read_to_string(&program).unwrap().replacen(
             "read brief\n",
             &format!(
-                "read brief\n[ -s areas/market/market.jsonl ] && echo '{mine}' >> areas/market/market.jsonl\n"
+                "read brief\n[ -s assets/areas/market/market.jsonl ] && echo '{mine}' >> assets/areas/market/market.jsonl\n"
             ),
             1,
         );
@@ -830,7 +893,7 @@ fn a_file_changed_between_two_tasks_that_wrote_it_is_not_undone() {
     assert_eq!(view.state, State::Done, "{:?}", view.error);
     assert_eq!(states(&view), [State::Done; 3]);
     let journal = Journal::at(fixture.store.join("journal"));
-    let market = "areas/market/market.jsonl".to_string();
+    let market = "assets/areas/market/market.jsonl".to_string();
     assert_eq!(
         journal.undo("1", &fixture.folder),
         Err(UndoError::Changed(vec![market]))
@@ -927,7 +990,7 @@ fn the_prompt_is_kept_after_each_task_and_reads_back_cut_short() {
 fn a_failed_task_is_put_back_before_a_coordinator_plans_again() {
     let fixture = Fixture::new(r#"["NotARealAssetType",{}]"#);
     // Taken before the prompt, and after its task began.
-    let project = fixture.folder.parent().unwrap();
+    let project = &*fixture.folder;
     for at in [5, now() + 3_600_000] {
         taken::keep(project, "app.jsonl", at);
     }
@@ -964,7 +1027,7 @@ fn a_failed_task_is_put_back_before_a_coordinator_plans_again() {
         "- Which style? Gothic",
         "- market: the check",
         "- lamps: build the lamps",
-        "Writes: areas/lamps (new).",
+        "Writes: assets/areas/lamps (new).",
     ] {
         assert!(replan.contains(told), "{told} in {replan}");
     }
@@ -1040,7 +1103,7 @@ fn a_failed_task_whose_changes_stay_names_them_to_the_next_coordinator() {
     let fixture = Fixture::losing(r#"["NotARealAssetType",{}]"#);
     // An area there already, whose index the task changes; a new area's
     // files go whatever is lost.
-    let market = fixture.folder.join("areas/market");
+    let market = fixture.folder.join("assets/areas/market");
     fs::create_dir_all(&market).unwrap();
     fs::write(market.join("market.jsonl"), "[]\n").unwrap();
     let view = fixture.run(&["market"]);
@@ -1051,7 +1114,7 @@ fn a_failed_task_whose_changes_stay_names_them_to_the_next_coordinator() {
     let replan = replan.lines().last().unwrap();
     for told in [
         "- market: the check still fails",
-        "Its changes stay, as they could not be put back: areas/market/market.jsonl.",
+        "Its changes stay, as they could not be put back: assets/areas/market/market.jsonl.",
     ] {
         assert!(replan.contains(told), "{told} in {replan}");
     }
@@ -1088,7 +1151,7 @@ fn a_task_whose_project_cannot_be_noted_ends_and_is_planned_again() {
     use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
     fixture.project.write("assets/locked.jsonl", "");
-    let locked = fixture.folder.join("locked.jsonl");
+    let locked = fixture.folder.join("assets/locked.jsonl");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
     let view = fixture.run(&["market"]);
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o644)).unwrap();
@@ -1119,7 +1182,7 @@ fn tasks_with_nothing_between_them_run_at_once_and_one_that_waits_starts_after()
     assert_eq!(
         paths(&view.files)
             .into_iter()
-            .filter(|p| p.starts_with("areas/"))
+            .filter(|p| p.starts_with("assets/areas/"))
             .count(),
         3
     );
@@ -1144,12 +1207,12 @@ fn a_failed_task_takes_only_its_own_areas_out_of_the_applications_file() {
         view.tasks
     );
     let app = fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap();
-    assert!(!app.contains("areas/market/"), "{app}");
+    assert!(!app.contains("assets/areas/market/"), "{app}");
     assert!(
         app.contains("app.lamp"),
         "the other task's edit stays: {app}"
     );
-    assert!(!fixture.folder.join("areas/market").exists());
+    assert!(!fixture.folder.join("assets/areas/market").exists());
     // Its record keeps each cook that failed: the first and its retries.
     let kept = &view.tasks[0].failed_checks;
     assert_eq!(kept.len(), 3, "{kept:?}");
@@ -1157,7 +1220,7 @@ fn a_failed_task_takes_only_its_own_areas_out_of_the_applications_file() {
     // What the market's task changed as it ended was noted beside the
     // one still running, for a server that stops before that one ends.
     let beside = fixture.noted(BESIDE);
-    for path in ["app.jsonl", "areas/market/market.jsonl"] {
+    for path in ["app.jsonl", "assets/areas/market/market.jsonl"] {
         assert!(beside.contains(&format!("{path:?}")), "{beside}");
     }
     // Taking its lines out is the prompt's too, which still undoes.
@@ -1189,7 +1252,7 @@ fn a_failed_tasks_area_leaves_an_applications_file_changed_while_it_ran() {
         fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap(),
         format!("{APP}{mine}\n")
     );
-    assert!(!fixture.folder.join("areas/market").exists());
+    assert!(!fixture.folder.join("assets/areas/market").exists());
 }
 
 #[cfg(unix)]
@@ -1200,7 +1263,7 @@ fn an_area_being_taken_away_cannot_be_claimed() {
         claim: Some((
             |store, folder| {
                 fs::read_to_string(store.join(ORDER)).is_ok_and(|o| o.contains("end market"))
-                    && fs::metadata(folder.join("areas/market/market.jsonl"))
+                    && fs::metadata(folder.join("assets/areas/market/market.jsonl"))
                         .is_ok_and(|m| m.len() == 0)
             },
             3,
@@ -1220,7 +1283,7 @@ fn an_area_being_taken_away_cannot_be_claimed() {
     );
     let claimed = fixture.noted(CLAIMED);
     assert!(claimed.contains("being taken away"), "{claimed}");
-    assert!(!fixture.folder.join("areas/market").exists());
+    assert!(!fixture.folder.join("assets/areas/market").exists());
     Journal::at(fixture.store.join("journal"))
         .undo("1", &fixture.folder)
         .unwrap();
@@ -1236,7 +1299,7 @@ fn a_task_that_claims_the_applications_file_after_a_failed_area_went_undoes_with
         claim: Some((
             |store, folder| {
                 fs::read_to_string(store.join(ORDER)).is_ok_and(|o| o.contains("end market"))
-                    && !folder.join("areas/market").exists()
+                    && !folder.join("assets/areas/market").exists()
             },
             3,
             Ask {
@@ -1248,8 +1311,8 @@ fn a_task_that_claims_the_applications_file_after_a_failed_area_went_undoes_with
     };
     // The stalls are there already, so that task leaves the
     // application's file alone until it claims it.
-    let joined = format!("{APP}[\"Include\",{{\"path\":\"areas/stalls/stalls.jsonl\"}}]\n");
-    fixture.project.write("assets/app.jsonl", &joined);
+    let joined = format!("{APP}[\"Include\",{{\"path\":\"assets/areas/stalls/stalls.jsonl\"}}]\n");
+    fixture.project.write("app.jsonl", &joined);
     fixture
         .project
         .write("assets/areas/stalls/stalls.jsonl", "");
@@ -1264,7 +1327,7 @@ fn a_task_that_claims_the_applications_file_after_a_failed_area_went_undoes_with
     assert!(claimed.starts_with("Ok(Ok("), "{claimed}");
     let app = fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap();
     assert!(
-        app.contains("app.lamp") && !app.contains("areas/market/"),
+        app.contains("app.lamp") && !app.contains("assets/areas/market/"),
         "{app}"
     );
     // The undo puts the file back as the prompt found it, without the
@@ -1274,7 +1337,7 @@ fn a_task_that_claims_the_applications_file_after_a_failed_area_went_undoes_with
         .unwrap();
     let app = fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap();
     assert_eq!(app, joined);
-    assert!(!fixture.folder.join("areas/market").exists());
+    assert!(!fixture.folder.join("assets/areas/market").exists());
 }
 
 #[cfg(unix)]
@@ -1289,8 +1352,8 @@ fn a_prompt_whose_first_new_area_failed_undoes_with_the_other_kept() {
         view.tasks
     );
     let app = fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap();
-    assert!(!app.contains("areas/market/"), "{app}");
-    assert!(app.contains("areas/lamps/"), "{app}");
+    assert!(!app.contains("assets/areas/market/"), "{app}");
+    assert!(app.contains("assets/areas/lamps/"), "{app}");
     // The undo takes the lamps away too, and joins no area that is gone.
     Journal::at(fixture.store.join("journal"))
         .undo("1", &fixture.folder)
@@ -1333,7 +1396,7 @@ fn a_claim_partway_through_a_task_is_kept_with_its_open_record() {
     // After it, what the grant wrote for it as well.
     let opened: Open = serde_json::from_str(&fixture.noted(OPENED)).unwrap();
     assert_eq!(opened.made, ["market", "yard"]);
-    let yard = area::index_of("yard");
+    let yard = "assets/areas/yard/yard.jsonl".to_string();
     assert!(opened.wrote.contains(&yard), "{:?}", opened.wrote);
     Journal::at(fixture.store.join("journal"))
         .undo("1", &fixture.folder)
@@ -1433,10 +1496,10 @@ fn problems_already_in_two_running_tasks_areas_make_neither_wait() {
     let fixture = Fixture::meeting(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
     let mut app = fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap();
     for area in ["market", "lamps"] {
-        let dir = fixture.folder.join(format!("areas/{area}"));
+        let dir = fixture.folder.join(format!("assets/areas/{area}"));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(format!("{area}.jsonl")), "").unwrap();
-        app = format!("{app}[\"Include\",{{\"path\":\"areas/{area}/old.jsonl\"}}]\n");
+        app = format!("{app}[\"Include\",{{\"path\":\"assets/areas/{area}/old.jsonl\"}}]\n");
         fs::write(dir.join("old.jsonl"), "[\"NoSuchType\",{}]\n").unwrap();
     }
     fs::write(fixture.folder.join("app.jsonl"), app).unwrap();
@@ -1460,7 +1523,7 @@ fn a_task_that_leaves_its_new_area_empty_is_not_done() {
     assert_eq!(view.state, State::Failed);
     let error = view.tasks[0].error.as_deref().unwrap();
     assert!(
-        error.contains("still empty: areas/market/market.jsonl"),
+        error.contains("still empty: assets/areas/market/market.jsonl"),
         "{error}"
     );
     assert!(fixture.untouched());

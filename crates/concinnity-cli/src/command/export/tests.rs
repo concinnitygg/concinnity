@@ -106,7 +106,12 @@ fn menu_title_names_an_app_after_the_menu_expands() {
 fn the_icon_is_read_under_the_worlds_root() {
     let world = r#"["AppConfig",{"$id":"app","name":"App","icon":"art/i.png"}]"#;
     let root = Path::new("/cn-none/project");
-    let meta = world_app_meta(WorldSource::text(world, Some(root)), None, None).unwrap();
+    let meta = world_app_meta(
+        WorldSource::text(world, Some(&concinnity_host::store::source::Root::at(root))),
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(meta.icon.as_deref(), Some(root.join("art/i.png").as_path()));
 }
 

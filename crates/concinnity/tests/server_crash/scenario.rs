@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-/// Files of the assets folder, by path: each one's text.
+/// Files of the project, by their path in it: each one's text.
 pub(crate) type Files = Vec<(String, String)>;
 
 /// One prompt, and the server killed under it.
@@ -16,7 +16,7 @@ pub(crate) struct Scenario {
     pub(crate) name: &'static str,
     pub(crate) tasks: Vec<Task>,
     pub(crate) edit: Option<Edit>,
-    /// The whole assets folder once the next server has recovered it. It must
+    /// The whole project once the next server has recovered it. It must
     /// load.
     pub(crate) recovered: Files,
     pub(crate) undo: Undo,
@@ -129,13 +129,13 @@ pub(crate) fn joined(name: &str) -> String {
 
 /// The index file of the area `name`.
 pub(crate) fn index(name: &str) -> String {
-    format!("areas/{name}/{name}.jsonl")
+    format!("assets/areas/{name}/{name}.jsonl")
 }
 
 /// The files of the area `name` as `makes_area` leaves them: an index that
 /// includes a file with one light.
 pub(crate) fn area(name: &str) -> Files {
-    let kit = format!("areas/{name}/kit.jsonl");
+    let kit = format!("assets/areas/{name}/kit.jsonl");
     vec![
         (index(name), include(&kit)),
         (kit, light(&format!("{name}.lamp"))),

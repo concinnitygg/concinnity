@@ -16,7 +16,7 @@ mod impls;
 
 use concinnity_core::platform::PlatformSet;
 use concinnity_engine::resource::TextureRole;
-use std::path::Path;
+use concinnity_host::store::source::Root;
 
 use crate::authoring::world::WorldJsonlAsset;
 
@@ -39,7 +39,7 @@ pub(crate) struct BuildCtx<'a> {
     pub(crate) targets: PlatformSet,
     // The build's root, every relative source path resolves under. `None`
     // leaves a path as written.
-    pub(crate) root: Option<&'a Path>,
+    pub(crate) root: Option<&'a Root>,
     // All sibling assets declared in the same world. Used by types like
     // `VoxelChunk` that need to resolve cross-asset references (palette).
     pub(crate) all_assets: &'a [WorldJsonlAsset],
@@ -52,7 +52,7 @@ impl<'a> BuildCtx<'a> {
     pub(crate) fn new(
         name: &'a str,
         targets: PlatformSet,
-        root: Option<&'a Path>,
+        root: Option<&'a Root>,
         all_assets: &'a [WorldJsonlAsset],
     ) -> Self {
         Self {
@@ -172,7 +172,7 @@ impl CacheInputs {
 // tests that compile one asset with no surrounding world.
 #[cfg(test)]
 impl crate::authoring::registry::RegisteredType {
-    fn test_ctx(root: Option<&Path>) -> BuildCtx<'_> {
+    fn test_ctx(root: Option<&Root>) -> BuildCtx<'_> {
         BuildCtx::new(
             "test",
             PlatformSet::single(concinnity_core::platform::Platform::Metal),
@@ -189,7 +189,7 @@ impl crate::authoring::registry::RegisteredType {
     pub(crate) fn compile_payload(
         self,
         args: &serde_json::Value,
-        root: Option<&Path>,
+        root: Option<&Root>,
     ) -> std::io::Result<Vec<u8>> {
         (self.entry().compile)(args, &Self::test_ctx(root))
     }
@@ -197,7 +197,7 @@ impl crate::authoring::registry::RegisteredType {
     pub(crate) fn source_files(
         self,
         args: &serde_json::Value,
-        root: Option<&Path>,
+        root: Option<&Root>,
     ) -> Vec<std::path::PathBuf> {
         match (self.entry().cache_inputs)(args, &Self::test_ctx(root)).sources {
             SourceFiles::Extra(paths) | SourceFiles::Only(paths) => paths,
