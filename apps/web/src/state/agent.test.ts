@@ -20,7 +20,9 @@ import {
   shownRunOf,
   spendText,
   tallyText,
+  shownState,
   taskFailureText,
+  tookText,
   failureText,
   undoBarred,
   undoRefused,
@@ -126,12 +128,14 @@ describe("states", () => {
 });
 
 describe("askingAgent", () => {
-  it("finds the agent the run names, the coordinator or a task, whichever else asks", () => {
+  it("finds the agent the run names, the coordinator, the planner or a task, whichever else asks", () => {
     const asked = { question: "Which?", choices: [], issue: false };
     const tasks = ["Lamps", "Stalls"].map((title, i) => task(`1.${i + 1}`, title, { state: "asking", asked }));
     expect(askingAgent(run("1", 1, { state: "asking", tasks, asker: "1.2" }))?.title).toBe("Stalls");
     const fromCoordinator = run("2", 1, { state: "asking", coordinator: task("2", "Planning", { asked }), asker: "2" });
     expect(askingAgent(fromCoordinator)?.asked).toEqual(asked);
+    const fromPlanner = run("4", 1, { state: "asking", planner: task("4.plan", "Planner", { asked }), asker: "4.plan" });
+    expect(askingAgent(fromPlanner)?.title).toBe("Planner");
     expect(askingAgent(run("3", 1))).toBeNull();
   });
 });
@@ -264,11 +268,31 @@ describe("goneRunOf", () => {
 describe("taskFailureText", () => {
   it("says in a few words what the server says at length", () => {
     const problems = Array.from({ length: 30 }, (_, i) => `app.jsonl:${i}: bad field`).join("\n");
-    expect(taskFailureText(`the check still fails: ${problems}`)).toBe("It couldn't get past the project check");
-    expect(taskFailureText("the prompt reached its token limit; its changes were put back")).toBe(
+    expect(taskFailureText({ error: `the check still fails: ${problems}` })).toBe("It couldn't get past the project check");
+    expect(taskFailureText({ error: "the prompt reached its token limit; its changes were put back" })).toBe(
       "It stopped at the token limit",
     );
-    expect(taskFailureText("the agent ended without finishing")).toBe("It didn't finish");
+    expect(taskFailureText({ error: "the agent ended without finishing" })).toBe("It didn't finish");
+  });
+
+  it("says a small fix handed to the planner was passed on, not that it failed", () => {
+    const error = "it needs more than a small fix: a new area; its changes were put back";
+    expect(taskFailureText({ error, fix: "handed" })).toBe("Passed to the planner, as it needed more");
+  });
+});
+
+describe("shownState", () => {
+  it("shows a fix handed to the planner as set aside, not failed", () => {
+    expect(shownState({ state: "failed", fix: "handed" })).toBe("skipped");
+    expect(shownState({ state: "failed", fix: "sent" })).toBe("failed");
+    expect(shownState({ state: "working" })).toBe("working");
+  });
+});
+
+describe("tookText", () => {
+  it("says how long an agent worked, or nothing while it has not", () => {
+    expect(tookText({ took: 72_000 })).toBe("1m 12s");
+    expect(tookText({})).toBe("");
   });
 });
 

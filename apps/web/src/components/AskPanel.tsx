@@ -14,7 +14,7 @@ export function AskPanel({
   // The panel itself, for what leads to it.
   ref?: Ref<HTMLElement>;
   run: RunView;
-  // The coordinator or the task that asks.
+  // The coordinator, the planner or the task that asks.
   asker: TaskView;
   // Whether a call is in flight.
   busy: boolean;
@@ -30,7 +30,7 @@ export function AskPanel({
   return (
     <section ref={ref} tabIndex={-1} className="ask" data-k="ask" aria-label="Question">
       <p className="ask-who" role="status">
-        {asker.id === run.id ? "The coordinator" : asker.title} asks.
+        {asker.id === run.id ? "The coordinator" : asker.id === run.planner?.id ? "The planner" : asker.title} asks.
         {others > 0 && ` The other ${others === 1 ? "agent keeps" : "agents keep"} working.`}
       </p>
       <p className="ask-question">{asked.question}</p>

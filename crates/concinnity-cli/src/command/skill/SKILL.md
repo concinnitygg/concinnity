@@ -56,9 +56,11 @@ WORD` lists the pages that mention a word. A page links to another as
 `Foo.md`; read it with `cn docs Foo`.
 
 Game logic is `Behavior` assets: an event, then nodes that read expressions.
-Read these three pages before writing one, and `InputKey` for key names:
+Read these four pages before writing one, and `InputKey` for key names. The
+first says when a change a node makes is seen:
 
 ```sh
+cn docs Behavior
 cn docs BehaviorSource
 cn docs BehaviorNode
 cn docs BehaviorExpr
@@ -70,7 +72,7 @@ place it is: no file holds it. Name every page you need in one call: `topics`
 takes several. With `search` it lists the pages that mention a word, and with
 neither it lists every topic with what it is for. A page links to another as
 `Foo.md`; read it as the topic `Foo`.
-{coordinator}
+{planner}
 
 Choose each task's pages from the list of topics; its worker is given them and
 reads them, so you need not. Open a page yourself only when the plan depends on
@@ -81,8 +83,9 @@ unread, leave to the worker: name no field you have not read of.
 Read the page for a type before writing its entry, and never guess a field name.
 
 Game logic is `Behavior` assets: an event, then nodes that read expressions.
-Read the pages `BehaviorSource`, `BehaviorNode` and `BehaviorExpr` before
-writing one, and `InputKey` for key names.
+Read the pages `Behavior`, `BehaviorSource`, `BehaviorNode` and `BehaviorExpr`
+before writing one, and `InputKey` for key names. `Behavior` says when a change
+a node makes is seen: not until the next tick.
 
 A look no `Material` gives, such as glowing, rippling or patterned surfaces,
 is a `Shader` asset and an `.hlsl` file. Read the page `Shader` before writing
@@ -121,10 +124,11 @@ cn export --platform web --format dir
 `cn list --expanded` shows the assets the cook makes from yours, and
 `cn explain ID` prints one of them as the cook sees it. `cn export`
 packages the application when the user asks for a build.
-{coordinator}
+{planner}
 You plan the request, and workers carry it out, a worker for each task and
-several at once where the plan lets them. You write nothing, and the user sees
-none of what you write for the workers.
+several at once where the plan lets them. A coordinator read it first and
+passed it to you, as more than a reply or a small fix. You write nothing, and
+the user sees none of what you write for the workers.
 
 1. Read what you need. The project's outline is at the end of these
    instructions, and you may read any of its files. When the request is
@@ -197,7 +201,9 @@ none of what you write for the workers.
    `plan` with no tasks and the reply in `answer`.
 
 When a task fails, no new task starts and those running finish. Then you are
-told why it failed, and its changes have been put back. Call `plan` again with
+told why it failed, and its changes have been put back. A small fix the
+coordinator sent to a worker that needed more comes to you the same way, as the
+task that failed, with why. Call `plan` again with
 the tasks that remain, which replace those not run yet, or with none and an
 `answer` that says why the request ends.
 {worker}
@@ -327,7 +333,7 @@ For whatever the request builds, decide these before the first asset:
 
 None of this widens a small change. A request to make the car blue changes
 the car's color and nothing more, and keeps to the look already there.
-{coordinator}
+{planner}
 
 Give the plan a `direction` when it has several tasks that build what is seen,
 or when the request changes the look: those choices in a few sentences, which

@@ -43,6 +43,20 @@ impl Drive<'_> {
     // Task `id`'s worker asks to hold more: granted unless a task of the
     // prompt not run yet writes part of it, or another live task holds it.
     pub(super) fn widen(&mut self, id: &str, ask: &Ask) -> Result<Claim, String> {
+        // A small fix makes no new part: its worker stops, and the planner
+        // plans the request once what it changed is put back.
+        if self.prompt.is_fix(id) && !ask.new_areas.is_empty() {
+            let why = format!("it asked for the new area {}", ask.new_areas.join(", "));
+            if let Some(run) = self.prompt.worker(id) {
+                run.hand_back(&why);
+            }
+            self.close(&Who::Worker(id.to_string()));
+            return Err(
+                "a small fix makes no new area, so the planner plans the request; end your \
+                 turn now"
+                    .to_string(),
+            );
+        }
         if let Some(title) = plan::owner(self.prompt.later(), ask, self.context.scope.layout()) {
             return Err(format!(
                 "the task '{title}' comes after you and writes that; leave it to that task, \

@@ -1,8 +1,9 @@
-//! One agent of a prompt, the coordinator or a task's worker: what the page
+//! One agent of a prompt, the coordinator, the planner or a task's worker: what the page
 //! is shown of it, and the steps it goes through from its first message to
 //! its end.
 
 use std::collections::BTreeSet;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +22,14 @@ const RETRIES: u32 = 2;
 const CHECKS: usize = 20;
 const CHECK: usize = 2000;
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 /// Where a prompt, or one of its agents, stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -29,7 +38,7 @@ pub(in crate::api) enum State {
     Starting,
     /// A task waits for those before it.
     Pending,
-    /// The coordinator plans the prompt's tasks.
+    /// The planner plans the prompt's tasks.
     Planning,
     Working,
     /// The agent asked the user something and waits for the answer.
@@ -105,23 +114,42 @@ pub(in crate::api) struct Report {
     pub(super) unsolved: Vec<String>,
 }
 
-/// One agent as the page shows it: the coordinator, or one task's worker.
-/// Each change raises `rev`.
+/// A small fix the coordinator sent straight to a worker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(in crate::api) enum Fix {
+    /// Sent, and not handed back.
+    Sent,
+    /// Its worker handed it to the planner, which planned the request in its
+    /// place: it ended as failed, with its changes put back.
+    Handed,
+}
+
+/// One agent as the page shows it: the coordinator, the planner, or one
+/// task's worker. Each change raises `rev`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(in crate::api) struct TaskView {
     /// The prompt's number and the task's, `PROMPT.N`; the coordinator's is
-    /// the prompt's own.
+    /// the prompt's own, and the planner's `PROMPT.plan`.
     pub(super) id: String,
     /// What the user sees of the task.
     pub(super) title: String,
     /// Which of the prompt's plans it came from, counted from 1; 0 for the
-    /// coordinator, and in a record from before plans.
+    /// coordinator and the planner, and in a record from before plans.
     #[serde(default)]
     pub(super) plan: u32,
     /// Whether it is the prompt's polish task, which looks at the whole
     /// application once the plan's tasks are done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) polish: bool,
+    /// Whether it is a small fix the coordinator sent straight to a worker,
+    /// and whether that worker handed it to the planner; none when not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) fix: Option<Fix>,
+    /// How long its agent worked, in milliseconds: not while it waited for an
+    /// answer, nor for a task to end.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(super) took: u64,
     /// Whether a check of its work has run, so what it found elsewhere is
     /// what a check said, not what none did.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -169,6 +197,8 @@ impl TaskView {
             title,
             plan,
             polish: false,
+            fix: None,
+            took: 0,
             checked: false,
             state: State::Pending,
             rev: 1,
@@ -195,6 +225,12 @@ impl TaskView {
         self
     }
 
+    /// This task, as the prompt's small fix when `fix` says so.
+    pub(super) fn fixing(mut self, fix: bool) -> Self {
+        self.fix = fix.then_some(Fix::Sent);
+        self
+    }
+
     /// This task, never run.
     pub(super) fn skipped(mut self) -> Self {
         self.state = State::Skipped;
@@ -211,7 +247,7 @@ pub(super) enum TurnEnd {
     /// The user has a question to answer.
     AwaitAnswer,
     /// The turn is over with nothing owed: a worker's work is checked, a
-    /// coordinator's plan is read.
+    /// planner's plan or the coordinator's choice is read.
     Check,
     /// The run is over.
     Over,
@@ -247,10 +283,13 @@ pub(super) struct Run {
     cause: Option<String>,
     // The numbers of the tasks it waited for.
     after: Vec<String>,
+    // Since when its agent works, while it does.
+    since: Option<Instant>,
 }
 
 impl Run {
-    /// An agent starting: the coordinator, or a task of plan `plan`.
+    /// An agent starting: the coordinator or the planner, at plan 0, or a
+    /// task of plan `plan`.
     pub(super) fn new(id: String, title: String, plan: u32) -> Self {
         let mut view = TaskView::pending(id, title, plan);
         view.state = State::Starting;
@@ -265,6 +304,7 @@ impl Run {
             spent_before: 0,
             cause: None,
             after: Vec::new(),
+            since: None,
         }
     }
 
@@ -284,7 +324,24 @@ impl Run {
         self.view.polish = true;
     }
 
-    /// A new program carries it on, such as a coordinator started to plan
+    /// It is the prompt's small fix.
+    pub(super) fn fixes(&mut self) {
+        self.view.fix = Some(Fix::Sent);
+    }
+
+    /// Its worker hands the fix to the planner, for `why`: it ends as failed,
+    /// so what it changed is put back. Whether it did, as only a small fix
+    /// still going can be handed back.
+    pub(super) fn hand_back(&mut self, why: &str) -> bool {
+        if self.view.state.is_over() || self.view.fix != Some(Fix::Sent) {
+            return false;
+        }
+        self.view.fix = Some(Fix::Handed);
+        self.fail(format!("it needs more than a small fix: {why}"));
+        true
+    }
+
+    /// A new program carries it on, such as a planner started to plan
     /// again: what that one uses adds to what this one has.
     pub(super) fn restarted(&mut self) {
         self.spent_before = self.view.spend.tokens;
@@ -299,14 +356,14 @@ impl Run {
     }
 
     /// A message went to the agent, which starts a turn: its first, or the
-    /// coordinator's once a task fails.
+    /// planner's once a task fails.
     pub(super) fn sent(&mut self) {
         self.owed += 1;
         self.set(State::Working);
     }
 
-    /// The coordinator's plan is in: it is done unless a task fails, when it
-    /// is started again to plan anew.
+    /// The planner's plan, or the coordinator's choice, is in: it is done,
+    /// unless a task fails and the planner is started again to plan anew.
     pub(super) fn idle(&mut self) {
         if !self.view.state.is_over() {
             self.set(State::Done);
@@ -600,6 +657,17 @@ impl Run {
     }
 
     fn set(&mut self, state: State) {
+        let works = |state: State| matches!(state, State::Working | State::Checking);
+        match (works(self.view.state), works(state)) {
+            (false, true) => self.since = Some(Instant::now()),
+            (true, false) => {
+                if let Some(since) = self.since.take() {
+                    let took = u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    self.view.took = self.view.took.saturating_add(took);
+                }
+            }
+            _ => {}
+        }
         self.view.state = state;
         self.view.rev += 1;
     }
@@ -866,7 +934,7 @@ mod tests {
     }
 
     #[test]
-    fn a_coordinator_done_with_its_plan_takes_up_a_new_message() {
+    fn a_planner_done_with_its_plan_takes_up_a_new_message() {
         let mut run = run();
         assert_eq!(end(&mut run), Some(TurnEnd::Check));
         run.idle();

@@ -1,8 +1,9 @@
 //! The page's prompt: one at a time, run in a project folder the server
-//! knows, from the prompt to its end. A coordinator agent plans the prompt's
-//! tasks; the server runs them, several at once where the plan lets it, each
-//! with a worker agent of its own, and starts a coordinator again only when a
-//! task fails. The agents are programs the server starts, feeds and stops, of
+//! knows, from the prompt to its end. A coordinator agent reads the prompt
+//! first: it replies, sends a small fix to one worker, or passes the prompt to
+//! a planner agent, which plans its tasks; the server runs them, several at
+//! once where the plan lets it, each with a worker agent of its own, and
+//! starts a planner again only when a task fails. The agents are programs the server starts, feeds and stops, of
 //! the provider the user picks, and each reaches the server's tools for its
 //! role and task alone. The user sees each task, its steps, the questions, the
 //! spend and how it ended, and can stop the prompt or undo what it changed.
@@ -12,7 +13,7 @@
 //!
 //!   provider the agent programs, and each one's protocol
 //!   area     the folders of the world a task writes
-//!   plan     the coordinator's plan, checked whole
+//!   plan     the planner's plan and the coordinator's fix, checked whole
 //!   claim    what each live task holds
 //!   check    the server's check and cook, and who each problem goes to
 //!   files    the file tools its agents use
@@ -24,7 +25,7 @@
 //!   run      one agent's state
 //!   runner   a prompt on its own thread
 //!   brief    what each agent is told
-//!   outline  the project as the coordinator is first shown it
+//!   outline  the project as the planner is first shown it, and its parts
 //!   scope    what an agent may see and write
 //!   stage    the small world a task's work is looked at on
 //!   journal  undo, by the files' contents
@@ -86,7 +87,7 @@ use history::{History, project_dir};
 use journal::Journal;
 use look::{Look, Looker, Looks, Play, View};
 use past::Past;
-use plan::Plan;
+use plan::{Plan, Route};
 use prompt::{Prompt, RunView};
 use provider::{Choice, Offers, PROVIDERS, Provider};
 use recover::Wait;
@@ -293,6 +294,8 @@ struct Picked {
     provider: &'static Provider,
     program: PathBuf,
     choice: Choice,
+    // The same, at the model's lowest effort, for the coordinator.
+    least: Choice,
 }
 
 // The prompt going on now.
@@ -719,10 +722,12 @@ impl Agents {
         let choice = picked
             .offers
             .settle(provider, asked, settings.agent_settings(provider.id))?;
+        let least = picked.offers.least(provider, &choice);
         Ok(Picked {
             provider,
             program: found.path,
             choice,
+            least,
         })
     }
 
@@ -790,6 +795,7 @@ impl Agents {
                 .agent_token_limit
                 .map(|limit| u64::from(limit.get())),
             choice: picked.choice,
+            coordinator_choice: picked.least,
             workers: usize::from(settings.agent_workers),
             undo_keep_days: settings.undo_keep_days,
             worker_system: {
@@ -806,8 +812,20 @@ impl Agents {
                 })
             },
             coordinator_system: {
-                let skill = crate::command::web_skill(WebRole::Coordinator);
-                let earlier = past::coordinator(&past, app.as_deref());
+                let earlier = past::worker(&past);
+                let layout = layout.clone();
+                Box::new(move |app| {
+                    let about = brief::About {
+                        app,
+                        fresh,
+                        starter: None,
+                    };
+                    brief::coordinator(&earlier, about, &outline::parts(&layout))
+                })
+            },
+            planner_system: {
+                let skill = crate::command::web_skill(WebRole::Planner);
+                let earlier = past::planner(&past, app.as_deref());
                 let layout = layout.clone();
                 Box::new(move |app| {
                     let outline = outline::outline(&layout);
@@ -816,7 +834,7 @@ impl Agents {
                         fresh,
                         starter: starter.as_deref(),
                     };
-                    brief::coordinator(&skill, &decisions, &earlier, about, &outline)
+                    brief::planner(&skill, &decisions, &earlier, about, &outline)
                 })
             },
             files: dir.join(RUN_FILES),
@@ -841,9 +859,9 @@ impl Agents {
         struct Asked {
             run: String,
             text: String,
-            // The task whose question it answers, or the prompt's own
-            // number for the coordinator's; the first question waiting when
-            // unset.
+            // The task whose question it answers, the prompt's own number
+            // for the coordinator's or the planner's number for its; the
+            // first question waiting when unset.
             task: Option<String>,
         }
         let Asked { run, text, task } = parse(params)?;
@@ -1120,6 +1138,20 @@ impl Runs for Agents {
 
     // Answered between the prompt's other events, so a question the agent
     // asked before it counts.
+    fn route(&self, pass: &Pass, route: Route) -> Result<(), String> {
+        let (reply, answer) = channel();
+        self.events()?
+            .send(RunEvent::Route {
+                agent: pass.agent,
+                route,
+                reply,
+            })
+            .map_err(|_| "that run has ended".to_string())?;
+        answer
+            .recv_timeout(CLAIM_WAIT)
+            .map_err(|_| "the run did not answer".to_string())?
+    }
+
     fn plan(&self, pass: &Pass, plan: Plan) -> Result<(), String> {
         let (reply, answer) = channel();
         self.events()?
@@ -1404,6 +1436,7 @@ mod tests {
             provider: provider::provider("claude").unwrap(),
             program: PathBuf::from("claude"),
             choice: Choice::default(),
+            least: Choice::default(),
         };
         let dir = fixture.store.path().to_path_buf();
         let context = fixture
@@ -1434,6 +1467,7 @@ mod tests {
                 provider: provider::provider("claude").unwrap(),
                 program: PathBuf::from("claude"),
                 choice: Choice::default(),
+                least: Choice::default(),
             };
             let dir = fixture.store.path().to_path_buf();
             let layout = Layout::of(&folder).unwrap();
@@ -2130,7 +2164,8 @@ mod tests {
     }
 
     // A stand-in for the agent program: it notes the token its tools take, and
-    // as the coordinator ends its turn once its plan is in.
+    // as the coordinator or the planner ends its turn once it has passed the
+    // prompt on or planned.
     #[cfg(unix)]
     const STAND_IN: &str = r#"#!/bin/sh
 for arg in "$@"; do
@@ -2138,12 +2173,19 @@ for arg in "$@"; do
   [ "$prev" = --settings ] && settings="$arg"
   prev="$arg"
 done
-if grep -q __plan "$settings"; then role=coordinator; else role=worker; fi
+role=worker
+grep -q __plan "$settings" && role=planner
+grep -q __to_planner "$settings" && role=coordinator
 grep -o 'Bearer [0-9a-f]*' "$config" | cut -c8- > STORE/token.part
 mv STORE/token.part STORE/$role
 read message
-if [ $role = coordinator ]; then
-  while [ ! -f STORE/planned ]; do sleep 0.05; done
+case $role in
+coordinator) done=routed;;
+planner) done=planned;;
+*) done=;;
+esac
+if [ -n "$done" ]; then
+  while [ ! -f STORE/$done ]; do sleep 0.05; done
   echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{"m":{"inputTokens":100,"outputTokens":0}}}'
 fi
 while read more; do :; done
@@ -2218,7 +2260,10 @@ while read more; do :; done
         let asked = json!({ "folder": fixture.project.path(), "text": "lamps" });
         let run = call(&agents, "agent/prompt", &asked).unwrap()["run"].clone();
         let task = json!({ "title": "Lamps", "brief": "some", "new_areas": ["lamps"] });
-        let planned = called(Role::Coordinator, "plan", json!({ "tasks": [task] }));
+        let routed = called(Role::Coordinator, "to_planner", json!({}));
+        assert_eq!(routed["isError"], false, "{routed}");
+        fixture.store.write("routed", "");
+        let planned = called(Role::Planner, "plan", json!({ "tasks": [task] }));
         assert_eq!(planned["isError"], false, "{planned}");
         fixture.store.write("planned", "");
 

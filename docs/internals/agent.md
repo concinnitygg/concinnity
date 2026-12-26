@@ -1,8 +1,10 @@
 # Page agent
 
 How a prompt typed on `cn serve`'s page turns into changes to a project: a
-coordinator agent plans the work, workers carry out its tasks, several at once
-where the plan lets them, and the server owns everything in between. The code is
+coordinator agent reads it first and replies, sends a small fix straight to a
+worker, or passes it to a planner agent, which plans the work; workers carry out
+the tasks, several at once where the plan lets them, and the server owns
+everything in between. The code is
 `concinnity-cli/src/api/agent/`; its `mod.rs` lists the modules. The spec's
 [API](spec.md#262-api) section says how `/agent` is reached and guarded, and
 the [API reference](../user/api.md#page-agent) lists the agents' tools.
@@ -21,12 +23,12 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `process`  | The running program: spawn with the session child's guard, read its output, kill its tree.     |
 | `locate`   | Finds a provider's program (its configured path, else `PATH` and its installer's folders).     |
 | `files`    | The file tools of every agent, whose program's own are off.                                    |
-| `runner`   | One prompt on its own thread: drives the coordinator and the workers over one event channel.   |
+| `runner`   | One prompt on its own thread: drives its coordinator, planner and workers over one channel.    |
 | `prompt`   | The prompt's state as the page sees it (`RunView`), its tasks, replans, summary and spend.     |
 | `run`      | One agent's state (`Run`, shown as a `TaskView`): steps, said text, question, claim, files.    |
-| `plan`     | The coordinator's plan and its checks, and which later task owns a part.                       |
+| `plan`     | The planner's plan, the coordinator's small fix, their checks, and which later task owns a part. |
 | `brief`    | What each agent is told: system text and first message.                                        |
-| `outline`  | The project as the coordinator is first shown it.                                              |
+| `outline`  | The project as the planner is first shown it, and its parts as the coordinator is.             |
 | `tools`    | The MCP tools each role is offered at `/agent`, and their handlers.                            |
 | `claim`    | What each live task holds, granted all or nothing.                                             |
 | `area`     | Area names and folders, and making a new area.                                                 |
@@ -67,7 +69,7 @@ says which application the area joins.
 
 `agent/prompt` with `new: true`, and no `app`, asks for a new application,
 whatever the project already has. Its `RunView` carries `new`. Nothing is made
-until the coordinator's first plan, which carries the application's `title`:
+until the planner's first plan, which carries the application's `title`:
 a request that is answered, turned down, stopped or failed before that leaves
 the project as it was. A first plan with no title is sent back once, and then
 the request's own first words are the title. Before the first task the server
@@ -99,30 +101,35 @@ prompt keeps what its finished tasks did, until it is undone. An optional
 person picked to start from on the page; the agents are told it as the kind of
 application asked for.
 
-1. The server starts the **coordinator**. Its brief is the skill's coordinator
-   part, the application's [decisions so far and earlier
-   requests](#what-carries-over), and an outline of the project
+1. The server starts the **coordinator**, on the picked model at its lowest
+   effort, so the person hears back soon. It [replies, sends a small fix or
+   passes the prompt on](#the-coordinator-and-small-fixes). Only the last
+   starts the planner.
+2. The server starts the **planner**, on the picked model and effort. Its
+   brief is the skill's planner part, the application's [decisions so far and
+   earlier requests](#what-carries-over), and an outline of the project
    (`outline.rs`): each application, each area, and per file its entries by
    type and its `$id`s, capped at 200 files and 400 ids. The outline saves the
    reads it would otherwise make. Its first message is the request, with the
-   look the application has so far when it has one.
-2. The coordinator picks each task's reference pages from the list of topics,
+   look the application has so far when it has one, and the coordinator's
+   note when it left one.
+3. The planner picks each task's reference pages from the list of topics,
    opening one only when the plan depends on it, and calls `plan` once, or
    `ask`s the user first. A plan with no tasks carries an `answer`, which ends
    the prompt done with that answer as its summary. A turn that ends with
-   neither a plan nor a question fails the prompt, with what the coordinator
-   said as why.
-3. The coordinator ends once its plan is in. The server runs the plan's tasks,
+   neither a plan nor a question fails the prompt, with what the planner said
+   as why.
+4. The planner ends once its plan is in. The server runs the plan's tasks,
    each with a fresh **worker** (below): each task starts once the tasks its
    `after` names are done and a worker is free, so tasks with nothing between
    them run at once, up to `agent_workers` (default 4, at most 50).
-4. When the last task is done, a plan that asked for it is followed by the
+5. When the last task is done, a plan that asked for it is followed by the
    [polish task](#the-polish-task), and then the prompt is done. Its summary
    is the one task's summary, or each task's title and summary, each on its own
-   line. Its decisions are the workers', with repeats dropped. The coordinator
-   has no closing turn.
+   line. Its decisions are the workers', with repeats dropped. Neither the
+   coordinator nor the planner has a closing turn.
 
-A task that fails starts a new coordinator, which may plan again (see
+A task that fails starts a new planner, which may plan again (see
 [When a task fails](#when-a-task-fails)).
 
 ## Roles and tools
@@ -141,8 +148,10 @@ still writes.
 
 | Role        | Tools                                                   | File tools                                |
 | ----------- | ------------------------------------------------------- | ----------------------------------------- |
-| Coordinator | `docs`, `plan`, `ask`                                   | `read`, `find`, `search`                  |
+| Coordinator | `docs`, `reply`, `fix`, `to_planner`, `ask`             | `read`, `find`, `search`                  |
+| Planner     | `docs`, `plan`, `ask`                                   | `read`, `find`, `search`                  |
 | Worker      | `docs`, `claim`, `check`, `look`, `play`, `ask`, `done` | `read`, `find`, `search`, `write`, `edit` |
+| Fixer       | a worker's, and `hand_back`                             | a worker's                                |
 
 An agent program's own shell and file tools are off, so all an agent sees and
 changes goes through the server's file tools (`files.rs`). They see the
@@ -184,15 +193,51 @@ line. When several wait, the page shows the one asked first (`RunView`'s
 
 A question with `issue` set says that the request will not be built as asked:
 the agent can't or won't, or would build something materially different. Whether
-that is so is the agent's judgment, which the skill's coordinator part guides,
+that is so is the agent's judgment, which the skill's planner part guides,
 and the rest is the server's. While an issue is open no task starts. One the
-coordinator raises drops the plan it sent before, and a plan is refused while
+planner raises drops the plan it sent before, and a plan is refused while
 that issue waits for its answer, or while any answer of the user's is still to
-be read, so no plan is made without the answer. An answer given while a turn
+be read, so no plan is made without the answer. The coordinator's reply, fix or
+hand-off waits for its answers the same way. An answer given while a turn
 goes on is held until that turn ends and then starts one of its own (each
 adapter's `held`), so the turns still owed (`Run::has_unread`) say whether every
 answer has been read. A question that takes the place of an open issue is an issue
 too. The mark is kept with the question and sent to the page (`asked.issue`).
+
+## The coordinator and small fixes
+
+The coordinator is told, in `coordinator.md` and `brief::coordinator`, the
+application's earlier requests in short (`past::worker`) and the project's
+parts (`outline::parts`): its applications, its areas and its other asset
+files, at most 50 of those, with no ids. It ends each turn with one call:
+
+- `reply`: a question or a remark with nothing to build. The prompt ends done
+  with the text as its reply, and no planner or worker starts.
+- `fix`: one small change to what is there, as one task: `title`, `brief`,
+  the `areas` and `files` it holds, all of them there already, and `docs`. It
+  takes no `new_areas` and no `after`, and a file it names must exist; a fix
+  that breaks a rule of a plan is refused as a plan would be, so the
+  coordinator fixes it or passes the prompt on. The server runs it as the
+  prompt's only task, with a **fixer**: a worker told that it is a small fix,
+  with one more tool.
+- `to_planner`: anything else, with an optional `note` the planner is told.
+  On a page for a new application, which has nothing to fix, the brief says to
+  pass a request for one on.
+
+It may `read` a file to answer a question; finding out what a change needs is
+the planner's.
+
+A fix the fixer finds bigger than that goes to the planner. The fixer calls
+`hand_back` with why, or claims a new area, which is refused and counts as the
+same. Either way the server stops the fixer and fails its task as handed
+(`Run::hand_back`), and from there it is a failed task like any other: what it
+changed is put back, all or none, and the planner starts with what failed and
+why (see [When a task fails](#when-a-task-fails)). Its plan is then the
+planner's first, not a replan: one with only an `answer` ends the prompt done,
+and the replans it may make are all still to come. A fix that fails on its own,
+by a failed check or cook, is the prompt's first plan, as any failed task's
+plan is, so the planner after it plans again. The page shows a handed fix as
+passed to the planner, not as failed, and leaves it out of the tasks it counts.
 
 ## The plan
 
@@ -202,7 +247,7 @@ writes (`new_areas`, `areas`, `files`) and the `docs` pages its worker needs;
 or no tasks and an `answer`. Beside the tasks it may carry a `direction`, the
 look every task keeps to, and `polish`, which asks for the polish task.
 `plan::check` checks it whole and refuses it whole with why, so the
-coordinator fixes it within the same turn:
+planner fixes it within the same turn:
 
 - at most 50 tasks, each with a title and a brief;
 - a direction of at most 2000 characters;
@@ -215,7 +260,7 @@ coordinator fixes it within the same turn:
   order the plan lists is one the tasks can run in;
 - each docs page exists.
 
-The skill has the coordinator state what the parts share, such as places, sizes
+The skill has the planner state what the parts share, such as places, sizes
 and heights, in the briefs that use it, and give `after` only for what a brief
 cannot state. An asset or a variable another task makes is one: a name that is
 not there yet is a problem in the file that uses it, so the check gives it to
@@ -237,11 +282,11 @@ from. It also says what a direction holds: the style, the palette, the light,
 the scale, where each task's part stands and what the user first sees. Tasks
 built at once see nothing of each other, so the direction is what makes their
 parts belong together. Every worker's first message carries it ahead of its
-task. The coordinator gives a direction when several tasks build what is seen
+task. The planner gives a direction when several tasks build what is seen
 or when the request changes the look, and always the whole look, as it replaces
 the one the application has. It asks for `polish` when several tasks build what
 is seen, and leaves it out for a small change. Both
-hold for the prompt's later plans too: a coordinator planning again is told the
+hold for the prompt's later plans too: a planner planning again is told the
 direction and gives one only to change it, and a polish task asked for once
 still follows.
 
@@ -261,7 +306,7 @@ message (`brief::task`) says what it needs of it, in this order:
 
 A worker ends its task with `done`, which takes a `summary` for the user, the
 `decisions` later work must keep to, and `unsolved`, the problems it saw and
-did not fix. A coordinator planning again is told all three of every finished
+did not fix. A planner planning again is told all three of every finished
 task, and so is the polish task, which waits for all of them. Summaries,
 answers and errors are told whole up to 3000 characters, and a decision or a
 problem up to 300. Only the latest decisions that fit in 20,000 characters are
@@ -282,7 +327,7 @@ Its agents are also told the application's earlier requests (`past.rs`), from
 `History::past`, whatever became of them, and that a later one wins over an
 earlier one and the new request over them all:
 
-- A coordinator is told each request, the answers the user gave
+- A planner is told each request, the answers the user gave
   (`RunView::answers`), what each finished task did, and, when it failed or was
   stopped, which tasks of its last plan were not finished. The latest three
   also tell the problems their tasks left. One the user undid is told as taken
@@ -291,7 +336,7 @@ earlier one and the new request over them all:
 - A worker is told the requests and the answers alone, as background: not to
   carry them out again or undo what they made. One the user undid is left out.
 
-They get at most 24,000 and 8000 characters. When a coordinator's do not fit,
+They get at most 24,000 and 8000 characters. When a planner's do not fit,
 what the tasks of older requests did is shortened and then left out, before
 that of the latest. When they still do not fit, the first is kept, which says
 what the application is, and the latest, and the oldest between them go. What
@@ -319,7 +364,7 @@ It is extra, so it never costs the prompt what its tasks did:
 - None is added when no task changed a file, or when too few tokens are left
   to start an agent.
 - One that fails is put back as any failed task is, and the prompt is done
-  without it: no coordinator plans again, and its summary leaves it out.
+  without it: no planner plans again, and its summary leaves it out.
 - When the token limit is reached while only it runs, it alone ends.
 
 ## Areas and claims
@@ -367,7 +412,8 @@ refused, naming that task, and the worker leaves it and says what it needs in
 `write` and `edit` ask the runner before they write. A write is allowed only when `scope` allows the file (a `.jsonl`
 file, an `.hlsl` shader, or a story `.md` an application names, in the assets
 folder and never a hidden entry, or an application's own file) and the task's claim covers it. A refusal says why
-and names `claim`, and shows as a step. The coordinator has neither tool.
+and names `claim`, and shows as a step. The coordinator and the planner have
+neither tool.
 
 A task's files are the writes the server let through, plus the files it made
 for its new areas. A write the agent only tried is not the task's, so a user's
@@ -514,7 +560,7 @@ claim is refused), it leaves an area it was to make with an empty index file
 its token limit. Its changes are put back at
 once, that task's alone, so the next task starts from the last good state.
 After a failure no new task starts; the tasks still running finish first, and
-only then does a new coordinator start. The
+only then does a new planner start. The
 put-back is all or none: if any file it changed has changed again since, such
 as one the user saved meanwhile, nothing is put back, and every file the task
 changed stays and is named. The areas a failed task made joined the application's file,
@@ -530,20 +576,20 @@ lines come out the index files and their folders go too. Meanwhile no task may
 claim those areas, and an index that was written meanwhile anyway stays, with
 its line.
 What could not be taken away is added to the failed task's error, and to what
-the next coordinator is told stayed. The prompt's record holds the lines and
+the next planner is told stayed. The prompt's record holds the lines and
 index files from the failure on, so a server that stops during the wait may
 leave them for the prompt's Undo to take away: it can when the task that held
 the file did not write it after the failure. A task whose run is over still counts
 as running, for the routing of problems, until its worker is gone and its
 changes are put back.
 
-After a failure for any reason but the budget, a new coordinator starts, with
+After a failure for any reason but the budget, a new planner starts, with
 the brief the first had and a fresh outline. Its first message carries the
 request, the look, the user's latest answers to the prompt's agents, what each
 finished task did, changed, decided and left unsolved, every failed task with
 why and the files whose changes could not be put back, and each task not run
 with its brief and what it writes; each list of files names the first 20, then
-counts the rest. What the first coordinator read and reasoned is not carried
+counts the rest. What the first planner read and reasoned is not carried
 over. It calls `plan` again: the new tasks replace the ones not run, or an
 `answer` with no tasks ends the prompt failed. A prompt replans at most twice,
 then fails.
@@ -816,7 +862,8 @@ prompt and revision, and draws a run in `RunSection.tsx`:
   page scrolls, under the application's row.
 - While it runs, its agents under that (`CrewView.tsx`, from `state/crew.ts`). A
   line counts the agents, tasks done and tokens used. The coordinator has a card
-  under that for as long as the prompt runs: what it does while it plans, and
+  under that while it reads the prompt, and then where it sent it; once the
+  planner starts, the card is the planner's: what it does while it plans, and
   then how many tasks it planned. Each running task has
   a card on a branch from it: its title, its state, its latest two steps, the
   areas it writes, the files it changed and the tokens it used. The cards are
@@ -859,14 +906,16 @@ prompt and revision, and draws a run in `RunSection.tsx`:
   then says which changed in place of the button. An undo that is refused all
   the same says why on the line itself, in place of the result. The line's
   Details open to what the server said of a failure, the problems noted
-  elsewhere, the tokens used ("12.4k tokens") and the tasks. A prompt that was
+  elsewhere, the tokens used ("12.4k tokens") and every agent that ran, the
+  coordinator and the planner first, each with how long it worked (`took`,
+  counted while it works or checks). A prompt that was
   only answered (`onlyAnswered`: no task, nothing changed) has no line and no
   Details, only the reply. Closing any of these is kept with the prompt's record
   (`agent/dismiss`): the prompt is then only among the earlier ones on its
   application's page.
 - The moves between these (`views/useMoves.ts`): a prompt sent from a bar goes
   from there to the head of its run (`state/flight.ts`), each agent comes out
-  of the coordinator as its branch is drawn, and what stays slides to its new
+  of that card as its branch is drawn, and what stays slides to its new
   place.
   Where the person asks for less motion, what is new fades in and nothing
   travels.
@@ -920,7 +969,7 @@ unless the end says it already, and only one added so is taken out again. The
 prompt is sent with `new` and the kind's label as `starter`; the modifiers reach
 the agents in the prompt's text alone. Until its plan names the application the
 run is shown here (`unmadeRunOf`), in place of the form while it goes on, with
-what its coordinator asks, and on the home page too. Once named, the page goes to
+what its coordinator or planner asks, and on the home page too. Once named, the page goes to
 the application's, if the person has not left it meanwhile; which run it waits
 for is kept in the tab, so a reload loses nothing. A run that ended with no
 application stays over the form, with the words that were sent, until it is
@@ -1002,8 +1051,7 @@ what its program offers), the environment variables its sign-in
 reads, where it is looked for, how its sign-in is read, and its `Adapter`,
 which turns a `Brief` into a `Launch` (arguments, first lines, and the folder
 and environment it starts with), a message into lines and each line it writes
-into a `Read` (`Activity` values and replies), and interrupts its turn. A coordinator and a worker are two briefs to the same
-adapter.
+into a `Read` (`Activity` values and replies), and interrupts its turn. Each role is a brief to the same adapter.
 
 What a program offers (`Offers`) is asked of the program itself with each
 `agent/status`, so the page lists what is installed: Claude Code answers an
@@ -1036,12 +1084,13 @@ its id in `agents`, so a new one adds no setting.
 - A new tool: declare it in `AGENT_TOOLS` in `tools.rs`, add it to its roles in
   `Role::tools`, and name it in the skill's role block
   (`command/skill/SKILL.md`). Run `cargo xtask docs`.
-- What an agent is told: `brief.rs` for the messages, and the skill's
-  `{coordinator}` and `{worker}` blocks for the system text.
+- What an agent is told: `brief.rs` for the messages, `coordinator.md` for the
+  coordinator's system text, and the skill's `{planner}` and `{worker}` blocks
+  for the others'.
 - A new field the page shows: `prompt.rs` or `run.rs`, then `state/agent.ts`.
 - What a look shows around an area: `text` in `stage/mod.rs`; what is copied
   for it, and what is left out: `stage/deps.rs`.
-- Tests: `runner/tests.rs` drives a shell stand-in for both roles on Unix, so
+- Tests: `runner/tests.rs` drives a shell stand-in for every role on Unix, so
   a flow change is tested end to end without a model; each adapter is tested on
   the lines its program writes.
 - What a killed server leaves: the `server_crash` suite

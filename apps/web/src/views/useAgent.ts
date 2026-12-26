@@ -68,7 +68,8 @@ export interface Agent {
   workers: number;
   // Send a prompt: the id of its run, or null when it was not sent.
   prompt: (text: string, on: PromptOn) => Promise<string | null>;
-  // Answer the question `agent` asked: the coordinator's or a task's.
+  // Answer the question `agent` asked: the coordinator's, the planner's or a
+  // task's.
   answer: (run: RunView, agent: TaskView, text: string) => Promise<void>;
   stop: (run: RunView) => Promise<void>;
   undo: (run: RunView) => Promise<void>;

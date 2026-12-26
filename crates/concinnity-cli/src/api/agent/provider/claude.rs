@@ -686,24 +686,37 @@ mod tests {
     }
 
     #[test]
-    fn the_coordinator_only_reads_and_plans() {
+    fn the_coordinator_and_the_planner_only_read_and_send_on() {
         let dir = TempTree::new();
-        let mut brief = brief();
-        brief.role = Role::Coordinator;
-        let args = args(&brief, &dir);
-        let settings = json_at(after(&args, "--settings")[0]);
-        let allowed: Vec<String> =
-            serde_json::from_value(settings["permissions"]["allow"].clone()).unwrap();
+        let allowed = |role| -> Vec<String> {
+            let mut brief = brief();
+            brief.role = role;
+            let args = args(&brief, &dir);
+            let settings = json_at(after(&args, "--settings")[0]);
+            serde_json::from_value(settings["permissions"]["allow"].clone()).unwrap()
+        };
+        let tools = |names: &[&str]| -> Vec<String> {
+            names
+                .iter()
+                .map(|name| format!("mcp__concinnity__{name}"))
+                .collect()
+        };
         assert_eq!(
-            allowed,
-            [
-                "mcp__concinnity__docs",
-                "mcp__concinnity__plan",
-                "mcp__concinnity__ask",
-                "mcp__concinnity__read",
-                "mcp__concinnity__find",
-                "mcp__concinnity__search"
-            ]
+            allowed(Role::Planner),
+            tools(&["docs", "plan", "ask", "read", "find", "search"])
+        );
+        assert_eq!(
+            allowed(Role::Coordinator),
+            tools(&[
+                "docs",
+                "reply",
+                "fix",
+                "to_planner",
+                "ask",
+                "read",
+                "find",
+                "search"
+            ])
         );
     }
 

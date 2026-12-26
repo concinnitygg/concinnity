@@ -1,7 +1,10 @@
-//! What a prompt's agents are told. The coordinator: the web skill's
-//! coordinator part, the application's decisions so far, its earlier requests
-//! and how they went (`past`), and the project's outline, then a first
-//! message with the request and the look so far. A task's worker: the skill's
+//! What a prompt's agents are told. The coordinator: its own short
+//! instructions (`coordinator.md`), the application's earlier requests and the
+//! user's answers, and the project's parts, then a first message with the
+//! request. The planner: the web skill's planner part, the application's
+//! decisions so far, its earlier requests and how they went (`past`), and the
+//! project's outline, then a first message with the request, the look so far
+//! and what the coordinator noted. A task's worker: the skill's
 //! worker part and the decisions and what the user asked for before, then a
 //! first message with the request, the user's answers, the look, its task,
 //! what it holds, what earlier tasks did, what the others write and the
@@ -57,10 +60,43 @@ pub(super) struct About<'a> {
     pub(super) starter: Option<&'a str>,
 }
 
-/// The coordinator's instructions, for a project with `decisions` noted,
-/// what `earlier` says of the requests before this one, and `outline`, and a
+// The coordinator's own instructions, whole.
+const COORDINATOR: &str = include_str!("coordinator.md");
+
+/// The coordinator's instructions, for a project of which `earlier` says what
+/// the user asked for before and `parts` lists the parts, and a request
+/// `about` an application when it names one.
+pub(super) fn coordinator(earlier: &str, about: About<'_>, parts: &str) -> String {
+    let mut text = COORDINATOR.trim_end().to_string();
+    text.push_str("\n\n");
+    if !earlier.is_empty() {
+        text.push_str(earlier.trim_end());
+        text.push_str("\n\n");
+    }
+    text.push_str("## The application\n\n");
+    let _infallible = match (about.fresh, about.app) {
+        (true, None) => writeln!(
+            text,
+            "The message is on the page for a new application, which has none yet: there is \
+             nothing to fix. Pass a request for one to the planner, and reply to anything else."
+        ),
+        (true, Some(app)) => writeln!(
+            text,
+            "The message asks for a new application, started in `{app}`: pass it to the planner."
+        ),
+        (false, Some(app)) => writeln!(text, "The message is about the application in `{app}`."),
+        (false, None) => writeln!(text, "The message names no application."),
+    };
+    text.push('\n');
+    text.push_str(parts.trim_end());
+    text.push('\n');
+    text
+}
+
+/// The planner's instructions, for a project with `decisions` noted, what
+/// `earlier` says of the requests before this one, and `outline`, and a
 /// request `about` an application when it names one.
-pub(super) fn coordinator(
+pub(super) fn planner(
     skill: &str,
     decisions: &[String],
     earlier: &str,
@@ -74,9 +110,25 @@ pub(super) fn coordinator(
     text
 }
 
-/// The coordinator's first message: the user's `request`, and the look the
-/// application was given so far, `direction`, when it was given one.
-pub(super) fn request(request: &str, direction: Option<&str>) -> String {
+/// The planner's first message: the user's `request`, the look the
+/// application was given so far, `direction`, when it was given one, and what
+/// the coordinator noted of the request, `note`, when it noted anything.
+pub(super) fn planned(request: &str, direction: Option<&str>, note: Option<&str>) -> String {
+    let mut text = self::request(request, direction);
+    if let Some(note) = note.map(str::trim).filter(|note| !note.is_empty()) {
+        text.truncate(text.trim_end().len());
+        let _infallible = write!(
+            text,
+            "\n\nThe coordinator, which read the request first, noted:\n\n{}\n",
+            cut(note, TEXT)
+        );
+    }
+    text
+}
+
+// The user's `request`, and the look the application was given so far,
+// `direction`, when it was given one.
+fn request(request: &str, direction: Option<&str>) -> String {
     let Some(direction) = direction else {
         return request.to_string();
     };
@@ -111,15 +163,25 @@ pub(super) struct Work<'a> {
     pub(super) beside: &'a [Beside],
     /// The reference pages it needs.
     pub(super) pages: &'a str,
+    /// Whether it is a small fix the coordinator sent straight to it.
+    pub(super) fix: bool,
 }
+
+// What a small fix's worker is told of it.
+const FIX: &str = "\
+This is a small fix, sent straight to you: change only what is there. When it needs more, \
+such as a new part, a change to several parts or to the look, call `hand_back` with why and \
+end your turn: what you changed is put back, and the planner plans the request.\n";
 
 /// A worker's first message.
 pub(super) fn task(work: &Work<'_>) -> String {
     let task = work.task;
-    let mut text = String::from(
+    let mut text = String::from(if work.fix {
+        "The user's request, for context only. Your task below is the whole of it.\n\n"
+    } else {
         "The user's request, for context only. Do only your task below; other tasks do \
-         the rest.\n\n",
-    );
+         the rest.\n\n"
+    });
     for line in work.request.trim().lines() {
         let _infallible = writeln!(text, "> {line}");
     }
@@ -150,6 +212,10 @@ Every task of the request keeps to this, so that its parts belong \
         task.title.trim(),
         task.brief.trim()
     );
+    if work.fix {
+        text.push('\n');
+        text.push_str(FIX);
+    }
     text.push_str("\n## What you hold\n\n");
     for area in &work.claim.areas {
         let name = name_of(area);
@@ -305,7 +371,7 @@ is refused, change nothing and call `done`. Never call `ask`: the request is bui
 you are unsure of stays as it is.
 ";
 
-/// What a coordinator started to plan again after a task failed is told.
+/// What a planner started to plan again after a task failed is told.
 pub(super) struct Replan<'a> {
     /// The user's request.
     pub(super) request: &'a str,
@@ -325,7 +391,7 @@ pub(super) struct Replan<'a> {
     pub(super) at: &'a Layout,
 }
 
-/// The message for a coordinator started after a task failed: the request,
+/// The message for a planner started after a task failed: the request,
 /// the answers given, what is done, what failed and what was still to run.
 pub(super) fn failed(replan: &Replan<'_>) -> String {
     let mut text = format!("The user's request:\n\n{}\n", replan.request.trim());
@@ -612,6 +678,7 @@ mod tests {
             earlier: &earlier,
             beside: &beside,
             pages: "# PointLight",
+            fix: false,
         };
         let text = super::task(&work);
         assert!(text.contains("> a road\n> with lamps\n"), "{text}");
@@ -710,7 +777,7 @@ mod tests {
     }
 
     #[test]
-    fn a_coordinator_is_told_the_look_so_far_with_the_request() {
+    fn a_planner_is_told_the_look_so_far_with_the_request() {
         assert_eq!(request("add a lamp", None), "add a lamp");
         let text = request("add a lamp\n", Some("Warm dusk."));
         assert!(
@@ -721,7 +788,7 @@ mod tests {
     }
 
     #[test]
-    fn a_coordinator_planning_again_is_told_the_answers_what_failed_and_what_was_left() {
+    fn a_planner_planning_again_is_told_the_answers_what_failed_and_what_was_left() {
         let heard = [Heard {
             task: None,
             question: "Which style?".into(),
@@ -866,7 +933,10 @@ mod tests {
             text.contains(&format!("- Lamps: {}...\n", "x".repeat(TEXT))),
             "{text}"
         );
-        let outline = coordinator("# Skill", &[], "", About::default(), "## The project now\n");
+        let outline = planner("# Skill", &[], "", About::default(), "## The project now\n");
         assert_eq!(outline, "# Skill\n\n## The project now\n");
+        let parts = coordinator("", About::default(), "## The project's parts\n");
+        assert!(parts.ends_with("## The project's parts\n"), "{parts}");
+        assert!(parts.contains("to_planner"), "{parts}");
     }
 }

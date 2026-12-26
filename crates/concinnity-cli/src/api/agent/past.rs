@@ -1,5 +1,5 @@
 //! What an application's earlier requests tell a new prompt's agents. The
-//! coordinator is told each request, how it went, what its tasks did and the
+//! planner is told each request, how it went, what its tasks did and the
 //! user's answers; a worker, which only builds its own task, what the user
 //! asked for and answered. What does not fit is left out or shortened, and
 //! the text says so.
@@ -11,7 +11,7 @@ use super::brief::{LINE, TEXT, UNSOLVED, line};
 use super::prompt::{Heard, RunView};
 use super::run::{State, TaskView};
 
-// The most characters of an application's earlier requests a coordinator is
+// The most characters of an application's earlier requests a planner is
 // told, and a worker, of which a prompt starts many.
 const PLANNER: usize = 24_000;
 const WORKER: usize = 8_000;
@@ -24,7 +24,7 @@ const ASKED: usize = 1500;
 const ANSWER: usize = 600;
 const ANSWERS: usize = 1800;
 
-// How many of the latest requests a coordinator is told the problems of.
+// How many of the latest requests a planner is told the problems of.
 const LATEST: usize = 3;
 
 // The characters the summaries of one request's tasks share, and share once
@@ -34,7 +34,7 @@ const SHORT_SUMMARIES: usize = 2000;
 const SUMMARY: usize = 1000;
 const LEAST: usize = 100;
 
-// How many requests about other applications a coordinator is told of.
+// How many requests about other applications a planner is told of.
 const OTHERS: usize = 3;
 
 const SHORTENED: &str = "Where `[...]` or `...` stands, text was left out.";
@@ -48,9 +48,9 @@ pub(super) struct Past {
     pub(super) others: Vec<RunView>,
 }
 
-/// What a coordinator is told of `past`, for a request about the application
+/// What a planner is told of `past`, for a request about the application
 /// in the file `app`, when it names one.
-pub(super) fn coordinator(past: &Past, app: Option<&str>) -> String {
+pub(super) fn planner(past: &Past, app: Option<&str>) -> String {
     let mut text = String::new();
     if !past.own.is_empty() {
         let _infallible = write!(
@@ -121,7 +121,7 @@ pub(super) fn worker(past: &Past) -> String {
     text
 }
 
-// What a coordinator is told of `run`, whole and then ever shorter, with the
+// What a planner is told of `run`, whole and then ever shorter, with the
 // problems its tasks left when it is one of the `latest`.
 fn told(run: &RunView, latest: bool) -> Vec<String> {
     let mut asked = format!(
@@ -342,13 +342,13 @@ mod tests {
     }
 
     #[test]
-    fn a_coordinator_is_told_what_each_request_did_and_what_was_answered() {
+    fn a_planner_is_told_what_each_request_did_and_what_was_answered() {
         let past = own(vec![
             ran("a plaza", &["Road", "Lamps"], &[], State::Done),
             ran("a market", &["Stalls"], &["Awnings"], State::Stopped),
             ran("a gate", &["Gate"], &[], State::Done).undone(),
         ]);
-        let text = coordinator(&past, None);
+        let text = planner(&past, None);
         assert!(
             text.ends_with(
                 "- \"a plaza\": done\n\
@@ -426,7 +426,7 @@ mod tests {
         for task in &mut run.tasks {
             task.summary = Some(format!("Began. {}Not seen running.", "word ".repeat(400)));
         }
-        let text = coordinator(&own(vec![run]), None);
+        let text = planner(&own(vec![run]), None);
         assert_eq!(text.matches(": Began. ").count(), 20, "{text}");
         assert_eq!(text.matches("Not seen running.\n").count(), 20, "{text}");
         assert!(
@@ -447,7 +447,7 @@ mod tests {
             others: vec![about("app.jsonl"), about("app-2.jsonl")],
         };
         // The second was in the file the new application has now.
-        let text = coordinator(&past, Some("app-2.jsonl"));
+        let text = planner(&past, Some("app-2.jsonl"));
         assert!(
             text.starts_with("## Requests about other applications\n")
                 && text.ends_with(
@@ -480,7 +480,7 @@ mod tests {
             failed("Gamma", State::Skipped),
         ];
         run.tasks.extend(first);
-        let text = coordinator(&own(vec![run]), None);
+        let text = planner(&own(vec![run]), None);
         assert_eq!(text.matches("Not finished").count(), 1, "{text}");
         assert!(text.contains("  - Not finished: Delta\n"), "{text}");
     }
@@ -494,9 +494,9 @@ mod tests {
             }
             run
         };
-        let text = coordinator(&own((0..5).map(long).collect()), None);
+        let text = planner(&own((0..5).map(long).collect()), None);
         assert!(!text.contains(" [...] "), "{text}");
-        let text = coordinator(&own((0..10).map(long).collect()), None);
+        let text = planner(&own((0..10).map(long).collect()), None);
         assert!(text.contains(" [...] "), "{text}");
         let (_, latest) = text.split_once("- \"ask 9\"").unwrap();
         assert!(!latest.contains("[...]"), "{latest}");
@@ -512,10 +512,10 @@ mod tests {
         let mut run = ran("a gate", &[], &["Gate"], State::Failed);
         let why = format!("{}Choose stone or wood.", "word ".repeat(100));
         run.error = Some(why.clone());
-        let text = coordinator(&own(vec![run.clone()]), None);
+        let text = planner(&own(vec![run.clone()]), None);
         assert!(text.contains(&why), "{text}");
         run.error = Some(format!("{}{why}", "word ".repeat(TEXT)));
-        let text = coordinator(&own(vec![run]), None);
+        let text = planner(&own(vec![run]), None);
         assert!(text.contains("Choose stone or wood.\n"), "{text}");
     }
 
@@ -539,7 +539,7 @@ mod tests {
             .collect();
         for count in [1, 2, 3, 20] {
             let past = own(vec![run.clone(); count]);
-            let planner = coordinator(&past, None);
+            let planner = planner(&past, None);
             assert!(
                 planner.chars().count() <= PLANNER,
                 "{count}: {}",

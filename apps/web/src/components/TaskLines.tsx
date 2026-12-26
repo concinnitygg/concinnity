@@ -1,9 +1,9 @@
 // A run's tasks in a line each: how it stands, its title, what it changed and
-// used. A line opens to the task's steps, what it said and the files it
+// used, and how long it worked. A line opens to the task's steps, what it said and the files it
 // changed. What the agents are told stays hidden.
 
 import { useState } from "react";
-import { stateLabel, tallyText, type RunState, type TaskView } from "../state/agent";
+import { shownState, stateLabel, tallyText, tookText, type RunState, type TaskView } from "../state/agent";
 
 export function TaskLines({ label, tasks }: { label: string; tasks: TaskView[] }) {
   const [open, setOpen] = useState<string | null>(null);
@@ -12,9 +12,13 @@ export function TaskLines({ label, tasks }: { label: string; tasks: TaskView[] }
       {tasks.map((task) => (
         <li key={task.id} data-k={task.id} data-spawn="">
           <button type="button" aria-expanded={task.id === open} onClick={() => setOpen(task.id === open ? null : task.id)}>
-            <TaskMark state={task.state} />
+            <TaskMark state={shownState(task)} />
             <span className="task-line-title">{task.title}</span>
-            <small>{[task.state !== "done" && stateLabel(task.state), tallyText(task)].filter(Boolean).join(" \u00b7 ")}</small>
+            <small>
+              {[task.state !== "done" && (task.fix === "handed" ? "Passed to the planner" : stateLabel(task.state)), tallyText(task), tookText(task)]
+                .filter(Boolean)
+                .join(" \u00b7 ")}
+            </small>
           </button>
           {task.id === open && <TaskMore task={task} />}
         </li>

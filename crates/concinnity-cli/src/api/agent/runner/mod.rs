@@ -1,13 +1,15 @@
 //! One prompt on a thread of its own: start the coordinator with the prompt,
-//! make the areas its plan names, run each task once the tasks it waits for
+//! which answers it, sends a small fix to one worker, or passes it to the
+//! planner; make the areas the plan names, run each task once the tasks it waits for
 //! are done, several at once, each with a worker of its own whose writes are
 //! answered from its task's claim, check and cook each task's work one task at
 //! a time on a thread of its own, put back a task that failed and, once the
-//! tasks running have ended, start a coordinator to plan again, and keep what
+//! tasks running have ended, start the planner to plan again, and keep what
 //! it changed after each task and once it has ended.
 //!
 //! Each agent is a program of its own, started with a token of its own,
-//! which goes when it ends: the coordinator ends once its plan is in, and
+//! which goes when it ends: the coordinator ends once it has sent the
+//! request on, the planner once its plan is in, and
 //! what an agent that ended still sends reaches no one. The tokens they all
 //! use add up to the prompt's limit, checked each time one reports its use.
 
@@ -28,14 +30,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::area;
-use super::brief;
 use super::check::{CookFailed, Known, Routed, Routing, Verdict};
 use super::claim::{Ask, Claim, Granted};
 use super::generated::Generated;
 use super::history::History;
 use super::journal::{Journal, Snapshot, TaskRecord};
 use super::left::Left;
-use super::plan::Plan;
+use super::plan::{Plan, Route};
 use super::process::Output;
 use super::prompt::{Prompt, RunView, Who};
 use super::provider::{Choice, Provider};
@@ -60,7 +61,14 @@ pub(super) enum RunEvent {
     Output(u32, Output),
     /// What one of its agents said through the server's tools.
     Told(u32, Told),
-    /// The coordinator's plan, checked whole: whether it is taken, or why not,
+    /// What the coordinator does with the request: whether it is taken, or
+    /// why not, goes back on `reply`.
+    Route {
+        agent: u32,
+        route: Route,
+        reply: Sender<Result<(), String>>,
+    },
+    /// The planner's plan, checked whole: whether it is taken, or why not,
     /// goes back on `reply`.
     Plan {
         agent: u32,
@@ -94,9 +102,9 @@ pub(super) enum RunEvent {
         verdict: Verdict,
         routed: Routed,
     },
-    /// The user's answer to a question waiting: the one of task `to`, or of
-    /// the coordinator when `to` is the prompt's own number, or the first
-    /// waiting when it is `None`.
+    /// The user's answer to a question waiting: the one of task `to`, of the
+    /// coordinator when `to` is the prompt's own number or of the planner when
+    /// it is the planner's, or the first waiting when it is `None`.
     Answer { to: Option<String>, text: String },
     /// The user stopped it.
     Stop,
@@ -124,16 +132,19 @@ pub(super) struct Context {
     pub(super) passes: Arc<Mutex<Passes>>,
     /// The tokens all its agents may use together, none for no limit.
     pub(super) token_limit: Option<u64>,
-    /// The model its agents run, and how.
+    /// The model its agents run, and how; the coordinator runs it at its
+    /// lowest effort.
     pub(super) choice: Choice,
+    pub(super) coordinator_choice: Choice,
     /// How many workers may run at once.
     pub(super) workers: usize,
     /// How many days a prompt that has ended can still be undone, zero for
     /// as long as it is kept.
     pub(super) undo_keep_days: u16,
-    /// The coordinator's instructions, and a worker's, written as each one
-    /// starts so they show the project as it is then.
+    /// The coordinator's instructions, the planner's and a worker's, written
+    /// as each one starts so they show the project as it is then.
     pub(super) coordinator_system: System,
+    pub(super) planner_system: System,
     pub(super) worker_system: System,
     pub(super) journal: Journal,
     /// Where the files its agents make are listed.
@@ -208,6 +219,7 @@ pub(super) fn drive(
         sender: sender.clone(),
         publish,
         coordinator: None,
+        planner: None,
         workers: Vec::new(),
         checks: Checks::default(),
         replan: false,
@@ -219,11 +231,15 @@ pub(super) fn drive(
         alive: Instant::now(),
     };
     publish(&drive.last);
-    let message = brief::request(drive.prompt.text(), drive.prompt.direction());
+    let message = drive.prompt.text().to_string();
     drive.start_coordinator(&message);
     drive.show();
     loop {
-        if drive.prompt.is_over() && drive.coordinator.is_none() && drive.no_worker_live() {
+        if drive.prompt.is_over()
+            && drive.coordinator.is_none()
+            && drive.planner.is_none()
+            && drive.no_worker_live()
+        {
             break;
         }
         match events.recv_timeout(TICK) {
@@ -270,6 +286,7 @@ struct Drive<'a> {
     // The view last published.
     last: RunView,
     coordinator: Option<Live>,
+    planner: Option<Live>,
     workers: Vec<Worker>,
     checks: Checks,
     // A task failed: no new task starts, and the prompt is planned again
@@ -325,6 +342,9 @@ impl Drive<'_> {
         {
             return Some(Who::Coordinator);
         }
+        if self.planner.as_ref().is_some_and(|l| l.number == number) {
+            return Some(Who::Planner);
+        }
         self.workers
             .iter()
             .find(|w| w.live.as_ref().is_some_and(|l| l.number == number))
@@ -334,6 +354,7 @@ impl Drive<'_> {
     fn live(&mut self, who: &Who) -> Option<&mut Live> {
         match who {
             Who::Coordinator => self.coordinator.as_mut(),
+            Who::Planner => self.planner.as_mut(),
             Who::Worker(id) => self
                 .workers
                 .iter_mut()
@@ -365,10 +386,21 @@ impl Drive<'_> {
                 }
             }
             RunEvent::Told(number, told) => self.told(number, told),
+            RunEvent::Route {
+                agent,
+                route,
+                reply,
+            } => {
+                let taken = match self.who(agent) {
+                    Some(Who::Coordinator) => self.prompt.routed(route),
+                    _ => Err("no coordinator is running".to_string()),
+                };
+                drop(reply.send(taken));
+            }
             RunEvent::Plan { agent, plan, reply } => {
                 let taken = match self.who(agent) {
-                    Some(Who::Coordinator) => self.prompt.planned(plan),
-                    _ => Err("no coordinator is running".to_string()),
+                    Some(Who::Planner) => self.prompt.planned(plan),
+                    _ => Err("no planner is running".to_string()),
                 };
                 drop(reply.send(taken));
             }
@@ -423,6 +455,15 @@ impl Drive<'_> {
             (Who::Worker(id), Told::Done(report)) => {
                 if let Some(run) = self.prompt.worker(&id) {
                     run.done(report);
+                }
+            }
+            (Who::Worker(id), Told::HandedBack(why)) => {
+                if self
+                    .prompt
+                    .worker(&id)
+                    .is_some_and(|run| run.hand_back(&why))
+                {
+                    self.close(&Who::Worker(id));
                 }
             }
             (Who::Worker(id), Told::CheckFailed(problems)) => {

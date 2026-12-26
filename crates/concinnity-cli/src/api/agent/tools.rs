@@ -1,8 +1,9 @@
 //! The tools a prompt's agents are offered, and only they, by role: the
-//! coordinator reads the reference, plans and asks; a task's worker reads the
-//! reference, widens its claim, checks, looks at its work, asks and says it is
-//! done. Each also reads the project's files with them, and a worker writes
-//! them. None waits on a person: `ask` ends the agent's turn, and the answer
+//! coordinator answers, sends a small fix to one worker or passes the request
+//! to the planner; the planner plans; a task's worker reads the reference,
+//! widens its claim, checks, looks at its work, asks and says it is done, and
+//! a small fix's worker can hand its task to the planner. Each also reads the
+//! project's files with them, and a worker writes them. None waits on a person: `ask` ends the agent's turn, and the answer
 //! comes as its next message.
 
 use std::path::Path;
@@ -15,7 +16,7 @@ use super::check::{Judged, Routing, check, route};
 use super::claim::{Ask, Claim};
 use super::files;
 use super::look::{Look, Play, View};
-use super::plan::{self, Plan};
+use super::plan::{self, Plan, Route, Task};
 use super::problem::{capped, listed};
 use super::run::{Question, Report};
 use super::runner::Pass;
@@ -31,7 +32,11 @@ use crate::project::Layout;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AgentCall {
     Docs,
+    Reply,
+    Fix,
+    ToPlanner,
     Plan,
+    HandBack,
     Claim,
     Check,
     Look,
@@ -51,32 +56,96 @@ pub(crate) type AgentTool = Tool<AgentCall>;
 /// Which of a prompt's agents calls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::api) enum Role {
-    /// Plans the prompt's tasks, and writes nothing.
+    /// Reads each message first: answers it, sends a small fix to one worker,
+    /// or passes it to the planner. Writes nothing.
     Coordinator,
-    /// Carries out one task.
+    /// Plans the prompt's tasks, and writes nothing.
+    Planner,
+    /// Carries out one task of a plan.
     Worker,
+    /// Carries out a small fix, which it may hand to the planner.
+    Fixer,
 }
 
 impl Role {
+    /// Every role, in the order `list` keeps their tools.
+    pub(super) const ALL: [Self; 4] = [Self::Coordinator, Self::Planner, Self::Worker, Self::Fixer];
+
     /// Its name, in lowercase.
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Coordinator => "coordinator",
+            Self::Planner => "planner",
             Self::Worker => "worker",
+            Self::Fixer => "fixer",
         }
     }
 
     /// The tools it is offered, by name.
     pub(super) fn tools(self) -> &'static [&'static str] {
         match self {
-            Self::Coordinator => &["docs", "plan", "ask", "read", "find", "search"],
+            Self::Coordinator => &[
+                "docs",
+                "reply",
+                "fix",
+                "to_planner",
+                "ask",
+                "read",
+                "find",
+                "search",
+            ],
+            Self::Planner => &["docs", "plan", "ask", "read", "find", "search"],
             Self::Worker => &[
                 "docs", "claim", "check", "look", "play", "ask", "done", "read", "find", "search",
                 "write", "edit",
             ],
+            Self::Fixer => &[
+                "docs",
+                "claim",
+                "check",
+                "look",
+                "play",
+                "ask",
+                "done",
+                "hand_back",
+                "read",
+                "find",
+                "search",
+                "write",
+                "edit",
+            ],
         }
     }
 }
+
+// A small fix, as the `fix` tool takes it.
+const FIX_FIELDS: &[Param] = &[
+    required(
+        "title",
+        Kind::Name,
+        "What the user sees of the fix: a few words, at most 60 characters.",
+    ),
+    required(
+        "brief",
+        Kind::Name,
+        "What the worker changes, in full: what the user asked for and what you know of where it is. The user never sees it.",
+    ),
+    optional(
+        "areas",
+        Kind::TextList,
+        "Areas already in `assets/areas/` the fix changes, by name.",
+    ),
+    optional(
+        "files",
+        Kind::TextList,
+        "Files already there outside `assets/areas/` the fix changes, such as the application's own file, `arena.jsonl`.",
+    ),
+    optional(
+        "docs",
+        Kind::TextList,
+        "The reference pages its worker needs, such as `PointLight`.",
+    ),
+];
 
 // A plan's task, as the `plan` tool takes it.
 const TASK_FIELDS: &[Param] = &[
@@ -137,9 +206,37 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
         run: AgentCall::Docs,
     },
     Tool {
+        name: "reply",
+        topic: Topic::Agent,
+        description: "Coordinator only. Answer the message yourself, when it needs no change to the project, such as a question. The prompt ends with `text` as what the user is told.",
+        access: Access::Mutating,
+        params: &[required("text", Kind::Name, "The reply for the user.")],
+        run: AgentCall::Reply,
+    },
+    Tool {
+        name: "fix",
+        topic: Topic::Agent,
+        description: "Coordinator only. Send a small fix straight to one worker: a change to something the application already has, which needs no new part and leaves its overall look alone, such as a jump that is too low or a lamp's color. Name the areas and files it changes, which must be there already. A worker that finds it needs more hands it to the planner.",
+        access: Access::Mutating,
+        params: FIX_FIELDS,
+        run: AgentCall::Fix,
+    },
+    Tool {
+        name: "to_planner",
+        topic: Topic::Agent,
+        description: "Coordinator only. Pass the request to the planner, which splits it into tasks: a new application, a new part, a change to several parts or to the look, or anything you are unsure of.",
+        access: Access::Mutating,
+        params: &[optional(
+            "note",
+            Kind::Text,
+            "What the planner should know of the request that the request does not say, such as how you read it. Leave it out when there is nothing.",
+        )],
+        run: AgentCall::ToPlanner,
+    },
+    Tool {
         name: "plan",
         topic: Topic::Agent,
-        description: "Coordinator only. Plan the request in one call: the tasks workers carry out, each writing only what it names, and no area or file given to two tasks. Tasks run at once unless `after` says one waits for another. `direction` is the look every task keeps to, and `polish` adds a last task that looks at the whole application and improves what it sees. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.",
+        description: "Planner only. Plan the request in one call: the tasks workers carry out, each writing only what it names, and no area or file given to two tasks. Tasks run at once unless `after` says one waits for another. `direction` is the look every task keeps to, and `polish` adds a last task that looks at the whole application and improves what it sees. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.",
         access: Access::Mutating,
         params: &[
             optional(
@@ -169,6 +266,18 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
             ),
         ],
         run: AgentCall::Plan,
+    },
+    Tool {
+        name: "hand_back",
+        topic: Topic::Agent,
+        description: "Small fix only. Hand the fix to the planner, when it needs more than a small change to what is there: a new part, a change to several parts, or to the look. What you changed is put back, and the planner plans the request with `why`.",
+        access: Access::Mutating,
+        params: &[required(
+            "why",
+            Kind::Name,
+            "What the fix needs that a small change cannot give, in a sentence or two.",
+        )],
+        run: AgentCall::HandBack,
     },
     Tool {
         name: "claim",
@@ -365,11 +474,12 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
 /// The tools `role` is offered, as `tools/list` entries. Each list is built
 /// once, as every request of an agent's asks for its own.
 pub(super) fn list(role: Role) -> Arc<[Value]> {
-    static LISTS: [OnceLock<Arc<[Value]>>; 2] = [const { OnceLock::new() }; 2];
-    let at = match role {
-        Role::Coordinator => 0,
-        Role::Worker => 1,
-    };
+    static LISTS: [OnceLock<Arc<[Value]>>; Role::ALL.len()] =
+        [const { OnceLock::new() }; Role::ALL.len()];
+    let at = Role::ALL
+        .iter()
+        .position(|r| *r == role)
+        .unwrap_or_default();
     Arc::clone(LISTS[at].get_or_init(|| entries(role)))
 }
 
@@ -392,6 +502,8 @@ fn entries(role: Role) -> Arc<[Value]> {
 pub(in crate::api) enum Told {
     Asked(Question),
     Done(Report),
+    /// A small fix's worker handed its task to the planner, for this.
+    HandedBack(String),
     /// A worker's own check found these problems of its task's.
     CheckFailed(String),
 }
@@ -407,7 +519,9 @@ pub(in crate::api) trait Runs: Send + Sync {
     /// yet.
     fn unnamed(&self) -> bool;
     fn tell(&self, pass: &Pass, told: Told) -> bool;
-    /// Take the coordinator's plan, checked whole, or say why not.
+    /// Take the coordinator's route for the request, or say why not.
+    fn route(&self, pass: &Pass, route: Route) -> Result<(), String>;
+    /// Take the planner's plan, checked whole, or say why not.
     fn plan(&self, pass: &Pass, plan: Plan) -> Result<(), String>;
     /// Grant `ask` to the agent's task: all it now holds, or why not.
     fn claim(&self, pass: &Pass, ask: &Ask) -> Result<Claim, String>;
@@ -474,6 +588,51 @@ impl<R: Runs> AgentCalls<R> {
             AgentCall::Docs => {
                 let asked: DocsArgs = args.parse()?;
                 docs(&asked).map(|text| json!({ "text": text }))
+            }
+            AgentCall::Reply => {
+                let asked: ReplyArgs = args.parse()?;
+                if asked.text.trim().is_empty() {
+                    return Err("reply: the text is empty".to_string());
+                }
+                self.runs.route(&self.pass, Route::Reply(asked.text))?;
+                Ok(json!({ "replied": true, "next": "End your turn now." }))
+            }
+            AgentCall::Fix => {
+                let task: Task = args.parse()?;
+                if self.runs.unnamed() {
+                    return Err("the application is not made yet: call `to_planner`".to_string());
+                }
+                let app = self.runs.app();
+                plan::check_fix(
+                    app.as_deref(),
+                    &task,
+                    &Scope::of(at.clone()).with_apps(app.clone()),
+                    |page: &str| crate::docs::topic_page(page).is_ok(),
+                )?;
+                self.runs.route(&self.pass, Route::Fix(task))?;
+                Ok(json!({
+                    "sent": true,
+                    "next": "End your turn now; a worker makes the fix.",
+                }))
+            }
+            AgentCall::ToPlanner => {
+                let asked: ToPlannerArgs = args.parse()?;
+                self.runs.route(&self.pass, Route::Planner(asked.note))?;
+                Ok(json!({
+                    "passed": true,
+                    "next": "End your turn now; the planner takes the request.",
+                }))
+            }
+            AgentCall::HandBack => {
+                let asked: HandBackArgs = args.parse()?;
+                if asked.why.trim().is_empty() {
+                    return Err("hand_back: say why".to_string());
+                }
+                self.tell(Told::HandedBack(asked.why))?;
+                Ok(json!({
+                    "handed": true,
+                    "next": "End your turn now; the planner takes the request.",
+                }))
             }
             AgentCall::Plan => {
                 let planned: Plan = args.parse()?;
@@ -635,6 +794,21 @@ impl<R: Runs> AgentCalls<R> {
 }
 
 #[derive(Deserialize)]
+struct ReplyArgs {
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct ToPlannerArgs {
+    note: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct HandBackArgs {
+    why: String,
+}
+
+#[derive(Deserialize)]
 struct DocsArgs {
     #[serde(default)]
     topics: Vec<String>,
@@ -770,9 +944,20 @@ mod tests {
                     report.summary, report.decisions, report.unsolved
                 ),
                 Told::CheckFailed(problems) => format!("check failed {problems}"),
+                Told::HandedBack(why) => format!("handed back {why}"),
             };
             self.told.lock().unwrap().push(line);
             true
+        }
+
+        fn route(&self, _: &Pass, route: Route) -> Result<(), String> {
+            let line = match route {
+                Route::Reply(text) => format!("replied {text}"),
+                Route::Fix(task) => format!("fix {} {:?} {:?}", task.title, task.areas, task.files),
+                Route::Planner(note) => format!("to the planner {note:?}"),
+            };
+            self.told.lock().unwrap().push(line);
+            Ok(())
         }
 
         fn plan(&self, pass: &Pass, plan: Plan) -> Result<(), String> {
@@ -841,7 +1026,7 @@ mod tests {
         let pass = Pass {
             role,
             agent: 1,
-            task: (role == Role::Worker).then(|| "7.1".to_string()),
+            task: matches!(role, Role::Worker | Role::Fixer).then(|| "7.1".to_string()),
         };
         let agent = AgentCalls { runs: fake, pass };
         match agent.answer(name, arguments)? {
@@ -1032,7 +1217,7 @@ mod tests {
         let task = |title: &str, area: &str| json!({ "title": title, "brief": "build it", "new_areas": [area], "docs": ["Prop"] });
         let refused = called(
             &fake,
-            Role::Coordinator,
+            Role::Planner,
             "plan",
             json!({ "tasks": [task("Market", "market"), task("Stalls", "market")] }),
         )
@@ -1041,7 +1226,7 @@ mod tests {
         assert!(fake.told.lock().unwrap().is_empty());
         let planned = called(
             &fake,
-            Role::Coordinator,
+            Role::Planner,
             "plan",
             json!({ "tasks": [task("Market", "market"), task("Lamps", "lamps")] }),
         )
@@ -1051,18 +1236,18 @@ mod tests {
         // prompt is about.
         tree.write("bench.jsonl", "[\"AppConfig\",{\"name\":\"bench\"}]\n");
         let lamps = json!({ "tasks": [task("Lamps", "lamps")] });
-        let refused = called(&fake, Role::Coordinator, "plan", lamps.clone()).unwrap_err();
+        let refused = called(&fake, Role::Planner, "plan", lamps.clone()).unwrap_err();
         assert!(refused.contains("several applications"), "{refused}");
         let about = Fake {
             app: Some("bench.jsonl".into()),
             ..live(&tree)
         };
-        let planned = called(&about, Role::Coordinator, "plan", lamps).unwrap();
+        let planned = called(&about, Role::Planner, "plan", lamps).unwrap();
         assert_eq!(planned["planned"], 1);
         std::fs::remove_file(tree.join("bench.jsonl")).unwrap();
         let answered = called(
             &fake,
-            Role::Coordinator,
+            Role::Planner,
             "plan",
             json!({ "answer": "There is one lamp." }),
         )
@@ -1071,13 +1256,13 @@ mod tests {
         assert_eq!(
             *fake.told.lock().unwrap(),
             [
-                r#"Coordinator planned ["Market", "Lamps"] None"#,
-                r#"Coordinator planned [] Some("There is one lamp.")"#
+                r#"Planner planned ["Market", "Lamps"] None"#,
+                r#"Planner planned [] Some("There is one lamp.")"#
             ]
         );
         let field = called(
             &fake,
-            Role::Coordinator,
+            Role::Planner,
             "plan",
             json!({ "tasks": [{ "title": "A", "brief": "b", "colour": "red" }] }),
         );
@@ -1090,10 +1275,58 @@ mod tests {
         let fake = live(&tree);
         let refused = call(&fake, "plan", json!({ "answer": "hi" })).unwrap_err();
         assert_eq!(refused, "unknown tool: plan");
-        for tool in ["claim", "check", "look", "play", "done", "write", "edit"] {
-            let refused = called(&fake, Role::Coordinator, tool, json!({})).unwrap_err();
+        assert_eq!(
+            call(&fake, "hand_back", json!({ "why": "x" })).unwrap_err(),
+            "unknown tool: hand_back"
+        );
+        let leads = [Role::Coordinator, Role::Planner];
+        for (role, tool) in leads.iter().flat_map(|role| {
+            ["claim", "check", "look", "play", "done", "write", "edit"].map(|tool| (*role, tool))
+        }) {
+            let refused = called(&fake, role, tool, json!({})).unwrap_err();
             assert_eq!(refused, format!("unknown tool: {tool}"));
         }
+        let refused = called(&fake, Role::Coordinator, "plan", json!({})).unwrap_err();
+        assert_eq!(refused, "unknown tool: plan");
+        let refused = called(&fake, Role::Planner, "fix", json!({})).unwrap_err();
+        assert_eq!(refused, "unknown tool: fix");
+    }
+
+    #[test]
+    fn the_coordinator_replies_passes_on_or_sends_a_fix_of_what_is_there() {
+        let tree = TempTree::new();
+        tree.write("app.jsonl", "[\"AppConfig\",{\"name\":\"arena\"}]\n");
+        tree.write("assets/areas/hero/hero.jsonl", "");
+        let fake = live(&tree);
+        let coordinator =
+            |name: &str, arguments: Value| called(&fake, Role::Coordinator, name, arguments);
+        coordinator("reply", json!({ "text": "Space jumps." })).unwrap();
+        assert!(coordinator("reply", json!({ "text": " " })).is_err());
+        coordinator("to_planner", json!({ "note": "a new level" })).unwrap();
+        let fix = |parts: Value| {
+            let mut fix = json!({ "title": "Higher jump", "brief": "jump to 3 m" });
+            fix.as_object_mut()
+                .unwrap()
+                .extend(parts.as_object().unwrap().clone());
+            coordinator("fix", fix)
+        };
+        fix(json!({ "areas": ["hero"], "files": ["app.jsonl"] })).unwrap();
+        for wrong in [
+            json!({}),
+            json!({ "areas": ["villain"] }),
+            json!({ "files": ["assets/new.jsonl"] }),
+            json!({ "new_areas": ["villain"] }),
+        ] {
+            assert!(fix(wrong.clone()).is_err(), "{wrong}");
+        }
+        assert_eq!(
+            *fake.told.lock().unwrap(),
+            [
+                "replied Space jumps.",
+                r#"to the planner Some("a new level")"#,
+                r#"fix Higher jump ["hero"] ["app.jsonl"]"#,
+            ]
+        );
     }
 
     #[test]
@@ -1118,7 +1351,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            names(Role::Coordinator),
+            names(Role::Planner),
             [
                 json!("docs"),
                 json!("plan"),
@@ -1129,10 +1362,26 @@ mod tests {
             ]
         );
         assert_eq!(
+            names(Role::Coordinator),
+            [
+                json!("docs"),
+                json!("reply"),
+                json!("fix"),
+                json!("to_planner"),
+                json!("ask"),
+                json!("read"),
+                json!("find"),
+                json!("search")
+            ]
+        );
+        let fixer = names(Role::Fixer);
+        assert_eq!(fixer.len(), names(Role::Worker).len() + 1);
+        assert!(fixer.contains(&json!("hand_back")));
+        assert_eq!(
             list(Role::Worker)[5]["inputSchema"]["required"],
             json!(["question"])
         );
-        let tasks = &list(Role::Coordinator)[1]["inputSchema"]["properties"]["tasks"];
+        let tasks = &list(Role::Planner)[1]["inputSchema"]["properties"]["tasks"];
         assert_eq!(tasks["items"]["required"], json!(["title", "brief"]));
         assert_eq!(tasks["items"]["properties"]["after"]["type"], "array");
     }

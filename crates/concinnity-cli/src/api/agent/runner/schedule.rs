@@ -1,5 +1,6 @@
-//! What runs next: the coordinator's plan, each task's worker once the tasks
-//! it waits for are done, and a new plan once a task has failed.
+//! What runs next: what the coordinator sends the request to, the planner's
+//! plan, each task's worker once the tasks it waits for are done, and a new
+//! plan once a task has failed.
 
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -11,19 +12,22 @@ use crate::api::agent::brief;
 use crate::api::agent::check::check;
 use crate::api::agent::claim::{Claim, Granted};
 use crate::api::agent::journal::Open;
-use crate::api::agent::plan::{Plan, Task};
+use crate::api::agent::plan::{Plan, Route, Task};
 use crate::api::agent::prompt::{RunView, Who};
 use crate::api::agent::run::{State, TurnEnd};
 use crate::api::agent::tools::Role;
 use crate::authoring::named;
 use crate::command::title_from;
 
-// Why a prompt failed whose coordinator planned nothing and said nothing.
-const NO_PLAN: &str = "the coordinator ended its turn without a plan";
+// Why a prompt failed whose planner planned nothing and said nothing.
+const NO_PLAN: &str = "the planner ended its turn without a plan";
+
+// Why a prompt failed whose coordinator sent it nowhere and said nothing.
+const NO_ROUTE: &str = "the coordinator ended its turn without a reply, a fix or the planner";
 
 impl Drive<'_> {
     // The user answered a question waiting: that of `to`, or the one shown.
-    // The prompt keeps it for any coordinator that plans again.
+    // The prompt keeps it for any planner that plans again.
     pub(super) fn answer(&mut self, to: Option<String>, text: &str) {
         let Some(asking) = self.prompt.asking() else {
             return;
@@ -31,6 +35,8 @@ impl Drive<'_> {
         let target = to.unwrap_or(asking);
         let who = if target == self.prompt.id() {
             Who::Coordinator
+        } else if self.prompt.planner_id() == Some(target.as_str()) {
+            Who::Planner
         } else {
             Who::Worker(target)
         };
@@ -52,7 +58,7 @@ impl Drive<'_> {
                 self.keep_so_far();
             }
             // An issue a worker raised held back the tasks that were ready.
-            if asked.issue && who != Who::Coordinator {
+            if asked.issue && matches!(who, Who::Worker(_)) {
                 self.go_on();
             }
         }
@@ -71,18 +77,71 @@ impl Drive<'_> {
                     .clone()
                     .unwrap_or_else(|| "the coordinator ended".to_string());
                 self.prompt.fail(why);
-                self.close(&Who::Coordinator);
+                self.close_leads();
+            }
+            TurnEnd::Check => {
+                if let Some(route) = self.prompt.take_route() {
+                    self.send_on(route);
+                } else {
+                    // What it said instead is why, as far as it knows.
+                    let said = self.prompt.coordinator.view().said.as_deref();
+                    let why = said.map(str::trim).filter(|said| !said.is_empty());
+                    let why = why.unwrap_or(NO_ROUTE).to_string();
+                    self.prompt.fail(why);
+                    self.close_leads();
+                }
+            }
+        }
+    }
+
+    // End the prompt with the coordinator's reply, run its small fix, or
+    // start the planner.
+    fn send_on(&mut self, route: Route) {
+        self.prompt.coordinator.idle();
+        self.close_leads();
+        match route {
+            Route::Reply(text) => self.prompt.answered(text),
+            Route::Fix(task) => {
+                self.prompt.take_fix(task);
+                self.fill();
+            }
+            Route::Planner(note) => {
+                let message =
+                    brief::planned(self.prompt.text(), self.prompt.direction(), note.as_deref());
+                self.start_planner(&message);
+            }
+        }
+    }
+
+    // What follows the end of one of the planner's turns.
+    pub(super) fn planner_turn(&mut self, turn: TurnEnd) {
+        match turn {
+            TurnEnd::Pending | TurnEnd::AwaitAnswer => {}
+            TurnEnd::Over => {
+                let why = self
+                    .prompt
+                    .planner()
+                    .and_then(|run| run.view().error.clone())
+                    .unwrap_or_else(|| "the planner ended".to_string());
+                self.prompt.fail(why);
+                self.close_leads();
             }
             TurnEnd::Check => {
                 if let Some(plan) = self.prompt.take_plan() {
                     self.follow(plan);
                 } else {
                     // What it said instead is why, as far as it knows.
-                    let said = self.prompt.coordinator.view().said.as_deref();
-                    let why = said.map(str::trim).filter(|said| !said.is_empty());
+                    let said = self
+                        .prompt
+                        .planner()
+                        .and_then(|run| run.view().said.clone());
+                    let why = said
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|said| !said.is_empty());
                     let why = why.unwrap_or(NO_PLAN).to_string();
                     self.prompt.fail(why);
-                    self.close(&Who::Coordinator);
+                    self.close_leads();
                 }
             }
         }
@@ -90,8 +149,10 @@ impl Drive<'_> {
 
     // Run the tasks of `plan`, or end the prompt with its answer.
     fn follow(&mut self, plan: Plan) {
-        let first = self.prompt.first_plan();
-        self.prompt.coordinator.idle();
+        let first = self.prompt.planner_first();
+        if let Some(planner) = self.prompt.planner() {
+            planner.idle();
+        }
         if plan.tasks.is_empty() {
             let answer = plan.answer.unwrap_or_default();
             if first {
@@ -99,19 +160,19 @@ impl Drive<'_> {
             } else {
                 self.prompt.fail(answer);
             }
-            self.close(&Who::Coordinator);
+            self.close_leads();
             return;
         }
         if let Err(why) = self.start_app(plan.title()) {
             self.prompt.fail(why);
-            self.close(&Who::Coordinator);
+            self.close_leads();
             return;
         }
         self.prompt.directed(plan.direction, plan.polish);
         self.prompt.take_tasks(plan.tasks);
         // Its work is done until a task fails, when a new one, capped by what
         // the workers left, plans again.
-        self.close(&Who::Coordinator);
+        self.close_leads();
         self.fill();
     }
 
@@ -160,7 +221,7 @@ impl Drive<'_> {
         let mut app = None;
         loop {
             if self.prompt.is_over() {
-                self.close(&Who::Coordinator);
+                self.close_leads();
                 return;
             }
             if self.replan || self.prompt.issue_open() || self.workers.len() >= self.context.workers
@@ -178,14 +239,14 @@ impl Drive<'_> {
                         continue;
                     }
                     self.prompt.finished();
-                    self.close(&Who::Coordinator);
+                    self.close_leads();
                 }
                 return;
             }
             if self.short_of_tokens() {
                 if self.workers.is_empty() {
                     self.prompt.fail(BUDGET.to_string());
-                    self.close(&Who::Coordinator);
+                    self.close_leads();
                 }
                 return;
             }
@@ -208,7 +269,7 @@ impl Drive<'_> {
                 if self.workers.is_empty() {
                     self.prompt
                         .fail("the tasks left wait for tasks that did not finish".to_string());
-                    self.close(&Who::Coordinator);
+                    self.close_leads();
                 }
                 return;
             };
@@ -319,9 +380,15 @@ impl Drive<'_> {
             earlier: &self.prompt.earlier_for(id),
             beside: &self.prompt.beside(id, &at),
             pages: &(self.context.pages)(&task.docs),
+            fix: self.prompt.is_fix(id),
         });
         let system = (self.context.worker_system)(self.context.app.as_deref());
-        let live = self.launch(Role::Worker, Some(id.to_string()), system, &message)?;
+        let role = if self.prompt.is_fix(id) {
+            Role::Fixer
+        } else {
+            Role::Worker
+        };
+        let live = self.launch(role, Some(id.to_string()), system, &message)?;
         if let Some(worker) = self.worker(id) {
             worker.live = Some(live);
         }
@@ -347,7 +414,7 @@ impl Drive<'_> {
                 format!("the task '{}' failed: {}", f.title, f.why)
             });
             self.prompt.fail(why);
-            self.close(&Who::Coordinator);
+            self.close_leads();
             return;
         }
         let pending: Vec<Task> = self.prompt.later().cloned().collect();
@@ -361,6 +428,6 @@ impl Drive<'_> {
             pending: &pending,
             at: self.context.scope.layout(),
         });
-        self.start_coordinator(&message);
+        self.start_planner(&message);
     }
 }

@@ -1,4 +1,4 @@
-//! A prompt's plan: the tasks the coordinator splits it into, each with what
+//! A prompt's plan: the tasks the planner splits it into, each with what
 //! its worker writes and the tasks it needs done first, checked whole before
 //! any task runs. No area or file is given to two tasks of one plan, so tasks
 //! never write the same file, and tasks with nothing between them run at once.
@@ -22,7 +22,7 @@ const TITLE_CHARS: usize = 60;
 // The most characters of a plan's direction.
 const DIRECTION_CHARS: usize = 2000;
 
-/// What the coordinator plans, in one call.
+/// What the planner plans, in one call.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(in crate::api) struct Plan {
     #[serde(default)]
@@ -49,6 +49,18 @@ impl Plan {
             .as_deref()
             .filter(|title| title.chars().any(char::is_alphanumeric))
     }
+}
+
+/// What the coordinator does with a request.
+#[derive(Clone, Debug)]
+pub(in crate::api) enum Route {
+    /// It needs no change: this is the reply.
+    Reply(String),
+    /// A small fix, which one worker makes.
+    Fix(Task),
+    /// The planner plans it, told this of it when the coordinator says
+    /// something.
+    Planner(Option<String>),
 }
 
 /// One task of a plan.
@@ -183,6 +195,45 @@ pub(super) fn check(
         area::app_of(folder, app)?;
     }
     Ok(())
+}
+
+/// Check the small fix `task` for the project of `scope`, as a plan of that
+/// one task is checked, and that it changes only parts already there: `app`
+/// is the file of the application the prompt is about, if it names one.
+///
+/// # Errors
+///
+/// What is wrong with it.
+pub(super) fn check_fix(
+    app: Option<&str>,
+    task: &Task,
+    scope: &Scope,
+    topic: impl Fn(&str) -> bool,
+) -> Result<(), String> {
+    if !task.new_areas.is_empty() || !task.after.is_empty() {
+        return Err("a fix changes only what is there; call `to_planner` for more".to_string());
+    }
+    if task.areas.is_empty() && task.files.is_empty() {
+        return Err("a fix names the areas or files it changes".to_string());
+    }
+    let folder = scope.layout().root();
+    if let Some(file) = task
+        .files
+        .iter()
+        .find(|file| !folder.join(file.trim_start_matches("./")).is_file())
+    {
+        return Err(format!(
+            "{file} is not there; a fix changes only what is there, so call `to_planner`"
+        ));
+    }
+    let plan = Plan {
+        tasks: vec![task.clone()],
+        ..Plan::default()
+    };
+    check(app, false, &plan, scope, topic).map_err(|e| {
+        e.strip_prefix(&format!("task 1 ('{}'): ", task.title.trim()))
+            .map_or_else(|| e.clone(), str::to_string)
+    })
 }
 
 // Whether `file` names a `.jsonl` file directly in `folder` that is not there.

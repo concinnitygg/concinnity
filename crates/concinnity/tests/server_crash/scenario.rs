@@ -22,7 +22,7 @@ pub(crate) struct Scenario {
     pub(crate) undo: Undo,
 }
 
-/// One task of the prompt, as the coordinator plans it, and its agent's part.
+/// One task of the prompt, as the planner plans it, and its agent's part.
 pub(crate) struct Task {
     pub(crate) title: &'static str,
     /// The areas it makes, the files it writes, and the numbers, from 1, of the

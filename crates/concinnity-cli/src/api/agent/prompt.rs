@@ -1,7 +1,8 @@
-//! One prompt: its coordinator, its tasks, and how it ended. The coordinator
-//! plans the tasks; the server runs each once the tasks it waits for are done,
-//! several at once, and starts a coordinator to plan again only when one
-//! fails. A plan that asks for it is followed by a polish task of the
+//! One prompt: its coordinator, its planner, its tasks, and how it ended. The
+//! coordinator answers, sends a small fix to one worker, or passes the request
+//! to the planner, which plans the tasks; the server runs each once the tasks
+//! it waits for are done, several at once, and starts the planner again only
+//! when one fails. A plan that asks for it is followed by a polish task of the
 //! server's own, which holds what the others wrote.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -11,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use super::area;
 use super::brief;
 use super::claim::Claim;
-use super::plan::{Plan, Task};
-use super::run::{FileChange, Question, Run, Spend, State, TaskView};
+use super::plan::{Plan, Route, Task};
+use super::run::{FileChange, Fix, Question, Run, Spend, State, TaskView};
 use crate::project::Layout;
 
 /// How many times one prompt is planned again after a task fails.
@@ -21,7 +22,7 @@ pub(super) const REPLANS: u32 = 2;
 // What the user sees of the polish task.
 const POLISH: &str = "Polish";
 
-// Why a plan is refused that its coordinator made without the user's answer.
+// Why a plan or a choice is refused that was made without the user's answer.
 const UNANSWERED: &str = "you asked the user, and have not read their answer yet: end your \
                           turn, and plan once it has come as a message";
 
@@ -56,10 +57,14 @@ pub(in crate::api) struct RunView {
     pub(super) rev: u64,
     pub(super) started: u64,
     pub(super) ended: Option<u64>,
-    /// The agent that plans the tasks. A record kept before there was one has
-    /// none.
+    /// The agent that reads the request first. A record kept before there was
+    /// one has none.
     #[serde(default)]
     pub(super) coordinator: Option<TaskView>,
+    /// The agent that plans the tasks, once the coordinator passed the request
+    /// on or a task failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) planner: Option<TaskView>,
     /// The look its plans gave every task, which later prompts about the
     /// application start from; none when they kept the one it had.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -127,6 +132,7 @@ impl RunView {
             };
         };
         self.coordinator.iter_mut().for_each(end);
+        self.planner.iter_mut().for_each(end);
         self.tasks.iter_mut().for_each(end);
         self.state = State::Failed;
         self.error = Some(CUT_SHORT.to_string());
@@ -192,6 +198,7 @@ struct Waiting {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Who {
     Coordinator,
+    Planner,
     /// The worker of the task by this number.
     Worker(String),
 }
@@ -199,7 +206,8 @@ pub(super) enum Who {
 /// A question one of the prompt's agents asked, and the user's answer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::api) struct Heard {
-    /// The title of the task whose worker asked it; none for a coordinator.
+    /// The title of the task whose worker asked it; none for the coordinator
+    /// or the planner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) task: Option<String>,
     pub(super) question: String,
@@ -233,6 +241,12 @@ pub(super) struct Prompt {
     summary: Option<String>,
     undoable: bool,
     pub(super) coordinator: Run,
+    // The planner, once it starts.
+    pub(super) planner: Option<Run>,
+    // What the coordinator sent for the request, read once its turn ends.
+    route: Option<Route>,
+    // The number of the small fix the coordinator sent, once it is taken.
+    fix: Option<String>,
     // Its tasks that ran or never will, in order.
     past: Vec<TaskView>,
     // The tasks running now, in the order they started.
@@ -241,7 +255,7 @@ pub(super) struct Prompt {
     pending: VecDeque<Waiting>,
     // What each task's worker is told to build, by the task's number.
     briefs: BTreeMap<String, String>,
-    // The plan its coordinator sent, read once its turn ends.
+    // The plan its planner sent, read once its turn ends.
     plan: Option<Plan>,
     plans: u32,
     tasks: usize,
@@ -266,7 +280,10 @@ pub(super) struct Prompt {
 impl Prompt {
     pub(super) fn new(id: String, folder: String, text: String, now: u64) -> Self {
         Self {
-            coordinator: Run::new(id.clone(), "Planning".to_string(), 0),
+            coordinator: Run::new(id.clone(), "Coordinator".to_string(), 0),
+            planner: None,
+            route: None,
+            fix: None,
             id,
             folder,
             app: None,
@@ -345,6 +362,7 @@ impl Prompt {
         tasks.extend(self.pending.iter().map(|waiting| {
             TaskView::pending(waiting.id.clone(), waiting.task.title.clone(), self.plans)
                 .polishing(self.is_polish(&waiting.id))
+                .fixing(self.is_fix(&waiting.id))
         }));
         // A task skipped while another ran joined the past before it did.
         tasks.sort_by_key(|task| number(&task.id));
@@ -355,12 +373,13 @@ impl Prompt {
                 files.push(file.clone());
             }
         }
-        let spend = std::iter::once(self.coordinator.view()).chain(&tasks).fold(
-            Spend::default(),
-            |all, agent| Spend {
+        let planner = self.planner.as_ref().map(Run::view);
+        let spend = std::iter::once(self.coordinator.view())
+            .chain(planner)
+            .chain(&tasks)
+            .fold(Spend::default(), |all, agent| Spend {
                 tokens: all.tokens + agent.spend.tokens,
-            },
-        );
+            });
         // A task that ended before its check, as one out of tokens does, says
         // nothing of the project.
         let checked = tasks.iter().rev().find(|t| t.checked);
@@ -376,6 +395,7 @@ impl Prompt {
             started: self.started,
             ended: self.ended,
             coordinator: Some(self.coordinator.view().clone()),
+            planner: planner.cloned(),
             direction: self.direction.clone(),
             asker: self.asking(),
             spend,
@@ -412,10 +432,15 @@ impl Prompt {
             return end;
         }
         let workers = || self.working.iter().map(Run::state);
-        if self.coordinator.state() == State::Asking || workers().any(|s| s == State::Asking) {
+        let leads = || {
+            std::iter::once(&self.coordinator)
+                .chain(&self.planner)
+                .map(Run::state)
+        };
+        if leads().chain(workers()).any(|s| s == State::Asking) {
             return State::Asking;
         }
-        if self.coordinator.state() == State::Working {
+        if leads().any(|s| s == State::Working) {
             return State::Planning;
         }
         if workers().any(|s| s != State::Checking) {
@@ -436,6 +461,7 @@ impl Prompt {
     pub(super) fn spent(&self) -> u64 {
         let working = self.working.iter().map(Run::view);
         std::iter::once(self.coordinator.view())
+            .chain(self.planner.as_ref().map(Run::view))
             .chain(&self.past)
             .chain(working)
             .map(|agent| agent.spend.tokens)
@@ -462,15 +488,56 @@ impl Prompt {
             .collect()
     }
 
-    /// The coordinator sent `plan`, which is read once its turn ends.
+    /// The coordinator sent `route` for the request, which is read once its
+    /// turn ends.
     ///
     /// # Errors
     ///
     /// It raised an issue that waits for its answer, or has an answer of the
-    /// user's still to read, or, once, when it names no title for the new
-    /// application its tasks build.
-    pub(super) fn planned(&mut self, plan: Plan) -> Result<(), String> {
+    /// user's still to read.
+    pub(super) fn routed(&mut self, route: Route) -> Result<(), String> {
         if self.coordinator.raises_issue() || self.coordinator.has_unread() {
+            return Err(UNANSWERED.to_string());
+        }
+        self.route = Some(route);
+        Ok(())
+    }
+
+    /// What the coordinator sent this turn, if anything.
+    pub(super) fn take_route(&mut self) -> Option<Route> {
+        self.route.take()
+    }
+
+    /// The planner, once it starts.
+    pub(super) fn planner(&mut self) -> Option<&mut Run> {
+        self.planner.as_mut()
+    }
+
+    /// The planner starts, or a new one carries it on, to plan again: what
+    /// that one uses adds to what this one has.
+    pub(super) fn planning(&mut self) {
+        let planner = self
+            .planner
+            .get_or_insert_with(|| Run::new(format!("{}.plan", self.id), "Planner".into(), 0));
+        planner.restarted();
+        planner.sent();
+    }
+
+    /// The planner's number, once it has started.
+    pub(super) fn planner_id(&self) -> Option<&str> {
+        self.planner.as_ref().map(|run| run.view().id.as_str())
+    }
+
+    /// The planner sent `plan`, which is read once its turn ends.
+    ///
+    /// # Errors
+    ///
+    /// No planner runs, it raised an issue that waits for its answer, or has
+    /// an answer of the user's still to read, or, once, when it names no
+    /// title for the new application its tasks build.
+    pub(super) fn planned(&mut self, plan: Plan) -> Result<(), String> {
+        let planner = self.planner.as_ref().ok_or("no planner is running")?;
+        if planner.raises_issue() || planner.has_unread() {
             return Err(UNANSWERED.to_string());
         }
         if self.new == NewApp::Asked && !plan.tasks.is_empty() && plan.title().is_none() {
@@ -484,23 +551,48 @@ impl Prompt {
     /// Whether an issue one of its agents raised waits for the user's answer.
     pub(super) fn issue_open(&self) -> bool {
         std::iter::once(&self.coordinator)
+            .chain(&self.planner)
             .chain(&self.working)
             .any(Run::raises_issue)
     }
 
-    /// The plan its coordinator sent this turn, if any.
+    /// The plan its planner sent this turn, if any.
     pub(super) fn take_plan(&mut self) -> Option<Plan> {
         self.plan.take()
     }
 
-    /// Whether this is its first plan.
+    /// Whether nothing has been planned or sent as a fix yet.
     pub(super) fn first_plan(&self) -> bool {
         self.plans == 0
     }
 
+    // The planner's plans are counted on from the prompt's, with one rule: a
+    // small fix its worker handed to the planner is not one of them, as the
+    // request then simply went to the planner. Any other fix, failed on its
+    // own, counts as the prompt's first plan, and the planner after it plans
+    // again like any.
+
+    /// Whether the planner has planned nothing yet.
+    pub(super) fn planner_first(&self) -> bool {
+        self.plans == self.handed()
+    }
+
     /// Whether a failed task may be planned again.
     pub(super) fn may_replan(&self) -> bool {
-        self.plans <= REPLANS && !self.is_over()
+        self.plans <= REPLANS + self.handed() && !self.is_over()
+    }
+
+    // How many of its plans the rule leaves out: the small fix, when its
+    // worker handed it to the planner.
+    fn handed(&self) -> u32 {
+        let Some(id) = self.fix.as_deref() else {
+            return 0;
+        };
+        let views = self.working.iter().map(Run::view).chain(&self.past);
+        let handed = views
+            .filter(|view| view.id == id)
+            .any(|view| view.fix == Some(Fix::Handed));
+        u32::from(handed)
     }
 
     /// The latest plan gave every task `direction` to keep to, when it gave
@@ -578,6 +670,18 @@ impl Prompt {
         true
     }
 
+    /// Run the small fix `task`, the prompt's only task until it is done or
+    /// handed to the planner.
+    pub(super) fn take_fix(&mut self, task: Task) {
+        self.take_tasks(vec![task]);
+        self.fix = Some(format!("{}.{}", self.id, self.tasks));
+    }
+
+    /// Whether task `id` is the small fix the coordinator sent.
+    pub(super) fn is_fix(&self, id: &str) -> bool {
+        self.fix.as_deref() == Some(id)
+    }
+
     /// Run `tasks` next, in place of those not run yet, which are skipped.
     /// Each is numbered on from the prompt's last, and the plan's `after`
     /// numbers become those.
@@ -616,6 +720,9 @@ impl Prompt {
         if self.is_polish(&id) {
             run.polishes();
         }
+        if self.is_fix(&id) {
+            run.fixes();
+        }
         self.working.push(run);
         Some((id, task))
     }
@@ -629,6 +736,7 @@ impl Prompt {
     pub(super) fn run_of(&mut self, who: &Who) -> Option<&mut Run> {
         match who {
             Who::Coordinator => Some(&mut self.coordinator),
+            Who::Planner => self.planner.as_mut(),
             Who::Worker(id) => self.worker(id),
         }
     }
@@ -661,11 +769,15 @@ impl Prompt {
             .map(|run| &run.view().claim)
     }
 
-    /// Agent `who` asked the user `question`. An issue the coordinator raises
-    /// drops the plan it sent before it.
+    /// Agent `who` asked the user `question`. An issue the coordinator or the
+    /// planner raises drops what it sent before it.
     pub(super) fn ask(&mut self, who: &Who, question: Question) {
-        if question.issue && *who == Who::Coordinator {
-            self.plan = None;
+        if question.issue {
+            match who {
+                Who::Coordinator => self.route = None,
+                Who::Planner => self.plan = None,
+                Who::Worker(_) => {}
+            }
         }
         let Some(run) = self.run_of(who) else {
             return;
@@ -686,6 +798,7 @@ impl Prompt {
     pub(super) fn asking(&self) -> Option<String> {
         let waits = |id: &String| {
             std::iter::once(&self.coordinator)
+                .chain(&self.planner)
                 .chain(&self.working)
                 .any(|run| run.view().id == *id && run.state() == State::Asking)
         };
@@ -721,7 +834,7 @@ impl Prompt {
     }
 
     /// Task `id`, which is over, had its changes put back but for `stayed`,
-    /// for `why`: the page and the next coordinator are told.
+    /// for `why`: the page and the next planner are told.
     pub(super) fn left_behind(&mut self, id: &str, why: &str, stayed: &[String]) {
         let Some(view) = self.past.iter_mut().rev().find(|view| view.id == id) else {
             return;
@@ -745,7 +858,7 @@ impl Prompt {
     /// The user answered the `question` of agent `who` with `answer`.
     pub(super) fn heard(&mut self, who: &Who, question: String, answer: String) {
         let task = match who {
-            Who::Coordinator => None,
+            Who::Coordinator | Who::Planner => None,
             Who::Worker(id) => self.title(id),
         };
         self.heard.push(Heard {
@@ -859,6 +972,9 @@ impl Prompt {
             run.failed(why.clone());
         }
         self.coordinator.failed(why.clone());
+        if let Some(planner) = &mut self.planner {
+            planner.failed(why.clone());
+        }
         self.skip_pending();
         self.error = Some(why);
         self.end = Some(State::Failed);
@@ -870,6 +986,9 @@ impl Prompt {
             return;
         }
         self.coordinator.stopped();
+        if let Some(planner) = &mut self.planner {
+            planner.stopped();
+        }
         for run in self.workers() {
             run.stopped();
         }
@@ -890,7 +1009,10 @@ impl Prompt {
     fn skip_pending(&mut self) {
         for Waiting { id, task, .. } in self.pending.drain(..) {
             let polish = self.polished.as_deref() == Some(id.as_str());
-            let view = TaskView::pending(id, task.title, self.plans).polishing(polish);
+            let fix = self.fix.as_deref() == Some(id.as_str());
+            let view = TaskView::pending(id, task.title, self.plans)
+                .polishing(polish)
+                .fixing(fix);
             self.past.push(view.skipped());
         }
     }
@@ -969,7 +1091,11 @@ mod tests {
 
     #[test]
     fn the_first_plan_of_a_new_application_is_sent_back_once_for_a_title() {
-        let asked = || Prompt::new("1".into(), String::new(), "pong".into(), 1).for_new(true);
+        let asked = || {
+            let mut prompt = Prompt::new("1".into(), String::new(), "pong".into(), 1).for_new(true);
+            prompt.planning();
+            prompt
+        };
         let plan = |title: Option<&str>| Plan {
             tasks: vec![Task::default()],
             title: title.map(str::to_string),
@@ -1237,6 +1363,57 @@ mod tests {
         assert_eq!(prompt.view().summary.as_deref(), Some("made a.jsonl"));
     }
 
+    // How many plans the planner may make after a small fix that ended as
+    // `ends` does: none when the fix finished, was stopped or cut short, as no
+    // planner starts then; and whether its first is its first plan.
+    fn after_fix(ends: &str) -> (u32, bool) {
+        let mut prompt = prompt();
+        prompt.take_fix(task("Brighter"));
+        // Until it is handed back, it is the prompt's first plan.
+        assert!(!prompt.first_plan() && !prompt.planner_first());
+        let (id, _) = prompt.next_task(|_| true).unwrap();
+        let run = prompt.worker(&id).unwrap();
+        run.sent();
+        match ends {
+            "handed" => assert!(run.hand_back("a new area")),
+            "failed" => run.failed("the check still fails".into()),
+            "done" => {
+                run.fold(Activity::TurnEnded { error: None });
+                run.checked(Ok(()));
+            }
+            "stopped" => prompt.stop(),
+            _ => {
+                let view = prompt.view().cut_short();
+                assert_eq!(view.state, State::Failed);
+                assert!(view.tasks[0].fix == Some(Fix::Sent) && view.planner.is_none());
+                return (0, false);
+            }
+        }
+        prompt.task_over(&id, Vec::new());
+        if !prompt.may_replan() || prompt.view().tasks[0].state != State::Failed {
+            return (0, false);
+        }
+        let first = prompt.planner_first();
+        let mut plans = 0;
+        while prompt.may_replan() {
+            prompt.take_tasks(vec![task("Lamps")]);
+            assert!(!prompt.planner_first());
+            plans += 1;
+        }
+        (plans, first)
+    }
+
+    // Only a fix its worker handed back is left out of the planner's plans;
+    // one that failed on its own is the prompt's first plan, as any is.
+    #[test]
+    fn only_a_handed_fix_is_left_out_of_the_planners_plans() {
+        assert_eq!(after_fix("handed"), (1 + REPLANS, true));
+        assert_eq!(after_fix("failed"), (REPLANS, false));
+        for ends in ["done", "stopped", "cut short"] {
+            assert_eq!(after_fix(ends), (0, false), "{ends}");
+        }
+    }
+
     #[test]
     fn a_new_plan_skips_the_tasks_it_replaces_and_replans_run_out() {
         let mut prompt = prompt();
@@ -1295,28 +1472,30 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_waits_for_the_answer_to_an_issue_its_coordinator_raised() {
+    fn a_plan_waits_for_the_answer_to_an_issue_its_planner_raised() {
         let mut prompt = prompt();
+        prompt.planning();
         let question = |issue| Question {
             question: "Which?".into(),
             choices: Vec::new(),
             issue,
         };
         let end = |prompt: &mut Prompt| {
-            prompt.coordinator.fold(Activity::TurnEnded { error: None });
+            let planner = prompt.planner().unwrap();
+            planner.fold(Activity::TurnEnded { error: None });
         };
-        prompt.ask(&Who::Coordinator, question(false));
+        prompt.ask(&Who::Planner, question(false));
         assert!(!prompt.issue_open());
         assert_eq!(prompt.planned(Plan::default()), Ok(()));
-        prompt.ask(&Who::Coordinator, question(true));
+        prompt.ask(&Who::Planner, question(true));
         assert!(prompt.take_plan().is_none(), "made before the issue");
         // Asked again without the mark, it is still the issue.
-        prompt.ask(&Who::Coordinator, question(false));
+        prompt.ask(&Who::Planner, question(false));
         assert!(prompt.issue_open());
         assert!(prompt.planned(Plan::default()).is_err());
         // Answered while the turn that raised it goes on, which has not read
         // the answer.
-        assert!(prompt.coordinator.answered());
+        assert!(prompt.planner().unwrap().answered());
         assert!(!prompt.issue_open());
         assert!(prompt.planned(Plan::default()).is_err());
         end(&mut prompt);
@@ -1328,20 +1507,50 @@ mod tests {
     #[test]
     fn a_plan_waits_until_every_answer_is_read() {
         let mut prompt = prompt();
+        prompt.planning();
         for issue in [false, true] {
             let question = Question {
                 question: "Which?".into(),
                 choices: Vec::new(),
                 issue,
             };
-            prompt.ask(&Who::Coordinator, question);
-            assert!(prompt.coordinator.answered());
+            prompt.ask(&Who::Planner, question);
+            assert!(prompt.planner().unwrap().answered());
         }
         for _ in 0..2 {
             assert!(prompt.planned(Plan::default()).is_err());
-            prompt.coordinator.fold(Activity::TurnEnded { error: None });
+            let planner = prompt.planner().unwrap();
+            planner.fold(Activity::TurnEnded { error: None });
         }
         assert_eq!(prompt.planned(Plan::default()), Ok(()));
+    }
+
+    // The coordinator's choice waits for its answers as a plan does, and
+    // the planner is no one until the prompt is passed to it.
+    #[test]
+    fn the_coordinator_sends_the_prompt_on_once_its_answers_are_read() {
+        let mut prompt = prompt();
+        assert_eq!(
+            prompt.planned(Plan::default()),
+            Err("no planner is running".into())
+        );
+        prompt.ask(
+            &Who::Coordinator,
+            Question {
+                question: "Which?".into(),
+                choices: Vec::new(),
+                issue: false,
+            },
+        );
+        assert!(prompt.coordinator.answered());
+        assert!(prompt.routed(Route::Planner(None)).is_err());
+        prompt.coordinator.fold(Activity::TurnEnded { error: None });
+        assert_eq!(prompt.routed(Route::Reply("Hi.".into())), Ok(()));
+        assert!(matches!(prompt.take_route(), Some(Route::Reply(text)) if text == "Hi."));
+        assert!(prompt.take_route().is_none());
+        prompt.planning();
+        assert_eq!(prompt.planner_id(), Some("7.plan"));
+        assert_eq!(prompt.view().planner.unwrap().title, "Planner");
     }
 
     #[test]

@@ -22,11 +22,11 @@ const VERSION_SLOT: &str = "{version}";
 const TARGET_SLOT: &str = "{target}";
 
 // The lines that open the command line's block, the web's (both of the
-// page's roles), the coordinator's, and a worker's, and the one that ends
-// any of them.
+// page's roles that read the skill), the planner's, and a worker's, and the
+// one that ends any of them.
 const CLI_BLOCK: &str = "{cli}";
 const WEB_BLOCK: &str = "{web}";
-const COORDINATOR_BLOCK: &str = "{coordinator}";
+const PLANNER_BLOCK: &str = "{planner}";
 const WORKER_BLOCK: &str = "{worker}";
 const END_BLOCK: &str = "{end}";
 
@@ -34,7 +34,7 @@ const END_BLOCK: &str = "{end}";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WebRole {
     /// Plans a prompt's tasks.
-    Coordinator,
+    Planner,
     /// Carries out one task.
     Worker,
 }
@@ -116,7 +116,7 @@ pub(crate) fn web(role: WebRole) -> String {
     let skill = variant(
         TEMPLATE,
         match role {
-            WebRole::Coordinator => Variant::Coordinator,
+            WebRole::Planner => Variant::Planner,
             WebRole::Worker => Variant::Worker,
         },
     );
@@ -133,13 +133,13 @@ pub(crate) fn web(role: WebRole) -> String {
 enum Variant {
     Cli,
     Web,
-    Coordinator,
+    Planner,
     Worker,
 }
 
 impl Variant {
     fn keeps(self, block: Self) -> bool {
-        block == self || (block == Self::Web && matches!(self, Self::Coordinator | Self::Worker))
+        block == self || (block == Self::Web && matches!(self, Self::Planner | Self::Worker))
     }
 }
 
@@ -151,7 +151,7 @@ fn variant(template: &str, keep: Variant) -> String {
         match line {
             CLI_BLOCK => block = Some(Variant::Cli),
             WEB_BLOCK => block = Some(Variant::Web),
-            COORDINATOR_BLOCK => block = Some(Variant::Coordinator),
+            PLANNER_BLOCK => block = Some(Variant::Planner),
             WORKER_BLOCK => block = Some(Variant::Worker),
             END_BLOCK => block = None,
             _ if block.is_none_or(|block| keep.keeps(block)) => {
@@ -366,9 +366,9 @@ mod tests {
 
     #[test]
     fn a_variant_keeps_its_own_blocks_and_the_shared_lines() {
-        let template = "a\n{cli}\nb\n{web}\nc\n{coordinator}\ne\n{worker}\nf\n{end}\nd\n";
+        let template = "a\n{cli}\nb\n{web}\nc\n{planner}\ne\n{worker}\nf\n{end}\nd\n";
         assert_eq!(variant(template, Variant::Cli), "a\nb\nd\n");
-        assert_eq!(variant(template, Variant::Coordinator), "a\nc\ne\nd\n");
+        assert_eq!(variant(template, Variant::Planner), "a\nc\ne\nd\n");
         assert_eq!(variant(template, Variant::Worker), "a\nc\nf\nd\n");
     }
 
@@ -376,7 +376,7 @@ mod tests {
     fn each_web_skill_names_its_tools_and_no_command() {
         let roles = [
             (
-                WebRole::Coordinator,
+                WebRole::Planner,
                 ["`docs`", "`plan`", "`ask`"].as_slice(),
                 "`done`",
             ),
@@ -397,7 +397,7 @@ mod tests {
             for marker in [
                 CLI_BLOCK,
                 WEB_BLOCK,
-                COORDINATOR_BLOCK,
+                PLANNER_BLOCK,
                 WORKER_BLOCK,
                 END_BLOCK,
                 VERSION_SLOT,
