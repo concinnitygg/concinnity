@@ -66,6 +66,11 @@
   box-shadow: 0 14px 30px -22px var(--shadow);
 }
 
+/* What came of it is what is read now. */
+.run-message.is-over h2 {
+  color: var(--text-dim);
+}
+
 /* Held at the top of the page while its agents work, under the application where
    that is over it. */
 .run-message.is-held {
@@ -126,12 +131,69 @@
   display: flex;
   flex-basis: 100%;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
+}
+
+/* The quiet line under what it says, or all there is. */
+.run-line {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
   color: var(--text-dim);
   font-size: 13px;
+}
+
+/* What the agents say to the person. */
+.reply p {
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.reply p.is-cut {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+}
+
+.reply .strip-link {
+  margin-left: -6px;
+}
+
+/* A question asked where there is no application yet, and its answer. */
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.chat-asked {
+  align-self: flex-end;
+  max-width: 80%;
+  max-height: 30vh;
+  padding: 8px 14px;
+  overflow-y: auto;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--surface-raised);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.chat-reply {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.chat-reply .reply {
+  flex: 1;
+  min-width: 0;
 }
 
 /* All of it is read, on a second line where the page is narrow. */

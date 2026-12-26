@@ -2,15 +2,17 @@
 // the question, the prompt that answers it, and what it can start from. In a
 // folder that is no place for apps, or with none open, it asks for one first.
 // A prompt sent from it is shown here until its plan names the application:
-// alone while it goes on, and over the question once it ended with none.
+// alone while it goes on, and once it ended with none over the question, or when it
+// was only answered as a chat over the prompt.
 
 import type { ReactNode, RefObject } from "react";
+import { Chat } from "../components/Chat";
 import { FolderNeeded } from "../components/FolderNeeded";
 import { RunSection } from "../components/RunSection";
 import { SessionNotices } from "../components/SessionNotices";
 import { SessionPanel } from "../components/SessionPanel";
 import { Wizard } from "../components/Wizard";
-import { isLive, type RunView } from "../state/agent";
+import { isLive, onlyAnswered, replyOf, type RunView } from "../state/agent";
 import type { Draft } from "../state/drafts";
 import { useHeldHeight } from "./useHeldHeight";
 import type { Prompt } from "./usePrompt";
@@ -23,6 +25,7 @@ export function NewView({
   bar,
   prompt,
   run,
+  earlier,
   pointed,
   onRetried,
   draft,
@@ -39,6 +42,8 @@ export function NewView({
   // The folder's latest prompt, when it asks for an application that is not
   // made, or null.
   run: RunView | null;
+  // Those before it that ended with none.
+  earlier: RunView[];
   // Holds the question an agent asks, or how the prompt ended, for what leads to
   // it.
   pointed: RefObject<HTMLElement | null>;
@@ -51,16 +56,37 @@ export function NewView({
   onCue: () => void;
 }) {
   const live = run !== null && isLive(run.state);
+  const reply = run && !homeless && onlyAnswered(run) ? replyOf(run) : null;
   return (
     <div className="stage is-new">
       <SessionNotices session={control.session} failed={control.failed} />
       <SessionPanel control={control} />
-      {run && <RunSection key={run.id} pointed={pointed} prompt={prompt} run={run} stops onRetried={onRetried} />}
+      {run && reply === null && (
+        <RunSection
+          key={run.id}
+          pointed={pointed}
+          prompt={prompt}
+          run={run}
+          stops
+          earlier={earlier}
+          onRetried={onRetried}
+        />
+      )}
       {live ? null : homeless ? (
         <FolderNeeded why={why} />
       ) : (
         <div className="new">
           <h2>What do you want to make?</h2>
+          {run && reply !== null && (
+            <Chat
+              key={run.id}
+              run={run}
+              reply={reply}
+              earlier={earlier}
+              failed={prompt.agent.failedOn(run)}
+              onDismiss={() => void prompt.agent.dismiss(run)}
+            />
+          )}
           <HeldBar>{bar}</HeldBar>
           <Wizard draft={draft} onDraft={onDraft} onCue={onCue} />
         </div>

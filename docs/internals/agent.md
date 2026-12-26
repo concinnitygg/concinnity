@@ -118,9 +118,9 @@ application asked for.
    them run at once, up to `agent_workers` (default 4, at most 50).
 4. When the last task is done, a plan that asked for it is followed by the
    [polish task](#the-polish-task), and then the prompt is done. Its summary
-   is the one task's summary, or each task's title and summary in a line. Its
-   decisions are the workers', with repeats dropped. The coordinator has no
-   closing turn.
+   is the one task's summary, or each task's title and summary, each on its own
+   line. Its decisions are the workers', with repeats dropped. The coordinator
+   has no closing turn.
 
 A task that fails starts a new coordinator, which may plan again (see
 [When a task fails](#when-a-task-fails)).
@@ -810,11 +810,10 @@ was cut short left to be put back.
 The page folds `agent` feed events in `apps/web/src/state/agent.ts`, keyed by
 prompt and revision, and draws a run in `RunSection.tsx`:
 
-- The prompt's text at the head (`RunMessage.tsx`), with the time since it was
-  sent (`RunTime.tsx`), counted from the run's `started`. Once it
-  has ended the time is how long it took. While it runs the head stays in view as
-  the page scrolls, under the application's row, and a long prompt is cut to two
-  lines until opened.
+- The prompt's text at the head (`RunMessage.tsx`), cut to two lines until
+  opened when it is long. While it runs the head has the time since it was sent
+  (`RunTime.tsx`), counted from the run's `started`, and stays in view as the
+  page scrolls, under the application's row.
 - While it runs, its agents under that (`CrewView.tsx`, from `state/crew.ts`). A
   line counts the agents, tasks done and tokens used. The coordinator has a card
   under that for as long as the prompt runs: what it does while it plans, and
@@ -848,18 +847,23 @@ prompt and revision, and draws a run in `RunSection.tsx`:
 - A question from any agent is asked over the cards (`AskPanel.tsx`), naming the
   task that asks, with the answers it offers and a field for another;
   `agent/answer` names it by `task`.
-- Once the prompt has ended, one quiet line under its text, in the same box
-  (`RunEnded.tsx`), the same however it ended: how it ended, the files changed, the tokens used ("12.4k tokens")
-  and, of one that went well, its summary. A failure is said in plain words
-  (`failureText`: interrupted, stopped at its token limit, or did not finish),
-  never in red, with Try again, which sends the prompt again about the same
-  application. Undo is offered only while it would work: the server lists each
-  kept run with the files of it that `changed_since`, and the line then says
-  which changed in place of the button. An undo that is refused all the same
-  says why on the line itself, in place of the result. The line opens to what
-  the server said in full, the problems noted elsewhere and the tasks. Closing
-  the line is kept with the prompt's record (`agent/dismiss`): the prompt is
-  then only among the earlier ones on its application's page.
+- Once the prompt has ended, what came of it, under its text in the same box
+  (`RunEnded.tsx`). First what the agents say to the person (`replyOf`: the
+  run's `summary`, of a run that went well), as they wrote it, cut to eight
+  lines until opened (`Reply.tsx`). Then one quiet line: the files changed, how
+  long it took and, unless it went well, how it ended. A failure is said in
+  plain words (`failureText`: interrupted, stopped at its token limit, or did
+  not finish), never in red, with Try again, which sends the prompt again about
+  the same application. Undo is offered only while it would work: the server
+  lists each kept run with the files of it that `changed_since`, and the line
+  then says which changed in place of the button. An undo that is refused all
+  the same says why on the line itself, in place of the result. The line's
+  Details open to what the server said of a failure, the problems noted
+  elsewhere, the tokens used ("12.4k tokens") and the tasks. A prompt that was
+  only answered (`onlyAnswered`: no task, nothing changed) has no line and no
+  Details, only the reply. Closing any of these is kept with the prompt's record
+  (`agent/dismiss`): the prompt is then only among the earlier ones on its
+  application's page.
 - The moves between these (`views/useMoves.ts`): a prompt sent from a bar goes
   from there to the head of its run (`state/flight.ts`), each agent comes out
   of the coordinator as its branch is drawn, and what stays slides to its new
@@ -920,7 +924,11 @@ what its coordinator asks, and on the home page too. Once named, the page goes t
 the application's, if the person has not left it meanwhile; which run it waits
 for is kept in the tab, so a reload loses nothing. A run that ended with no
 application stays over the form, with the words that were sent, until it is
-closed or another is sent. With no folder open, the page asks for one first.
+closed or another is sent. One that was only answered reads as a chat instead
+(`Chat.tsx`), between the question and the bar, so the bar takes the next
+message. Those before it, back to one that was closed or that made an
+application (`earlierUnmade`), are folded in a line over it. With no folder
+open, the page asks for one first.
 
 While no provider can run a prompt, a setup dialog opens over the page
 (`SetupDialog.tsx`, with `state/setup.ts`). It holds only what is the person's
@@ -953,9 +961,9 @@ one line in place of the prompt for a new application (`FolderNeeded.tsx`),
 with the folder picker and a link to the Folders settings. A folder fit for
 apps shows nothing about folders.
 
-The home page of a folder with no application, there or archived, and no run to
-show, is the page for a new application. It takes no focus by itself, so the
-setup dialog keeps it.
+The home page of a folder with no application, there or archived, is the page for
+a new application, unless it has a run to show that page does not. It takes no
+focus by itself, so the setup dialog keeps it.
 
 What is typed in a prompt bar and not sent is kept (`state/drafts.ts`), by
 folder and by what the bar is about, with what was picked for a new

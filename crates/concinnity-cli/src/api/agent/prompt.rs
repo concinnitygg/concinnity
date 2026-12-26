@@ -844,7 +844,7 @@ impl Prompt {
                         None => t.title.clone(),
                     })
                     .collect();
-                (!lines.is_empty()).then(|| lines.join(" "))
+                (!lines.is_empty()).then(|| lines.join("\n"))
             }
         };
         self.end = Some(State::Done);
@@ -1013,7 +1013,7 @@ mod tests {
         assert_eq!(
             view.summary.as_deref(),
             Some(
-                "Market: made assets/areas/market/market.jsonl Lamps: made assets/areas/lamps/lamps.jsonl"
+                "Market: made assets/areas/market/market.jsonl\nLamps: made assets/areas/lamps/lamps.jsonl"
             )
         );
         assert_eq!(view.decisions, ["warm light"]);
@@ -1191,7 +1191,7 @@ mod tests {
         assert_eq!(view.tasks[2].state, State::Failed);
         assert_eq!(
             view.summary.as_deref(),
-            Some("Market: made the market Lamps: made the lamps")
+            Some("Market: made the market\nLamps: made the lamps")
         );
     }
 

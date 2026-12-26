@@ -4,11 +4,14 @@ import {
   blocked,
   claimText,
   earlierRuns,
+  earlierUnmade,
   foldRuns,
   goneRunOf,
   isLive,
+  onlyAnswered,
   ownRunOf,
   pickedProvider,
+  replyOf,
   resultDetail,
   resultLine,
   runWait,
@@ -25,7 +28,6 @@ import {
   nextStep,
   pathsKey,
   withSetting,
-  SUMMARY_CHARS,
   worthShowing,
   type AgentStatus,
   type Provider,
@@ -149,46 +151,69 @@ describe("worthShowing", () => {
 });
 
 describe("resultLine", () => {
-  it("says how a run ended, what it changed and cost, and its summary cut to fit", () => {
-    const files = [
-      { path: "app.jsonl", change: "changed" as const },
-      { path: "hall.jsonl", change: "added" as const },
-    ];
-    const done = run("1", 5, {
-      state: "done",
-      files,
-      spend: { tokens: 12_640 },
-      summary: "Added a hall\n  with two lamps.",
-    });
-    expect(resultLine(done)).toBe("Done \u00b7 2 files changed \u00b7 12.6k tokens \u00b7 Added a hall with two lamps.");
-    const long = resultLine(run("2", 5, { state: "done", summary: "y".repeat(400) }));
-    expect(long).toBe(`Done \u00b7 ${"y".repeat(SUMMARY_CHARS - 3)}...`);
-    const stopped = run("3", 5, { state: "stopped", files: files.slice(1), undoable: true });
-    expect(resultLine(stopped)).toBe("1 file changed");
-    expect(resultLine(run("4", 5, { state: "stopped", spend: { tokens: 900 } }))).toBe("Stopped \u00b7 900 tokens");
+  const files = [
+    { path: "app.jsonl", change: "changed" as const },
+    { path: "hall.jsonl", change: "added" as const },
+  ];
+
+  it("says what a run changed and how long it took, and how it ended unless well", () => {
+    const done = run("1", 5, { state: "done", files, ended: 160_001, spend: { tokens: 12_640 }, summary: "Added a hall." });
+    expect(resultLine(done)).toBe("2 files changed \u00b7 2m 40s");
+    expect(resultLine(run("2", 5, { state: "done" }))).toBe("No files changed");
+    expect(resultLine(run("3", 5, { state: "stopped", files: files.slice(1) }))).toBe("Stopped \u00b7 1 file changed");
+    expect(resultLine(run("4", 5, { state: "stopped" }))).toBe("Stopped");
   });
 
-  it("says a run left problems elsewhere uncooked, and lists them in full", () => {
+  it("counts the problems left elsewhere, which are listed in full with what no app uses", () => {
     const left = run("4", 5, {
       state: "done",
+      files: files.slice(1),
       summary: "Added a market.",
       elsewhere: ["scenes/mine.jsonl:1: Prop 'Prop#0': mesh 'cone' not found"],
       elsewhere_count: 1,
+      unused: ["assets/areas/car", "assets/areas/coins"],
     });
-    expect(resultLine(left)).toBe("Done \u00b7 not cooked: 1 problem elsewhere \u00b7 Added a market.");
+    expect(resultLine(left)).toBe("1 file changed \u00b7 not cooked: 1 problem elsewhere");
+    expect(resultLine({ ...left, elsewhere_count: 120 })).toMatch(/120 problems elsewhere$/);
     expect(resultDetail(left)).toBe(
-      "Added a market.\n\nNot cooked, as these are left elsewhere:\nscenes/mine.jsonl:1: Prop 'Prop#0': mesh 'cone' not found",
+      "Not cooked, as these are left elsewhere:\nscenes/mine.jsonl:1: Prop 'Prop#0': mesh 'cone' not found\n\n" +
+        "Not used by any current app: assets/areas/car, assets/areas/coins",
     );
     expect(resultDetail(run("5", 5, { state: "done" }))).toBeUndefined();
-    const unused = run("7", 5, { state: "done", unused: ["assets/areas/car", "assets/areas/coins"] });
-    expect(resultLine(unused)).toBe("Done");
-    expect(resultDetail(unused)).toBe("Not used by any current app: assets/areas/car, assets/areas/coins");
-    const many = run("6", 5, {
-      state: "done",
-      elsewhere: [...Array.from({ length: 50 }, (_, i) => `problem ${i}`), "and 70 more"],
-      elsewhere_count: 120,
-    });
-    expect(resultLine(many)).toBe("Done \u00b7 not cooked: 120 problems elsewhere");
+  });
+});
+
+describe("replyOf", () => {
+  const said = run("1", 5, { state: "done", summary: " It's Space.\nW works too. " });
+
+  it("is all a run that went well says, and the detail of any other", () => {
+    expect(replyOf(said)).toBe("It's Space.\nW works too.");
+    expect(resultDetail(said)).toBeUndefined();
+    const undone = run("2", 5, { state: "undone", summary: "Added a lamp." });
+    expect(replyOf(undone)).toBeNull();
+    expect(resultDetail(undone)).toBe("Added a lamp.");
+    expect(replyOf(run("3", 5, { state: "done", summary: " " }))).toBeNull();
+  });
+
+  it("is all there is of a run that planned and changed nothing", () => {
+    expect(onlyAnswered(said)).toBe(true);
+    expect(onlyAnswered({ ...said, summary: null })).toBe(false);
+    expect(onlyAnswered({ ...said, state: "failed" })).toBe(false);
+    expect(onlyAnswered({ ...said, tasks: [task("1.1", "Look")] })).toBe(false);
+    expect(onlyAnswered({ ...said, files: [{ path: "app.jsonl", change: "changed" }] })).toBe(false);
+  });
+});
+
+describe("earlierUnmade", () => {
+  it("lists what was asked before for a new application, back to what was closed or made one", () => {
+    const asked = (id: string, more: Partial<RunView> = {}) => run(id, 1, { new: true, state: "done", ...more });
+    const ids = (runs: RunView[], shown: RunView | null) => earlierUnmade(runs, shown).map((one) => one.id);
+    const runs = [asked("5"), asked("4"), asked("3", { state: "stopped" }), asked("2", { dismissed: true }), asked("1")];
+    expect(ids(runs, runs[0])).toEqual(["4", "3"]);
+    expect(ids(runs, runs[4])).toEqual([]);
+    expect(ids(runs, null)).toEqual([]);
+    const made = [asked("3"), asked("2", { app: "pong.jsonl" }), asked("1")];
+    expect(ids(made, made[0])).toEqual([]);
   });
 });
 

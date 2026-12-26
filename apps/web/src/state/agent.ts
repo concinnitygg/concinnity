@@ -4,6 +4,7 @@
 // coordinator that plans its tasks, and the tasks, several at once where the
 // plan lets them.
 
+import { fmtUptime } from "../utils";
 import type { Offers } from "./models";
 
 export type RunState =
@@ -407,14 +408,39 @@ export function earlierRuns(runs: RunView[], shown: RunView | null, file: string
   return own.filter((run) => runs.indexOf(run) >= from && !isLive(run.state));
 }
 
-// What a run or a task changed and used, in a few words.
-export function tallyText({ files, spend }: Pick<TaskView, "files" | "spend">): string {
-  const n = files.length;
-  return [n > 0 && (n === 1 ? "1 file" : `${n} files`), spendText(spend)].filter(Boolean).join(" \u00b7 ");
+// The prompts for a new application that ended with none, right before `shown`,
+// one more such, in a folder's with the newest first: what was said on the page
+// that asks for one, back to where the user closed it.
+export function earlierUnmade(runs: RunView[], shown: RunView | null): RunView[] {
+  if (!shown) return [];
+  const before = runs.slice(runs.indexOf(shown) + 1);
+  const end = before.findIndex((run) => !run.new || run.app !== undefined || run.dismissed);
+  return end < 0 ? before : before.slice(0, end);
 }
 
-// The longest summary a finished run's line shows.
-export const SUMMARY_CHARS = 140;
+// What a run or a task changed and used, in a few words.
+export function tallyText({ files, spend }: Pick<TaskView, "files" | "spend">): string {
+  return [filesText(files), spendText(spend)].filter(Boolean).join(" \u00b7 ");
+}
+
+// How many files changed, or nothing when none did.
+export function filesText(files: FileChange[]): string {
+  if (files.length === 0) return "";
+  return files.length === 1 ? "1 file" : `${files.length} files`;
+}
+
+// What a run that went well says to the user, in full, or null. What one that
+// did not says is no reply: its work may not be there.
+export function replyOf(run: RunView): string | null {
+  return run.state === "done" ? run.summary?.trim() || null : null;
+}
+
+// Whether a run only answered: it made no plan and left nothing to tell of but
+// its reply.
+export function onlyAnswered(run: RunView): boolean {
+  const did = (run.tasks?.length ?? 0) + run.files.length + run.elsewhere_count + (run.unused?.length ?? 0);
+  return did === 0 && run.error === null && replyOf(run) !== null;
+}
 
 // Why a run that failed did, in plain words that blame no one: what the
 // server says of it is kept for the detail.
@@ -434,25 +460,17 @@ export function taskFailureText(error: string | null): string {
   return "It didn't finish";
 }
 
-// A finished run in one line: how it ended, what it changed and used, and,
-// of one that went well, what it said, cut to fit. A run that failed says so
-// in plain words, with what its server said left to the detail. A run the
-// user stopped needs no word on how it ended, but where it left nothing.
+// A finished run in one line under its reply: how it ended, unless it went well,
+// what it changed and how long it took. A run that failed says so in plain
+// words, with what its server said left to the detail.
 export function resultLine(run: RunView): string {
-  const failed = run.state === "failed";
-  const n = run.files.length;
-  const parts = run.state === "stopped" && n > 0 ? [] : [failed ? failureText(run.error) : stateLabel(run.state)];
-  if (n > 0) parts.push(n === 1 ? "1 file changed" : `${n} files changed`);
-  const spend = spendText(run.spend);
-  if (spend) parts.push(spend);
+  const files = filesText(run.files);
+  const parts = [files ? `${files} changed` : run.state === "done" && "No files changed"];
+  if (run.state !== "done") parts.unshift(run.state === "failed" ? failureText(run.error) : stateLabel(run.state));
   const left = run.elsewhere_count;
   if (left > 0) parts.push(`not cooked: ${left === 1 ? "1 problem" : `${left} problems`} elsewhere`);
-  const said = failed ? null : (run.error ?? run.summary);
-  if (said) {
-    const line = said.replace(/\s+/g, " ").trim();
-    parts.push(line.length > SUMMARY_CHARS ? `${line.slice(0, SUMMARY_CHARS - 3).trimEnd()}...` : line);
-  }
-  return parts.join(" \u00b7 ");
+  if (run.ended !== null) parts.push(fmtUptime(run.ended - run.started));
+  return parts.filter(Boolean).join(" \u00b7 ");
 }
 
 // The files of `paths` named in a few words: the first, and how many more.
@@ -478,11 +496,11 @@ export function undoRefused(why: string): string | null {
   return `Nothing was undone, as ${namedFiles(since[1].split(", "))} changed after this change was made`;
 }
 
-// The run's result in full, behind its line: its error or summary, each
-// problem the check found that is not the run's, which keep the application
-// from cooking, and what no app uses.
+// What a run's reply and its line leave unsaid: its error, or the summary of one
+// whose summary is no reply, each problem the check found that is not the run's,
+// which keep the application from cooking, and what no app uses.
 export function resultDetail(run: RunView): string | undefined {
-  const said = run.error ?? run.summary;
+  const said = run.error ?? (replyOf(run) === null ? run.summary : null);
   const parts = said ? [said] : [];
   if (run.elsewhere.length > 0) {
     parts.push(["Not cooked, as these are left elsewhere:", ...run.elsewhere].join("\n"));
