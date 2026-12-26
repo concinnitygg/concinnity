@@ -1,7 +1,11 @@
 //! Claude Code, driven with `-p` and JSON lines both ways: user messages in, its
-//! events out. It runs with its file tools alone, confined to the project, no
-//! permission prompts, none of the user's settings, plugins or MCP servers,
-//! and only the server's tools beside its own.
+//! events out. It runs with the server's tools alone: none of its own, and none
+//! of the user's settings, plugins or MCP servers.
+//!
+//! It is started in an empty folder, not in the project, and attaches no files
+//! to a message. It would otherwise add to its first request the file an `@`
+//! and a path name, and what git says of the folder it is in, neither of which
+//! the server could refuse.
 //!
 //! What it is told at its start goes in files in the run's folder, not on its
 //! command line: the token there would show in a process list, and the brief
@@ -9,6 +13,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -17,11 +22,9 @@ use serde_json::{Value, json};
 
 use super::offers::{Level, Model, Offers};
 use super::{
-    Activity, Adapter, Brief, Done, FileStep, Files, Launch, Permit, Provider, Read, SEARCHING,
-    SERVER_NAME, Setup, TOOL_TIME, Wants, file_step, step,
+    Activity, Adapter, Brief, Done, Launch, Provider, Read, SERVER_NAME, Setup, TOOL_TIME, step,
 };
 use crate::api::agent::locate::{self, Login};
-use crate::api::agent::tools::Role;
 
 // What installs it on this machine.
 #[cfg(windows)]
@@ -60,7 +63,6 @@ pub(super) const PROVIDER: Provider = Provider {
     ],
     offers,
     efforts: &["low", "medium", "high", "xhigh", "max"],
-    files: Files::Own,
     adapter: |folder| Box::new(Claude::new(folder)),
 };
 
@@ -182,14 +184,6 @@ fn parse_model(model: &Value, fast: bool) -> Option<Model> {
     })
 }
 
-// The file tools of its own each role is given: the coordinator only reads.
-fn builtins(role: Role) -> &'static [&'static str] {
-    match role {
-        Role::Coordinator => &["Read", "Glob", "Grep"],
-        Role::Worker => &["Read", "Write", "Edit", "Glob", "Grep"],
-    }
-}
-
 // The result subtype of a turn that went as it should.
 const SUCCESS: &str = "success";
 
@@ -197,6 +191,11 @@ const SUCCESS: &str = "success";
 const MCP_CONFIG: &str = "mcp.json";
 const SYSTEM: &str = "system.md";
 const SETTINGS: &str = "settings.json";
+// The empty folder it is started in.
+const EMPTY: &str = "empty";
+
+// Keeps it from adding the files a message names with `@` to its request.
+const NO_ATTACHMENTS: (&str, &str) = ("CLAUDE_CODE_DISABLE_ATTACHMENTS", "1");
 
 /// Claude Code's adapter, for a run in `folder`.
 pub(in crate::api::agent) struct Claude {
@@ -210,12 +209,6 @@ pub(in crate::api::agent) struct Claude {
     // The last message counted: one comes as several lines, each with all it
     // used.
     counted: Option<String>,
-    // The input of each tool it asks to run, by its request, which an
-    // allowed answer sends back.
-    asking: Vec<(String, Value)>,
-    // Each write it asked leave for whose result has not come: the tool
-    // use, and the request.
-    writing: Vec<(String, String)>,
     // Whether a turn has been started and has not ended.
     busy: bool,
     // Messages waiting for the turn going on to end, in order.
@@ -229,8 +222,6 @@ impl Claude {
             settled: 0,
             turn: 0,
             counted: None,
-            asking: Vec::new(),
-            writing: Vec::new(),
             busy: false,
             held: VecDeque::new(),
         }
@@ -249,7 +240,8 @@ impl Claude {
                 }
                 Some("tool_use") => {
                     let name = block["name"].as_str().unwrap_or_default();
-                    read.push(Activity::Step(self.step(name, &block["input"])));
+                    let name = server_tool(name).unwrap_or(name);
+                    read.push(Activity::Step(step(name, &block["input"], &self.folder)));
                 }
                 _ => {}
             }
@@ -317,6 +309,8 @@ impl Adapter for Claude {
         write_private(&system, &brief.system)?;
         let settings = dir.join(SETTINGS);
         write_private(&settings, &settings_file(brief))?;
+        let empty = dir.join(EMPTY);
+        fs::create_dir_all(&empty)?;
         let mut args: Vec<OsString> = [
             "-p",
             "--input-format",
@@ -327,18 +321,13 @@ impl Adapter for Claude {
             "--restricted",
             "--disable-slash-commands",
             "--no-session-persistence",
-            // Each write no rule allows comes to the server, which answers it
-            // from the task's claim.
-            "--permission-prompts",
-            "host",
-            "--permission-prompt-tool",
-            "stdio",
             "--strict-mcp-config",
+            // None of its own.
             "--tools",
+            "",
         ]
         .map(OsString::from)
         .into();
-        args.push(builtins(brief.role).join(",").into());
         // `--restricted` ignores the user's settings, not these.
         for (flag, file) in [
             ("--mcp-config", mcp),
@@ -358,6 +347,8 @@ impl Adapter for Claude {
         }
         Ok(Launch {
             args,
+            env: &[NO_ATTACHMENTS],
+            folder: Some(empty),
             ..Launch::default()
         })
     }
@@ -374,32 +365,10 @@ impl Adapter for Claude {
         Vec::new()
     }
 
-    fn permit(&mut self, request: &str, refusal: Option<&str>) -> Vec<String> {
-        let at = self.asking.iter().position(|(id, _)| id == request);
-        let input = at.map_or(Value::Null, |at| self.asking.swap_remove(at).1);
-        let answer = match refusal {
-            None => json!({ "behavior": "allow", "updatedInput": input }),
-            Some(why) => json!({ "behavior": "deny", "message": why }),
-        };
-        vec![
-            json!({
-                "type": "control_response",
-                "response": { "subtype": "success", "request_id": request, "response": answer },
-            })
-            .to_string(),
-        ]
-    }
-
     fn read(&mut self, line: &str) -> Read {
         let Ok(line) = serde_json::from_str::<Value>(line) else {
             return Read::default();
         };
-        if line["type"] == "control_request" {
-            return Read {
-                permits: self.asked(line).into_iter().collect(),
-                ..Read::default()
-            };
-        }
         let activities = self.activities(&line);
         let replies = if line["type"] == "result" {
             self.busy = false;
@@ -408,9 +377,8 @@ impl Adapter for Claude {
             Vec::new()
         };
         Read {
-            done: self.done(&line),
+            activities,
             replies,
-            ..activities.into()
         }
     }
 }
@@ -435,49 +403,12 @@ impl Claude {
         ]
     }
 
-    // What its request `line` asks leave to do, its input kept for the answer.
-    fn asked(&mut self, mut line: Value) -> Option<Permit> {
-        let id = line["request_id"].as_str()?.to_string();
-        let request = &mut line["request"];
-        if request["subtype"] != "can_use_tool" {
-            return None;
-        }
-        let input = request["input"].take();
-        let wants = wants(request["tool_name"].as_str().unwrap_or_default(), &input);
-        if let (Wants::Write(_), Some(tool_use)) = (&wants, request["tool_use_id"].as_str()) {
-            self.writing.push((tool_use.to_string(), id.clone()));
-        }
-        // It waits on each answer, so only the last ask can be open.
-        self.asking.clear();
-        self.asking.push((id.clone(), input));
-        Some(Permit { request: id, wants })
-    }
-
-    // The requests of the writes whose results `line` brings: each has run,
-    // whether or not it wrote.
-    fn done(&mut self, line: &Value) -> Vec<String> {
-        if line["type"] != "user" {
-            return Vec::new();
-        }
-        let results = line["message"]["content"].as_array();
-        let mut done = Vec::new();
-        for block in results.into_iter().flatten() {
-            let tool_use = block["tool_use_id"].as_str();
-            let at = self.writing.iter().position(|(id, _)| {
-                block["type"] == "tool_result" && Some(id.as_str()) == tool_use
-            });
-            if let Some(at) = at {
-                done.push(self.writing.swap_remove(at).1);
-            }
-        }
-        done
-    }
-
-    // What any other line it wrote says it did.
+    // What a line it wrote says it did.
     fn activities(&mut self, line: &Value) -> Vec<Activity> {
         match (line["type"].as_str(), line["subtype"].as_str()) {
             (Some("system"), Some("permission_denied")) => {
-                vec![Activity::Step(refused(line["tool_name"].as_str()))]
+                let tool = line["tool_name"].as_str().unwrap_or("a tool");
+                vec![Activity::Step(format!("Refused {tool}"))]
             }
             (Some("assistant"), _) => {
                 let message = &line["message"];
@@ -494,39 +425,6 @@ impl Claude {
             },
             _ => Vec::new(),
         }
-    }
-}
-
-// What running its own `tool` with `input` asks, in the server's terms.
-fn wants(tool: &str, input: &Value) -> Wants {
-    match tool {
-        "Read" | "Glob" | "Grep" => Wants::Read,
-        "Write" | "Edit" => Wants::Write(input["file_path"].as_str().map(str::to_string)),
-        other => Wants::Other(other.to_string()),
-    }
-}
-
-impl Claude {
-    // The step a call of its tool `name` with `input` is.
-    fn step(&self, name: &str, input: &Value) -> String {
-        let file = input["file_path"].as_str();
-        match name {
-            "Read" => file_step(FileStep::Reading, file, &self.folder),
-            "Write" => file_step(FileStep::Writing, file, &self.folder),
-            "Edit" => file_step(FileStep::Editing, file, &self.folder),
-            "Glob" | "Grep" => SEARCHING.to_string(),
-            name => step(server_tool(name).unwrap_or(name), input, &self.folder),
-        }
-    }
-}
-
-// The step a refused call of its `tool` is. It may read anything in the folder it
-// works in, so a read is only ever refused outside it, which does no harm.
-fn refused(tool: Option<&str>) -> String {
-    match tool {
-        Some("Glob" | "Grep") => "Skipped a search outside the app".to_string(),
-        Some("Read") => "Skipped a file outside the app".to_string(),
-        tool => format!("Refused {}", tool.unwrap_or("a tool")),
     }
 }
 
@@ -557,12 +455,10 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
     crate::per_user::write_private(path, text.as_bytes())
 }
 
-// The settings that hold what it may run and write, given the server's
-// `tools`.
+// The settings that hold what it may run.
 fn settings_file(brief: &Brief) -> String {
-    let tools = brief.role.tools(Files::Own);
     let mut settings = json!({
-        "permissions": { "allow": allowed(&tools), "deny": denied() },
+        "permissions": { "allow": allowed(brief.role.tools()) },
     });
     if let Some(speed) = &brief.choice.speed {
         settings["fastMode"] = json!(speed == FAST);
@@ -573,24 +469,11 @@ fn settings_file(brief: &Brief) -> String {
     settings.to_string()
 }
 
-// The tools the agent runs without asking: the server's. No rule allows a
-// write, so each one asks the server, which allows it where the task's claim
-// holds the file.
+// The server's `tools`, which it runs without asking.
 fn allowed(tools: &[&str]) -> Vec<String> {
     tools
         .iter()
         .map(|tool| format!("mcp__{SERVER_NAME}__{tool}"))
-        .collect()
-}
-
-// Writes refused whatever else allows them: hidden entries, which the journal
-// does not note. Claude Code 2.1.347 refused each of these, `Write` included,
-// in a probe. It also refused a write through a symlink that leads out of the
-// folder it runs in, which the journal does not follow either.
-fn denied() -> Vec<String> {
-    ["**/.*", "**/.*/**"]
-        .into_iter()
-        .flat_map(|path| [format!("Edit({path})"), format!("Write({path})")])
         .collect()
 }
 
@@ -639,15 +522,14 @@ mod tests {
     use crate::api::agent::tools::Role;
 
     // Lines as Claude Code 2.1.347 wrote them, trimmed to the fields read.
-    const INIT: &str = r#"{"type":"system","subtype":"init","tools":["Edit","Glob","Grep","Read","Write"],"apiKeySource":"none","permissionMode":"default"}"#;
-    const WRITE: &str = r#"{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"thinking","thinking":""},{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"/p/hi.jsonl","content":"[]"}}],"usage":{"input_tokens":2,"cache_creation_input_tokens":4620,"cache_read_input_tokens":4534,"output_tokens":17}}}"#;
+    const INIT: &str = r#"{"type":"system","subtype":"init","tools":["mcp__concinnity__read"],"apiKeySource":"none","permissionMode":"default"}"#;
+    const WRITE: &str = r#"{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"thinking","thinking":""},{"type":"tool_use","id":"t1","name":"mcp__concinnity__write","input":{"path":"/p/hi.jsonl","content":"[]"}}],"usage":{"input_tokens":2,"cache_creation_input_tokens":4620,"cache_read_input_tokens":4534,"output_tokens":17}}}"#;
     const SAID: &str = r#"{"type":"assistant","message":{"id":"m3","role":"assistant","content":[{"type":"text","text":"Added a lamp.\n"}],"usage":{"input_tokens":2,"cache_creation_input_tokens":148,"cache_read_input_tokens":9154,"output_tokens":4}}}"#;
     const DOCS: &str = r#"{"type":"assistant","message":{"id":"m1","role":"assistant","usage":{"input_tokens":2,"cache_creation_input_tokens":4620,"cache_read_input_tokens":4534,"output_tokens":17},"content":[{"type":"tool_use","id":"t2","name":"mcp__concinnity__docs","input":{"topics":["PointLight"]}}]}}"#;
     const DENIED: &str = r#"{"type":"system","subtype":"permission_denied","tool_name":"Write","tool_use_id":"t3","decision_reason":"no approval surface"}"#;
     const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"done","modelUsage":{"claude-haiku-5-5":{"inputTokens":4,"outputTokens":83,"cacheReadInputTokens":13688,"cacheCreationInputTokens":4768}}}"#;
     const LIMITED: &str = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}"#;
     const ALLOWED: &str = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}"#;
-    const ASKS: &str = r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"/p/a.jsonl","content":"[]\n"},"tool_use_id":"t4"}}"#;
 
     fn claude() -> Claude {
         Claude::new(Path::new("/p"))
@@ -705,15 +587,6 @@ mod tests {
             claude.read(DENIED).activities,
             [Activity::Step("Refused Write".into())]
         );
-        for (tool, step) in [
-            ("Grep", "Skipped a search outside the app"),
-            ("Read", "Skipped a file outside the app"),
-        ] {
-            assert_eq!(
-                claude.read(&DENIED.replace("Write", tool)).activities,
-                [Activity::Step(step.into())]
-            );
-        }
         assert_eq!(
             claude.read(LIMITED).activities,
             [Activity::Step("Usage limit reached".into())]
@@ -721,47 +594,6 @@ mod tests {
         assert!(claude.read(ALLOWED).activities.is_empty());
         assert!(claude.read("not json").activities.is_empty());
         assert!(claude.read(r#"{"type":"user"}"#).activities.is_empty());
-    }
-
-    #[test]
-    fn a_write_no_rule_allows_is_asked_and_answered() {
-        let mut asked = claude();
-        let read = asked.read(ASKS).permits;
-        let input = json!({ "file_path": "/p/a.jsonl", "content": "[]\n" });
-        assert_eq!(
-            read,
-            [Permit {
-                request: "r1".into(),
-                wants: Wants::Write(Some("/p/a.jsonl".into())),
-            }]
-        );
-        let allowed: Value = serde_json::from_str(&asked.permit("r1", None)[0]).unwrap();
-        assert_eq!(allowed["type"], "control_response");
-        assert_eq!(allowed["response"]["request_id"], "r1");
-        assert_eq!(allowed["response"]["response"]["behavior"], "allow");
-        assert_eq!(allowed["response"]["response"]["updatedInput"], input);
-        let denied: Value =
-            serde_json::from_str(&claude().permit("r1", Some("not yours"))[0]).unwrap();
-        assert_eq!(denied["response"]["response"]["behavior"], "deny");
-        assert_eq!(denied["response"]["response"]["message"], "not yours");
-        let other =
-            r#"{"type":"control_request","request_id":"r2","request":{"subtype":"interrupt"}}"#;
-        assert_eq!(claude().read(other), Read::default());
-    }
-
-    #[test]
-    fn the_result_of_a_write_it_asked_leave_for_says_the_write_is_done() {
-        let mut claude = claude();
-        claude.read(ASKS);
-        let result = |tool_use: &str| {
-            let block = json!({ "type": "tool_result", "tool_use_id": tool_use });
-            json!({ "type": "user", "message": { "content": [block] } }).to_string()
-        };
-        // Another tool's result says nothing of it.
-        assert_eq!(claude.read(&result("t9")), Read::default());
-        assert_eq!(claude.read(&result("t4")).done, ["r1"]);
-        // Said once.
-        assert_eq!(claude.read(&result("t4")), Read::default());
     }
 
     #[test]
@@ -812,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn it_runs_restricted_with_its_file_tools_and_the_servers_alone() {
+    fn it_runs_restricted_with_the_servers_tools_alone() {
         let dir = TempTree::new();
         let args = args(&brief(), &dir);
         for flag in [
@@ -822,32 +654,17 @@ mod tests {
         ] {
             assert!(args.iter().any(|a| a == flag), "{flag}");
         }
-        assert_eq!(after(&args, "--permission-prompts"), ["host"]);
-        assert_eq!(after(&args, "--permission-prompt-tool"), ["stdio"]);
-        assert_eq!(after(&args, "--tools"), ["Read,Write,Edit,Glob,Grep"]);
+        assert_eq!(after(&args, "--tools"), [""]);
         assert_eq!(after(&args, "--model"), ["haiku"]);
         assert_eq!(after(&args, "--effort"), ["high"]);
         let settings = json_at(after(&args, "--settings")[0]);
-        let rules = |list: &str| -> Vec<String> {
-            serde_json::from_value(settings["permissions"][list].clone()).unwrap()
-        };
-        let allowed = rules("allow");
-        assert!(allowed.contains(&"mcp__concinnity__ask".into()));
+        let allowed: Vec<String> =
+            serde_json::from_value(settings["permissions"]["allow"].clone()).unwrap();
         assert!(allowed.contains(&"mcp__concinnity__claim".into()));
-        // Every write asks the server.
         assert!(
             allowed.iter().all(|rule| rule.starts_with("mcp__")),
             "{allowed:?}"
         );
-        let denied = rules("deny");
-        for rule in [
-            "Edit(**/.*)",
-            "Edit(**/.*/**)",
-            "Write(**/.*)",
-            "Write(**/.*/**)",
-        ] {
-            assert!(denied.contains(&rule.into()), "{rule}");
-        }
         let system = after(&args, "--append-system-prompt-file")[0];
         assert_eq!(fs::read_to_string(system).unwrap(), "be brief");
         let config = json_at(after(&args, "--mcp-config")[0]);
@@ -857,13 +674,23 @@ mod tests {
         assert_eq!(server["timeout"], 3_600_000);
     }
 
+    // A message naming a file with `@` would otherwise show it to the agent.
+    #[test]
+    fn it_starts_in_an_empty_folder_and_attaches_no_files() {
+        let dir = TempTree::new();
+        let launch = claude().start(&brief(), dir.path()).unwrap();
+        let folder = launch.folder.unwrap();
+        assert!(folder.starts_with(dir.path()));
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+        assert_eq!(launch.env, [("CLAUDE_CODE_DISABLE_ATTACHMENTS", "1")]);
+    }
+
     #[test]
     fn the_coordinator_only_reads_and_plans() {
         let dir = TempTree::new();
         let mut brief = brief();
         brief.role = Role::Coordinator;
         let args = args(&brief, &dir);
-        assert_eq!(after(&args, "--tools"), ["Read,Glob,Grep"]);
         let settings = json_at(after(&args, "--settings")[0]);
         let allowed: Vec<String> =
             serde_json::from_value(settings["permissions"]["allow"].clone()).unwrap();
@@ -872,7 +699,10 @@ mod tests {
             [
                 "mcp__concinnity__docs",
                 "mcp__concinnity__plan",
-                "mcp__concinnity__ask"
+                "mcp__concinnity__ask",
+                "mcp__concinnity__read",
+                "mcp__concinnity__find",
+                "mcp__concinnity__search"
             ]
         );
     }

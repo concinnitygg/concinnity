@@ -7,10 +7,10 @@
 /// entries take this line's place, so they are labeled, checked and expanded
 /// as if they had been written here. `path` is relative to the root of the
 /// file the line is in, like every other path a line names: the nearest
-/// directory above it (within the project's assets folder) holding a
-/// `.concinnity/` directory, else the root of the file that included it, else
-/// the assets folder. It names a file in that folder: an absolute path, or one
-/// that leaves it by a `..` or a link, is an error. A file that includes itself, directly or
+/// directory above it (within the project) holding a `.concinnity/` directory,
+/// else the root of the file that included it, else the project's directory. It
+/// names a file in the project: an absolute path, or one that leaves it by a
+/// `..` or a link, is an error. A file that includes itself, directly or
 /// through another file, is an error.
 ///
 /// An `Include` declares no `$id`: it is replaced by the entries it names and
@@ -19,7 +19,7 @@
 /// ```rust
 /// # use concinnity_cook::authoring::registry::build_only::Include;
 /// Include {
-///     path: "kits/lighting.jsonl".into(),
+///     path: "assets/kits/lighting.jsonl".into(),
 /// };
 /// ```
 #[derive(

@@ -10,12 +10,12 @@
 //! A build with a root holds these paths to it: an `Include` path, or a file
 //! path an entry names, that leaves the root by a `..`, by naming its own root
 //! or drive, or by a link, is refused here, where every entry of the world
-//! passes once. What a file read that way names in turn (a shader's
-//! `#include`, a glTF's URIs) is left to its reader.
+//! passes once. Each file is checked again where it is read, and so is what it
+//! names in turn (a glTF's URIs), by [`Root`].
 
 use std::path::{Path, PathBuf};
 
-use concinnity_host::store::source;
+use concinnity_host::store::source::{self, Root};
 use serde_json::Value;
 
 use super::schema::Include;
@@ -88,28 +88,13 @@ pub fn rebase_files(entry: &mut Value, from: &Path, to: &Path) {
     }
 }
 
-// Check that `path`, relative to the build's root `root`, names a file in it,
-// links followed: one that names its own root or drive, climbs out of `root`,
-// or is led out or to nothing by a link, is refused. `written` is how its line
-// spells it, which the error shows.
-fn confined(root: &Path, path: &str, written: &str) -> Result<(), String> {
-    if source::is_anchored(Path::new(path)) {
-        return Err(format!(
-            "'{written}' is an absolute path; a path is relative to the content root and stays \
-             in it"
-        ));
-    }
-    concinnity_host::store::links::stay_in(root, Path::new(path))
-        .map_err(|e| format!("'{written}' is outside the content root: {e}"))
-}
-
 // Check every file path `entry` holds, read from the root `from` of the file
 // `file` it is written in, against the build's root `within` with
 // [`confined`]. The error names the path as it is written.
 fn confine_files(
     entry: &Value,
     from: &Path,
-    within: &Path,
+    within: &Root,
     file: Option<&Path>,
 ) -> Result<(), String> {
     let Some(ty) = entry
@@ -124,7 +109,8 @@ fn confine_files(
     };
     for field in ty.file_fields() {
         for (_, path) in string_leaves(args, field) {
-            confined(within, &source::rebase(path, from, within), path)
+            within
+                .find(&source::rebase(path, from, within.dir()), path)
                 .map_err(|e| format!("{}{}: {e}", ty.as_str(), in_file(file)))?;
         }
     }
@@ -148,7 +134,7 @@ fn confine_files(
 pub fn resolve_includes(
     entries: Vec<Value>,
     world_file: Option<&Path>,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<Vec<Value>, String> {
     let entries = entries.into_iter().map(|entry| (None, entry)).collect();
     let sourced = Walk::new(world_file, root, Mode::Build).run(entries, world_file)?;
@@ -170,7 +156,7 @@ pub fn resolve_includes(
 pub fn with_includes(
     entries: Vec<Value>,
     world_file: Option<&Path>,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<Vec<SourcedEntry>, String> {
     let entries = entries.into_iter().map(|entry| (None, entry)).collect();
     Walk::new(world_file, root, Mode::Authored).run(entries, world_file)
@@ -185,7 +171,7 @@ pub fn with_includes(
 pub fn with_includes_lenient(
     entries: Vec<(usize, Value)>,
     world_file: Option<&Path>,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> (Vec<SourcedEntry>, Vec<BrokenLine>) {
     let entries = entries
         .into_iter()
@@ -194,7 +180,8 @@ pub fn with_includes_lenient(
     let mut walk = Walk::new(world_file, root, Mode::Authored);
     walk.broken = Some(Vec::new());
     let mut out = Vec::new();
-    let file_root = file_root(world_file, root, root);
+    let dir = root.map(Root::dir);
+    let file_root = file_root(world_file, dir, dir);
     // A lenient walk records each failure in place of returning it.
     walk.walk(entries, world_file, file_root.as_deref(), None, &mut out)
         .unwrap_or(());
@@ -211,7 +198,7 @@ enum Mode {
 }
 
 struct Walk<'a> {
-    root: Option<&'a Path>,
+    root: Option<&'a Root>,
     mode: Mode,
     // The files being read, outermost first, as canonical paths beside the
     // spelling an error shows.
@@ -221,7 +208,7 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    fn new(world_file: Option<&Path>, root: Option<&'a Path>, mode: Mode) -> Self {
+    fn new(world_file: Option<&Path>, root: Option<&'a Root>, mode: Mode) -> Self {
         let stack = world_file
             .and_then(|f| Some((std::fs::canonicalize(f).ok()?, f.to_path_buf())))
             .into_iter()
@@ -240,7 +227,8 @@ impl<'a> Walk<'a> {
         world_file: Option<&Path>,
     ) -> Result<Vec<SourcedEntry>, String> {
         let mut out = Vec::with_capacity(entries.len());
-        let file_root = file_root(world_file, self.root, self.root);
+        let dir = self.root.map(Root::dir);
+        let file_root = file_root(world_file, dir, dir);
         self.walk(entries, world_file, file_root.as_deref(), None, &mut out)?;
         Ok(out)
     }
@@ -263,7 +251,7 @@ impl<'a> Walk<'a> {
             line,
         };
         let rebase = match (self.mode, file_root, self.root) {
-            (Mode::Build, Some(from), Some(to)) => Some((from, to)),
+            (Mode::Build, Some(from), Some(to)) => Some((from, to.dir())),
             _ => None,
         };
         for (line, mut entry) in entries {
@@ -341,7 +329,7 @@ impl<'a> Walk<'a> {
                 line,
             });
         }
-        let nested_root = self::file_root(Some(&target), file_root, self.root);
+        let nested_root = self::file_root(Some(&target), file_root, self.root.map(Root::dir));
         self.stack.push((canonical, target.clone()));
         self.walk(
             nested,
@@ -361,7 +349,7 @@ fn target_path(
     entry: &Value,
     file: Option<&Path>,
     file_root: Option<&Path>,
-    within: Option<&Path>,
+    within: Option<&Root>,
 ) -> Result<PathBuf, String> {
     let at = |msg: String| format!("Include{}: {msg}", in_file(file));
     let mut args = entry.get("args").cloned().unwrap_or(Value::Null);
@@ -388,7 +376,7 @@ fn target_path(
         // The file is read as its line spells it, so a link on the way is
         // followed before a `..` after it: check that spelling from the
         // build's root, which holds the file's root however each is written.
-        let (from, held) = (source::normalized(from), source::normalized(within));
+        let (from, held) = (source::normalized(from), source::normalized(within.dir()));
         let Ok(to_root) = from.strip_prefix(&held) else {
             return Err(at(format!(
                 "'{}' is read from {}, outside the content root",
@@ -397,9 +385,11 @@ fn target_path(
             )));
         };
         let path = to_root.join(&include.path);
-        confined(within, &path.to_string_lossy(), &include.path).map_err(at)?;
+        within
+            .find(&path.to_string_lossy(), &include.path)
+            .map_err(|e| at(e.to_string()))?;
     }
-    Ok(source::resolve(&include.path, file_root))
+    Ok(source::joined(&include.path, file_root))
 }
 
 fn in_file(file: Option<&Path>) -> String {
@@ -437,7 +427,7 @@ mod tests {
 
     // Resolve `entries` as read from `world` under the content root `dir`.
     fn resolve(entries: Vec<Value>, dir: &Path, world: &Path) -> Result<Vec<Value>, String> {
-        resolve_includes(entries, Some(world), Some(dir))
+        resolve_includes(entries, Some(world), Some(&Root::at(dir)))
     }
 
     #[test]
@@ -519,7 +509,12 @@ mod tests {
     fn a_world_without_a_file_resolves_under_its_root() {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), "chunk.jsonl", "[\"Window\",{\"$id\":\"x\"}]\n");
-        let out = resolve_includes(vec![include("chunk.jsonl")], None, Some(dir.path())).unwrap();
+        let out = resolve_includes(
+            vec![include("chunk.jsonl")],
+            None,
+            Some(&Root::at(dir.path())),
+        )
+        .unwrap();
         assert_eq!(ids(&out), ["x"]);
     }
 
@@ -634,7 +629,7 @@ mod tests {
         let out = with_includes(
             vec![window("a"), include("outer.jsonl"), window("z")],
             Some(&world),
-            Some(dir.path()),
+            Some(&Root::at(dir.path())),
         )
         .unwrap();
         let shape: Vec<(bool, Option<PathBuf>, Option<usize>)> = out
@@ -666,7 +661,8 @@ mod tests {
             "[\"Window\",{\"$id\":\"g\"}]\n[\"Include\",{\"path\":\"gone.jsonl\"}]\n",
         );
         let entries = vec![(1, include("nowhere.jsonl")), (2, include("good.jsonl"))];
-        let (out, broken) = with_includes_lenient(entries, Some(&world), Some(dir.path()));
+        let (out, broken) =
+            with_includes_lenient(entries, Some(&world), Some(&Root::at(dir.path())));
         let ids: Vec<_> = out
             .iter()
             .filter_map(|s| s.entry["args"]["$id"].as_str())
@@ -680,7 +676,7 @@ mod tests {
         let strict = resolve_includes(
             vec![include("nowhere.jsonl")],
             Some(&world),
-            Some(dir.path()),
+            Some(&Root::at(dir.path())),
         )
         .unwrap_err();
         assert_eq!(broken[0].message, strict);
@@ -750,7 +746,7 @@ mod tests {
         let out = with_includes(
             vec![include("assets/kits/look.jsonl")],
             Some(&world),
-            Some(dir.path()),
+            Some(&Root::at(dir.path())),
         )
         .unwrap();
         let entries: Vec<Value> = out.into_iter().map(|s| s.entry).collect();
@@ -785,7 +781,7 @@ mod tests {
                 include("assets/kits/reach.jsonl"),
             ],
             Some(&world),
-            Some(dir.path()),
+            Some(&Root::at(dir.path())),
         )
         .unwrap();
         let root_of = |id: &str| {
@@ -865,7 +861,7 @@ mod tests {
         let (entries, broken) = with_includes_lenient(
             vec![(1, include("kit.jsonl"))],
             Some(&world),
-            Some(dir.path()),
+            Some(&Root::at(dir.path())),
         );
         assert_eq!(entries.len(), 3);
         assert_eq!(broken.len(), 1);
@@ -875,7 +871,11 @@ mod tests {
             (Some(&*kit), Some(2))
         );
         // The authored view is of the world as written, buildable or not.
-        let authored = with_includes(vec![include("kit.jsonl")], Some(&world), Some(dir.path()));
+        let authored = with_includes(
+            vec![include("kit.jsonl")],
+            Some(&world),
+            Some(&Root::at(dir.path())),
+        );
         assert_eq!(authored.unwrap().len(), 3);
     }
 

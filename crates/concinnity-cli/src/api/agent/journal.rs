@@ -255,29 +255,25 @@ impl Journal {
         Self { dir }
     }
 
-    /// The project under `root` as [`Journal::noted`] notes it, but for its
+    /// The project of `scope` as [`Journal::noted`] notes it, but for its
     /// folders.
-    pub(super) fn snapshot(&self, root: &Path, scope: &Scope) -> io::Result<Snapshot> {
-        Ok(self.noted(root, scope)?.0)
+    pub(super) fn snapshot(&self, scope: &Scope) -> io::Result<Snapshot> {
+        Ok(self.noted(scope)?.0)
     }
 
-    /// Note every file under `root`, keeping the contents of each new one
-    /// `scope` lets the agent write. A file whose size and time are as last
-    /// noted, and whose time was well before that snapshot, is not read again.
-    /// The manifest is written only when something in it changed. Returns the
-    /// files, and the folders by their `/`-separated paths.
-    pub(super) fn noted(
-        &self,
-        root: &Path,
-        scope: &Scope,
-    ) -> io::Result<(Snapshot, BTreeSet<String>)> {
+    /// Note every file in the assets folder of the project of `scope` and each
+    /// of its applications' own, keeping the contents of each new one `scope`
+    /// lets the agent write. The rest of the project's folder, which may be a
+    /// whole repository, is not looked at. A file whose size and time are as
+    /// last noted, and whose time was well before that snapshot, is not read
+    /// again. The manifest is written only when something in it changed.
+    /// Returns the files, and the folders by their `/`-separated paths.
+    pub(super) fn noted(&self, scope: &Scope) -> io::Result<(Snapshot, BTreeSet<String>)> {
         let taken = nanos(SystemTime::now());
         let last: Manifest = read_json(&self.dir.join(MANIFEST)).unwrap_or_default();
         let settled = last.taken.saturating_sub(SETTLED_NS);
         let mut snapshot = Snapshot::new();
-        let mut files = Vec::new();
-        let mut folders = BTreeSet::new();
-        walk(root, root, &mut files, &mut folders)?;
+        let (files, folders) = files(scope)?;
         for (path, file) in files {
             let meta = fs::metadata(&file)?;
             let modified = meta.modified().map_or(0, nanos);
@@ -914,17 +910,30 @@ impl Journal {
     }
 }
 
-// The folders under `root` the journal notes, by their `/`-separated paths.
-#[cfg(test)]
-pub(super) fn folders(root: &Path) -> io::Result<BTreeSet<String>> {
-    let mut folders = BTreeSet::new();
-    let mut files = Vec::new();
-    walk(root, root, &mut files, &mut folders)?;
-    Ok(folders)
+// Files by their path in the project, each with its path in full.
+type Named = Vec<(String, PathBuf)>;
+
+// Every file of the project of `scope` the journal notes, and every folder by
+// its path in the project.
+fn files(scope: &Scope) -> io::Result<(Named, BTreeSet<String>)> {
+    let layout = scope.layout();
+    let mut files = scope.top_files();
+    let (root, assets) = (layout.root(), layout.assets());
+    let mut folders: BTreeSet<String> = std::iter::once(assets)
+        .chain(parents(assets))
+        .filter(|folder| root.join(folder).is_dir())
+        .map(str::to_string)
+        .collect();
+    match walk(root, &layout.assets_dir(), &mut files, &mut folders) {
+        // A new project has no assets folder until something is put in it.
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !layout.assets_dir().exists() => {}
+        walked => walked?,
+    }
+    Ok((files, folders))
 }
 
-// The folders above the project's file at `path`, deepest first.
-fn parents(path: &str) -> impl Iterator<Item = &str> {
+/// The folders above the project's file at `path`, deepest first.
+pub(super) fn parents(path: &str) -> impl Iterator<Item = &str> {
     path.char_indices()
         .rev()
         .filter(|&(_, c)| c == '/')
@@ -1137,6 +1146,7 @@ mod tests {
     use concinnity_testing::TempTree;
 
     use super::*;
+    use crate::api::agent::scope::tests::scope;
 
     struct Fixture {
         project: TempTree,
@@ -1147,8 +1157,8 @@ mod tests {
         fn new() -> Self {
             let project = TempTree::new();
             project.write("app.jsonl", "[\"AppConfig\",{}]\n");
-            project.write("models/crate.glb", "glb");
-            project.write("scenes/old.jsonl", "[\"PointLight\",{}]\n");
+            project.write("assets/models/crate.glb", "glb");
+            project.write("assets/scenes/old.jsonl", "[\"PointLight\",{}]\n");
             Self {
                 project,
                 store: TempTree::new(),
@@ -1170,12 +1180,12 @@ mod tests {
         // A run that edits the app, adds a scene and removes another.
         fn run(&self, id: &str) -> Vec<FileChange> {
             let journal = self.journal();
-            let before = journal.snapshot(self.root(), &Scope::default()).unwrap();
+            let before = journal.snapshot(&scope(self.root())).unwrap();
             self.project
                 .write("app.jsonl", "[\"AppConfig\",{\"name\":\"x\"}]\n");
-            self.project.write("scenes/hall.jsonl", "[]\n");
-            fs::remove_file(self.project.join("scenes/old.jsonl")).unwrap();
-            let after = journal.snapshot(self.root(), &Scope::default()).unwrap();
+            self.project.write("assets/scenes/hall.jsonl", "[]\n");
+            fs::remove_file(self.project.join("assets/scenes/old.jsonl")).unwrap();
+            let after = journal.snapshot(&scope(self.root())).unwrap();
             journal
                 .record(
                     id,
@@ -1183,7 +1193,7 @@ mod tests {
                     &after,
                     &BTreeSet::new(),
                     |_| true,
-                    &Scope::default(),
+                    &scope(self.root()),
                 )
                 .unwrap()
                 .agent
@@ -1201,8 +1211,8 @@ mod tests {
             changes,
             [
                 ("app.jsonl", Change::Changed),
-                ("scenes/hall.jsonl", Change::Added),
-                ("scenes/old.jsonl", Change::Removed),
+                ("assets/scenes/hall.jsonl", Change::Added),
+                ("assets/scenes/old.jsonl", Change::Removed),
             ]
         );
     }
@@ -1217,14 +1227,18 @@ mod tests {
         restored.sort();
         assert_eq!(
             restored,
-            ["app.jsonl", "scenes/hall.jsonl", "scenes/old.jsonl"]
+            [
+                "app.jsonl",
+                "assets/scenes/hall.jsonl",
+                "assets/scenes/old.jsonl"
+            ]
         );
         assert_eq!(fixture.read("app.jsonl").unwrap(), "[\"AppConfig\",{}]\n");
         assert_eq!(
-            fixture.read("scenes/old.jsonl").unwrap(),
+            fixture.read("assets/scenes/old.jsonl").unwrap(),
             "[\"PointLight\",{}]\n"
         );
-        assert!(fixture.read("scenes/hall.jsonl").is_none());
+        assert!(fixture.read("assets/scenes/hall.jsonl").is_none());
         assert!(!journal.has("1"), "a run is undone once");
         assert_eq!(journal.undo("1", fixture.root()), Err(UndoError::Unknown));
     }
@@ -1233,40 +1247,42 @@ mod tests {
     fn undo_of_a_new_area_takes_its_folder_and_its_include() {
         let fixture = Fixture::new();
         let journal = fixture.journal();
-        let scope = Scope::default();
-        let before = journal.snapshot(fixture.root(), &scope).unwrap();
-        fixture.project.write("areas/market/market.jsonl", "");
+        let scope = scope(fixture.root());
+        let before = journal.snapshot(&scope).unwrap();
+        fixture
+            .project
+            .write("assets/areas/market/market.jsonl", "");
         fixture.project.write(
             "app.jsonl",
-            "[\"AppConfig\",{}]\n[\"Include\",{\"path\":\"areas/market/market.jsonl\"}]\n",
+            "[\"AppConfig\",{}]\n[\"Include\",{\"path\":\"assets/areas/market/market.jsonl\"}]\n",
         );
-        let after = journal.snapshot(fixture.root(), &scope).unwrap();
+        let after = journal.snapshot(&scope).unwrap();
         journal
             .record("1", &before, &after, &BTreeSet::new(), |_| true, &scope)
             .unwrap();
         journal.undo("1", fixture.root()).unwrap();
         assert_eq!(fixture.read("app.jsonl").unwrap(), "[\"AppConfig\",{}]\n");
-        assert!(!fixture.project.join("areas").exists());
-        assert!(fixture.project.join("scenes").exists());
+        assert!(!fixture.project.join("assets/areas").exists());
+        assert!(fixture.project.join("assets/scenes").exists());
     }
 
     #[test]
     fn undo_leaves_a_folder_that_was_there_before_even_empty() {
         let fixture = Fixture::new();
         let journal = fixture.journal();
-        let scope = Scope::default();
-        fs::create_dir_all(fixture.project.join("areas/empty")).unwrap();
-        let before = journal.snapshot(fixture.root(), &scope).unwrap();
-        let existed = folders(fixture.root()).unwrap();
-        assert!(existed.contains("areas/empty"), "{existed:?}");
-        fixture.project.write("areas/empty/new/a.jsonl", "");
-        let after = journal.snapshot(fixture.root(), &scope).unwrap();
+        let scope = scope(fixture.root());
+        fs::create_dir_all(fixture.project.join("assets/areas/empty")).unwrap();
+        let before = journal.snapshot(&scope).unwrap();
+        let (_, existed) = files(&scope).unwrap();
+        assert!(existed.contains("assets/areas/empty"), "{existed:?}");
+        fixture.project.write("assets/areas/empty/new/a.jsonl", "");
+        let after = journal.snapshot(&scope).unwrap();
         journal
             .record("1", &before, &after, &existed, |_| true, &scope)
             .unwrap();
         journal.undo("1", fixture.root()).unwrap();
-        assert!(!fixture.project.join("areas/empty/new").exists());
-        assert!(fixture.project.join("areas/empty").is_dir());
+        assert!(!fixture.project.join("assets/areas/empty/new").exists());
+        assert!(fixture.project.join("assets/areas/empty").is_dir());
     }
 
     // A change the run then wrote over shows in no file as it is now.
@@ -1275,7 +1291,7 @@ mod tests {
         let fixture = Fixture::new();
         fixture.run("1");
         let journal = fixture.journal();
-        journal.stray("1", "models/crate.glb");
+        journal.stray("1", "assets/models/crate.glb");
         // A file the run did not change is not its undo's to refuse for.
         assert!(journal.stale("1", fixture.root()).is_empty());
         journal.stray("1", "app.jsonl");
@@ -1297,18 +1313,18 @@ mod tests {
         assert!(fixture.journal().stale("1", fixture.root()).is_empty());
         fixture
             .project
-            .write("scenes/hall.jsonl", "[\"PointLight\",{}]\n");
+            .write("assets/scenes/hall.jsonl", "[\"PointLight\",{}]\n");
         // Said before an undo is asked for, so none is offered.
         assert_eq!(
             fixture.journal().stale("1", fixture.root()),
-            ["scenes/hall.jsonl"]
+            ["assets/scenes/hall.jsonl"]
         );
         let refused = fixture.journal().undo("1", fixture.root()).unwrap_err();
         assert_eq!(
             refused,
-            UndoError::Changed(vec!["scenes/hall.jsonl".into()])
+            UndoError::Changed(vec!["assets/scenes/hall.jsonl".into()])
         );
-        assert!(refused.to_string().contains("scenes/hall.jsonl"));
+        assert!(refused.to_string().contains("assets/scenes/hall.jsonl"));
         assert_eq!(
             fixture.read("app.jsonl").unwrap(),
             "[\"AppConfig\",{\"name\":\"x\"}]\n"
@@ -1319,21 +1335,25 @@ mod tests {
     fn hidden_files_are_not_noted() {
         let fixture = Fixture::new();
         fixture.project.write(".git/HEAD", "ref");
-        fixture.project.write("scenes/.swap", "s");
-        let snapshot = fixture
-            .journal()
-            .snapshot(fixture.root(), &Scope::default())
-            .unwrap();
+        fixture.project.write("assets/scenes/.swap", "s");
+        let snapshot = fixture.journal().snapshot(&scope(fixture.root())).unwrap();
         let paths: Vec<&str> = snapshot.keys().map(String::as_str).collect();
-        assert_eq!(paths, ["app.jsonl", "models/crate.glb", "scenes/old.jsonl"]);
+        assert_eq!(
+            paths,
+            [
+                "app.jsonl",
+                "assets/models/crate.glb",
+                "assets/scenes/old.jsonl"
+            ]
+        );
     }
 
     #[test]
     fn a_run_that_changed_nothing_keeps_no_record() {
         let fixture = Fixture::new();
         let journal = fixture.journal();
-        let before = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
-        let after = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        let before = journal.snapshot(&scope(fixture.root())).unwrap();
+        let after = journal.snapshot(&scope(fixture.root())).unwrap();
         let recorded = journal
             .record(
                 "1",
@@ -1341,7 +1361,7 @@ mod tests {
                 &after,
                 &BTreeSet::new(),
                 |_| true,
-                &Scope::default(),
+                &scope(fixture.root()),
             )
             .unwrap();
         assert_eq!(recorded, Recorded::default());
@@ -1353,11 +1373,11 @@ mod tests {
         let fixture = Fixture::new();
         let journal = fixture.journal();
         for run in 1..=KEEP_RUNS + 2 {
-            let before = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+            let before = journal.snapshot(&scope(fixture.root())).unwrap();
             fixture
                 .project
                 .write("app.jsonl", format!("[\"AppConfig\",{{\"n\":{run}}}]\n"));
-            let after = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+            let after = journal.snapshot(&scope(fixture.root())).unwrap();
             journal
                 .record(
                     &run.to_string(),
@@ -1365,7 +1385,7 @@ mod tests {
                     &after,
                     &BTreeSet::new(),
                     |_| true,
-                    &Scope::default(),
+                    &scope(fixture.root()),
                 )
                 .unwrap();
         }
@@ -1383,7 +1403,7 @@ mod tests {
         let journal = fixture.journal();
         let file = fixture.project.join("app.jsonl");
         let stamp = fs::metadata(&file).unwrap().modified().unwrap();
-        let before = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        let before = journal.snapshot(&scope(fixture.root())).unwrap();
         // The same size and the same time, as two quick saves can leave it.
         fixture.project.write("app.jsonl", "[\"AppConfig\",[]]\n");
         fs::File::options()
@@ -1392,7 +1412,7 @@ mod tests {
             .unwrap()
             .set_modified(stamp)
             .unwrap();
-        let after = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        let after = journal.snapshot(&scope(fixture.root())).unwrap();
         assert_ne!(before["app.jsonl"].hash, after["app.jsonl"].hash);
     }
 
@@ -1400,16 +1420,16 @@ mod tests {
     fn tasks_that_overlap_and_end_out_of_order_undo_to_the_earliest_before() {
         let fixture = Fixture::new();
         let journal = fixture.journal();
-        let scope = Scope::default();
-        let first = journal.snapshot(fixture.root(), &scope).unwrap();
+        let scope = scope(fixture.root());
+        let first = journal.snapshot(&scope).unwrap();
         fixture
             .project
             .write("app.jsonl", "[\"AppConfig\",{\"a\":1}]\n");
-        let second = journal.snapshot(fixture.root(), &scope).unwrap();
+        let second = journal.snapshot(&scope).unwrap();
         fixture
             .project
             .write("app.jsonl", "[\"AppConfig\",{\"a\":2}]\n");
-        let after = journal.snapshot(fixture.root(), &scope).unwrap();
+        let after = journal.snapshot(&scope).unwrap();
         let folders = BTreeSet::new();
         let record = |before: &Snapshot, since: u64| {
             Journal::task(before, &after, &folders, |_| true, &scope)
@@ -1428,30 +1448,30 @@ mod tests {
     fn a_change_the_agent_did_not_write_is_reported_and_never_undone() {
         let fixture = Fixture::new();
         let journal = fixture.journal();
-        let before = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
-        fixture.project.write("scenes/hall.jsonl", "[]\n");
+        let before = journal.snapshot(&scope(fixture.root())).unwrap();
+        fixture.project.write("assets/scenes/hall.jsonl", "[]\n");
         fixture
             .project
             .write("app.jsonl", "[\"AppConfig\",{\"by\":\"user\"}]\n");
-        let after = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        let after = journal.snapshot(&scope(fixture.root())).unwrap();
         let recorded = journal
             .record(
                 "1",
                 &before,
                 &after,
                 &BTreeSet::new(),
-                |path| path == "scenes/hall.jsonl",
-                &Scope::default(),
+                |path| path == "assets/scenes/hall.jsonl",
+                &scope(fixture.root()),
             )
             .unwrap();
         let paths = |files: &[FileChange]| -> Vec<String> {
             files.iter().map(|f| f.path.clone()).collect()
         };
-        assert_eq!(paths(&recorded.agent), ["scenes/hall.jsonl"]);
+        assert_eq!(paths(&recorded.agent), ["assets/scenes/hall.jsonl"]);
         assert_eq!(paths(&recorded.others), ["app.jsonl"]);
         assert_eq!(
             journal.undo("1", fixture.root()),
-            Ok(vec!["scenes/hall.jsonl".to_string()])
+            Ok(vec!["assets/scenes/hall.jsonl".to_string()])
         );
         assert!(fixture.read("app.jsonl").unwrap().contains("user"));
     }
@@ -1460,39 +1480,42 @@ mod tests {
     fn a_file_the_agent_may_not_write_is_not_copied_and_its_change_is_not_undone() {
         let fixture = Fixture::new();
         let journal = fixture.journal();
-        let scope = Scope::default();
-        let before = journal.snapshot(fixture.root(), &scope).unwrap();
-        assert!(before["app.jsonl"].kept && !before["models/crate.glb"].kept);
+        let scope = scope(fixture.root());
+        let before = journal.snapshot(&scope).unwrap();
+        assert!(before["app.jsonl"].kept && !before["assets/models/crate.glb"].kept);
         let blob = |entry: &Entry| fixture.store.join(BLOBS).join(&entry.hash);
         assert!(blob(&before["app.jsonl"]).exists());
-        assert!(!blob(&before["models/crate.glb"]).exists());
+        assert!(!blob(&before["assets/models/crate.glb"]).exists());
         fixture
             .project
             .write("app.jsonl", "[\"AppConfig\",{\"name\":\"x\"}]\n");
-        fixture.project.write("models/crate.glb", "new glb");
-        fixture.project.write("notes.txt", "by the user");
-        let after = journal.snapshot(fixture.root(), &scope).unwrap();
+        fixture.project.write("assets/models/crate.glb", "new glb");
+        fixture.project.write("assets/notes.txt", "by the user");
+        let after = journal.snapshot(&scope).unwrap();
         let recorded = journal
             .record(
                 "1",
                 &before,
                 &after,
                 &BTreeSet::new(),
-                |path| path != "notes.txt",
+                |path| path != "assets/notes.txt",
                 &scope,
             )
             .unwrap();
         let paths = |files: &[FileChange]| -> Vec<String> {
             files.iter().map(|f| f.path.clone()).collect()
         };
-        assert_eq!(paths(&recorded.agent), ["app.jsonl", "models/crate.glb"]);
-        assert_eq!(paths(&recorded.others), ["notes.txt"]);
+        assert_eq!(
+            paths(&recorded.agent),
+            ["app.jsonl", "assets/models/crate.glb"]
+        );
+        assert_eq!(paths(&recorded.others), ["assets/notes.txt"]);
         assert_eq!(
             journal.undo("1", fixture.root()),
             Ok(vec!["app.jsonl".to_string()])
         );
         assert_eq!(fixture.read("app.jsonl").unwrap(), "[\"AppConfig\",{}]\n");
-        assert_eq!(fixture.read("models/crate.glb").unwrap(), "new glb");
+        assert_eq!(fixture.read("assets/models/crate.glb").unwrap(), "new glb");
     }
 
     #[test]
@@ -1500,12 +1523,12 @@ mod tests {
         let fixture = Fixture::new();
         let journal = fixture.journal();
         let manifest = fixture.store.join(MANIFEST);
-        journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        journal.snapshot(&scope(fixture.root())).unwrap();
         let first = fs::read(&manifest).unwrap();
-        journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        journal.snapshot(&scope(fixture.root())).unwrap();
         assert_eq!(fs::read(&manifest).unwrap(), first);
-        fixture.project.write("scenes/hall.jsonl", "[]\n");
-        journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        fixture.project.write("assets/scenes/hall.jsonl", "[]\n");
+        journal.snapshot(&scope(fixture.root())).unwrap();
         assert_ne!(fs::read(&manifest).unwrap(), first);
     }
 

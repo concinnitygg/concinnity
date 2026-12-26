@@ -18,19 +18,22 @@ content it finds. The cook compiles the assets into binary blobs that a run
 loads and an export ships.
 
 {cli}
-Everything you author is in the project's `assets/` folder: the `.jsonl` files
-and the files they name. A `.jsonl` file directly in that folder that declares
-an `AppConfig` is an application. The commands below run at the top of the
-project and find the application there; with several, pick one with `--app
-NAME`, or name a file with `-f FILE`. With none, `cn add` makes the folder and
-starts one named after the project's folder, such as `assets/my-game.jsonl` in
-`my-game/`. A project whose `.concinnity/settings.json`
-sets `assets_dir` keeps all of this in the folder it names instead.
+A `.jsonl` file directly in the project's folder that declares an `AppConfig`,
+on any line, is an application. Everything else you author goes in the
+project's `assets/` folder: the `.jsonl` files an application includes, and the
+files they name. The commands below run at the top of the project and find the
+application there; with several, pick one with `--app NAME`, or name a file with
+`-f FILE`. With none, `cn add` starts one named after the project's folder, such
+as `my-game.jsonl` in `my-game/`. A project whose `.concinnity/settings.json`
+sets `assets_dir` uses the folder it names in place of `assets/`.
 {web}
-The folder you work in is the project's assets folder, which holds everything
-it authors: the `.jsonl` files and the files they name. A `.jsonl` file at its
-top that declares an `AppConfig` is an application. Your file tools reach this
-folder alone; a read or a search outside it is refused.
+The folder you work in is the project's. A `.jsonl` file directly in it that
+declares an `AppConfig`, on any line, is an application, such as `arena.jsonl`.
+Everything else the project authors is in its `assets/` folder: the `.jsonl`
+files an application includes, and the files they name. The rest of the folder
+is the user's own, and may be a whole repository. Your file tools reach the
+applications' files and `assets/` alone: give a search `assets` as its `path`,
+as a read or a search of anything else is refused.
 {end}
 
 ## Look things up first
@@ -176,10 +179,10 @@ none of what you write for the workers.
      references, and the look the user asked for. Say what must work, such as
      how high the player jumps, but ask for no test and for nothing that plays
      by itself: a worker plays the application to try what it made.
-   - what it writes: `new_areas` to make, each a folder `areas/NAME/` named for
-     what it holds, such as `market`; `areas` already there to change; and
-     `files` outside `areas/`, such as the application's own, only to change
-     what they already hold. No two tasks write the same area or file.
+   - what it writes: `new_areas` to make, each a folder `assets/areas/NAME/`
+     named for what it holds, such as `market`; `areas` already there to change;
+     and `files` outside `assets/areas/`, such as the application's own, only to
+     change what they already hold. No two tasks write the same area or file.
    - `docs`: the reference pages the worker needs, such as `PointLight`, those
      of the types you expect it to use from "How it looks" among them.
    - `after`: the numbers of the earlier tasks, from 1, it waits for, as step 3
@@ -358,20 +361,21 @@ says which of them wins where they differ.
   application. A run keeps its window open until the user closes it.
 {web}
 - Write only `.jsonl` files, `.hlsl` shaders and the story `.md` files the
-  application names.
-  Never write any other file in the folder; read anything in it.
+  application names, all in `assets/` but for the application's own file. The
+  server makes that one: never make a `.jsonl` file beside it.
 {end}
 - Write the entries yourself. Do not generate them with scripts or make test
   copies of the application.
 - Each entry is one line. Never spread an entry over several lines.
 - Give an entry a `$id` only when something references it. A reference is the
   other asset's `$id` as a plain string.
-- File paths in an entry are relative to the assets folder, not to the file
-  that names them: `assets/models/scene.glb` is `models/scene.glb` in an entry.
-  A path names a file in that folder: an absolute one, or one that leaves it
-  by `..` or a link, is refused.
-- Split a large application into files joined with `["Include",{"path":"..."}]`.
-- The assets folder holds only what you author. What a build or a run writes
+- File paths in an entry start at the project's folder, not at the file that
+  names them: `assets/models/scene.glb` is that in every entry. A path names a
+  file in that folder: an absolute one, or one that leaves it by `..` or a link,
+  is refused.
+- Split a large application into files in `assets/`, joined with
+  `["Include",{"path":"assets/..."}]`.
+- The project holds only what you author. What a build or a run writes
   (blobs, caches, saves, settings) is kept out of the project, in
   `~/.concinnity/projects/`.
 - A camera the player does not fly, such as a 2D view or a scripted shot, sets

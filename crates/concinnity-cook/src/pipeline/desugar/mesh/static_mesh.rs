@@ -1,9 +1,9 @@
 //! Static `Mesh` assets read from one primitive of a source file.
 
+use concinnity_host::store::source::Root;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::io;
-use std::path::Path;
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::VertexData;
@@ -26,13 +26,14 @@ enum ParsedSource {
 }
 
 impl ParsedSource {
-    fn parse(format: MeshFormat, source: &str, root: Option<&Path>) -> Result<Self, String> {
+    fn parse(format: MeshFormat, source: &str, root: Option<&Root>) -> Result<Self, String> {
         match format {
             MeshFormat::Gltf => {
                 crate::import::glb::parse_glb(source, root).map(|doc| Self::Gltf(Box::new(doc)))
             }
             MeshFormat::Fbx => {
-                let path = concinnity_host::store::source::resolve(source, root);
+                let path = concinnity_host::store::source::resolve(source, root)
+                    .map_err(|e| e.to_string())?;
                 crate::import::fbx::parse_fbx(&path.to_string_lossy()).map(Self::Fbx)
             }
         }
@@ -52,7 +53,7 @@ impl ParsedSource {
 pub(in crate::pipeline) fn desugar_meshes(
     assets: &mut [WorldJsonlAsset],
     mesh_cache: &HashMap<String, MeshCacheEntry>,
-    root: Option<&Path>,
+    root: Option<&Root>,
     progress: &StageProgress<'_>,
 ) -> io::Result<()> {
     let mut parsed: HashMap<String, ParsedSource> = HashMap::new();

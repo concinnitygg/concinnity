@@ -689,7 +689,7 @@ mod tests {
         let mut told = run();
         end(&mut told);
         let appeared = [Problem {
-            file: Some("scenes/hall.jsonl".into()),
+            file: Some("assets/scenes/hall.jsonl".into()),
             line: Some(2),
             diagnostic: "mesh 'stall' not found".into(),
         }];
@@ -697,16 +697,19 @@ mod tests {
             panic!("told");
         };
         assert!(message.contains("files you do not hold"), "{message}");
-        assert!(message.contains("scenes/hall.jsonl:2:"), "{message}");
+        assert!(message.contains("assets/scenes/hall.jsonl:2:"), "{message}");
         assert_eq!(told.state(), State::Working);
         end(&mut told);
         // A file it then took out of the application is another matter.
-        let dropped = ["areas/lamps/lamps.jsonl".to_string()];
+        let dropped = ["assets/areas/lamps/lamps.jsonl".to_string()];
         let AfterCheck::Retry(message) = told.checked_elsewhere(&appeared, &dropped) else {
             panic!("told");
         };
-        assert!(message.contains("areas/lamps/lamps.jsonl"), "{message}");
-        assert!(!message.contains("scenes/hall.jsonl"), "{message}");
+        assert!(
+            message.contains("assets/areas/lamps/lamps.jsonl"),
+            "{message}"
+        );
+        assert!(!message.contains("assets/scenes/hall.jsonl"), "{message}");
         end(&mut told);
         assert_eq!(
             told.checked_elsewhere(&appeared, &dropped),

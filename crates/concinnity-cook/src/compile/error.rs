@@ -27,6 +27,15 @@ impl From<crate::world_builder::Diagnostic> for CompileError {
 }
 
 impl CompileError {
+    /// The file an authored `source` names under `root`.
+    pub(crate) fn find(
+        source: &str,
+        root: Option<&concinnity_host::store::source::Root>,
+    ) -> Result<std::path::PathBuf, Self> {
+        concinnity_host::store::source::resolve(source, root)
+            .map_err(|e| Self::Invalid(e.to_string()))
+    }
+
     /// The bytes of `path`, or a [`Source`](Self::Source) error naming what the
     /// compile was doing.
     pub(crate) fn read(path: impl AsRef<std::path::Path>, context: &str) -> Result<Vec<u8>, Self> {

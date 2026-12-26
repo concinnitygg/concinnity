@@ -209,7 +209,7 @@ impl GraphicsSystem {
             let root = self.content_root();
             ShaderSourceMap::build(
                 shader_ids.iter().copied().zip(&world_shaders),
-                |raw| source_path_text(raw, root.as_deref()),
+                |raw| source_path_text(raw, root),
                 concinnity_host::thread::asset_id::name_of,
             )
         } else {
@@ -241,7 +241,7 @@ impl GraphicsSystem {
                 .and_then(|s| s.0.clone())
         {
             environment_map_source = Some(EnvironmentMapSource {
-                resolved_path: source_path_text(&info.source, self.content_root().as_deref()),
+                resolved_path: source_path_text(&info.source, self.content_root()),
                 prefilter_face_size: info.prefilter_face_size,
                 irradiance_face_size: info.irradiance_face_size,
                 prefilter_samples: info.prefilter_samples,
@@ -267,7 +267,7 @@ impl GraphicsSystem {
                 .and_then(|c| c.0.clone())
         {
             color_lut_source = Some(ColorLutSource {
-                resolved_path: source_path_text(&src, self.content_root().as_deref()),
+                resolved_path: source_path_text(&src, self.content_root()),
             });
         }
         Ok((color_lut_bytes, color_lut_source))
@@ -521,9 +521,11 @@ impl GraphicsSystem {
     }
 }
 
-// A source's resolved path as the text the engine's no_std source catalogs hold.
-fn source_path_text(source: &str, root: Option<&std::path::Path>) -> String {
-    concinnity_host::store::source::resolve(source, root)
-        .to_string_lossy()
-        .into_owned()
+// A source's resolved path as the text the engine's no_std source catalogs hold,
+// or none for one its root does not hold, which no reload then reads.
+fn source_path_text(source: &str, root: Option<&concinnity_host::store::source::Root>) -> String {
+    concinnity_host::store::source::resolve(source, root).map_or_else(
+        |_| String::new(),
+        |path| path.to_string_lossy().into_owned(),
+    )
 }

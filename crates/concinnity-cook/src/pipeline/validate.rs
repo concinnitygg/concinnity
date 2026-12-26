@@ -2,8 +2,8 @@
 //! and run the structural checks, without producing a payload.
 
 use crate::world_builder::Diagnostic;
+use concinnity_host::store::source::Root;
 use concinnity_host::thread::asset_id;
-use std::path::Path;
 
 use crate::asset_api::{self, AssetRequest};
 use crate::authoring::registry::{AssetOrigin, RegisteredType};
@@ -81,7 +81,7 @@ fn check_one(asset_type: &str, name: &str, args: &serde_json::Value) -> Result<(
 /// args do not resolve.
 pub fn validate_world_jsonl(
     content: &str,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<(), WorldValidationError> {
     let loaded = crate::build_only::prepare_world(crate::authoring::world::WorldSource::text(
         content, root,

@@ -14,20 +14,25 @@
 //! So the session holds it, and the `cn` binary [`open`]s it once at
 //! startup from whatever directory it decided the project lives in.
 //! [`tree_for`] is the one place a project folder becomes a tree: its content
-//! root is the folder's assets folder ([`assets_of`]), the only place authored content is
-//! looked for, and its builds and runs write to a folder of the project's own
-//! in the tool's per-user folder. What belongs to the project rather than its
-//! content (its `.concinnity/`, its `.gitignore`, its screenshots and exports)
-//! stays at the top of the project folder, which the tree names.
+//! root is that folder, which every path in its files is read from, and its
+//! builds and runs write to a folder of the project's own in the tool's
+//! per-user folder.
+//!
+//! The folder may hold anything else beside the project, a whole repository
+//! among them, so content is looked for in two places only: the `.jsonl` files
+//! at its top that declare an `AppConfig`, one for each application, and the
+//! assets folder ([`assets_of`]), which holds everything they are made of.
 
 use concinnity_host::store::paths::StateTree;
-use concinnity_host::store::source::{LIBRARY_MARKER, TOOL_ARCHIVE_DIR};
+use concinnity_host::store::source::{LIBRARY_MARKER, Root, TOOL_ARCHIVE_DIR};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+mod layout;
 mod outputs;
 mod saves;
 
+pub(crate) use layout::Layout;
 pub(crate) use outputs::{
     REBUILT, RECORD, clear_build_apart, kept_as, projects_in, recorded, tree_building_apart,
     tree_kept_in,
@@ -35,14 +40,13 @@ pub(crate) use outputs::{
 pub use outputs::{tree_apart, tree_for};
 pub(crate) use saves::{kept as saves_kept, tree_running};
 
-/// The name of the folder of a project that holds what a person authors,
-/// its `.jsonl` files and the files they name, unless the project's settings
-/// name another. Nothing outside that folder is content.
+/// The name of the folder of a project that holds what its applications are
+/// made of, the `.jsonl` files they include and the files those name, unless
+/// the project's settings name another.
 pub const ASSETS_DIR: &str = crate::settings::DEFAULT_ASSETS_DIR;
 
 /// The name of the assets folder of the project in `folder`: the one its
-/// `assets_dir` setting names, else [`ASSETS_DIR`]. Every path into a
-/// project's content starts from here.
+/// `assets_dir` setting names, else [`ASSETS_DIR`].
 ///
 /// # Errors
 ///
@@ -56,19 +60,13 @@ pub fn assets_name(folder: &Path) -> std::io::Result<String> {
     crate::settings::assets_dir_in(folder)
 }
 
-/// The assets folder of the project in `folder`: its content root.
+/// The assets folder of the project in `folder`.
 ///
 /// # Errors
 ///
 /// As [`assets_name`].
 pub fn assets_of(folder: &Path) -> std::io::Result<PathBuf> {
     Ok(folder.join(assets_name(folder)?))
-}
-
-/// `file`, as a project names it, as its folder called `assets` does: what
-/// follows that folder's name.
-pub(crate) fn within_assets<'a>(assets: &str, file: &'a str) -> Option<&'a str> {
-    Path::new(file).strip_prefix(assets).ok()?.to_str()
 }
 
 /// The folder of the project in `folder` that its archived applications are in.
@@ -106,7 +104,7 @@ pub(crate) fn previews_stay(folder: &Path, previews: &Path) -> std::io::Result<(
     }
 }
 
-// The open project's tree, which names its folder.
+// The open project's tree.
 fn opened() -> &'static Mutex<Option<StateTree>> {
     static OPENED: OnceLock<Mutex<Option<StateTree>>> = OnceLock::new();
     OPENED.get_or_init(|| Mutex::new(None))
@@ -184,10 +182,10 @@ pub fn tree() -> Option<StateTree> {
         .clone()
 }
 
-/// The folder of the session's project, which holds its assets folder and
-/// what is the project's rather than its content.
+/// The folder of the session's project, which is its content root: what every
+/// path in its files is read from.
 pub(crate) fn folder() -> Option<PathBuf> {
-    tree().map(|tree| tree.project_dir().to_path_buf())
+    tree().map(|tree| tree.content_root().to_path_buf())
 }
 
 /// [`folder`], or the working directory for a session with no project.
@@ -212,16 +210,45 @@ pub(crate) fn data_dir() -> Option<PathBuf> {
     tree().map(|tree| tree.data_dir())
 }
 
-/// The open project's content root: its assets folder, which holds its
-/// `.jsonl` files and what their paths resolve against.
-pub(crate) fn content_root() -> Option<PathBuf> {
-    tree().map(|tree| tree.content_root().to_path_buf())
+/// The tree of the project in `folder` for what an agent has built, checked or
+/// played: [`tree_for`], reading only what `Layout::seen` names.
+///
+/// # Errors
+///
+/// As [`tree_for`] and `Layout::of`.
+pub fn tree_seen(folder: &Path) -> std::io::Result<StateTree> {
+    Ok(tree_for(folder)?.only(Layout::of(folder)?.seen()))
 }
 
-/// The open project's content root, or the working directory's assets folder
-/// for a session with no project.
-pub(crate) fn root_or_cwd() -> PathBuf {
-    content_root().unwrap_or_else(|| PathBuf::from(ASSETS_DIR))
+/// The tree of the project in `folder` for a session a server opens, which an
+/// agent may look at and play: [`tree_seen`], but for the demo, which no agent
+/// writes and which reads the whole of its own folder.
+///
+/// # Errors
+///
+/// As [`tree_seen`].
+pub(crate) fn tree_served(folder: &Path) -> std::io::Result<StateTree> {
+    if crate::demo::is_at(folder) {
+        tree_for(folder)
+    } else {
+        tree_seen(folder)
+    }
+}
+
+/// What a build of the session's project reads its files from.
+pub(crate) fn root() -> Option<Root> {
+    tree().map(|tree| tree.root().clone())
+}
+
+/// What a build of the project in `folder` reads its files from: the session's
+/// project's when it is that one, else the folder, with presets found by name in
+/// its assets folder, so nothing else in it is walked.
+pub(crate) fn root_of(folder: &Path) -> Root {
+    match tree().filter(|tree| tree.content_root() == folder) {
+        Some(tree) => tree.root().clone(),
+        None => Root::at(folder)
+            .with_presets(assets_of(folder).unwrap_or_else(|_| folder.join(ASSETS_DIR))),
+    }
 }
 
 #[cfg(test)]
@@ -232,7 +259,7 @@ mod tests {
     #[test]
     fn a_preview_folder_in_the_project_may_not_be_a_link_out() {
         let dir = concinnity_testing::TempTree::new();
-        dir.write("arena/assets/app.jsonl", "");
+        dir.write("arena/app.jsonl", "");
         dir.write("outside/kept", "");
         let project = dir.join("arena");
         let previews = project.join("preview");
@@ -240,6 +267,68 @@ mod tests {
         assert!(previews_stay(&project, &dir.join("tools/preview")).is_ok());
         std::os::unix::fs::symlink(dir.join("outside"), &previews).unwrap();
         assert!(previews_stay(&project, &previews).is_err());
+    }
+
+    // The tree a server's session and an agent's cook open reads only what an
+    // agent sees of the project; a person's own reads the whole of it.
+    #[test]
+    fn a_tree_for_an_agents_work_reads_only_what_an_agent_sees() {
+        let dir = concinnity_testing::TempTree::new();
+        dir.write("app.jsonl", "[\"AppConfig\",{\"name\":\"arena\"}]\n");
+        dir.write("assets/areas/a.jsonl", "");
+        dir.write("assets/.kept/a.jsonl", "");
+        dir.write("src/a.jsonl", "");
+        let reads = |tree: &StateTree, path: &str| tree.root().find(path, path).is_ok();
+        let (own, seen) = (
+            tree_for(dir.path()).unwrap(),
+            tree_seen(dir.path()).unwrap(),
+        );
+        for path in ["app.jsonl", "assets/areas/a.jsonl"] {
+            assert!(reads(&own, path) && reads(&seen, path), "{path}");
+        }
+        for path in ["src/a.jsonl", "assets/.kept/a.jsonl"] {
+            assert!(reads(&own, path) && !reads(&seen, path), "{path}");
+        }
+        assert!(!reads(&own, "../a.jsonl"));
+        // A run keeps the limit of the tree it is a run of.
+        let running = tree_running(&seen, Some(&dir.path().join("app.jsonl")));
+        assert!(!reads(&running, "src/a.jsonl"));
+    }
+
+    // The demo is laid out as its repository is, with the picture its
+    // `AppConfig` names beside its application, and a server's session opens it
+    // so: held to its own folder, and not to what an agent sees.
+    #[test]
+    fn a_servers_session_reads_the_whole_of_the_demo() {
+        let demo = crate::per_user::folder().unwrap().join("demo");
+        std::fs::create_dir_all(&demo).unwrap();
+        let app = "[\"AppConfig\",{\"name\":\"Demo\",\"preview\":\"preview.png\"}]\n";
+        std::fs::write(demo.join("app.jsonl"), app).unwrap();
+        std::fs::write(demo.join("preview.png"), "").unwrap();
+        let checks = |tree: &StateTree| {
+            crate::authoring::validate(&demo.join("app.jsonl"), Some(tree.root()))
+                .unwrap()
+                .is_ok()
+        };
+        assert!(checks(&tree_served(&demo).unwrap()));
+        assert!(
+            !checks(&tree_seen(&demo).unwrap()),
+            "an agent's own is held"
+        );
+        let served = tree_served(&demo).unwrap();
+        assert!(
+            served
+                .root()
+                .find("../outside.png", "../outside.png")
+                .is_err()
+        );
+
+        // A copy of it anywhere else is a project like any other.
+        let copy = concinnity_testing::TempTree::new();
+        copy.write("app.jsonl", app);
+        copy.write("preview.png", "");
+        let held = tree_served(copy.path()).unwrap();
+        assert!(held.root().find("preview.png", "").is_err());
     }
 
     // Opening hands the session a tree and nothing else resolves one: the
@@ -253,7 +342,6 @@ mod tests {
         close();
         assert_eq!(tree(), None);
         assert_eq!(data_dir(), None);
-        assert_eq!(content_root(), None);
         assert_eq!(
             require_open().unwrap_err().kind(),
             std::io::ErrorKind::NotFound,
@@ -262,15 +350,9 @@ mod tests {
 
         assert_eq!(folder(), None);
 
-        let assets = assets_of(dir.path()).unwrap();
-        open(
-            StateTree::at(&assets)
-                .with_project(dir.path())
-                .with_build(dir.path()),
-        );
+        open(StateTree::at(dir.path()).with_build(dir.join("out")));
         assert_eq!(folder().as_deref(), Some(dir.path()));
-        assert_eq!(data_dir(), Some(dir.path().join("data")));
-        assert_eq!(content_root(), Some(assets));
+        assert_eq!(data_dir(), Some(dir.join("out/data")));
         assert!(require_open().is_ok());
     }
 }

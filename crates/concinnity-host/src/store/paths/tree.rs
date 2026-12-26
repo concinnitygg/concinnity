@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::store::links::stay_in;
+use crate::store::source::{Root, Seen};
 
 // The tree's layout, spelled once. Private: a caller asks the tree for a path
 // rather than for a segment's name, so nothing outside this module has to know
@@ -45,7 +46,7 @@ pub const GENERATED: [&str; 7] = [
 /// Four roots, because the four fall apart on real installs:
 ///
 /// - the **content** root holds what a person authors (the .jsonl files and
-///   the files they name; a project's `assets/`),
+///   the files they name; a project's own folder),
 /// - the **build** root holds what a build produces (`data/`, the cook lock),
 ///   split away when the authored content should stay visible and the output
 ///   should not,
@@ -58,14 +59,12 @@ pub const GENERATED: [&str; 7] = [
 /// An unsplit tree resolves all four at the content root, which is the
 /// single-folder layout a portable install uses.
 ///
-/// A host whose content root is a folder inside a project also names the
-/// project's own folder. Nothing is read from it or written to it as a root:
-/// it is the folder a person works in, which no link may lead a run's
-/// screenshots out of.
+/// A host whose content root holds more than what is authored for it, as the
+/// top of a project does, also names the folder in it that a file named without
+/// its folder is looked for in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateTree {
-    project: Option<PathBuf>,
-    content: PathBuf,
+    root: Root,
     build: Option<PathBuf>,
     writable: Option<PathBuf>,
     cache: Option<PathBuf>,
@@ -77,8 +76,7 @@ impl StateTree {
     /// A tree with every root at `content`.
     pub fn at<P: Into<PathBuf>>(content: P) -> Self {
         Self {
-            project: None,
-            content: content.into(),
+            root: Root::at(content),
             build: None,
             writable: None,
             cache: None,
@@ -98,10 +96,18 @@ impl StateTree {
         Some(Self::at(dir))
     }
 
-    /// Name `dir` as the folder of the project the content root is in.
+    /// Name `dir`, a folder in the content root, as the one that a file named
+    /// without its folder, as a preset is, is looked for in.
     #[must_use]
-    pub fn with_project<P: Into<PathBuf>>(mut self, dir: P) -> Self {
-        self.project = Some(dir.into());
+    pub fn with_assets<P: Into<PathBuf>>(mut self, dir: P) -> Self {
+        self.root = self.root.with_presets(dir);
+        self
+    }
+
+    /// Build from what is `seen` of the content alone, as for an agent.
+    #[must_use]
+    pub fn only(mut self, seen: Seen) -> Self {
+        self.root = self.root.only(seen);
         self
     }
 
@@ -140,36 +146,40 @@ impl StateTree {
 
     /// The root holding what a person authors.
     pub fn content_root(&self) -> &Path {
-        &self.content
+        self.root.dir()
     }
 
-    /// The folder of the project the content root is in, which is the content
-    /// root itself unless the host named another.
-    pub fn project_dir(&self) -> &Path {
-        self.project.as_deref().unwrap_or(&self.content)
+    /// The content root, as what a build reads its files from.
+    pub fn root(&self) -> &Root {
+        &self.root
+    }
+
+    /// The folder that a file named without its folder is looked for in, which
+    /// is the content root unless the host named one in it.
+    pub fn assets_root(&self) -> &Path {
+        self.root.presets()
     }
 
     /// The root holding what a build produces.
     pub fn build_root(&self) -> &Path {
-        self.build.as_deref().unwrap_or(&self.content)
+        self.build.as_deref().unwrap_or_else(|| self.root.dir())
     }
 
     /// The root holding what the running application writes.
     pub fn writable_root(&self) -> &Path {
-        self.writable.as_deref().unwrap_or(&self.content)
+        self.writable.as_deref().unwrap_or_else(|| self.root.dir())
     }
 
-    /// An authored writable `home` resolved against the project's folder,
-    /// which is the content root unless the host named another: an absolute
-    /// path is used verbatim, a relative one hangs off that folder. `None` when a relative path has no root to hang off, which leaves
-    /// the tree in place rather than resolving against the working directory.
+    /// An authored writable `home` resolved against the content root: an
+    /// absolute path is used verbatim, a relative one hangs off that folder.
+    /// `None` when a relative path has no root to hang off, which leaves the
+    /// tree in place rather than resolving against the working directory.
     pub fn resolve_home(&self, home: &str) -> Option<PathBuf> {
         let home = Path::new(home);
         if home.is_absolute() {
             return Some(home.to_path_buf());
         }
-        let project = self.project_dir();
-        (!project.as_os_str().is_empty()).then(|| project.join(home))
+        (!self.root.dir().as_os_str().is_empty()).then(|| self.root.dir().join(home))
     }
 
     /// The build root's `data/` directory, holding the blobs a build writes
@@ -286,7 +296,7 @@ mod tests {
         let root = Path::new("/flat");
 
         assert_eq!(tree.content_root(), root);
-        assert_eq!(tree.project_dir(), root);
+        assert_eq!(tree.assets_root(), root);
         assert_eq!(tree.build_root(), root);
         assert_eq!(tree.writable_root(), root);
         assert_eq!(tree.data_dir(), root.join("data"));
@@ -316,10 +326,10 @@ mod tests {
     }
 
     #[test]
-    fn a_named_project_folder_moves_no_root() {
-        let tree = StateTree::at("/work/arena/assets").with_project("/work/arena");
-        assert_eq!(tree.project_dir(), Path::new("/work/arena"));
-        assert_eq!(tree.content_root(), Path::new("/work/arena/assets"));
+    fn a_named_assets_folder_moves_no_root() {
+        let tree = StateTree::at("/work/arena").with_assets("/work/arena/assets");
+        assert_eq!(tree.assets_root(), Path::new("/work/arena/assets"));
+        assert_eq!(tree.content_root(), Path::new("/work/arena"));
         assert_eq!(
             tree.resolve_home("state"),
             Some(PathBuf::from("/work/arena/state"))

@@ -179,36 +179,153 @@ fn same(original: &Path, copy: &Path) -> io::Result<()> {
 ///
 /// # Errors
 ///
-/// When `folder` is the home directory.
+/// When `folder` is the home directory, or what it is cannot be told.
 pub(crate) fn refuse_home(folder: &Path) -> io::Result<()> {
     refuse_home_at(folder, std::env::home_dir().as_deref())
 }
 
 fn refuse_home_at(folder: &Path, home: Option<&Path>) -> io::Result<()> {
-    let Some(home) = home.filter(|home| is_home_at(folder, home)) else {
+    let Some(home) = home else {
         return Ok(());
     };
-    // Named as the system names it, not where it really is, which on Windows
-    // is a path no person writes.
-    Err(io::Error::new(
+    match one_folder(folder, home) {
+        Some(false) => Ok(()),
+        None => Err(untold(folder)),
+        // Named as the system names it, not where it really is, which on
+        // Windows is a path no person writes.
+        Some(true) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "{} is your home directory, which cn does not use as a project: it keeps \
+                 its own files in {FOLDER} there. Make a folder for the project and run cn \
+                 in it",
+                home.display()
+            ),
+        )),
+    }
+}
+
+/// Refuse `folder` as a project when it is the home directory, by
+/// [`refuse_home`], or is the tool's own folder or in it: what is kept there,
+/// the demo included, is the tool's, and no project for a person or an agent to
+/// work in.
+///
+/// # Errors
+///
+/// When `folder` is either, or what it is cannot be told.
+pub(crate) fn refuse_as_project(folder: &Path) -> io::Result<()> {
+    refuse_home(folder)?;
+    refuse_own_at(folder, dir().as_deref())
+}
+
+fn refuse_own_at(folder: &Path, own: Option<&Path>) -> io::Result<()> {
+    let Some(own) = own else {
+        return Ok(());
+    };
+    match within(folder, own) {
+        Some(false) => Ok(()),
+        None => Err(untold(folder)),
+        Some(true) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "{} is in {}, where cn keeps its own files, so it is not used as a project. \
+                 Make a folder for the project elsewhere and run cn in it",
+                folder.display(),
+                own.display()
+            ),
+        )),
+    }
+}
+
+fn untold(folder: &Path) -> io::Error {
+    io::Error::new(
         io::ErrorKind::InvalidInput,
         format!(
-            "{} is your home directory, which cn does not use as a project: it keeps its \
-             own files in {FOLDER} there. Make a folder for the project and run cn in it",
-            home.display()
+            "what folder {} is could not be read, so it is not used as a project",
+            folder.display()
         ),
-    ))
+    )
 }
 
-/// Whether `folder` is the person's home directory, which is no project.
+/// Whether `folder` is one [`refuse_as_project`] refuses.
+pub(crate) fn is_no_project(folder: &Path) -> bool {
+    is_home(folder) || dir().is_some_and(|own| within(folder, &own) != Some(false))
+}
+
+/// Whether `folder` is the person's home directory, which is no project, or
+/// may be: what it is cannot be told.
 pub(crate) fn is_home(folder: &Path) -> bool {
-    std::env::home_dir().is_some_and(|home| is_home_at(folder, &home))
+    std::env::home_dir().is_some_and(|home| one_folder(folder, &home) != Some(false))
 }
 
-// Whether `folder` and `home` are one folder, wherever each is named from.
-fn is_home_at(folder: &Path, home: &Path) -> bool {
-    let real = |path: &Path| path.canonicalize().ok();
-    matches!((real(folder), real(home)), (Some(folder), Some(home)) if folder == home)
+/// Whether `folder` and `other` are one folder, or `None` when that cannot be
+/// told. It goes by what each is on disk and not by how its path is written,
+/// since one folder has many paths: through a link, in another case, and on
+/// macOS under `/System/Volumes/Data` too.
+pub(crate) fn one_folder(folder: &Path, other: &Path) -> Option<bool> {
+    let Some(other) = identity(other)? else {
+        return Some(false);
+    };
+    Some(identity(folder)?.is_some_and(|folder| folder == other))
+}
+
+// Whether `folder` is `own` or in it, by what each folder on the way up from
+// `folder` is, or `None` when that cannot be told.
+fn within(folder: &Path, own: &Path) -> Option<bool> {
+    let Some(own) = identity(own)? else {
+        return Some(false);
+    };
+    // Where it really is, so that its parents are the folders it is in.
+    let folder = folder.canonicalize().ok()?;
+    for above in folder.ancestors() {
+        if identity(above)?? == own {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+// What is at `path`, as the file system tells one file from another: `None`
+// when that cannot be read, and `Some(None)` when nothing is there.
+#[expect(clippy::option_option, reason = "unreadable, missing or there")]
+fn identity(path: &Path) -> Option<Option<Identity>> {
+    match Identity::of(path) {
+        Ok(identity) => Some(Some(identity)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(None),
+        Err(_) => None,
+    }
+}
+
+#[cfg(unix)]
+#[derive(PartialEq)]
+struct Identity {
+    device: u64,
+    inode: u64,
+}
+
+#[cfg(unix)]
+impl Identity {
+    fn of(path: &Path) -> io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+
+        let found = std::fs::metadata(path)?;
+        Ok(Self {
+            device: found.dev(),
+            inode: found.ino(),
+        })
+    }
+}
+
+// The volume's serial number and the file's index on it.
+#[cfg(windows)]
+#[derive(PartialEq)]
+struct Identity(same_file::Handle);
+
+#[cfg(windows)]
+impl Identity {
+    fn of(path: &Path) -> io::Result<Self> {
+        same_file::Handle::from_path(path).map(Self)
+    }
 }
 
 /// `path` as a person reads it: one in their home directory starts with `~`,
@@ -323,6 +440,106 @@ mod tests {
         let short = same(&from, &dir.join("short")).unwrap_err();
         assert!(short.to_string().contains("0 bytes"), "{short}");
         assert!(same(&from, &dir.join("missing")).is_err());
+    }
+
+    // However it is reached: itself, a folder in it such as the demo's, through
+    // a link, by another case where the system folds it, and with a `..`.
+    #[test]
+    fn the_tools_own_folder_and_all_in_it_are_refused_as_a_project() {
+        let dir = TempTree::new();
+        dir.write("person/.concinnity/demo/nested/app.jsonl", b"");
+        dir.write("person/games/.concinnity/demo/app.jsonl", b"");
+        let own = dir.join("person/.concinnity");
+        let mut refused = vec![
+            own.clone(),
+            own.join("demo"),
+            own.join("demo/nested"),
+            own.join("demo/nested/.."),
+        ];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(own.join("demo"), dir.join("link")).unwrap();
+            refused.push(dir.join("link"));
+            refused.push(dir.join("link/nested"));
+        }
+        if cfg!(any(target_os = "macos", windows)) {
+            refused.push(dir.join("person/.CONCINNITY/DEMO"));
+        }
+        for folder in refused {
+            let error = refuse_own_at(&folder, Some(&own)).expect_err("refused");
+            assert!(error.to_string().contains("its own files"), "{error}");
+        }
+        // A project's own `.concinnity`, and a project beside the tool's folder.
+        for folder in ["person/games", "person/games/.concinnity/demo", "person"] {
+            refuse_own_at(&dir.join(folder), Some(&own)).unwrap();
+        }
+        refuse_own_at(&own, None).unwrap();
+    }
+
+    // One folder has a second path on macOS, which names another text and the
+    // same folder.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_is_known_by_what_it_is_and_not_by_its_path() {
+        let dir = TempTree::new();
+        dir.write("person/.concinnity/demo/app.jsonl", b"");
+        dir.write("person/games/app.jsonl", b"");
+        let real = dir.path().canonicalize().unwrap();
+        let other = Path::new("/System/Volumes/Data").join(real.strip_prefix("/").unwrap());
+        assert!(other.join("person").is_dir(), "the second path is there");
+        let (home, own) = (real.join("person"), real.join("person/.concinnity"));
+        refuse_home_at(&other.join("person"), Some(&home)).unwrap_err();
+        for folder in ["person/.concinnity", "person/.concinnity/demo"] {
+            refuse_own_at(&other.join(folder), Some(&own)).unwrap_err();
+        }
+        assert_eq!(
+            one_folder(&other.join("person/.concinnity/demo"), &own.join("demo")),
+            Some(true)
+        );
+        refuse_home_at(&other.join("person/games"), Some(&home)).unwrap();
+        refuse_own_at(&other.join("person/games"), Some(&own)).unwrap();
+    }
+
+    // The same on Windows, where a drive is also reached as a share of this
+    // machine. A machine that does not share its drives has no such path.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_reached_as_a_share_is_the_same_folder() {
+        let dir = TempTree::new();
+        dir.write("person/.concinnity/demo/app.jsonl", b"");
+        dir.write("person/games/app.jsonl", b"");
+        let real = dir.path().canonicalize().unwrap();
+        // `\\?\C:\rest` as `\\localhost\C$\rest`.
+        let text = real.to_string_lossy();
+        let Some((drive, rest)) = text.trim_start_matches(r"\\?\").split_once(':') else {
+            return;
+        };
+        let other = PathBuf::from(format!(r"\\localhost\{drive}${rest}"));
+        if !other.join("person").is_dir() {
+            eprintln!("skipped: {} is not reachable", other.display());
+            return;
+        }
+        let (home, own) = (real.join("person"), real.join("person/.concinnity"));
+        refuse_home_at(&other.join("person"), Some(&home)).unwrap_err();
+        for folder in ["person/.concinnity", "person/.concinnity/demo"] {
+            refuse_own_at(&other.join(folder), Some(&own)).unwrap_err();
+        }
+        refuse_own_at(&other.join("person/games"), Some(&own)).unwrap();
+        eprintln!("checked through {}", other.display());
+    }
+
+    // A folder that is not there is in nothing, and nothing is in a tool's
+    // folder that is not there.
+    #[test]
+    fn a_missing_folder_is_told_apart_and_an_unreadable_one_is_refused() {
+        let dir = TempTree::new();
+        dir.write("person/games/app.jsonl", b"");
+        let own = dir.join("person/.concinnity");
+        assert_eq!(within(&dir.join("person/games"), &own), Some(false));
+        assert_eq!(one_folder(&dir.join("person/games"), &own), Some(false));
+        std::fs::create_dir(&own).unwrap();
+        assert_eq!(within(&dir.join("missing"), &own), None);
+        refuse_own_at(&dir.join("missing"), Some(&own)).unwrap_err();
     }
 
     #[test]

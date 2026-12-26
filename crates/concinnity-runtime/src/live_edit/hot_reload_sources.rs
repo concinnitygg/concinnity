@@ -13,7 +13,6 @@ use concinnity_engine::render::world_load::source_maps::{
 };
 use concinnity_host::thread::asset_id;
 use hashbrown::HashMap;
-use std::path::Path;
 
 use super::shader_overrides::ShaderOverrides;
 
@@ -74,7 +73,10 @@ pub(crate) fn procedural_mesh_snapshot(
 
 // The SdfVolume field catalog, each field resolved the way the cook found the
 // file it compiled, under the build's root.
-pub(crate) fn resolve_sdf_fields(volumes: &[SdfVolumeSource], root: Option<&Path>) -> SdfFieldMap {
+pub(crate) fn resolve_sdf_fields(
+    volumes: &[SdfVolumeSource],
+    root: Option<&concinnity_host::store::source::Root>,
+) -> SdfFieldMap {
     SdfFieldMap::build(volumes, |raw| {
         concinnity_host::store::source::find_existing(raw, root)
             .map(|path| path.to_string_lossy().into_owned())
@@ -182,11 +184,11 @@ mod tests {
                 source("blob", "fields/blob.hlsl"),
                 source("lost", "cn_no_such_field.hlsl"),
             ],
-            Some(assets.path()),
+            Some(&concinnity_host::store::source::Root::at(assets.path())),
         );
         assert_eq!(map.len(), 1);
         assert_eq!(
-            Path::new(&map.get("blob").unwrap().resolved_path),
+            std::path::Path::new(&map.get("blob").unwrap().resolved_path),
             fields.join("blob.hlsl")
         );
     }

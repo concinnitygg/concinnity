@@ -10,6 +10,7 @@ use concinnity_cook::authoring::world::parse_world_lines;
 use super::area;
 use crate::authoring::{includes, named, sourced_and_broken, top_files};
 use crate::command::apps_under;
+use crate::project::Layout;
 
 /// The asset files of a project, by whether an application uses them.
 pub(super) struct Used {
@@ -33,15 +34,17 @@ pub(super) struct Unused {
 }
 
 impl Used {
-    /// Tell the `files` of the assets folder `root` apart. While a file at
-    /// its top does not parse, or an application's `Include` does not resolve,
-    /// what is used is unknown, so every file counts as used.
-    pub(super) fn of(files: &[PathBuf], root: &Path) -> Self {
+    /// Tell the `files` of the project at `at` apart. While a file directly in
+    /// its folder does not parse, or an application's `Include` does not
+    /// resolve, what is used is unknown, so every file counts as used.
+    pub(super) fn of(files: &[PathBuf], at: &Layout) -> Self {
+        let root = at.root();
+        let held = &at.held(at.seen());
         let canonical = |file: &Path| std::fs::canonicalize(file).ok();
         let apps: Vec<PathBuf> = apps_under(root).into_iter().map(|app| app.path).collect();
         let mut reach: HashSet<PathBuf> = apps.iter().filter_map(|app| canonical(app)).collect();
         for app in &apps {
-            reach.extend(includes(app, root));
+            reach.extend(includes(app, held));
         }
         let (used, rest): (Vec<&PathBuf>, Vec<&PathBuf>) = files
             .iter()
@@ -49,27 +52,27 @@ impl Used {
         let names = used.iter().map(|file| named(root, file)).collect();
         // A top file that does not parse may be an application.
         let known = apps.iter().all(|app| {
-            sourced_and_broken(app, Some(root)).is_ok_and(|(_, broken)| broken.is_empty())
+            sourced_and_broken(app, Some(held)).is_ok_and(|(_, broken)| broken.is_empty())
         }) && rest
             .iter()
             .filter(|file| file.parent() == Some(root))
             .all(|file| parses(file));
         if !known {
             return Self {
-                tops: top_files(files, root),
+                tops: top_files(files, held),
                 included: names,
                 unused: Vec::new(),
             };
         }
         let used_areas: HashSet<String> = used
             .iter()
-            .filter_map(|file| area::area_of(&named(root, file)))
+            .filter_map(|file| area::area_of(at, &named(root, file)))
             .collect();
         let rest: Vec<PathBuf> = rest.into_iter().cloned().collect();
-        let unused = top_files(&rest, root)
+        let unused = top_files(&rest, held)
             .into_iter()
             .map(|top| {
-                let under = includes(&top, root);
+                let under = includes(&top, held);
                 let files = rest
                     .iter()
                     .filter(|file| {
@@ -78,9 +81,9 @@ impl Used {
                     .map(|file| named(root, file))
                     .collect();
                 let file = named(root, &top);
-                let name = area::area_of(&file)
+                let name = area::area_of(at, &file)
                     .filter(|area| !used_areas.contains(area))
-                    .map_or(file, |area| format!("{}/{area}", area::AREAS));
+                    .map_or(file, |area| area::folder_of(at, &area));
                 Unused { top, files, name }
             })
             .collect();
@@ -102,14 +105,14 @@ mod tests {
     use concinnity_testing::TempTree;
 
     use super::*;
-    use crate::command::data_files;
 
     fn include(path: &str) -> String {
         format!("[\"Include\",{{\"path\":\"{path}\"}}]\n")
     }
 
     fn unused(tree: &TempTree) -> Vec<(String, Vec<String>)> {
-        Used::of(&data_files(tree.path()).files, tree.path())
+        let at = Layout::of(tree.path()).unwrap();
+        Used::of(&at.files().files, &at)
             .unused
             .into_iter()
             .map(|unused| (unused.name, unused.files))
@@ -122,23 +125,32 @@ mod tests {
         let app = "[\"AppConfig\",{\"name\":\"arena\"}]\n";
         tree.write(
             "app.jsonl",
-            format!("{app}{}", include("areas/hall/hall.jsonl")),
+            format!("{app}{}", include("assets/areas/hall/hall.jsonl")),
         );
-        tree.write("areas/hall/hall.jsonl", include("areas/hall/lamps.jsonl"));
-        tree.write("areas/hall/lamps.jsonl", "");
+        tree.write(
+            "assets/areas/hall/hall.jsonl",
+            include("assets/areas/hall/lamps.jsonl"),
+        );
+        tree.write("assets/areas/hall/lamps.jsonl", "");
         assert_eq!(unused(&tree), []);
-        tree.write("areas/hall/spare.jsonl", "");
-        tree.write("areas/old/old.jsonl", include("areas/old/coins.jsonl"));
-        tree.write("areas/old/coins.jsonl", "");
+        tree.write("assets/areas/hall/spare.jsonl", "");
+        tree.write(
+            "assets/areas/old/old.jsonl",
+            include("assets/areas/old/coins.jsonl"),
+        );
+        tree.write("assets/areas/old/coins.jsonl", "");
         // An application stays one though an unused file includes it.
-        tree.write("scenes/demo.jsonl", include("app.jsonl"));
+        tree.write("assets/scenes/demo.jsonl", include("app.jsonl"));
         let expected = [
-            ("areas/hall/spare.jsonl", vec!["areas/hall/spare.jsonl"]),
             (
-                "areas/old",
-                vec!["areas/old/coins.jsonl", "areas/old/old.jsonl"],
+                "assets/areas/hall/spare.jsonl",
+                vec!["assets/areas/hall/spare.jsonl"],
             ),
-            ("scenes/demo.jsonl", vec!["scenes/demo.jsonl"]),
+            (
+                "assets/areas/old",
+                vec!["assets/areas/old/coins.jsonl", "assets/areas/old/old.jsonl"],
+            ),
+            ("assets/scenes/demo.jsonl", vec!["assets/scenes/demo.jsonl"]),
         ];
         let found = unused(&tree);
         assert_eq!(found.len(), expected.len(), "{found:?}");
@@ -155,7 +167,7 @@ mod tests {
         }
         // What a file that does not parse includes is unknown, whether it is
         // an application or one it includes.
-        for broken in ["app.jsonl", "areas/hall/hall.jsonl"] {
+        for broken in ["app.jsonl", "assets/areas/hall/hall.jsonl"] {
             let whole = std::fs::read_to_string(tree.join(broken)).unwrap();
             tree.write(broken, format!("{whole}[\"Prop\",\n"));
             assert_eq!(unused(&tree), [], "{broken}");

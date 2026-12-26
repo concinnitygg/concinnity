@@ -17,14 +17,21 @@ use std::path::{Component, Path, PathBuf};
 /// `root`, is a link to nothing, cannot be read, or is a name Windows opens as
 /// another.
 pub fn stay_in(root: &Path, path: &Path) -> io::Result<()> {
+    reach(root, path).map(drop)
+}
+
+/// Where `path` in the folder `root` really is in it, as [`stay_in`] checks it.
+pub(super) fn reach(root: &Path, path: &Path) -> io::Result<PathBuf> {
     check_names(path)?;
     let Some(root) = real(root)? else {
-        return Ok(());
+        return Ok(path.to_path_buf());
     };
     let mut reached = root.clone();
     // How many of the last names in `reached` are yet to be made. None is a
     // link, so a `..` after one goes back to what it was joined to.
     let mut unmade = 0_usize;
+    // Whether a name on the way so far is a link.
+    let mut linked = false;
     for part in path.components() {
         if unmade > 0 {
             match part {
@@ -40,7 +47,30 @@ pub fn stay_in(root: &Path, path: &Path) -> io::Result<()> {
             }
             continue;
         }
+        // `reached` is where it really is, which on Windows is a path that `.`
+        // and `..` are plain names in, so neither is looked up.
+        match part {
+            Component::CurDir => continue,
+            // Windows drops a `..` with the name before it without following
+            // that name, so a `..` after a link would be opened along another
+            // way.
+            Component::ParentDir if linked => {
+                return Err(refused(format!(
+                    "{} goes up with `..` after a link, which is not allowed",
+                    path.display()
+                )));
+            }
+            Component::ParentDir => {
+                reached.pop();
+                if !reached.starts_with(&root) {
+                    return Err(leads_out(path, &root, &reached));
+                }
+                continue;
+            }
+            _ => {}
+        }
         let next = reached.join(part);
+        linked |= next.symlink_metadata().is_ok_and(|at| at.is_symlink());
         let Some(to) = followed(&next)? else {
             reached = next;
             unmade = 1;
@@ -51,7 +81,9 @@ pub fn stay_in(root: &Path, path: &Path) -> io::Result<()> {
         }
         reached = to;
     }
-    Ok(())
+    Ok(reached
+        .strip_prefix(&root)
+        .map_or_else(|_| path.to_path_buf(), Path::to_path_buf))
 }
 
 /// The folders a run's screenshots may not be led out of by a link.
@@ -221,7 +253,7 @@ fn leads_out(path: &Path, root: &Path, to: &Path) -> io::Error {
     ))
 }
 
-fn refused(why: String) -> io::Error {
+pub(super) fn refused(why: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, why)
 }
 
@@ -333,6 +365,24 @@ mod tests {
     }
 
     // A flag may put the screenshots folder anywhere, a link to it included.
+    // A `..` after a link is refused even where following the link first would
+    // stay in the folder: Windows opens such a path without following it.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_goes_up_after_a_link_is_refused() {
+        use std::os::unix::fs::symlink;
+
+        let dir = TempTree::new();
+        dir.write("arena/assets/in/a.png", "");
+        dir.write("arena/assets/b.png", "");
+        let root = dir.join("arena");
+        symlink("in", root.join("assets/same")).unwrap();
+        assert!(stay_in(&root, Path::new("assets/same/a.png")).is_ok());
+        assert!(stay_in(&root, Path::new("assets/in/../b.png")).is_ok());
+        let err = stay_in(&root, Path::new("assets/same/../b.png")).unwrap_err();
+        assert!(err.to_string().contains("after a link"), "{err}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_screenshots_folder_elsewhere_is_reached_through_its_link() {

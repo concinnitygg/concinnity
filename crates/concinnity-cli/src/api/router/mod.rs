@@ -802,8 +802,8 @@ mod tests {
     fn lamp(fixture: &Fixture) -> TempTree {
         let tree = TempTree::new();
         tree.write(
-            "assets/app.jsonl",
-            "[\"AppConfig\",{\"name\":\"lamp\"}]\n[\"Include\",{\"path\":\"props.jsonl\"}]\n",
+            "app.jsonl",
+            "[\"AppConfig\",{\"name\":\"lamp\"}]\n[\"Include\",{\"path\":\"assets/props.jsonl\"}]\n",
         );
         tree.write(
             "assets/props.jsonl",
@@ -831,7 +831,7 @@ mod tests {
         });
         let added = fixture.answer(&second);
         assert_eq!(status(&added), "200", "{added}");
-        let app = std::fs::read_to_string(tree.join("assets/app.jsonl")).unwrap();
+        let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
         assert!(app.contains("Alpha") && app.contains("Beta"), "{app}");
     }
 
@@ -849,7 +849,7 @@ mod tests {
             assert_eq!(status(&answer), "422", "{answer}");
         });
         assert_eq!(status(&fixture.answer(&other)), "200");
-        let app = std::fs::read_to_string(tree.join("assets/app.jsonl")).unwrap();
+        let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
         assert!(app.contains("Beta") && app.contains("props.jsonl"), "{app}");
         let props = std::fs::read_to_string(tree.join("assets/props.jsonl")).unwrap();
         assert!(props.contains("Hi"), "{props}");

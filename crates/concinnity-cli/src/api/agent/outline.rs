@@ -8,9 +8,10 @@ use std::path::Path;
 
 use concinnity_cook::authoring::world::{entry_id, entry_type_name, parse_world_lines};
 
-use super::area::{self, AREAS};
+use super::area;
 use crate::authoring::named;
-use crate::command::{apps_under, data_files};
+use crate::command::apps_under;
+use crate::project::Layout;
 
 // The most files the outline names, then how many more.
 const FILES: usize = 200;
@@ -18,9 +19,10 @@ const FILES: usize = 200;
 // The most ids it names in all, then how many more in each file.
 const IDS: usize = 400;
 
-/// The outline of the project whose assets folder is `root`, as a section of
-/// the coordinator's instructions.
-pub(super) fn outline(root: &Path) -> String {
+/// The outline of the project at `at`, as a section of the coordinator's
+/// instructions.
+pub(super) fn outline(at: &Layout) -> String {
+    let root = at.root();
     let name = |path: &Path| named(root, path);
     let mut text = String::from("## The project now\n\n");
     let apps: Vec<String> = apps_under(root)
@@ -36,16 +38,16 @@ pub(super) fn outline(root: &Path) -> String {
     } else {
         let _infallible = writeln!(text, "Applications: {}.", apps.join(", "));
     }
-    let found = data_files(root);
+    let found = at.files();
     let files: Vec<String> = found.files.iter().map(|file| name(file)).collect();
     let areas: Vec<String> = files
         .iter()
-        .filter_map(|f| area::area_of(f))
+        .filter_map(|f| area::area_of(at, f))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
     if areas.is_empty() {
-        let _infallible = writeln!(text, "No areas yet under `{AREAS}/`.");
+        let _infallible = writeln!(text, "No areas yet under `{}/`.", area::areas_in(at));
     } else {
         let _infallible = writeln!(text, "Areas: {}.", areas.join(", "));
     }
@@ -116,27 +118,30 @@ mod tests {
     use concinnity_testing::TempTree;
 
     use super::*;
+    use crate::api::agent::scope::tests::layout;
 
     #[test]
     fn the_outline_names_the_application_areas_types_and_ids() {
         let tree = TempTree::new();
         tree.write(
             "app.jsonl",
-            "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Include\",{\"path\":\"areas/market/market.jsonl\"}]\n",
+            "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Include\",{\"path\":\"assets/areas/market/market.jsonl\"}]\n",
         );
         tree.write(
-            "areas/market/market.jsonl",
+            "assets/areas/market/market.jsonl",
             "[\"PointLight\",{\"$id\":\"market.lamp\"}]\n[\"PointLight\",{}]\n[\"Prop\",{}]\n",
         );
         let root = tree.path().canonicalize().unwrap();
-        let text = outline(&root);
+        let text = outline(&layout(&root));
         assert!(
             text.contains("Applications: arena (`app.jsonl`)."),
             "{text}"
         );
         assert!(text.contains("Areas: market."), "{text}");
         assert!(
-            text.contains("- `areas/market/market.jsonl`: 2 PointLight, Prop; ids `market.lamp`"),
+            text.contains(
+                "- `assets/areas/market/market.jsonl`: 2 PointLight, Prop; ids `market.lamp`"
+            ),
             "{text}"
         );
         assert!(
@@ -148,7 +153,7 @@ mod tests {
     #[test]
     fn an_empty_project_says_so() {
         let tree = TempTree::new();
-        let text = outline(tree.path());
+        let text = outline(&layout(tree.path()));
         assert!(text.contains("This is a new project"), "{text}");
         assert!(text.contains("No areas yet"), "{text}");
     }

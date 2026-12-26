@@ -1,31 +1,27 @@
 //! Preset file loading utilities shared by the expansion modules. A preset is a
-//! named JSON snippet anywhere under the build's content root, or in its
+//! named JSON snippet anywhere under the build's assets folder, or in its
 //! `<subdir>/` (palettes, prefabs, light_rigs, shots), that an authored asset
 //! references by name; the cook pipeline inlines it at build time. Build-only, so it lives
 //! here rather than in the runtime foundation.
 
-use concinnity_host::store::source::find_in;
+use concinnity_host::store::source::Root;
 use std::path::{Path, PathBuf};
 
-fn find_preset_path(filename: &str, subdir: &str, assets_dir: Option<&Path>) -> Option<PathBuf> {
-    let assets = assets_dir?;
-    if let Some(p) = find_in(assets, filename) {
-        return Some(p);
-    }
-    preset_path_in(assets, filename, subdir)
+// The file of that name, or the one its name leads to from `<subdir>/`, when a
+// build may read it.
+fn find_preset_path(filename: &str, subdir: &str, root: Option<&Root>) -> Option<PathBuf> {
+    let root = root?;
+    root.preset(filename).or_else(|| {
+        let path = root.presets().join(subdir).join(filename);
+        (path.exists() && root.check(&path).is_ok()).then_some(path)
+    })
 }
 
-// The `<assets>/<subdir>/<filename>` path when it exists. Split out so the
-// direct-path rule is testable apart from the recursive search.
-fn preset_path_in(assets: &Path, filename: &str, subdir: &str) -> Option<PathBuf> {
-    let path = assets.join(subdir).join(filename);
-    path.exists().then_some(path)
-}
-
-/// Load the JSON object in `<name>.json`, found anywhere under `assets_dir`.
-pub fn load_preset_obj(name: &str, subdir: &str, assets_dir: Option<&Path>) -> serde_json::Value {
+/// Load the JSON object in `<name>.json`, found anywhere under the folder
+/// `root` keeps its presets in. `Null` when a build may read none of that name.
+pub fn load_preset_obj(name: &str, subdir: &str, root: Option<&Root>) -> serde_json::Value {
     let filename = format!("{name}.json");
-    let path = find_preset_path(&filename, subdir, assets_dir);
+    let path = find_preset_path(&filename, subdir, root);
     let Some(path) = path else {
         return serde_json::Value::Null;
     };
@@ -69,11 +65,12 @@ mod tests {
         std::fs::create_dir_all(&rigs).unwrap();
         std::fs::write(rigs.join("noon.json"), r#"{"args":{"lights":[]}}"#).unwrap();
 
-        let v = load_preset_obj("noon", "light_rigs", Some(dir.path()));
+        let root = Root::at(dir.path());
+        let v = load_preset_obj("noon", "light_rigs", Some(&root));
         assert!(v["args"]["lights"].is_array());
         // A name with no preset file, and a build with no asset search root at
         // all, both read as Null.
-        assert!(load_preset_obj("absent", "light_rigs", Some(dir.path())).is_null());
+        assert!(load_preset_obj("absent", "light_rigs", Some(&root)).is_null());
         assert!(load_preset_obj("noon", "light_rigs", None).is_null());
     }
 
@@ -84,11 +81,21 @@ mod tests {
         std::fs::create_dir_all(&shots).unwrap();
         std::fs::write(shots.join("wide.json"), "{}").unwrap();
 
-        let found = preset_path_in(dir.path(), "wide.json", "shots").expect("preset path");
-        assert_eq!(found, shots.join("wide.json"));
-        // A file in another subdir is not this preset.
-        assert_eq!(preset_path_in(dir.path(), "wide.json", "palettes"), None);
-        assert_eq!(preset_path_in(dir.path(), "other.json", "shots"), None);
+        std::fs::create_dir_all(shots.join("set")).unwrap();
+        std::fs::write(shots.join("set/far.json"), "{}").unwrap();
+        std::fs::write(dir.path().join("outside.json"), "{}").unwrap();
+
+        let root = Root::at(dir.path());
+        let find = |name: &str, root: &Root| find_preset_path(name, "shots", Some(root));
+        assert_eq!(find("wide.json", &root), Some(shots.join("wide.json")));
+        assert_eq!(
+            find("set/far.json", &root),
+            Some(shots.join("set/far.json"))
+        );
+        assert_eq!(find("other.json", &root), None);
+        // A name that climbs out of the root names nothing.
+        let held = Root::at(&shots);
+        assert_eq!(find("../../outside.json", &held), None);
     }
 
     #[test]

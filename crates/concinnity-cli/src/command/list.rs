@@ -30,8 +30,8 @@ pub(crate) fn list(target: Target<'_>, expanded: bool, systems: bool) -> std::io
         e
     })?;
 
-    let root = crate::project::content_root();
-    let source = WorldSource::file(&content, &json_path, root.as_deref());
+    let root = crate::project::root();
+    let source = WorldSource::file(&content, &json_path, root.as_ref());
     if systems {
         return list_systems(source, &json_path);
     }

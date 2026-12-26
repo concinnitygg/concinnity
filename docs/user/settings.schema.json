@@ -49,7 +49,7 @@
         "null"
       ],
       "default": null,
-      "description": "The folder at the top of the project that holds its `.jsonl` files and the files they name. Changing it moves no files. Set in a project's file alone."
+      "description": "The folder at the top of the project that holds what its apps are made of: the files they include and name. Changing it moves no files. Set in a project's file alone."
     },
     "agents": {
       "type": "object",

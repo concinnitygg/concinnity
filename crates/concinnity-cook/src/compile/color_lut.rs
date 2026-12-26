@@ -33,6 +33,7 @@ use concinnity_core::math::narrow_f32;
 use concinnity_engine::bake::color_lut::{
     LutFormat, classify_source, parse_cube, serialize, validate_size,
 };
+use concinnity_host::store::source::Root;
 use std::path::Path;
 
 // The `source` path a `ColorLut`'s args declare.
@@ -54,10 +55,10 @@ pub(crate) fn validate_color_lut_args(args: &serde_json::Value) -> Result<(), St
 // Compile a `ColorLut` component's JSON args into a packed binary payload.
 pub(crate) fn compile_color_lut_payload(
     args: &serde_json::Value,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<Vec<u8>, CompileError> {
     let source = color_lut_source(args)?;
-    let (size, data) = decode(&concinnity_host::store::source::resolve(source, root))?;
+    let (size, data) = decode(&CompileError::find(source, root)?)?;
     Ok(serialize(size, color_lut_strength(args), &data))
 }
 
@@ -352,13 +353,13 @@ LUT_3D_SIZE 2
         std::fs::write(nested.join("t.cube"), CUBE_2).expect("write cube");
         let args = serde_json::json!({"source": "grades/t.cube"});
 
-        let payload =
-            compile_color_lut_payload(&args, Some(root.path())).expect("relative source resolves");
+        let payload = compile_color_lut_payload(&args, Some(&Root::at(root.path())))
+            .expect("relative source resolves");
         assert_eq!(&payload[4..8], &2u32.to_le_bytes());
 
         // Another root, and no root at all, both leave the path unresolved.
         let elsewhere = tempfile::tempdir().expect("tempdir");
-        assert!(compile_color_lut_payload(&args, Some(elsewhere.path())).is_err());
+        assert!(compile_color_lut_payload(&args, Some(&Root::at(elsewhere.path()))).is_err());
         assert!(compile_color_lut_payload(&args, None).is_err());
     }
 

@@ -32,8 +32,7 @@ pub(in crate::api::console) fn deletable(
     params: &Value,
 ) -> Result<Value, String> {
     let root = projects.admitted(folder(params)?)?;
-    let assets = assets_in(&root)?;
-    let deleting = Deleting::asked(&root, &assets, file(params)?, params)?;
+    let deleting = Deleting::asked(&root, file(params)?, params)?;
     Ok(found_for(&deleting))
 }
 
@@ -85,19 +84,17 @@ pub(super) fn delete(
     if going.files.is_empty() || token(&going) != seen {
         return Ok(Some(shown(deleting, &going)));
     }
-    let Deleting {
-        root, assets, app, ..
-    } = deleting;
+    let Deleting { root, app, .. } = deleting;
     let mut items = vec![Item {
         path: named(root, &app.path),
         made: None,
     }];
     items.extend(going.files.iter().map(|file| Item {
-        path: format!("{assets}/{}", file.path),
+        path: file.path.clone(),
         made: made.get(&file.path).cloned(),
     }));
     trashing::discard_together(root, &app.name, &items, discard)?;
-    remove_emptied(&root.join(assets), &going);
+    remove_emptied(root, &assets_in(root)?, &going);
     Ok(None)
 }
 
@@ -109,17 +106,16 @@ fn found(deleting: &Deleting<'_>) -> Result<(MadeFiles, Going), String> {
         .map_err(|e| e.to_string())?;
     let archive = archive_dir(deleting.root);
     let place = Place {
-        name: deleting.assets.to_string(),
-        assets: deleting
+        root: deleting
             .root
-            .join(deleting.assets)
             .canonicalize()
-            .map_err(|e| format!("{} cannot be read: {e}", deleting.assets))?,
+            .map_err(|e| format!("{} cannot be read: {e}", deleting.root.display()))?,
+        assets: assets_in(deleting.root)?,
         archive: stays_under(deleting.root, &archive)
             .ok()
             .and_then(|()| archive.canonicalize().ok()),
     };
-    let going = place.going(&deleting.app.path, deleting.inside(), &made)?;
+    let going = place.going(&deleting.app.path, deleting.file, &made)?;
     Ok((made, going))
 }
 
@@ -127,12 +123,8 @@ fn found(deleting: &Deleting<'_>) -> Result<(MadeFiles, Going), String> {
 fn shown(deleting: &Deleting<'_>, going: &Going) -> Value {
     let mut folders: BTreeMap<String, usize> = BTreeMap::new();
     for file in &going.files {
-        let inside = file.path.rsplit_once('/').map(|(folder, _)| folder);
-        let folder = inside.map_or_else(
-            || deleting.assets.to_string(),
-            |inside| format!("{}/{inside}", deleting.assets),
-        );
-        *folders.entry(folder).or_default() += 1;
+        let folder = file.path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        *folders.entry(folder.to_string()).or_default() += 1;
     }
     let counted = |by: &str, (name, files): (&String, &usize)| json!({ by: name, "files": files });
     json!({
@@ -162,18 +154,19 @@ fn token(going: &Going) -> String {
     hex(&hasher.finalize())
 }
 
-// Remove the folders in the assets folder `assets` that held the files of
-// `going` and hold nothing now, the deepest first.
-fn remove_emptied(assets: &Path, going: &Going) {
+// Remove the folders of the project at `root` that held the files of `going` and
+// hold nothing now, the deepest first. Its assets folder, called `assets`,
+// stays.
+fn remove_emptied(root: &Path, assets: &str, going: &Going) {
     let folders: BTreeSet<&Path> = going
         .files
         .iter()
         .flat_map(|file| Path::new(&file.path).ancestors().skip(1))
-        .filter(|folder| !folder.as_os_str().is_empty())
+        .filter(|folder| !folder.as_os_str().is_empty() && *folder != Path::new(assets))
         .collect();
     // A folder sorts before what is in it.
     for folder in folders.into_iter().rev() {
-        let folder = under(assets, &folder.to_string_lossy());
+        let folder = under(root, &folder.to_string_lossy());
         if let Err(e) = std::fs::remove_dir(&folder) {
             tracing::debug!("{} was not removed: {e}", folder.display());
         }

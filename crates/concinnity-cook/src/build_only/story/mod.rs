@@ -44,7 +44,7 @@ pub fn validate_story_source(src: &str) -> Result<(), String> {
 // a hard error, as is any parse or graph-validation failure in the source.
 pub(crate) fn expand_stories(
     assets: &mut Vec<serde_json::Value>,
-    root: Option<&std::path::Path>,
+    root: Option<&concinnity_host::store::source::Root>,
 ) -> Result<(), Diagnostic> {
     if !assets
         .iter()
@@ -81,15 +81,15 @@ pub(crate) fn expand_stories(
             ));
         }
 
-        let content =
-            std::fs::read_to_string(concinnity_host::store::source::resolve(&source, root))
-                .map_err(|e| {
-                    Diagnostic::asset(
-                        "StoryImport",
-                        &import_name,
-                        format!("cannot read '{source}': {e}"),
-                    )
-                })?;
+        let content = concinnity_host::store::source::resolve(&source, root)
+            .and_then(std::fs::read_to_string)
+            .map_err(|e| {
+                Diagnostic::asset(
+                    "StoryImport",
+                    &import_name,
+                    format!("cannot read '{source}': {e}"),
+                )
+            })?;
         let story = parse_story(&content).map_err(|e| {
             Diagnostic::asset("StoryImport", &import_name, format!("{source}: {e}"))
         })?;
@@ -98,7 +98,7 @@ pub(crate) fn expand_stories(
             &story,
             title_screen,
             text_speed,
-            &probe_image_dims,
+            &|path| probe_image_dims(path, root),
         )
         .map_err(|e| Diagnostic::asset("StoryImport", &import_name, format!("{source}: {e}")))?;
 

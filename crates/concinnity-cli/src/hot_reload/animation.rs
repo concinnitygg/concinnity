@@ -26,7 +26,7 @@ fn reload_clips(anim: &mut AnimationSystem) {
     // same character file.
     let mut parsed_cache: HashMap<String, concinnity_cook::import::gltf_source::GltfDoc> =
         HashMap::new();
-    let root = crate::project::content_root();
+    let root = crate::project::root();
     let mut reloaded = 0usize;
     let mut failed = 0usize;
 
@@ -36,19 +36,22 @@ fn reload_clips(anim: &mut AnimationSystem) {
         let imported = if entry.source.to_lowercase().ends_with(".fbx") {
             // FBX parses per entry: the importer owns its tree walk end to
             // end, and rigs are small at hot-reload scale.
-            concinnity_cook::import::fbx::import_fbx_animation(
-                &concinnity_host::store::source::resolve(&entry.source, root.as_deref())
-                    .to_string_lossy(),
-                entry.animation_index,
-                &entry.animation_name,
-                entry.sample_rate,
-                entry.skin_index,
-            )
+            concinnity_host::store::source::resolve(&entry.source, root.as_ref())
+                .map_err(|e| e.to_string())
+                .and_then(|path| {
+                    concinnity_cook::import::fbx::import_fbx_animation(
+                        &path.to_string_lossy(),
+                        entry.animation_index,
+                        &entry.animation_name,
+                        entry.sample_rate,
+                        entry.skin_index,
+                    )
+                })
         } else {
             match parsed_cache.get(&entry.source) {
                 Some(d) => Ok(d),
                 None => {
-                    match concinnity_cook::import::glb::parse_glb(&entry.source, root.as_deref()) {
+                    match concinnity_cook::import::glb::parse_glb(&entry.source, root.as_ref()) {
                         Ok(d) => Ok(&*parsed_cache.entry(entry.source.clone()).or_insert(d)),
                         Err(e) => Err(e),
                     }

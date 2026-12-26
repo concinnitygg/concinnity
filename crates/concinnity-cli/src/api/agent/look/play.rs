@@ -55,7 +55,7 @@ impl Looker<'_> {
         if moments.len() > PICTURES {
             return Err(format!("play: takes at most {PICTURES} pictures"));
         }
-        let stage = stage::prepare(self.root, self.app, claim, true)?;
+        let stage = stage::prepare(self.at, self.app, claim, true)?;
         // The keys of a session someone else has open are theirs.
         self.hold(&stage, false)?;
 

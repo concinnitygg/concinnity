@@ -23,8 +23,8 @@ const VERSIONS: usize = 20;
 /// One file an agent made.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::api) struct Made {
-    /// The application it was made for, by its file in the assets folder:
-    /// `None` when the prompt named none, or once that application is deleted.
+    /// The application it was made for, by its file in the project: `None` when
+    /// the prompt named none, or once that application is deleted.
     pub(in crate::api) app: Option<String>,
     // The hashes of what agents left in it, the latest last. An undo brings
     // back an earlier one.
@@ -45,7 +45,7 @@ impl Made {
     }
 }
 
-/// The files agents made, by their paths in the assets folder.
+/// The files agents made, by their paths in the project.
 pub(in crate::api) type Files = BTreeMap<String, Made>;
 
 /// Where the files agents made in one project are listed.
@@ -120,10 +120,10 @@ impl Generated {
         });
     }
 
-    /// Take the files that are no longer in the assets folder `assets` off
-    /// the list, so one a person puts in the place of one is theirs.
-    pub(super) fn drop_gone(&self, assets: &Path) {
-        self.change(|files| files.retain(|path, _| is_there(&assets.join(path))));
+    /// Take the files that are no longer in the project at `root` off the list,
+    /// so one a person puts in the place of one is theirs.
+    pub(super) fn drop_gone(&self, root: &Path) {
+        self.change(|files| files.retain(|path, _| is_there(&root.join(path))));
     }
 }
 
@@ -149,7 +149,7 @@ mod tests {
     use concinnity_testing::TempTree;
 
     use super::super::journal::{Journal, hash_file};
-    use super::super::scope::Scope;
+    use super::super::scope::tests::scope;
     use super::*;
 
     struct Fixture {
@@ -169,18 +169,17 @@ mod tests {
         // Note a task of a prompt about `app` that did `work` by its agent.
         fn task(&self, app: &str, work: impl FnOnce(&TempTree)) {
             let journal = Journal::at(self.journal.path().to_path_buf());
-            let root = self.project.join("assets");
-            let scope = Scope::of(&root);
-            let before = journal.snapshot(&root, &scope).unwrap();
+            let scope = scope(self.project.path());
+            let before = journal.snapshot(&scope).unwrap();
             work(&self.project);
-            let after = journal.snapshot(&root, &scope).unwrap();
+            let after = journal.snapshot(&scope).unwrap();
             let folders = BTreeSet::new();
             let (task, _) = Journal::task(&before, &after, &folders, |_| true, &scope);
             self.list().note(Some(app), &task);
         }
 
         fn edited(&self, path: &str) -> bool {
-            let hash = hash_file(&self.project.join("assets").join(path)).unwrap();
+            let hash = hash_file(&self.project.join(path)).unwrap();
             self.files()[path].edited(&hash)
         }
     }
@@ -197,25 +196,25 @@ mod tests {
             project.write(kit, "// 1\n");
             project.write("assets/mine.jsonl", "// changed\n");
         });
-        assert_eq!(fixture.files().keys().collect::<Vec<_>>(), ["kit.jsonl"]);
+        assert_eq!(fixture.files().keys().collect::<Vec<_>>(), [kit]);
         fixture.task("market.jsonl", |project| {
             project.write(kit, "// 2, longer\n");
         });
-        let made_for = |fixture: &Fixture| fixture.files()["kit.jsonl"].app.clone();
+        let made_for = |fixture: &Fixture| fixture.files()[kit].app.clone();
         assert_eq!(made_for(&fixture).as_deref(), Some("arena.jsonl"));
-        assert!(!fixture.edited("kit.jsonl"));
+        assert!(!fixture.edited(kit));
         // What an undo brings back is an agent's still.
         fixture.project.write(kit, "// 1\n");
-        assert!(!fixture.edited("kit.jsonl"));
+        assert!(!fixture.edited(kit));
         fixture.project.write(kit, "// by hand\n");
-        assert!(fixture.edited("kit.jsonl"));
+        assert!(fixture.edited(kit));
 
         fixture
             .list()
             .change(|files| leave_behind(files, "arena.jsonl"));
         assert_eq!(made_for(&fixture), None);
         std::fs::remove_file(fixture.project.join(kit)).unwrap();
-        fixture.list().drop_gone(&fixture.project.join("assets"));
+        fixture.list().drop_gone(fixture.project.path());
         assert!(fixture.files().is_empty());
     }
 }

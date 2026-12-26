@@ -47,11 +47,11 @@ fn edited_between_tasks() -> Scenario {
     let gate = Task {
         title: "gate",
         new_areas: vec![],
-        files: vec!["gate.jsonl"],
+        files: vec!["assets/gate.jsonl"],
         after: vec![],
         // Holds the last task back until the edit is made.
         steps: vec![
-            Step::Write("gate.jsonl".to_string(), light("gate_lamp")),
+            Step::Write("assets/gate.jsonl".to_string(), light("gate_lamp")),
             Step::Await(Event::Edited),
         ],
         end: End::Done,
@@ -59,17 +59,17 @@ fn edited_between_tasks() -> Scenario {
     let last = Task {
         title: "last",
         new_areas: vec![],
-        files: vec!["last.jsonl"],
+        files: vec!["assets/last.jsonl"],
         after: vec![1, 2],
         steps: vec![
             Step::Claim(json!({ "areas": ["first"] })),
-            Step::Append("areas/first/first.jsonl", light("first.extra")),
+            Step::Append("assets/areas/first/first.jsonl", light("first.extra")),
         ],
         end: End::PutBack,
     };
     let mut recovered = vec![
         (APP.to_string(), app(&[joined("first")])),
-        ("gate.jsonl".to_string(), light("gate_lamp")),
+        ("assets/gate.jsonl".to_string(), light("gate_lamp")),
     ];
     recovered.extend(area("first"));
     for (path, text) in &mut recovered {
@@ -82,11 +82,11 @@ fn edited_between_tasks() -> Scenario {
         tasks: vec![Task::makes_area("first", vec![], End::Done), gate, last],
         edit: Some(Edit {
             once: Event::Over("first"),
-            file: "areas/first/first.jsonl",
+            file: "assets/areas/first/first.jsonl",
             line: mine,
         }),
         recovered,
-        undo: Undo::Refused("areas/first/first.jsonl"),
+        undo: Undo::Refused("assets/areas/first/first.jsonl"),
     }
 }
 

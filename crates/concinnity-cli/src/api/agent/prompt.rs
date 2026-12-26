@@ -8,10 +8,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+use super::area;
 use super::brief;
 use super::claim::Claim;
 use super::plan::{Plan, Task};
 use super::run::{FileChange, Question, Run, Spend, State, TaskView};
+use crate::project::Layout;
 
 /// How many times one prompt is planned again after a task fails.
 pub(super) const REPLANS: u32 = 2;
@@ -551,9 +553,10 @@ impl Prompt {
         if done().all(|task| task.files.is_empty()) {
             return false;
         }
-        let areas: BTreeSet<&String> = done()
+        let areas: BTreeSet<&str> = done()
             .flat_map(|task| &task.claim.areas)
-            .filter(|area| there(area))
+            .map(|area| area::name_of(area))
+            .filter(|name| there(name))
             .collect();
         let files: BTreeSet<&String> = done().flat_map(|task| &task.claim.files).collect();
         if areas.is_empty() && files.is_empty() {
@@ -562,7 +565,7 @@ impl Prompt {
         let task = Task {
             title: POLISH.to_string(),
             brief: brief::POLISH.to_string(),
-            areas: areas.into_iter().cloned().collect(),
+            areas: areas.into_iter().map(str::to_string).collect(),
             files: files.into_iter().cloned().collect(),
             ..Task::default()
         };
@@ -799,8 +802,9 @@ impl Prompt {
             .collect()
     }
 
-    /// The tasks other than `id` that are running or still to run.
-    pub(super) fn beside(&self, id: &str) -> Vec<Beside> {
+    /// The tasks other than `id` that are running or still to run, in the
+    /// project at `at`.
+    pub(super) fn beside(&self, id: &str, at: &Layout) -> Vec<Beside> {
         let running = self.working.iter().map(Run::view);
         running
             .filter(|task| task.id != id)
@@ -811,7 +815,7 @@ impl Prompt {
             })
             .chain(self.later().map(|task| Beside {
                 title: task.title.clone(),
-                writes: task.writes(),
+                writes: task.writes(at),
                 running: false,
             }))
             .collect()
@@ -981,10 +985,10 @@ mod tests {
         // One with no task makes nothing to name, and one made has its name.
         assert_eq!(asked().planned(Plan::default()), Ok(()));
         let mut named = asked();
-        named.named("assets/pong.jsonl".into(), String::new());
+        named.named("pong.jsonl".into(), String::new());
         assert_eq!(named.planned(plan(None)), Ok(()));
         let view = named.view();
-        assert!(view.new && view.app.as_deref() == Some("assets/pong.jsonl"));
+        assert!(view.new && view.app.as_deref() == Some("pong.jsonl"));
     }
 
     #[test]
@@ -997,18 +1001,20 @@ mod tests {
         assert_eq!(view.tasks.len(), 2);
         assert!(view.tasks.iter().all(|t| t.state == State::Pending));
         assert_eq!(view.tasks[1].id, "7.2");
-        run_next(&mut prompt, State::Done, "areas/market/market.jsonl");
+        run_next(&mut prompt, State::Done, "assets/areas/market/market.jsonl");
         assert_eq!(prompt.earlier()[0].title, "Market");
         let later: Vec<&str> = prompt.later().map(|t| t.title.as_str()).collect();
         assert_eq!(later, ["Lamps"]);
-        run_next(&mut prompt, State::Done, "areas/lamps/lamps.jsonl");
+        run_next(&mut prompt, State::Done, "assets/areas/lamps/lamps.jsonl");
         prompt.finished();
         prompt.close(9, true);
         let view = prompt.view();
         assert_eq!(view.state, State::Done);
         assert_eq!(
             view.summary.as_deref(),
-            Some("Market: made areas/market/market.jsonl Lamps: made areas/lamps/lamps.jsonl")
+            Some(
+                "Market: made assets/areas/market/market.jsonl Lamps: made assets/areas/lamps/lamps.jsonl"
+            )
         );
         assert_eq!(view.decisions, ["warm light"]);
         assert_eq!(view.files.len(), 2);
@@ -1061,13 +1067,18 @@ mod tests {
         assert!(earlier[0].decisions.is_empty(), "it waited for the lamps");
         assert_eq!(earlier[1].decisions, ["warm light"]);
         assert_eq!(earlier[0].unsolved, ["a.jsonl is dim"]);
+        let tree = concinnity_testing::TempTree::new();
+        let at = Layout::of(tree.path()).unwrap();
         let beside = |id: &str| -> Vec<(String, Vec<String>, bool)> {
-            let tasks = prompt.beside(id).into_iter();
+            let tasks = prompt.beside(id, &at).into_iter();
             tasks.map(|b| (b.title, b.writes, b.running)).collect()
         };
         let gate = (
             "Gate".to_string(),
-            vec!["areas/gate (new)".to_string(), "app.jsonl".to_string()],
+            vec![
+                "assets/areas/gate (new)".to_string(),
+                "app.jsonl".to_string(),
+            ],
             false,
         );
         assert_eq!(beside(&id), [gate]);
@@ -1138,7 +1149,7 @@ mod tests {
             run.fold(Activity::TurnEnded { error: None });
             run.checked(Ok(()));
             let file = FileChange {
-                path: format!("areas/{area}/{area}.jsonl"),
+                path: format!("assets/areas/{area}/{area}.jsonl"),
                 change: Change::Added,
             };
             run.finish(vec![file], &[]);
