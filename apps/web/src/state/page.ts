@@ -38,6 +38,9 @@ export interface Page {
   app: App | null;
   // The run an application's page shows.
   run: RunView | null;
+  // That run when it is about the application itself, once it is known to be
+  // this folder's: another may have an application of the same file.
+  own: RunView | null;
   // Whether it is an application's page, or is taken to be until that is known.
   inApp: boolean;
   // What its address names that is not there.
@@ -62,6 +65,7 @@ export function pageOf(read: PageRead): Page {
   // not listed, before it is and after it went.
   const runOf = app ? shownRunOf : known ? goneRunOf : ownRunOf;
   const run = route && runOf(runs, route.file);
+  const own = read.runsKnown && run?.app === route?.file ? run : null;
   const named = folderOf(read.at);
   const elsewhere = named !== null && named !== folder;
   const gone = !app && !run && (asked !== null || elsewhere) && !(read.covering && elsewhere);
@@ -72,5 +76,5 @@ export function pageOf(read: PageRead): Page {
   // for its home page, the one a new application is asked for on.
   const empty = known && had.length === 0 && !latest && !read.homeless;
   const making = (!elsewhere && folderRoute(read.at)?.asksNew === true) || (!route && !missing && folder !== null && empty);
-  return { route, app, run, inApp, missing, making, latest };
+  return { route, app, run, own, inApp, missing, making, latest };
 }

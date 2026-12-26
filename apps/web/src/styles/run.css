@@ -121,6 +121,8 @@
 
 /* What came of the prompt, under it. */
 .run-ended {
+  /* Brought into sight clear of the bar under it. */
+  scroll-margin: 14px 0 calc(var(--dock-height, 0px) + 14px);
   display: flex;
   flex-basis: 100%;
   flex-direction: column;
@@ -168,13 +170,6 @@
 
 .crew-sum > span {
   color: var(--text-dim);
-}
-
-.crew-marks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-left: auto;
 }
 
 /* How a task stands: a ring that waits, a yellow one with a gap that spins

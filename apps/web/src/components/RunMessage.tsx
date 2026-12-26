@@ -1,6 +1,6 @@
 // A run's prompt, as the heading of all that came of it, with how long it has
-// taken and the button that stops it while it goes on, or what came of it once
-// it ended. A long one is cut to two lines until asked for.
+// taken, the button that stops it where the page has no other, and what came of it
+// once it ended. A long one is cut to two lines until asked for.
 
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 
@@ -8,6 +8,7 @@ export function RunMessage({
   ref,
   text,
   time,
+  held,
   busy,
   onStop,
   children,
@@ -16,6 +17,8 @@ export function RunMessage({
   ref?: Ref<HTMLDivElement>;
   text: string;
   time?: ReactNode;
+  // Whether it stays in view as the page scrolls.
+  held: boolean;
   busy: boolean;
   onStop?: () => void;
   // What came of it.
@@ -33,7 +36,7 @@ export function RunMessage({
     return () => seen.disconnect();
   }, [all]);
   return (
-    <div ref={ref} className={`run-message${all ? " is-all" : ""}${onStop ? " is-held" : ""}`} data-k="msg">
+    <div ref={ref} className={`run-message${all ? " is-all" : ""}${held ? " is-held" : ""}`} data-k="msg">
       <h2 ref={words} data-words="">
         {text}
       </h2>

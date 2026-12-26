@@ -11,7 +11,7 @@ export function AskPanel({
   busy,
   onAnswer,
 }: {
-  // The panel itself, for a page that brings it into sight.
+  // The panel itself, for what leads to it.
   ref?: Ref<HTMLElement>;
   run: RunView;
   // The coordinator or the task that asks.
@@ -28,7 +28,7 @@ export function AskPanel({
     if (text.trim()) onAnswer(text.trim());
   };
   return (
-    <section ref={ref} className="ask" data-k="ask" aria-label="Question">
+    <section ref={ref} tabIndex={-1} className="ask" data-k="ask" aria-label="Question">
       <p className="ask-who" role="status">
         {asker.id === run.id ? "The coordinator" : asker.title} asks.
         {others > 0 && ` The other ${others === 1 ? "agent keeps" : "agents keep"} working.`}

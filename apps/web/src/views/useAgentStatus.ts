@@ -3,11 +3,12 @@
 // settings all show it. It is read again when the folder or the link changes,
 // when a path changes, as a program may then be found where it was not, when
 // the settings open or close, when the folder's applications change, as a run's
-// undo may then be refused, and when asked, as after the person installs a
-// program or signs in.
+// undo may then be refused, a while after a read failed, and when asked, as
+// after the person installs a program or signs in.
 
 import { useEffect, useState } from "react";
 import { rpc } from "../api/client";
+import { readUntilDone } from "../api/retry";
 import { pathsKey, type AgentStatus, type ProgramSettings, type RunView } from "../state/agent";
 import { useFeed } from "../state/context";
 import { why } from "../utils";
@@ -60,26 +61,21 @@ export function useAgentStatus(folder: string | null, settings: boolean, places:
 
   useEffect(() => {
     if (link !== "live") return;
-    let current = true;
-    rpc<FolderStatus>("agent/status", folder ? { folder } : {}).then(
+    return readUntilDone(
+      () => rpc<FolderStatus>("agent/status", folder ? { folder } : {}),
       (read) => {
-        if (!current) return;
         setLast({ of: folder, status: read });
         setTried({ of: folder, moves: seen.moves });
         setFailed(null);
         setAnswered(asked);
         addRuns(read.live ? [...read.runs, read.live] : read.runs);
       },
-      (e: unknown) => {
-        if (!current) return;
+      (e) => {
         setFailed(why(e));
         setTried({ of: folder, moves: seen.moves });
         setAnswered(asked);
       },
     );
-    return () => {
-      current = false;
-    };
   }, [folder, link, paths, settings, seen.moves, asked, addRuns]);
 
   return {

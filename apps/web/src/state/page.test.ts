@@ -46,6 +46,14 @@ describe("an application's address", () => {
     expect(page({ at: AT_ARENA, ...NONE, runs: [kept] })).toMatchObject({ run: null, missing: "app" });
   });
 
+  it("has a run of its own only when that is about it and known to be this folder's", () => {
+    expect(page({ at: AT_ARENA, runs: [live] }).own).toBe(live);
+    expect(page({ at: AT_ARENA, runs: [live], runsKnown: false })).toMatchObject({ run: live, own: null });
+    const other = { ...live, app: "maze.jsonl" } as RunView;
+    expect(page({ at: AT_ARENA, runs: [other] })).toMatchObject({ run: other, own: null });
+    expect(page({ runs: [live] }).own).toBeNull();
+  });
+
   it("is missing only once the applications and the runs are known", () => {
     expect(page({ at: AT_ARENA, ...NONE }).missing).toBe("app");
     expect(page({ at: AT_ARENA, ...NONE, known: false }).missing).toBeNull();

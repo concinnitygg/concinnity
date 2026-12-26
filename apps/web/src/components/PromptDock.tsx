@@ -25,6 +25,10 @@ interface Props {
   onSending: () => void;
   // Told the prompt went, and the id of its run.
   onSent: (run: string) => void;
+  // Stop the prompt going on about it, or null when none is.
+  onStop: ((byKeyboard: boolean) => void) | null;
+  // Why what was last asked of that one failed, or null.
+  stopFailed: string | null;
   // The bar takes the cursor each time this changes to more than 0.
   cue: number;
   // Whether its page says what it is about, so the bar does not.
@@ -51,6 +55,8 @@ export function PromptAsk({
   onText,
   onSending,
   onSent,
+  onStop,
+  stopFailed,
   cue,
   bare,
 }: Props) {
@@ -74,11 +80,13 @@ export function PromptAsk({
         if (run !== null) onSent(run);
         return run !== null;
       }}
+      onStop={onStop}
       uploads={uploads}
       uploadBlocked={uploadBlocked}
       cue={cue}
     >
       {agent.failed && <p className="strip is-failed">{agent.failed}</p>}
+      {stopFailed && <p className="strip is-failed">{stopFailed}</p>}
     </PromptBar>
   );
 }

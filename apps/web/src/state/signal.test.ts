@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import type { RunState, RunView, TaskView } from "./agent";
+import { signalOf, signalText } from "./signal";
+
+const task = (id: string, state: RunState, issue?: boolean): TaskView => ({
+  id,
+  title: id,
+  state,
+  rev: 1,
+  steps: [],
+  said: null,
+  asked: issue === undefined ? null : { question: "Which one?", choices: [], issue },
+  spend: { tokens: 0 },
+  summary: null,
+  decisions: [],
+  files: [],
+  error: null,
+  claim: { areas: [], files: [] },
+  elsewhere: [],
+  elsewhere_count: 0,
+});
+
+const run = (state: RunState, tasks: TaskView[] = [], asker?: string): RunView => ({
+  id: "1",
+  folder: "/work/arena",
+  prompt: "add a lamp",
+  state,
+  rev: 1,
+  started: 1,
+  ended: null,
+  tasks,
+  asker,
+  spend: { tokens: 0 },
+  summary: null,
+  decisions: [],
+  files: [],
+  others: [],
+  error: null,
+  undoable: false,
+  elsewhere: [],
+  elsewhere_count: 0,
+});
+
+describe("signalOf", () => {
+  it("says a run going on works until an agent asks", () => {
+    expect(signalOf(run("working", [task("1.1", "working")]), [])).toBe("working");
+    expect(signalOf(run("working", [task("1.1", "working"), task("1.2", "asking", false)], "1.2"), [])).toBe("question");
+  });
+
+  it("goes by the question the page shows", () => {
+    const tasks = [task("1.1", "asking", false), task("1.2", "asking", true)];
+    expect(signalOf(run("asking", tasks, "1.1"), [])).toBe("question");
+    expect(signalOf(run("asking", tasks, "1.2"), [])).toBe("issue");
+  });
+
+  it("says a run failed until that was seen, and nothing of any other that ended", () => {
+    expect(signalOf(run("failed"), ["2"])).toBe("failed");
+    expect(signalOf(run("failed"), ["1"])).toBe(null);
+    for (const state of ["done", "stopped", "undone"] as const) expect(signalOf(run(state), [])).toBe(null);
+  });
+});
+
+describe("signalText", () => {
+  it("counts the tasks an issue holds back", () => {
+    const held = (n: number) =>
+      signalText(run("asking", [task("a", "asking", true), ...Array.from({ length: n }, (_, i) => task(`${i}`, "pending"))], "a"), "issue");
+    expect(held(0)).toBe("There's an issue with your request");
+    expect(held(1)).toBe("There's an issue with your request. 1 task waits for your answer");
+    expect(held(2)).toBe("There's an issue with your request. 2 tasks wait for your answer");
+  });
+});

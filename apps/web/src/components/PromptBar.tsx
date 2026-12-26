@@ -23,6 +23,10 @@ let shone = false;
 
 const PROMPT_ID = "prompt";
 
+// How long after Send and Stop change places neither takes a press, which may
+// have been meant for the other.
+const SWAP_MS = 600;
+
 // The glint that ends last, after which the shine is taken away.
 const LAST_GLINT = "glint-right";
 
@@ -37,6 +41,7 @@ export function PromptBar({
   hushed,
   busy,
   onSend,
+  onStop,
   uploads,
   uploadBlocked,
   cue,
@@ -62,6 +67,9 @@ export function PromptBar({
   busy: boolean;
   // Send the prompt; true when it went.
   onSend: (text: string) => Promise<boolean>;
+  // Stop the prompt going on about the application, with a button in the place of
+  // Send, or null when none is.
+  onStop: ((byKeyboard: boolean) => void) | null;
   uploads: Uploads;
   // Why no file can be added now, or null.
   uploadBlocked: string | null;
@@ -85,9 +93,20 @@ export function PromptBar({
     field.setSelectionRange(field.value.length, field.value.length);
   }, [cue]);
 
+  // Whether a while has gone by since Send and Stop changed places, or a call
+  // began or ended.
+  const stopping = onStop !== null;
+  const [button, setButton] = useState({ stopping, busy, settled: true });
+  if (button.stopping !== stopping || button.busy !== busy) setButton({ stopping, busy, settled: false });
+  useEffect(() => {
+    if (button.settled) return;
+    const timer = window.setTimeout(() => setButton({ ...button, settled: true }), SWAP_MS);
+    return () => window.clearTimeout(timer);
+  }, [button]);
+
   const reason = hushed ? null : blocked;
   const waits = reason === WAIT_FOR_RUN || reason === WAIT_FOR_EXPORT;
-  const canSend = !busy && blocked === null && text.trim() !== "";
+  const canSend = !busy && button.settled && blocked === null && text.trim() !== "";
   const canUpload = uploadBlocked === null && !uploads.busy;
 
   const send = async () => {
@@ -164,7 +183,8 @@ export function PromptBar({
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              void send();
+              // A key held since Stop was pressed sends nothing.
+              if (!e.repeat) void send();
             }
           }}
         />
@@ -195,16 +215,31 @@ export function PromptBar({
             {reason ??
               (dragging ? "Drop to add the files to the project" : !bare && "Enter sends, Shift+Enter starts a line")}
           </span>
-          <button
-            type="button"
-            className={`send-button${busy ? " is-busy" : ""}`}
-            aria-label="Send"
-            aria-busy={busy}
-            disabled={!canSend}
-            onClick={() => void send()}
-          >
-            {busy ? <span className="send-spinner" /> : <ArrowIcon />}
-          </button>
+          {onStop ? (
+            <button
+              key="stop"
+              type="button"
+              className="send-button is-stop"
+              aria-label="Stop the agents"
+              title="Stop the agents"
+              disabled={busy || !button.settled}
+              onClick={(e) => onStop(e.detail === 0)}
+            >
+              <StopIcon />
+            </button>
+          ) : (
+            <button
+              key="send"
+              type="button"
+              className={`send-button${busy ? " is-busy" : ""}`}
+              aria-label="Send"
+              aria-busy={busy}
+              disabled={!canSend}
+              onClick={() => void send()}
+            >
+              {busy ? <span className="send-spinner" /> : <ArrowIcon />}
+            </button>
+          )}
         </div>
       </div>
       {bare && (Boolean(children) || uploads.items.length > 0) && <div className="promptbar-lines">{lines}</div>}
@@ -262,6 +297,14 @@ function ArrowIcon() {
         strokeLinecap="round"
         strokeLinejoin="round"
       />
+    </svg>
+  );
+}
+
+function StopIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="3.5" y="3.5" width="9" height="9" rx="1.8" fill="currentColor" />
     </svg>
   );
 }

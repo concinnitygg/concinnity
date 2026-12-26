@@ -4,12 +4,14 @@
 // failed can be tried again. What the server said, and the run's tasks, open
 // under it. The line stays until the user dismisses it.
 
+import type { Ref } from "react";
 import { resultDetail, resultLine, undoBarred, undoRefused, type RunView } from "../state/agent";
 import { plural } from "../state/crew";
 import { CloseButton } from "./CloseButton";
 import { TaskLines } from "./TaskLines";
 
 export function RunEnded({
+  ref,
   run,
   open,
   onOpen,
@@ -21,6 +23,8 @@ export function RunEnded({
   onRetry,
   onDismiss,
 }: {
+  // The line itself, for what leads to it.
+  ref?: Ref<HTMLElement>;
   run: RunView;
   // Whether its details are open, and how to open or close them.
   open: boolean;
@@ -47,7 +51,7 @@ export function RunEnded({
   const detail = [failed, said && !result.endsWith(said) ? said : null].filter(Boolean).join("\n\n");
   const tasks = run.tasks ?? [];
   return (
-    <div className="run-ended" role="status" data-k="ended">
+    <section ref={ref} tabIndex={-1} className="run-ended" role="status" data-k="ended">
       <div className="strip-row">
         <span className="strip-text" title={line}>
           {line}
@@ -87,6 +91,6 @@ export function RunEnded({
           {tasks.length > 0 && <TaskLines label="Tasks" tasks={tasks} />}
         </div>
       )}
-    </div>
+    </section>
   );
 }

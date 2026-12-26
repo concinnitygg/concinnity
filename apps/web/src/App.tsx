@@ -12,6 +12,7 @@ import { useCallback, useRef, useState } from "react";
 import { codeRefused, pageToken } from "./api/token";
 import { RouterProvider, useRouter } from "./router";
 import { AppPicker } from "./components/AppPicker";
+import { AppStatus } from "./components/AppStatus";
 import { FolderMenu } from "./components/FolderMenu";
 import { PromptAsk, PromptDock, type Asking } from "./components/PromptDock";
 import { SearchModal } from "./components/SearchModal";
@@ -35,6 +36,7 @@ import { AppView } from "./views/AppView";
 import { HomeView } from "./views/HomeView";
 import { NewView } from "./views/NewView";
 import { SettingsView } from "./views/SettingsView";
+import { pointAt } from "./views/point";
 import { useAgentStatus } from "./views/useAgentStatus";
 import { useApps } from "./views/useApps";
 import { useAssets } from "./views/useAssets";
@@ -105,7 +107,7 @@ function Shell() {
   // is no place for them, for the reason the server gives.
   const homeless = server !== null && !appsFolder(folder, server.unfit);
   const page = pageAt({ path, entry });
-  const { route, app, run, inApp, missing, making, latest } = pageOf({
+  const { route, app, run, own, inApp, missing, making, latest } = pageOf({
     at: page,
     covering: settings,
     folder: open,
@@ -134,6 +136,8 @@ function Shell() {
   useBack(searching, closeSearch);
   useSearchKey(() => (searching ? closeSearch() : openSearch()), searching);
   const view = useRef<HTMLElement>(null);
+  // What the status by the application's name leads to.
+  const pointed = useRef<HTMLElement>(null);
   useScroll(view, settings, listed.tried && agents.tried);
   if (link === "unauthorized") return <Locked />;
 
@@ -161,6 +165,15 @@ function Shell() {
     setLastAbout(about);
     prompt.agent.forget();
   }
+  // Stops the application's own prompt. The button pressed goes with it, so the
+  // keyboard is given the bar.
+  const stop =
+    own && isLive(own.state)
+      ? (byKeyboard: boolean) => {
+          void prompt.agent.stop(own);
+          if (byKeyboard && about !== null) setCue((cue) => ({ key: about, n: cue.n + 1 }));
+        }
+      : null;
   const askFor = (to: string, key: string) => {
     navigate(to);
     setCue((cue) => ({ key, n: cue.n + 1 }));
@@ -185,6 +198,8 @@ function Shell() {
         draft(about, null);
         if (making && folder) setSent({ run: id, folder: folder.id, from: newPath(open) });
       }}
+      onStop={stop}
+      stopFailed={stop && own ? prompt.agent.failedOn(own) : null}
       cue={cue.key === about ? cue.n : 0}
     />
   );
@@ -212,6 +227,14 @@ function Shell() {
                   <span className="crumbs-sep" aria-hidden="true">
                     /
                   </span>
+                  {own && (
+                    <AppStatus
+                      run={own}
+                      busy={prompt.agent.busy}
+                      onStop={(byKeyboard) => stop?.(byKeyboard)}
+                      onPoint={() => pointAt(pointed.current)}
+                    />
+                  )}
                   <AppPicker
                     folder={folder}
                     apps={listed.apps}
@@ -255,6 +278,7 @@ function Shell() {
                 on={on}
                 control={control}
                 prompt={prompt}
+                pointed={pointed}
                 onRetried={retried}
                 onLeft={() => navigate(homePath(open))}
                 onChanged={() => {
