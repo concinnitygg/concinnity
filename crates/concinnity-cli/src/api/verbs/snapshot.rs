@@ -2,6 +2,7 @@
 //! without waiting on the engine.
 
 use concinnity_core::fanout::FanOutTiming;
+use concinnity_engine::profile::{ContentCount, ContentKind};
 use concinnity_engine::settings::QualityPreset;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -72,7 +73,7 @@ pub(in crate::api) const VERBS: &[Verb] = &[
     Verb {
         name: "profile",
         topic: Topic::Performance,
-        description: "Report last-frame CPU time per system plus render draw-call, object, per-pass GPU timings, and the CPU's blocked-on-GPU time.",
+        description: "Report last-frame CPU time per system plus render draw-call, object, per-pass GPU timings, and the CPU's blocked-on-GPU time. `render.content` counts draws and triangles per kind of content, for the camera's view (`main`) and for the shadow maps (`shadow`, summed over `shadow_views`); `counted` is `pre-cull` for content handed to the GPU cull (an upper bound: what the cull kept is not counted) or `drawn` for draws the engine issued itself, and `triangles` is null where none are counted. `render.content` is null on a backend that does not count (WebGPU). Decals, SDF volumes, lines, sky and clouds are not listed, and reflection, probe and grass pre-pass redraws are not added.",
         access: Access::ReadOnly,
         params: &[],
         run: profile,
@@ -279,6 +280,11 @@ fn profile(call: &Call<'_>, _: Args) -> Reply {
         "systems": systems,
         "render": {
             "draw_calls": r.draw_calls,
+            "content": r.content.map(|c| json!({
+                "main": content_json(&c.main),
+                "shadow": content_json(&c.shadow),
+                "shadow_views": c.shadow_views,
+            })),
             "objects": r.objects,
             "skinned_visible": r.skinned_visible,
             "skinned_pool_free": r.skinned_pool_free,
@@ -294,6 +300,23 @@ fn profile(call: &Call<'_>, _: Args) -> Reply {
             "passes": passes,
         },
     }))
+}
+
+// One entry per kind of content: its draws and triangles and where they were
+// counted, the triangles null for a kind that counts none.
+fn content_json(counts: &[ContentCount]) -> Value {
+    ContentKind::ALL
+        .into_iter()
+        .zip(counts)
+        .map(|(kind, count)| {
+            json!({
+                "kind": kind.name(),
+                "draws": count.draws,
+                "triangles": kind.counts_triangles().then_some(count.triangles),
+                "counted": kind.stage().name(),
+            })
+        })
+        .collect()
 }
 
 // How long a fan-out held the thread waiting on it, against its jobs' work.
@@ -603,6 +626,42 @@ mod tests {
         assert_eq!(r["frame_allocs"], 29);
         assert_eq!(r["systems"][0]["allocs"], 0);
         assert_eq!(r["systems"][1]["allocs"], 17);
+    }
+
+    // Every kind is listed with where it was counted, and a kind whose
+    // triangles are not counted reports null rather than zero.
+    #[test]
+    fn profile_reports_content_counts_with_where_they_were_counted() {
+        use concinnity_engine::profile::ContentCounts;
+        // A backend that counts nothing reports null, never zeros.
+        let uncounted = answer("profile", WorldSnapshot::default());
+        assert!(uncounted["render"]["content"].is_null());
+        let mut content = ContentCounts::default();
+        content.main[ContentKind::Static as usize] = ContentCount::new(40, 9_000);
+        content.shadow[ContentKind::Grass as usize] = ContentCount::new(3, 0);
+        content.shadow_views = 3;
+        let st = WorldSnapshot {
+            profile_render: RenderStats {
+                content: Some(content),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let r = answer("profile", st);
+        let content = &r["render"]["content"];
+        assert_eq!(content["shadow_views"], 3);
+        assert_eq!(
+            content["main"][ContentKind::Static as usize],
+            json!({ "kind": "static", "draws": 40, "triangles": 9_000, "counted": "pre-cull" })
+        );
+        assert_eq!(
+            content["shadow"][ContentKind::Grass as usize],
+            json!({ "kind": "grass", "draws": 3, "triangles": null, "counted": "drawn" })
+        );
+        assert_eq!(
+            content["main"].as_array().map(Vec::len),
+            Some(ContentKind::COUNT)
+        );
     }
 
     #[test]

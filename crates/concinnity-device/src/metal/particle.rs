@@ -268,6 +268,7 @@ impl MtlContext {
                     rec.max_particles as usize,
                 );
             }
+            self.diagnostics.content.emitter_draw(rec.max_particles);
             draw_calls += 1;
         }
 

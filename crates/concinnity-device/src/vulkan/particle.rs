@@ -754,6 +754,7 @@ impl VkContext {
                 );
                 rec.draw(4, record.max_particles, 0, 0);
                 self.inc_draw_calls(1);
+                self.content.emitter_draw(record.max_particles);
             }
         });
         true

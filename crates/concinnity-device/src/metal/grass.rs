@@ -13,6 +13,7 @@
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::environment::planet::Rebase;
+use concinnity_engine::profile::ContentView;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::environment::grass::bend::GRASS_BEND_WORDS;
 use concinnity_engine::render::environment::grass::frame::{
@@ -513,6 +514,7 @@ impl MtlContext {
             );
         }
         enc.popDebugGroup();
+        self.diagnostics.content.grass_draws(ContentView::Shadow, 1);
         1
     }
 
@@ -555,7 +557,11 @@ impl MtlContext {
         enc.set_vertex_value(view, slots::VIEW.index);
         Self::draw_grass(enc, grass, &grass.pipelines.main, frame);
         enc.popDebugGroup();
-        u32::saturating_from(GRASS_REGION_COUNT)
+        let draws = u32::saturating_from(GRASS_REGION_COUNT);
+        self.diagnostics
+            .content
+            .grass_draws(ContentView::Main, draws);
+        draws
     }
 
     // The draws both passes issue, one per region: a strip per visible blade,

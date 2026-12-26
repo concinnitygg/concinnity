@@ -1057,6 +1057,8 @@ pub(crate) struct VkContext {
     pub(super) frame_stats: std::cell::Cell<profile::RenderStats>,
     // Draw calls the pass encoders bump; atomic because passes record on workers.
     pub(super) draw_calls_accum: std::sync::atomic::AtomicU32,
+    // Draws and triangles per kind of content, bumped the same way.
+    pub(super) content: crate::content_tally::ContentTally,
 
     // Main geometry-path descriptor layouts, shared pool, and per-frame sets.
     // See `Descriptors`.

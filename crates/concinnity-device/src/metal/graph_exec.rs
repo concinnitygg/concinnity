@@ -424,6 +424,7 @@ impl MtlContext {
 
         self.diagnostics.frame_stats.draw_calls +=
             self.diagnostics.draw_calls_accum.load(Ordering::Relaxed);
+        self.diagnostics.frame_stats.content = Some(self.diagnostics.content.take());
         self.graph_scratch = Some(scratch);
         Ok(submission)
     }

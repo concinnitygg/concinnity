@@ -188,6 +188,8 @@ impl VkContext {
         // drains it back into `frame_stats.draw_calls` once recording is done.
         self.draw_calls_accum
             .store(0, std::sync::atomic::Ordering::Relaxed);
+        // Drop what a frame abandoned before `finish_frame_stats` counted.
+        self.content.take();
         self.frame_stats.set(profile::RenderStats {
             draw_calls: 0,
             objects: counts.objects,
@@ -219,6 +221,7 @@ impl VkContext {
                 output: [self.swapchain.extent.width, self.swapchain.extent.height],
                 upscaler: self.upscale.as_ref().map(|u| u.vendor().label()),
             },
+            content: Some(profile::ContentCounts::default()),
             ..profile::RenderStats::default()
         });
     }
@@ -337,6 +340,7 @@ impl VkContext {
         stats.draw_calls = self
             .draw_calls_accum
             .load(std::sync::atomic::Ordering::Relaxed);
+        stats.content = Some(self.content.take());
         self.frame_stats.set(stats);
     }
 }

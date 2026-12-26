@@ -367,11 +367,13 @@ fn copy_prefix<T: Copy>(dst: &mut [T], src: &[T]) {
 }
 
 // One frame's packed cull records: the ring slot buffers both the cull and the
-// main pass bind, and how long the static draws took to pack.
+// main pass bind, how long the static draws took to pack, and what the records
+// hand to the camera view's cull and to one shadow view's.
 pub(super) struct RecordBuffers {
     pub objects: Retained<ProtocolObject<dyn objc2_metal::MTLBuffer>>,
     pub draw_args: Retained<ProtocolObject<dyn objc2_metal::MTLBuffer>>,
     pub packing: concinnity_core::fanout::FanOutTiming,
+    pub counts: concinnity_engine::profile::ContentCounts,
 }
 
 // The per-frame cull IO buffers: the packed DrawObject records the kernel tests
@@ -537,7 +539,10 @@ impl MtlContext {
 
         let model_history = self.state.model_history.get_mut();
         model_history.begin(history, n_cull);
-        let packing = self.rings.packer.pack(
+        let crate::record_pack::Packed {
+            timing: packing,
+            mut counts,
+        } = self.rings.packer.pack(
             StaticPack {
                 objects: &self.state.draw.objects,
                 records: static_records,
@@ -563,12 +568,14 @@ impl MtlContext {
                 copy_prefix(instance_records, &self.instanced.records);
                 copy_prefix(instance_args, &self.instanced.draw_args);
             }
+            counts.add_fixed_instances(&self.instanced.clusters);
             if self.instanced.any_lod {
                 lod::for_each_instance_lod(
                     &self.instanced.clusters,
                     cam_pos,
                     |record, index_offset, index_count| {
                         if let Some(rec) = instance_args.get_mut(record) {
+                            counts.add_instance(index_count);
                             rec.index_offset = u32::saturating_from(index_offset);
                             rec.index_count = u32::saturating_from(index_count);
                         }
@@ -601,18 +608,21 @@ impl MtlContext {
             *rec = metal_skinned_record(obj, texture_count);
             let (index_offset, index_count) =
                 obj.active_lod(lod::skinned_camera_distance(obj, cam_pos));
-            *arg = GpuDrawArgs {
+            let packed = GpuDrawArgs {
                 index_count: u32::saturating_from(index_count),
                 index_offset: u32::saturating_from(index_offset),
                 base_vertex: 0,
                 flags: draw_args_flags(obj.visible, true, true)
                     | model_history.skinned_flags(skinned_base + k, k),
             };
+            counts.add_record(concinnity_engine::profile::ContentKind::Skinned, &packed);
+            *arg = packed;
         }
         Ok(Some(RecordBuffers {
             objects,
             draw_args,
             packing,
+            counts,
         }))
     }
 

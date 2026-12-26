@@ -182,6 +182,7 @@ impl VkContext {
         };
         let layout = self.shadow_layout(view.view);
         let lists = view.view.lists();
+        self.content.shadow_view();
 
         rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, sb_pipeline);
         rec.bind_descriptor_sets(

@@ -1,13 +1,13 @@
 //! A frame's object and draw-arg records in the layout the cull reads: the
 //! static draws, the instances, the runtime reserve, then the skinned tail.
 
-use concinnity_core::fanout::FanOutTiming;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::lod;
 use concinnity_engine::gfx::render_types::{
     GpuDrawArgs, GpuObjectData, InstancedCluster, albedo_pool_index, draw_args_flags,
     normal_pool_index, pack_skinned_record,
 };
+use concinnity_engine::profile::ContentKind;
 use concinnity_engine::render::record_pack::{
     PackView, StaticPack, object_tile_morph, pool_object_record,
 };
@@ -15,7 +15,7 @@ use concinnity_engine::render::scene_state::SceneState;
 use concinnity_engine::render::shader::world_pipelines::ShaderRoutes;
 use concinnity_engine::render::temporal::model_history::HistoryMode;
 
-use super::RecordPacker;
+use super::{Packed, RecordPacker};
 
 /// Instanced-prop clusters. Every instance folds into the GPU-driven cull
 /// records, so no pass walks the instances on the CPU.
@@ -65,7 +65,8 @@ pub(crate) struct RecordSource<'a> {
 /// draw's LOD picked by distance from `cam_pos`: the static draws, the
 /// runtime reserve (a freed slot disabled), the skinned tail, and the instance
 /// tail's LOD slices for `lod_clusters` where given. The instance tail is
-/// otherwise left as it is. Returns the static packing time.
+/// otherwise left as it is. Returns the static packing time and what the
+/// records it wrote hand to the culls.
 pub(crate) fn pack_scene_records(
     source: &RecordSource<'_>,
     records: &mut [GpuObjectData],
@@ -73,7 +74,7 @@ pub(crate) fn pack_scene_records(
     cam_pos: [f32; 3],
     history: HistoryMode,
     lod_clusters: Option<&[InstancedCluster]>,
-) -> FanOutTiming {
+) -> Packed {
     let state = source.state;
     let draw = &state.draw;
     let texture_count = source.texture_count;
@@ -91,7 +92,7 @@ pub(crate) fn pack_scene_records(
         .min(draw.objects.len())
         .min(records.len())
         .min(args.len());
-    let packing = source.packer.pack(
+    let Packed { timing, mut counts } = source.packer.pack(
         StaticPack {
             objects: &draw.objects[..n_static],
             records: &mut records[..n_static],
@@ -122,7 +123,7 @@ pub(crate) fn pack_scene_records(
         // the opaque pass the way a static one does.
         let opaque_visible =
             obj.visible && !(source.mesh_glass_active && obj.material.see_through != 0);
-        *arg = GpuDrawArgs {
+        let packed = GpuDrawArgs {
             index_count: u32::saturating_from(index_count),
             index_offset: u32::saturating_from(index_offset),
             base_vertex: obj.base_vertex.cast_unsigned(),
@@ -130,6 +131,8 @@ pub(crate) fn pack_scene_records(
                 | source.routes.draw_bits(obj)
                 | model_history.draw_flags(runtime_base + k, i),
         };
+        counts.add_record(ContentKind::Static, &packed);
+        *arg = packed;
     });
     // The unused reserve draws nothing: the cull skips a record whose ENABLED
     // flag is clear without reading its stale object record.
@@ -156,13 +159,15 @@ pub(crate) fn pack_scene_records(
         *rec = pack_skinned_record(obj, albedo, normal);
         let (index_offset, index_count) =
             obj.active_lod(lod::skinned_camera_distance(obj, cam_pos));
-        *arg = GpuDrawArgs {
+        let packed = GpuDrawArgs {
             index_count: u32::saturating_from(index_count),
             index_offset: u32::saturating_from(index_offset),
             base_vertex: 0,
             flags: draw_args_flags(obj.visible, true, true)
                 | model_history.skinned_flags(skinned_base + k, k),
         };
+        counts.add_record(ContentKind::Skinned, &packed);
+        *arg = packed;
     }
 
     // Each instance's active LOD slice, for clusters that declare alternates.
@@ -170,6 +175,7 @@ pub(crate) fn pack_scene_records(
         let instance_base = draw.n_objects;
         lod::for_each_instance_lod(clusters, cam_pos, |record, index_offset, index_count| {
             if let Some(arg) = args.get_mut(instance_base + record) {
+                counts.add_instance(index_count);
                 *arg = GpuDrawArgs {
                     index_count: u32::saturating_from(index_count),
                     index_offset: u32::saturating_from(index_offset),
@@ -179,7 +185,7 @@ pub(crate) fn pack_scene_records(
             }
         });
     }
-    packing
+    Packed { timing, counts }
 }
 
 #[cfg(test)]
@@ -189,6 +195,7 @@ mod tests {
     use concinnity_engine::gfx::render_types::{
         DrawObject, LightUniforms, LodSlice, MaterialUniforms, SkinnedDrawObject,
     };
+    use concinnity_engine::profile::{ContentCount, ContentCounts};
     use concinnity_engine::render::decal::DecalSet;
     use concinnity_engine::render::environment::volumetric_fog::SceneFog;
     use concinnity_engine::render::light::state::LightState;
@@ -220,12 +227,26 @@ mod tests {
         pack_with(state, lod_clusters, false)
     }
 
+    // What packing `state`'s records hands to the culls.
+    fn counts(state: &SceneState, lod_clusters: Option<&[InstancedCluster]>) -> ContentCounts {
+        pack_counted(state, lod_clusters, false).1
+    }
+
     // As `pack`, with see-through glass drawn apart where `mesh_glass_active`.
     fn pack_with(
         state: &SceneState,
         lod_clusters: Option<&[InstancedCluster]>,
         mesh_glass_active: bool,
     ) -> Vec<GpuDrawArgs> {
+        pack_counted(state, lod_clusters, mesh_glass_active).0
+    }
+
+    // As `pack_with`, with the counts the pack returned.
+    fn pack_counted(
+        state: &SceneState,
+        lod_clusters: Option<&[InstancedCluster]>,
+        mesh_glass_active: bool,
+    ) -> (Vec<GpuDrawArgs>, ContentCounts) {
         let n = state.draw.record_count();
         let mut records = vec![bytemuck::Zeroable::zeroed(); n];
         let mut args = vec![STALE; n];
@@ -237,7 +258,7 @@ mod tests {
             texture_count: 8,
             mesh_glass_active,
         };
-        pack_scene_records(
+        let packed = pack_scene_records(
             &source,
             &mut records,
             &mut args,
@@ -245,7 +266,7 @@ mod tests {
             HistoryMode::Track,
             lod_clusters,
         );
-        args
+        (args, packed.counts)
     }
 
     // One instance at the origin of a cluster with a LOD alternate.
@@ -310,6 +331,15 @@ mod tests {
         }
         assert_eq!(args[skinned].base_vertex, 0);
         assert_ne!(args[skinned].flags, 0);
+        // The enabled records are counted by kind, the disabled reserve not.
+        let counts = counts(&state, None);
+        let at = |kind: ContentKind| (counts.main[kind as usize], counts.shadow[kind as usize]);
+        let both = |draws, triangles| {
+            let count = ContentCount::new(draws, triangles);
+            (count, count)
+        };
+        assert_eq!(at(ContentKind::Static), both(3, 4));
+        assert_eq!(at(ContentKind::Skinned), both(1, 10));
     }
 
     // A see-through runtime clone leaves the opaque pass while see-through
@@ -338,6 +368,13 @@ mod tests {
         assert_eq!((patched[1].index_offset, patched[1].index_count), (900, 3));
         let kept = pack(&state, None);
         assert_eq!(kept[1].index_offset, STALE.index_offset);
+        // An instance is counted only where its LOD slice is written.
+        let instanced = |c: ContentCounts| c.main[ContentKind::Instanced as usize];
+        assert_eq!(
+            instanced(counts(&state, Some(&clusters))),
+            ContentCount::new(1, 1)
+        );
+        assert_eq!(instanced(counts(&state, None)), ContentCount::default());
     }
 
     #[test]

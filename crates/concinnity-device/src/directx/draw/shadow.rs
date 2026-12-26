@@ -236,6 +236,7 @@ impl DxContext {
             return;
         };
         let layout = self.shadow_layout();
+        self.diagnostics.content.shadow_view();
         // SAFETY: the command list is recording, and the caller cleared the live slice `view.dsv`
         // names.
         unsafe { cmd.OMSetRenderTargets(0, None, false, Some(&raw const view.dsv)) };

@@ -1502,7 +1502,8 @@ impl DxContext {
                         .expect("the draw order only names live producers")
                         .pipeline(textured),
                 );
-                self.draw_transparent_entry(transparent, &frame, kind, i, None);
+                let drawn = self.draw_transparent_entry(transparent, &frame, kind, i, None);
+                self.diagnostics.content.transparent_draw(false, drawn);
                 continue;
             }
             let p = transparent.producer(kind);
@@ -1513,7 +1514,11 @@ impl DxContext {
                 .flatten()
             {
                 bind(draw.pipeline);
-                self.draw_transparent_entry(transparent, &frame, kind, i, Some(draw.indices));
+                let drawn =
+                    self.draw_transparent_entry(transparent, &frame, kind, i, Some(draw.indices));
+                self.diagnostics
+                    .content
+                    .transparent_draw(kind == Producer::Water, drawn);
             }
         }
 
@@ -1759,6 +1764,7 @@ impl DxContext {
 
     // Bind and draw one draw-order entry: a mesh's slice of the scene buffers, or a
     // record's own buffers plus its planar table (t3), or the snapshot stand-in.
+    // Returns the indices drawn.
     fn draw_transparent_entry(
         &self,
         transparent: &TransparentResources,
@@ -1766,8 +1772,9 @@ impl DxContext {
         kind: Producer,
         i: usize,
         indices: Option<std::ops::Range<u32>>,
-    ) {
+    ) -> u32 {
         let cmd = frame.cmd;
+        let index_count;
         if kind == Producer::GlassMesh {
             let d = &frame.mesh_draws[i];
             // SAFETY: the view names the scene vertex buffer `self.scene.geometry` owns.
@@ -1781,6 +1788,7 @@ impl DxContext {
             unsafe {
                 cmd.DrawIndexedInstanced(d.index_count, 1, d.index_offset, d.base_vertex, 0);
             }
+            index_count = d.index_count;
         } else {
             let r = transparent.record(kind, i);
             let planar_srv = r
@@ -1802,13 +1810,15 @@ impl DxContext {
             // SAFETY: the SRV heap is set, and the planar resolve or scene snapshot is live.
             unsafe { cmd.set_graphics_srv_table(frame.planar_root, planar_srv) };
             let indices = indices.unwrap_or(0..r.gpu.index_count);
+            index_count = indices.end - indices.start;
             // SAFETY: the record's buffers and every table its PSO reads are bound, and
             // `indices` lies within its index buffer.
             unsafe {
-                cmd.DrawIndexedInstanced(indices.end - indices.start, 1, indices.start, 0, 0);
+                cmd.DrawIndexedInstanced(index_count, 1, indices.start, 0, 0);
             }
         }
         self.inc_draw_calls(1);
+        index_count
     }
 }
 

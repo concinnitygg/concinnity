@@ -6,6 +6,7 @@ use crate::gfx::render_types::{
     DrawObject, GpuDrawArgs, GpuObjectData, GpuTileMorph, albedo_pool_index, draw_args_flags,
     draw_args_planet_tile, draw_args_shadow_only, normal_pool_index, pack_object_record,
 };
+use crate::profile::{ContentCounts, ContentKind};
 use crate::render::shader::world_pipelines::ShaderRoutes;
 use crate::render::temporal::model_history::HistoryWindow;
 use concinnity_core::math::SaturatingFrom;
@@ -105,8 +106,13 @@ pub struct PackChunk<'a> {
 
 impl PackChunk<'_> {
     /// Write the chunk's records: each draw's object record from `record`,
-    /// and its draw arguments for this frame's view.
-    pub fn pack(self, view: &PackView, record: &impl Fn(&DrawObject) -> GpuObjectData) {
+    /// and its draw arguments for this frame's view. Returns the draws and
+    /// triangles the records hand to the culls.
+    pub fn pack(
+        self,
+        view: &PackView,
+        record: &impl Fn(&DrawObject) -> GpuObjectData,
+    ) -> ContentCounts {
         let PackChunk {
             objects,
             records,
@@ -114,11 +120,17 @@ impl PackChunk<'_> {
             mut history,
         } = self;
         let first = history.first();
+        let mut counts = ContentCounts::default();
         for (k, ((obj, rec), arg)) in objects.iter().zip(records).zip(args).enumerate() {
             *rec = record(obj);
             rec.tile_morph = object_tile_morph(obj);
-            *arg = draw_args(obj, first + k, view, &mut history);
+            // Counted from the local copy: the record's memory may be costly
+            // to read back.
+            let packed = draw_args(obj, first + k, view, &mut history);
+            counts.add_record(ContentKind::Static, &packed);
+            *arg = packed;
         }
+        counts
     }
 }
 

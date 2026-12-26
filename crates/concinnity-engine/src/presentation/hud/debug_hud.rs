@@ -20,6 +20,8 @@ use crate::components::{Camera3D, FrameInput, TextLabel};
 use crate::ecs::asset_id::AssetId;
 use crate::profile::PassTiming;
 
+use super::content_text::content_text;
+
 // How often the process resident-set size is resampled while the HUD
 // is open, matching the stat HUD's own sampling cadence.
 const RSS_INTERVAL_SECS: f32 = 0.5;
@@ -110,7 +112,8 @@ fn sys_text(
 }
 
 /// Draws the developer debug HUD: a multi-line `PASSES` chip listing the top
-/// render-graph passes of the last frame, a `MOUSE` chip with the cursor
+/// render-graph passes of the last frame, a `CONTENT` chip with the frame's
+/// draws and triangles per kind of content, a `MOUSE` chip with the cursor
 /// position, and a `CAM` chip with the live camera pose. The chips are anchored
 /// to the top-right of the window (stacked cursor, passes, camera) and toggled
 /// together with **F1**; the HUD starts hidden.
@@ -125,6 +128,7 @@ fn sys_text(
 #[derive(Debug)]
 pub(crate) struct DebugHudSystem {
     passes_label: Option<AssetId>,
+    content_label: Option<AssetId>,
     mouse_label: Option<AssetId>,
     camera_label: Option<AssetId>,
     sys_label: Option<AssetId>,
@@ -155,6 +159,7 @@ impl DebugHudSystem {
     pub(crate) fn new(config: &DebugHud) -> Self {
         Self {
             passes_label: config.passes_label.map(Ref::id),
+            content_label: config.content_label.map(Ref::id),
             mouse_label: config.mouse_label.map(Ref::id),
             camera_label: config.camera_label.map(Ref::id),
             sys_label: config.sys_label.map(Ref::id),
@@ -206,6 +211,7 @@ impl System for DebugHudSystem {
             // Blank chips read as empty content -> the renderer draws neither
             // text nor the background box, so the HUD fully disappears.
             Self::write_chip(ctx, self.passes_label, String::new());
+            Self::write_chip(ctx, self.content_label, String::new());
             Self::write_chip(ctx, self.mouse_label, String::new());
             Self::write_chip(ctx, self.camera_label, String::new());
             Self::write_chip(ctx, self.sys_label, String::new());
@@ -244,6 +250,8 @@ impl System for DebugHudSystem {
         let frame_allocs = ctx.profile.frame_allocs();
 
         Self::write_chip(ctx, self.passes_label, passes_text(&self.pass_times));
+        let content = content_text(ctx.profile.render.content.as_ref());
+        Self::write_chip(ctx, self.content_label, content);
         Self::write_chip(
             ctx,
             self.mouse_label,
@@ -273,16 +281,40 @@ fn rss_due(age: &mut Option<f32>, dt: f32) -> bool {
 /// toggled with F1 (hidden by default).
 ///
 /// Each label field, when set, receives one chip: `passes_label` a multi-line
-/// list of the heaviest rendering steps of the last frame, `mouse_label` the
+/// list of the heaviest rendering steps of the last frame, `content_label` the
+/// frame's draws and triangles per kind of content (below), `mouse_label` the
 /// cursor position in window pixels, `camera_label` the live camera pose
 /// (position, yaw, pitch) in the exact form a fixed viewpoint is reproduced
 /// with, and `sys_label` the worker-thread and host-memory budgets (the job
 /// pool's thread count, and the process resident set against the memory
-/// budget). Chips whose stat is unavailable stay blank. The chips stack
+/// budget). A chip whose stat is unavailable stays blank, except the content
+/// chip, which says when the frame's content was not counted. The chips stack
 /// vertically from the top-right corner in the order cursor, then camera, then
-/// system, then passes (passes is last because its height varies with the
-/// frame's step count), so their on-screen position is fixed by the engine
-/// rather than the authored coordinates.
+/// system, then passes, then content (the last two because their height varies
+/// with the frame), so their on-screen position is fixed by the engine rather
+/// than the authored coordinates.
+///
+/// The content chip lists one row per kind of content that has draws, as
+/// `kind draws/triangles | draws/triangles`: the camera's view, then the
+/// shadow maps drawn that frame, summed over them. The header says how many
+/// maps that was (`shadow x3`), and `-` stands for a view that drew none of
+/// the kind. The kinds are `static` (meshes), `planet_tile`, `instanced`, `skinned`,
+/// `grass`, `water`, `transparent` (glass) and `particles`. Each row ends with
+/// where its numbers were counted, and the two are never mixed:
+///
+/// - `pre-cull`: what was handed to the GPU's visibility cull, which then
+///   leaves out whatever is off screen or hidden. The row is what the scene
+///   holds at its current levels of detail, an upper bound on what was drawn;
+///   how much the cull kept is not counted. Every shadow map culls the whole
+///   scene again, so its rows are one map's share times the maps drawn.
+/// - `drawn`: draws the engine issued itself. Grass shows `--` for triangles
+///   because the GPU picks how many blades each draw holds, and a particle
+///   emitter counts two triangles for every particle its pool can hold.
+///
+/// Decals, SDF volumes, lines, the sky and clouds have no row. Planar
+/// reflections, glass reflection layers, probe captures and the grass pre-pass
+/// draw content again without adding to its counts. On WebGPU the chip reads
+/// `CONTENT not counted`.
 ///
 /// The always-on frame-rate and GPU-memory readouts live on the separate
 /// [`StatHud`](#stathud).
@@ -307,6 +339,9 @@ fn rss_due(age: &mut Option<f32>, dt: f32) -> bool {
 pub struct DebugHud {
     /// [`TextLabel`](#textlabel) that receives the per-step GPU-timing chip text.
     pub passes_label: Option<Ref<TextLabel>>,
+    /// [`TextLabel`](#textlabel) that receives the per-kind draw and triangle
+    /// chip text.
+    pub content_label: Option<Ref<TextLabel>>,
     /// [`TextLabel`](#textlabel) that receives the cursor-position chip text.
     pub mouse_label: Option<Ref<TextLabel>>,
     /// [`TextLabel`](#textlabel) that receives the live camera-pose chip text.
@@ -492,11 +527,12 @@ mod tests {
         let mut world = World::new();
         world.add_component(DebugHud {
             passes_label: Some(Ref::new(AssetId(1))),
+            content_label: Some(Ref::new(AssetId(5))),
             mouse_label: Some(Ref::new(AssetId(2))),
             camera_label: Some(Ref::new(AssetId(3))),
             sys_label: Some(Ref::new(AssetId(4))),
         });
-        for id in [1u32, 2, 3, 4] {
+        for id in [1u32, 2, 3, 4, 5] {
             world.push_identified(
                 AssetId(id),
                 TextLabel {
@@ -536,6 +572,27 @@ mod tests {
         assert_eq!(chip(&world, 2), "");
         assert_eq!(chip(&world, 3), "");
         assert_eq!(chip(&world, 4), "");
+        assert_eq!(chip(&world, 5), "");
+    }
+
+    // Revealed, the content chip lists what the last frame's stats counted.
+    #[test]
+    fn toggle_reveals_the_content_chip_from_the_render_stats() {
+        use crate::profile::{ContentCount, ContentCounts, ContentKind};
+        let mut world = hud_world();
+        start(&mut world);
+        let mut counts = ContentCounts::default();
+        counts.main[ContentKind::Skinned as usize] = ContentCount::new(2, 9_000);
+        world.context().profile.render.content = Some(counts);
+        world.insert_resource(FrameInput {
+            hud_toggle: true,
+            ..Default::default()
+        });
+        world.step();
+        assert_eq!(
+            chip(&world, 5),
+            "CONTENT draws/tris main | shadow x0\nskinned 2/9.0K | - pre-cull"
+        );
     }
 
     // The F1 toggle (a FrameInput with hud_toggle) reveals the HUD, so the same

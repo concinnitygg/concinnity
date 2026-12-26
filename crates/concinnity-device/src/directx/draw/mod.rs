@@ -221,14 +221,15 @@ impl DxContext {
         // ahead of Main from fresh data.
         if let Some(history) = plan.records {
             let packed = std::time::Instant::now();
-            let packing = self.build_record_buffers(frame_idx, cam_pos, history);
+            let records = self.build_record_buffers(frame_idx, cam_pos, history);
             self.state.spans.set(FrameSpans {
                 record_pack_us: concinnity_host::clock::micros_since(packed),
                 ..self.state.spans.get()
             });
             let mut stats = self.diagnostics.frame_stats.get();
-            stats.packing_fan_out = packing;
+            stats.packing_fan_out = records.timing;
             self.diagnostics.frame_stats.set(stats);
+            self.diagnostics.content.add_counts(&records.counts);
         }
 
         // The plan's blocks into this frame's ring slots.

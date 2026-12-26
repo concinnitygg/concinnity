@@ -411,6 +411,8 @@ pub(super) struct Diagnostics {
     pub frame_stats: Cell<profile::RenderStats>,
     // Draw calls the pass encoders bump; atomic because passes record on workers.
     pub draw_calls_accum: std::sync::atomic::AtomicU32,
+    // Draws and triangles per kind of content, bumped the same way.
+    pub content: crate::content_tally::ContentTally,
 }
 
 // The render-resolution scene targets: the HDR color target, the main depth

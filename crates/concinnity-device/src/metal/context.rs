@@ -347,6 +347,9 @@ pub(super) struct Diagnostics {
     // counts into. Drained into `diagnostics.frame_stats.draw_calls` at the end of
     // `execute_graph`. AtomicU32 because workers may run concurrently.
     pub draw_calls_accum: std::sync::atomic::AtomicU32,
+    // Draws and triangles per kind of content, counted as the records are
+    // packed and the passes encode. Drained beside the draw calls.
+    pub content: crate::content_tally::ContentTally,
 }
 
 // The device layer every per-world resource is built on: device, queues,
