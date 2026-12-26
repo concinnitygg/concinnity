@@ -443,20 +443,18 @@ pub trait RenderBackend:
     /// # Errors
     ///
     /// Returns [`RenderError::Unsupported`] without a scene or on a backend
-    /// whose scene holds no decals, or an error if the set is full.
+    /// whose scene holds no decals, or an error if every id is taken.
     fn add_decal(&mut self, record: crate::render::decal::DecalRecord) -> RenderResult<usize> {
         let Some(scene) = self.scene_mut() else {
             return Err(RenderError::Unsupported { op: "add_decal" });
         };
-        let capacity = scene.decals.capacity();
-        if capacity == 0 {
+        if !scene.decals.takes_decals() {
             return Err(RenderError::Unsupported { op: "add_decal" });
         }
-        scene.decals.insert(record).map_err(|_| {
-            RenderError::Other(alloc::format!(
-                "add_decal: the decal set is full ({capacity} decals)"
-            ))
-        })
+        scene
+            .decals
+            .insert(record)
+            .map_err(|_| RenderError::Other("add_decal: the scene is out of decal ids".into()))
     }
 
     /// Tombstone a runtime decal slot. The id returned by

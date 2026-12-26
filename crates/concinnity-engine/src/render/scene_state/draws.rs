@@ -420,7 +420,7 @@ mod tests {
             ),
             crate::render::material_params::MaterialParamTable::new(Vec::new(), 1),
             crate::render::environment::volumetric_fog::SceneFog::default(),
-            crate::render::decal::DecalSet::new(0, 1),
+            crate::render::decal::DecalSet::none(),
         )
     }
 
@@ -663,7 +663,7 @@ mod tests {
             ),
             crate::render::material_params::MaterialParamTable::new(Vec::new(), 1),
             crate::render::environment::volumetric_fog::SceneFog::default(),
-            crate::render::decal::DecalSet::new(0, 1),
+            crate::render::decal::DecalSet::none(),
         );
         s.draw.objects.push(draw_object());
         s.draw.objects[0].resident = true;

@@ -295,6 +295,7 @@ impl VkContext {
             prefilter_mip_count: self.scene.prefilter_mip_count as f32,
             irradiance: self.irradiance_lane(),
             screen_bounce: self.screen_bounce(),
+            texture_count: u32::saturating_from(self.scene.textures.len()),
         };
         let inputs = PlanInputs {
             camera: camera_inputs(&self.state, params),
@@ -536,7 +537,6 @@ impl FrameDevice for VkContext {
             water_stirs,
         );
         self.write_cluster_params(frame_idx, &plan.cluster);
-        self.upload_decal_records(frame_idx);
         self.uniforms.view_ubo_buffers[frame_idx].write_val(0, &plan.view);
 
         // Light uniforms for this frame. Written only into slots a live edit
@@ -567,6 +567,7 @@ impl FrameDevice for VkContext {
 
         self.prepare_prop_probe(frame_params.prop_probe, plan.inputs.prop_probe_enabled);
         let planar = self.plan_mirrors(plan);
+        self.upload_decal_records(frame_idx);
         // Reflection-probe count + records (global set 0 bindings 7 + 17): count
         // 0 (sky reflection) until a probe bakes, so the forward shader keeps the
         // sky path. Uploaded every frame so a later install is picked up

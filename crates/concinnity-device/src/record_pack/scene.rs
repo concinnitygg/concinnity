@@ -218,7 +218,7 @@ mod tests {
             LightState::new(LightUniforms::DEFAULT, &[], 1),
             MaterialParamTable::new(Vec::new(), 1),
             SceneFog::default(),
-            DecalSet::new(0, 1),
+            DecalSet::none(),
         )
     }
 

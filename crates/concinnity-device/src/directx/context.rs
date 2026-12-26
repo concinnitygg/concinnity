@@ -684,7 +684,7 @@ pub(crate) struct DxContext {
     // The ray-tracing scene. See [`RtState`].
     pub(super) rt: RtState,
 
-    // The GPU copies of the decal table. See [`DecalState`].
+    // The GPU copies of the decals in view. See [`DecalState`].
     pub(super) decal: DecalState,
 
     // World-space line pass state: the resources, built on the first frame
@@ -1097,12 +1097,8 @@ impl FrameDevice for DxContext {
         if let Some(params) = self.cull.material_params.as_ref() {
             params.upload(&mut self.state.material_params, frame);
         }
-        // The decal table's copy for this frame, likewise.
-        self.decal.upload(
-            &mut self.state.decals,
-            frame,
-            u32::saturating_from(self.scene.textures.len()),
-        );
+        // The decals the frame's views picked.
+        self.decal.upload(self.state.planner.decals.rows(), frame);
 
         let particle = self.prepare_particle_pass(narrow_f32(elapsed_f64), particle_bursts, frame);
 

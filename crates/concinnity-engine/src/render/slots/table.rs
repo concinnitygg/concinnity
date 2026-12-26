@@ -88,6 +88,11 @@ impl<T> SlotTable<T> {
         Ok(value)
     }
 
+    /// How many slots are live.
+    pub(crate) fn len(&self) -> usize {
+        self.live
+    }
+
     /// Whether no slot is live.
     pub(crate) fn is_empty(&self) -> bool {
         self.live == 0
@@ -99,7 +104,6 @@ impl<T> SlotTable<T> {
     }
 
     /// The value at `id`, if that slot is live.
-    #[cfg(test)]
     pub(crate) fn get(&self, id: usize) -> Option<&T> {
         self.slots.get(id)?.as_ref()
     }

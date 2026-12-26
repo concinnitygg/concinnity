@@ -1,6 +1,6 @@
 use super::light::{
-    CLUSTER_DECAL_MASK_WORDS, CLUSTER_GRID_X, CLUSTER_GRID_Y, CLUSTER_GRID_Z,
-    CLUSTER_LIGHT_LIST_STRIDE, CLUSTER_PROBE_MASK_WORDS, MAX_CLUSTERED_PROBES,
+    CLUSTER_DECAL_MASK_WORDS, CLUSTER_DECAL_SUMMARY_WORDS, CLUSTER_GRID_X, CLUSTER_GRID_Y,
+    CLUSTER_GRID_Z, CLUSTER_LIGHT_LIST_STRIDE, CLUSTER_PROBE_MASK_WORDS, MAX_CLUSTERED_PROBES,
     MAX_LIGHTS_PER_CLUSTER,
 };
 use super::post::DEPTH_VIEW_UNLIMITED_SPAN;
@@ -239,6 +239,7 @@ fn cluster_params_layout_matches_shaders() {
     assert_eq!(offset_of!(ClusterParams, use_clusters), 120);
     assert_eq!(offset_of!(ClusterParams, num_probes), 124);
     assert_eq!(offset_of!(ClusterParams, num_decals), 128);
+    assert_eq!(offset_of!(ClusterParams, first_decal), 132);
 }
 
 #[test]
@@ -282,6 +283,14 @@ fn cluster_params_for_camera_fills_every_field() {
     assert_eq!((probes_only.num_lights, probes_only.use_clusters), (0, 1));
     let decals_only = ClusterParams::for_camera(&camera, 0, 0, 2);
     assert_eq!((decals_only.num_decals, decals_only.use_clusters), (2, 1));
+
+    // A second view's own decals turn the clusters on or off for it.
+    let own = off.with_decals(40, 6);
+    assert_eq!(
+        (own.first_decal, own.num_decals, own.use_clusters),
+        (40, 6, 1)
+    );
+    assert_eq!(own.with_decals(46, 0).use_clusters, 0);
 }
 
 #[test]
@@ -329,6 +338,7 @@ fn cluster_list_constants_match_shaders() {
         ("CLUSTER_PROBE_MASK_WORDS", CLUSTER_PROBE_MASK_WORDS),
         ("MAX_CLUSTERED_PROBES", MAX_CLUSTERED_PROBES),
         ("CLUSTER_DECAL_MASK_WORDS", CLUSTER_DECAL_MASK_WORDS),
+        ("CLUSTER_DECAL_SUMMARY_WORDS", CLUSTER_DECAL_SUMMARY_WORDS),
     ] {
         assert_eq!(
             consts::uint(src, name),

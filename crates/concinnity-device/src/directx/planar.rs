@@ -475,8 +475,8 @@ impl PlanarReflectionSet {
 
 impl DxContext {
     // This frame's mirror work under the (jittered) view-projection the
-    // reflectors are rasterized with, handed to the shadow plan before the
-    // cascades are culled.
+    // reflectors are rasterized with, noted before the cascades are culled and
+    // the decal records are uploaded.
     pub(in crate::directx) fn plan_mirrors(
         &mut self,
         plan: &concinnity_engine::render::frame::plan::FramePlan,
@@ -486,7 +486,7 @@ impl DxContext {
         };
         let planar = set.layout.frame_plan(plan.camera.vp);
         self.state
-            .note_shadow_mirrors(plan, &set.layout, (set.width, set.height), &planar);
+            .note_mirrors(plan, &set.layout, (set.width, set.height), &planar);
         planar
     }
 
@@ -556,7 +556,7 @@ impl DxContext {
                 &params.plan.cluster,
                 self.state.lights.cluster_reach(),
                 self.state.probes.records(),
-                &self.state.decals,
+                self.state.planner.decals.mirror(slot),
             );
             clustered[slot] = cluster_params.use_clusters != 0;
             // SAFETY: the ring entry is `MIRROR_CBV_SIZE` bytes, so `MIRROR_CLUSTER_OFFSET`

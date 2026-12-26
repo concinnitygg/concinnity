@@ -1,9 +1,10 @@
-//! The decal table on DirectX: the scene's table ringed over one persistently
-//! mapped upload buffer per frame in flight. The light cull bins it into the
-//! cluster grid and the bindless main pass reads it as a root SRV at t26.
+//! The decal records on DirectX: the ones each of the frame's views picked, in
+//! one persistently mapped upload buffer per frame in flight. The light cull
+//! bins them into the cluster grid and the bindless main pass reads them as a
+//! root SRV at t26.
 
 use concinnity_engine::render::backend::error::RenderResult;
-use concinnity_engine::render::decal::{DecalSet, MAX_DECALS};
+use concinnity_engine::render::decal::MAX_DECAL_ROWS;
 use concinnity_engine::render::uniforms::GpuDecal;
 use windows::Win32::Graphics::Direct3D12::*;
 
@@ -11,10 +12,10 @@ use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::com;
 use super::error::map_hresult;
 
-// The bindless main root signature's parameter the table binds at.
+// The bindless main root signature's parameter the records bind at.
 pub(in crate::directx) const MAIN_DECAL_RECORDS_PARAM: u32 = 28;
 
-// One mapped copy of the table.
+// One frame's mapped records.
 struct MappedCopy {
     buffer: PooledBuffer,
     ptr: *mut u8,
@@ -25,11 +26,10 @@ pub(in crate::directx) struct DecalState {
 }
 
 impl DecalState {
-    // One mapped copy of the table per frame in flight. A copy is read only up
-    // to the frame's `num_decals`, which stays 0 until the frame uploads the
-    // table.
+    // One mapped copy per frame in flight, read only as far as the frame's
+    // views picked decals.
     pub(in crate::directx) fn new(alloc: &DeviceAllocator, frames: usize) -> RenderResult<Self> {
-        let bytes = size_of::<GpuDecal>() * MAX_DECALS;
+        let bytes = size_of::<GpuDecal>() * MAX_DECAL_ROWS;
         let copies = (0..frames)
             .map(|_| {
                 let buffer = alloc.alloc_buffer(
@@ -51,20 +51,17 @@ impl DecalState {
         Ok(Self { copies })
     }
 
-    // Bring `frame`'s copy of `decals` up to date, when a change has left it
-    // behind. The caller has waited on the frame's fence, so the GPU no longer
-    // reads it.
-    pub(in crate::directx) fn upload(&self, decals: &mut DecalSet, frame: usize, textures: u32) {
+    // Copy the frame's `rows` into `frame`'s buffer. The caller has waited on
+    // the frame's fence, so the GPU no longer reads it.
+    pub(in crate::directx) fn upload(&self, rows: &[GpuDecal], frame: usize) {
         let Some(copy) = self.copies.get(frame) else {
             return;
         };
-        if let Some(rows) = decals.take_upload(frame, textures) {
-            let bytes = size_of_val(rows).min(size_of::<GpuDecal>() * MAX_DECALS);
-            // SAFETY: the copy holds `MAX_DECALS` records and stays mapped for the
-            // buffer's lifetime, and `bytes` is clamped to that length.
-            unsafe {
-                std::ptr::copy_nonoverlapping(rows.as_ptr().cast::<u8>(), copy.ptr, bytes);
-            }
+        let bytes = size_of_val(rows).min(size_of::<GpuDecal>() * MAX_DECAL_ROWS);
+        // SAFETY: the copy holds `MAX_DECAL_ROWS` records and stays mapped for the
+        // buffer's lifetime, and `bytes` is clamped to that length.
+        unsafe {
+            std::ptr::copy_nonoverlapping(rows.as_ptr().cast::<u8>(), copy.ptr, bytes);
         }
     }
 

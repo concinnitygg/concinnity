@@ -1,20 +1,19 @@
-//! The decal records on Metal: the scene's table ringed over the frames in
-//! flight, each slot's copy rewritten only when it is fresh or behind a change.
-//! The light cull bins the records into the cluster grid and the main pass
-//! reads them while it shades.
+//! The decal records on Metal: the ones each of the frame's views picked,
+//! ringed over the frames in flight. The light cull bins them into the cluster
+//! grid and the main pass reads them while it shades.
 
 use concinnity_engine::render::backend::error::RenderResult;
-use concinnity_engine::render::decal::DecalSet;
+use concinnity_engine::render::uniforms::GpuDecal;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{MTLBuffer, MTLDevice};
 
-use super::context::{bytes_of_slice, write_buffer_region};
+use super::context::bytes_of_slice;
 use super::frame_rings::TransientRing;
 
 pub(crate) struct DecalState {
     ring: TransientRing,
-    // This frame's copy of the table. `None` before the first frame builds one.
+    // This frame's records. `None` before the first frame uploads any.
     pub records_buf: Option<Retained<ProtocolObject<dyn MTLBuffer>>>,
 }
 
@@ -26,21 +25,14 @@ impl DecalState {
         }
     }
 
-    // Point `records_buf` at `slot`'s copy of `decals`, written first when it
-    // is new or out of date.
-    pub(super) fn refresh(
+    // Copy the frame's `rows` into `slot`'s buffer and point `records_buf` at it.
+    pub(super) fn upload(
         &mut self,
         device: &ProtocolObject<dyn MTLDevice>,
-        decals: &mut DecalSet,
+        rows: &[GpuDecal],
         slot: usize,
-        texture_count: u32,
     ) -> RenderResult<()> {
-        let (buf, fresh) = self.ring.slot_fresh(device, slot, decals.byte_len())?;
-        let behind = decals.take_upload(slot, texture_count).is_some();
-        if fresh || behind {
-            write_buffer_region(&buf, 0, bytes_of_slice(decals.records()))?;
-        }
-        self.records_buf = Some(buf);
+        self.records_buf = Some(self.ring.write(device, slot, bytes_of_slice(rows))?);
         Ok(())
     }
 }

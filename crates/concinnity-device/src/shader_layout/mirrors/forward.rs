@@ -223,7 +223,8 @@ pub(in crate::shader_layout) fn light_cull() -> Vec<Case> {
             use_clusters,
             num_probes,
             num_decals,
-            [_pad] => ["_pad0", "_pad1", "_pad2"],
+            first_decal,
+            [_pad] => ["_pad0", "_pad1"],
         })),
         on(
             &[Platform::Metal, Platform::DirectX, Platform::Vulkan],
@@ -231,7 +232,8 @@ pub(in crate::shader_layout) fn light_cull() -> Vec<Case> {
                 world_to_box,
                 tint,
                 texture_index,
-                [_pad] => ["_pad0", "_pad1", "_pad2"],
+                fade,
+                [_pad] => ["_pad0", "_pad1"],
             }),
         ),
         everywhere(mirror!(GpuLight => "GpuLight" {

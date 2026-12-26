@@ -244,7 +244,7 @@ pub(in crate::vulkan) struct GlobalSetContents {
 
 impl GlobalSetContents {
     // These contents shading from the cluster grid `params` describes, binned
-    // into `lists` from frame `frame`'s decal table.
+    // into `lists` from frame `frame`'s decal records.
     pub(in crate::vulkan) fn with_clusters(
         self,
         params: vk::Buffer,

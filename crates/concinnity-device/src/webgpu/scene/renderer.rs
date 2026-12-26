@@ -351,7 +351,7 @@ impl SceneRenderer {
                 .with_capacity(init.light_capacity),
             MaterialParamTable::new(std::mem::take(&mut scene.material_params), FRAMES),
             SceneFog::default(),
-            DecalSet::new(0, FRAMES),
+            DecalSet::none(),
         );
         state.planner.shadow.cadence = init.shadows.cadence;
         let mut renderer = Self {
@@ -437,6 +437,7 @@ impl SceneRenderer {
                 prefilter_mip_count: self.environment.prefilter_mips() as f32,
                 irradiance: self.environment.irradiance_lane(),
                 screen_bounce: false,
+                texture_count: 0,
             },
             effects: EffectInputs::default(),
         };

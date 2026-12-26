@@ -110,7 +110,7 @@ mod tests {
                 ),
                 crate::render::material_params::MaterialParamTable::new(Vec::new(), 1),
                 crate::render::environment::volumetric_fog::SceneFog::default(),
-                crate::render::decal::DecalSet::new(0, 1),
+                crate::render::decal::DecalSet::none(),
             );
             scene
                 .skinned
@@ -402,11 +402,9 @@ mod tests {
             b.add_decal(record),
             Err(crate::render::backend::error::RenderError::Unsupported { op: "add_decal" })
         ));
-        b.scene.decals = crate::render::decal::DecalSet::new(1, 1);
+        b.scene.decals = crate::render::decal::DecalSet::new();
         let id = b.add_decal(record).unwrap();
         assert!(!b.scene.decals.is_empty());
-        let full = b.add_decal(record).unwrap_err();
-        assert!(alloc::format!("{full}").contains("(1 decals)"), "{full}");
         b.remove_decal(id).unwrap();
         assert!(b.scene.decals.is_empty());
         assert!(b.remove_decal(id).is_err());

@@ -1,21 +1,20 @@
 //! Backend-agnostic decal support: the `Decal` a world places, the per-decal
-//! model / inverse-model matrix math, the `DecalRecord` the renderer keeps, and
-//! the `DecalSet` table the backends upload.
+//! model / inverse-model matrix math, the `DecalSet` a scene keeps its decals
+//! in, and the `VisibleDecals` each frame picks from it for the backends to
+//! upload.
 //! A decal is a box. The cluster binning kernel marks the clusters each box
 //! reaches, and the forward pass stamps a fragment's decals into its base
 //! color before lighting it, so a decal is lit and shadowed as its surface is.
 
 mod record;
 mod set;
-
-/// Live decals a scene can hold, one bit each in a cluster's decal mask. The
-/// cook refuses a world that declares more, and an add to a full scene returns
-/// an error.
-pub const MAX_DECALS: usize = crate::gfx::render_types::MAX_CLUSTERED_DECALS as usize;
+mod tree;
+mod visible;
 
 use crate::ecs::TextureHandle;
 pub use record::{DecalRecord, build_decal_records, decal_model_matrix, invert_decal_model};
-pub use set::DecalSet;
+pub use set::{DecalSet, seeded_decals};
+pub use visible::{DecalSpan, DecalView, MAX_DECAL_ROWS, MAX_VISIBLE_DECALS, VisibleDecals};
 
 /// A projected texture stamped onto whatever scene geometry sits inside the
 /// decal's oriented box.
@@ -40,9 +39,10 @@ pub use set::DecalSet;
 ///   its reflections and looks faint.
 /// - Grass blades, [`SdfVolume`](#sdfvolume) surfaces, water and glass take no
 ///   decals.
-/// - A world holds at most 256 decals, not counting the ones with `visible`
-///   false or a `size` component of zero or less; `cn check` and the cook
-///   refuse more.
+/// - A world holds any number of decals, and the ones out of view cost next to
+///   nothing. A view shows at most 4096 at once, the ones that look largest.
+///   The last 512 of those places fade, so past 3584 in view the smallest are
+///   partly faded. A decal smaller than about two pixels across fades too.
 /// - The WebGPU renderer draws no decals.
 ///
 /// ```rust

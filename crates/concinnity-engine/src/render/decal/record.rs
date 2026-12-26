@@ -30,18 +30,6 @@ pub struct DecalRecord {
     pub tint: [f32; 4],
 }
 
-impl DecalRecord {
-    /// World-space AABB enclosing the decal's unit-cube volume. Cached by
-    /// [`DecalSet`](super::DecalSet) at insert, where it bounds how far the
-    /// cluster grid reaches. The AABB is the transform of
-    /// `[-0.5, 0.5]^3` by `model`; for a non-rotated decal this exactly
-    /// matches the authored `size`, and for a rotated decal it is the
-    /// minimum AABB enclosing the rotated box.
-    pub fn aabb(&self) -> ([f32; 3], [f32; 3]) {
-        crate::gfx::frustum::transform_aabb([-0.5; 3], [0.5; 3], self.model)
-    }
-}
-
 /// Build the world-space `model` matrix for a decal: `T(position) * R_yxz *
 /// S(size)`. Column-major; the inner index is the row. Matches the rotation
 /// convention used by `Prop::model_matrix`.
@@ -227,63 +215,5 @@ mod tests {
             ..Default::default()
         };
         assert!(build_decal_records(&[&past], 5).is_empty());
-    }
-
-    #[test]
-    fn aabb_of_unit_decal_at_origin_is_half_unit_box() {
-        let d = Decal::default();
-        let recs = build_decal_records(&[&d], 0);
-        let (mn, mx) = recs[0].aabb();
-        assert!((mn[0] + 0.5).abs() < 1e-5 && (mx[0] - 0.5).abs() < 1e-5);
-        assert!((mn[1] + 0.5).abs() < 1e-5 && (mx[1] - 0.5).abs() < 1e-5);
-        assert!((mn[2] + 0.5).abs() < 1e-5 && (mx[2] - 0.5).abs() < 1e-5);
-    }
-
-    #[test]
-    fn aabb_translates_with_decal_position() {
-        let d = Decal {
-            position: [10.0, 5.0, -3.0],
-            ..Default::default()
-        };
-        let recs = build_decal_records(&[&d], 0);
-        let (mn, mx) = recs[0].aabb();
-        // size = [1,1,1] → half-extents 0.5 in every axis.
-        assert!((mn[0] - 9.5).abs() < 1e-5 && (mx[0] - 10.5).abs() < 1e-5);
-        assert!((mn[1] - 4.5).abs() < 1e-5 && (mx[1] - 5.5).abs() < 1e-5);
-        assert!((mn[2] + 3.5).abs() < 1e-5 && (mx[2] + 2.5).abs() < 1e-5);
-    }
-
-    #[test]
-    fn aabb_expands_under_size() {
-        let d = Decal {
-            size: [4.0, 0.5, 8.0],
-            ..Default::default()
-        };
-        let recs = build_decal_records(&[&d], 0);
-        let (mn, mx) = recs[0].aabb();
-        assert!((mx[0] - mn[0] - 4.0).abs() < 1e-5);
-        assert!((mx[1] - mn[1] - 0.5).abs() < 1e-5);
-        assert!((mx[2] - mn[2] - 8.0).abs() < 1e-5);
-    }
-
-    #[test]
-    fn aabb_includes_rotated_decal_extents() {
-        // 45° yaw about Y on a 2×1×2 box: the local X-Z corners (±1, ±1)
-        // rotate to (0, ±√2) and (±√2, 0), so the AABB extends ±√2 along
-        // each of X and Z, a span of 2√2 ≈ 2.828.
-        let d = Decal {
-            size: [2.0, 1.0, 2.0],
-            rotation_deg: [0.0, 45.0, 0.0],
-            ..Default::default()
-        };
-        let recs = build_decal_records(&[&d], 0);
-        let (mn, mx) = recs[0].aabb();
-        let span_x = mx[0] - mn[0];
-        let span_z = mx[2] - mn[2];
-        let expected = 2.0 * core::f32::consts::SQRT_2;
-        assert!((span_x - expected).abs() < 1e-4);
-        assert!((span_z - expected).abs() < 1e-4);
-        // Y axis is unaffected by yaw; still 1 unit tall.
-        assert!((mx[1] - mn[1] - 1.0).abs() < 1e-5);
     }
 }

@@ -378,44 +378,56 @@ static const float CAPTURE_DETAIL_FOOTPRINT = 2.0;
 
 #ifdef DECAL_RECORDS
 
-// What the decals binned into cluster `cid` stamp onto a surface at
-// `world_pos`, whose screen-space derivatives are `pos_dx` / `pos_dy`: in rgb
-// their colors, blended in slot order and weighted by their coverage, and in a
-// the share of the surface's own color they leave. A decal covers the points
+// Stamp `decal` over `stamp`, where the surface is at `world_pos` with the
+// screen-space derivatives `pos_dx` / `pos_dy`. A decal covers the points
 // inside its box, fading toward the box's top and bottom faces, and projects
 // its image along the box's Y axis.
+void stamp_decal(GpuDecal decal, float3 world_pos, float3 pos_dx, float3 pos_dy,
+                 inout float4 stamp)
+{
+    float3 local = decal_box_point(decal, world_pos);
+    float3 ab = abs(local);
+    if (any(ab > 0.5))
+    {
+        return;
+    }
+    float edge = saturate(1.0 - ab.y * 2.0);
+    // UV on the box's X-Z plane, V = 0 at the top. The gradients come from the
+    // surface position, which is continuous where the box test is not.
+    float2 uv = float2(local.x + 0.5, 0.5 - local.z);
+    float2 uv_dx = float2(dot(decal.world_to_box[0].xyz, pos_dx),
+                          -dot(decal.world_to_box[2].xyz, pos_dx));
+    float2 uv_dy = float2(dot(decal.world_to_box[0].xyz, pos_dy),
+                          -dot(decal.world_to_box[2].xyz, pos_dy));
+    float4 tex = pool_sample_grad(decal.texture_index, uv, uv_dx, uv_dy);
+    float cover = saturate(tex.a * decal.tint.a * edge * edge) * decal.fade;
+    stamp.rgb = lerp(stamp.rgb, tex.rgb * decal.tint.rgb, cover);
+    stamp.a *= 1.0 - cover;
+}
+
+// What the decals binned into cluster `cid` stamp onto a surface at
+// `world_pos`: in rgb their colors, blended in record order and weighted by
+// their coverage, and in a the share of the surface's own color they leave.
 float4 decals_at(uint cid, float3 world_pos, float3 pos_dx, float3 pos_dy)
 {
     float4 stamp = float4(0.0, 0.0, 0.0, 1.0);
-    uint base = cluster_decal_mask_base(CLUSTER.grid_x * CLUSTER.grid_y * CLUSTER.grid_z, cid);
-    uint words = cluster_decal_mask_words(CLUSTER.num_decals);
-    for (uint w = 0u; w < words; w++)
+    uint base = cluster_decal_summary_base(CLUSTER.grid_x * CLUSTER.grid_y * CLUSTER.grid_z, cid);
+    uint summaries = (cluster_decal_mask_words(CLUSTER.num_decals) + 31u) / 32u;
+    for (uint s = 0u; s < summaries; s++)
     {
-        uint bits = CLUSTER_LIST[base + w];
-        while (bits != 0u)
+        uint words = CLUSTER_LIST[base + s];
+        while (words != 0u)
         {
-            uint i = w * 32u + firstbitlow(bits);
-            bits &= bits - 1u;
-            GpuDecal decal = DECAL_RECORDS[i];
-            float3 local = decal_box_point(decal, world_pos);
-            float3 ab = abs(local);
-            if (any(ab > 0.5))
+            uint w = s * 32u + firstbitlow(words);
+            words &= words - 1u;
+            uint bits = CLUSTER_LIST[base + CLUSTER_DECAL_SUMMARY_WORDS + w];
+            while (bits != 0u)
             {
-                continue;
+                uint i = w * 32u + firstbitlow(bits);
+                bits &= bits - 1u;
+                stamp_decal(DECAL_RECORDS[CLUSTER.first_decal + i], world_pos, pos_dx, pos_dy,
+                            stamp);
             }
-            float fade = saturate(1.0 - ab.y * 2.0);
-            // UV on the box's X-Z plane, V = 0 at the top. The gradients come
-            // from the surface position, which is continuous where the box
-            // test is not.
-            float2 uv = float2(local.x + 0.5, 0.5 - local.z);
-            float2 uv_dx = float2(dot(decal.world_to_box[0].xyz, pos_dx),
-                                  -dot(decal.world_to_box[2].xyz, pos_dx));
-            float2 uv_dy = float2(dot(decal.world_to_box[0].xyz, pos_dy),
-                                  -dot(decal.world_to_box[2].xyz, pos_dy));
-            float4 tex = pool_sample_grad(decal.texture_index, uv, uv_dx, uv_dy);
-            float cover = saturate(tex.a * decal.tint.a * fade * fade);
-            stamp.rgb = lerp(stamp.rgb, tex.rgb * decal.tint.rgb, cover);
-            stamp.a *= 1.0 - cover;
         }
     }
     return stamp;

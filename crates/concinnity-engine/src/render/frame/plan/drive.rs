@@ -356,18 +356,16 @@ mod tests {
     // history: the scene's decals here, and what the device holds itself.
     #[test]
     fn a_rebased_frame_carries_the_content_across_a_history_reset() {
-        use crate::render::decal::{DecalRecord, DecalSet, decal_model_matrix, invert_decal_model};
+        use crate::render::decal::DecalSet;
+        use crate::test_support::decal_at;
 
         let mut device = Recorder::new(false);
-        let model = decal_model_matrix([10.0, 0.0, 0.0], [0.0; 3], [1.0; 3]);
-        let record = DecalRecord {
-            model,
-            inv_model: invert_decal_model(model).unwrap(),
-            texture_slot: 0,
-            tint: [1.0; 4],
-        };
-        device.scene.decals = DecalSet::new(1, 1);
-        device.scene.decals.insert(record).unwrap();
+        device.scene.decals = DecalSet::new();
+        device
+            .scene
+            .decals
+            .insert(decal_at([10.0, 0.0, 0.0]))
+            .unwrap();
         let rebased = FrameParams {
             rebase: Some(Rebase {
                 translation: [5.0, 0.0, 0.0],
@@ -381,10 +379,10 @@ mod tests {
             device.steps,
             [Step::Prepare, Step::Rebase, Step::Reset, Step::Begin]
         );
-        // The box's far corner sat 10.5 along X and now sits 15.5.
-        let reach = device.scene.decals.reach_from([0.0; 3]);
-        let expected = (15.5f32 * 15.5 + 0.5).sqrt();
-        assert!((reach - expected).abs() < 1e-3, "{reach}");
+        // The box's center sat 10 along X and now sits 15, where its row
+        // places the box's own origin.
+        let row = device.scene.decals.row(0, 1.0, 1).unwrap();
+        assert_eq!(row.world_to_box[0], [1.0, 0.0, 0.0, -15.0]);
     }
 
     #[test]

@@ -651,8 +651,8 @@ impl PlanarReflectionSet {
 
 impl VkContext {
     // This frame's mirror work under the (jittered) view-projection the
-    // reflectors are rasterized with, handed to the shadow plan before the
-    // cascades are culled.
+    // reflectors are rasterized with, noted before the cascades are culled and
+    // the decal records are uploaded.
     pub(in crate::vulkan) fn plan_mirrors(
         &mut self,
         plan: &concinnity_engine::render::frame::plan::FramePlan,
@@ -662,7 +662,7 @@ impl VkContext {
         };
         let planar = set.layout.frame_plan(plan.camera.vp);
         self.state
-            .note_shadow_mirrors(plan, &set.layout, (set.width, set.height), &planar);
+            .note_mirrors(plan, &set.layout, (set.width, set.height), &planar);
         planar
     }
 
@@ -744,7 +744,7 @@ impl VkContext {
                 &params.plan.cluster,
                 self.state.lights.cluster_reach(),
                 self.state.probes.records(),
-                &self.state.decals,
+                self.state.planner.decals.mirror(slot),
             );
             set.cluster_params_bufs[ring].write_val(0, &cluster_params);
             if cluster_params.use_clusters != 0 {

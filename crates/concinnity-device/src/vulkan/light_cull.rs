@@ -12,7 +12,7 @@ use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::render_types::{CLUSTER_COUNT, CLUSTER_LIST_LEN, ClusterParams};
 use concinnity_engine::render::backend::error::RenderResult;
-use concinnity_engine::render::decal::MAX_DECALS;
+use concinnity_engine::render::decal::MAX_DECAL_ROWS;
 use concinnity_engine::render::shader::programs::abi::light_cull::CLUSTER_GROUP;
 use concinnity_engine::render::uniforms::GpuDecal;
 
@@ -58,7 +58,7 @@ pub(in crate::vulkan) struct LightCullState {
     // probe re-renders bind this at binding 10 so they fall back to iterating
     // every local light (their viewpoint differs from the main camera's grid).
     pub unclustered_buffer: PooledBuffer,
-    // Per-frame copies of the decal table (host-visible, persistently mapped),
+    // The decals each frame's views picked (host-visible, persistently mapped),
     // which the kernel bins and global set 0 binding 25 shades from.
     pub decal_records: Vec<PooledBuffer>,
 }
@@ -184,12 +184,12 @@ pub(in crate::vulkan) fn build_light_cull(
     )?;
     unclustered_buffer.write_val(0, &ClusterParams::ZERO);
 
-    // Per-frame copies of the decal table. A copy is read only up to the
-    // frame's `num_decals`, which stays 0 until the frame uploads the table.
+    // Per-frame decal records, read only as far as the frame's views picked
+    // decals.
     let mut decal_records = Vec::with_capacity(frames);
     for _ in 0..frames {
         decal_records.push(alloc.create_buffer(
-            (size_of::<GpuDecal>() * MAX_DECALS) as vk::DeviceSize,
+            (size_of::<GpuDecal>() * MAX_DECAL_ROWS) as vk::DeviceSize,
             vk::BufferUsageFlags::STORAGE_BUFFER,
             vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
         )?);
@@ -251,14 +251,12 @@ impl VkContext {
         self.light_cull.params_buffers[frame_idx].write_val(0, params);
     }
 
-    // Bring frame `frame_idx`'s copy of the decal table up to date, when a
-    // change has left it behind. The caller has waited on the frame's fence.
-    pub(in crate::vulkan) fn upload_decal_records(&mut self, frame_idx: usize) {
-        let textures = u32::saturating_from(self.scene.textures.len());
-        let Some(buf) = self.light_cull.decal_records.get(frame_idx) else {
-            return;
-        };
-        if let Some(rows) = self.state.decals.take_upload(frame_idx, textures) {
+    // Copy the decals the frame's views picked into frame `frame_idx`'s
+    // records. The caller has waited on the frame's fence.
+    pub(in crate::vulkan) fn upload_decal_records(&self, frame_idx: usize) {
+        let rows = self.state.planner.decals.rows();
+        debug_assert!(rows.len() <= MAX_DECAL_ROWS);
+        if let Some(buf) = self.light_cull.decal_records.get(frame_idx) {
             buf.write_slice(0, rows);
         }
     }

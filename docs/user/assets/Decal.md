@@ -25,9 +25,10 @@ Limits:
   its reflections and looks faint.
 - Grass blades, [`SdfVolume`](SdfVolume.md) surfaces, water and glass take no
   decals.
-- A world holds at most 256 decals, not counting the ones with `visible`
-  false or a `size` component of zero or less; `cn check` and the cook
-  refuse more.
+- A world holds any number of decals, and the ones out of view cost next to
+  nothing. A view shows at most 4096 at once, the ones that look largest.
+  The last 512 of those places fade, so past 3584 in view the smallest are
+  partly faded. A decal smaller than about two pixels across fades too.
 - The WebGPU renderer draws no decals.
 
 ## Parameters

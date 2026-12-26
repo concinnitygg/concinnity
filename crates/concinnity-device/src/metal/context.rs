@@ -624,7 +624,7 @@ pub(crate) struct MtlContext {
     // the pipeline, built on the first frame that publishes lines. See
     // [`LineState`].
     pub(super) lines: LineState,
-    // The GPU copies of the decal table. See [`DecalState`].
+    // The GPU copies of the decals in view. See [`DecalState`].
     pub(super) decal: DecalState,
     // The volumetric fog's froxel volume and its pipelines, `None` without a
     // `VolumetricFog`. See [`FogState`].

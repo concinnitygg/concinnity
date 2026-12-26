@@ -102,6 +102,24 @@ fn taa_jitters_the_raster_and_tracks_the_model_history() {
     assert_eq!(planner.jitter_phase(), 1);
 }
 
+// The clusters bin the decals the camera sees, not all the scene holds.
+#[test]
+fn the_clusters_bin_the_decals_in_view() {
+    use crate::test_support::decal_at;
+    let lights = lights();
+    let mut planner = FramePlanner::default();
+    let view = SceneView::new([0.0; 4]);
+    let mut decals = DecalSet::new();
+    for z in [-10.0, -20.0, 10.0] {
+        decals.insert(decal_at([0.0, 0.0, z])).unwrap();
+    }
+    let mut frame = inputs(&lights, resident());
+    frame.decals = &decals;
+    let plan = planner.plan(&view, &frame).unwrap();
+    assert_eq!((plan.cluster.first_decal, plan.cluster.num_decals), (0, 2));
+    assert_eq!(plan.cluster.use_clusters, 1);
+}
+
 #[test]
 fn an_upscaler_takes_its_own_jitter() {
     let lights = lights();

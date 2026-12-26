@@ -8,18 +8,21 @@
 // the influence mask is set when probe `i`'s influence reaches the cluster, and
 // bit `i` of the nearest mask when probe `i` can be the nearest capture to a
 // point in it. Probes past MAX_CLUSTERED_PROBES have no bit and are never
-// masked out. Every cluster's decal mask follows: bit `i` is set when decal
-// `i`'s box reaches the cluster.
+// masked out. Every cluster's decal summary and mask follow: bit `i` of the mask
+// is set when the view's `i`th decal reaches the cluster, and bit `w` of the
+// summary when word `w` of the mask is not zero.
 //
 // Layout must match render_types.rs: ClusterParams (144 B) and the
 // CLUSTER_LIGHT_LIST_STRIDE / MAX_LIGHTS_PER_CLUSTER / CLUSTER_PROBE_MASK_WORDS
-// / MAX_CLUSTERED_PROBES / CLUSTER_DECAL_MASK_WORDS constants.
+// / MAX_CLUSTERED_PROBES / CLUSTER_DECAL_MASK_WORDS /
+// CLUSTER_DECAL_SUMMARY_WORDS constants.
 
 static const uint CLUSTER_LIGHT_LIST_STRIDE = 64u;
 static const uint MAX_LIGHTS_PER_CLUSTER = 63u;
 static const uint CLUSTER_PROBE_MASK_WORDS = 8u;
 static const uint MAX_CLUSTERED_PROBES = 256u;
-static const uint CLUSTER_DECAL_MASK_WORDS = 8u;
+static const uint CLUSTER_DECAL_MASK_WORDS = 128u;
+static const uint CLUSTER_DECAL_SUMMARY_WORDS = 4u;
 
 struct ClusterParams
 {
@@ -38,25 +41,26 @@ struct ClusterParams
     float    screen_h;
     uint     use_clusters;
     uint     num_probes;
+    // This view's run of the frame's decal records.
     uint     num_decals;
+    uint     first_decal;
     uint     _pad0;
     uint     _pad1;
-    uint     _pad2;
 };
 
 // One decal: a unit box in its own space, stamped along the box's Y axis.
 struct GpuDecal
 {
-    // World -> box, the rows of the affine inverse model. A slot without a
-    // decal maps every point outside the box.
+    // World -> box, the rows of the affine inverse model.
     float4 world_to_box[3];
     // Linear RGB x alpha.
     float4 tint;
     // The image's index in the texture pool.
     uint   texture_index;
+    // How much of the decal is left as it fades out of the view, 0 to 1.
+    float  fade;
     uint   _pad0;
     uint   _pad1;
-    uint   _pad2;
 };
 
 // A world-space point in `decal`'s box space, where the box spans
@@ -81,9 +85,10 @@ uint cluster_probe_mask_base(uint cluster_count, uint cid)
     return cluster_count * CLUSTER_LIGHT_LIST_STRIDE + cid * 2u * CLUSTER_PROBE_MASK_WORDS;
 }
 
-// First word of cluster `cid`'s decal mask, past every cluster's probe masks.
-uint cluster_decal_mask_base(uint cluster_count, uint cid)
+// First word of cluster `cid`'s decal summary, past every cluster's probe
+// masks; its decal mask follows it.
+uint cluster_decal_summary_base(uint cluster_count, uint cid)
 {
     return cluster_count * (CLUSTER_LIGHT_LIST_STRIDE + 2u * CLUSTER_PROBE_MASK_WORDS)
-         + cid * CLUSTER_DECAL_MASK_WORDS;
+         + cid * (CLUSTER_DECAL_SUMMARY_WORDS + CLUSTER_DECAL_MASK_WORDS);
 }
