@@ -155,10 +155,12 @@ Each adapter confines its program to the server's tools. Claude runs with
 ignored, file tools confined to the project), `--strict-mcp-config` with only
 this server, and slash commands off. Codex runs as `codex app-server`, with a
 thread started with a read-only sandbox, no approvals, no web search, its
-shell, apps, plugins, memories, skills and other features off, the user's own
-MCP servers turned off and only this one on. Its token reaches it as this
-server's `Authorization` header in the thread's settings, over its input,
-never on its command line, in a file or in its environment.
+shell, apps, plugins, memories, skills, agents of its own and other features
+off, the user's own MCP servers turned off and only this one on, with its
+tools approved ahead, since Codex otherwise refuses each call for want of an
+approval. Its token reaches it as this server's `Authorization` header in the
+thread's settings, over its input, never on its command line, in a file or in
+its environment.
 
 No agent is given another provider's keys: each provider names the
 environment variables its own sign-in reads (`keys`), and every other
