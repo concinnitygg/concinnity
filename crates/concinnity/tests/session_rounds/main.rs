@@ -33,7 +33,7 @@ const HEAP_GROWTH: u64 = 2 * 1024 * 1024;
 // its watchdog's grace, and a margin for a slow host.
 const ORPHAN_ENDS: Duration = Duration::from_secs(20);
 
-const APP: &str = "assets/app.jsonl";
+const APP: &str = "app.jsonl";
 const WORLD: &str = r#"["AppConfig",{"name":"Rounds"}]
 ["Window",{"title":"Rounds","width":640,"height":360}]
 ["Camera3D",{"position":[0.0,2.0,6.0]}]

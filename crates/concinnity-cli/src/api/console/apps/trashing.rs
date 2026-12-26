@@ -16,13 +16,13 @@ use super::{assets_in, there, under};
 use crate::api::agent::{Generated, Made};
 use crate::authoring::named;
 use crate::command::stays_under;
-use crate::project::{archive_dir, within_assets};
+use crate::project::archive_dir;
 
 // The file in a gathered folder that says what is in it.
 const CONTENTS: &str = "restore.json";
 
-// What the files gathered end with: an application's, and those an agent may
-// make.
+// What the files gathered end with: an application's first, and those an agent
+// may make.
 const KINDS: [&str; 3] = ["jsonl", "hlsl", "md"];
 
 // The longest name a gathered folder is given, in characters.
@@ -78,8 +78,8 @@ pub(super) fn discard_together(
 }
 
 /// Check that the file `path` names in the project at `root` can go to the
-/// trash and back: one of a kind gathered, in the assets folder or the archive,
-/// outside hidden folders, that no link is or leads to.
+/// trash and back: an application's, or one of a kind gathered in the assets
+/// folder or the archive, outside hidden folders, that no link is or leads to.
 ///
 /// # Errors
 ///
@@ -222,7 +222,7 @@ fn put_back(root: &Path, folder: &Path) -> io::Result<Vec<String>> {
     let mut waiting = Vec::new();
     for item in items {
         // The folder may have come with the project, from anyone, so it puts
-        // nothing where the project has no assets.
+        // nothing where the project has no files of its own.
         goes_back(root, &assets, &item.path)?;
         own_folders(folder, &item.path, false)?;
         own_folders(root, &item.path, false)?;
@@ -264,20 +264,25 @@ fn put_back(root: &Path, folder: &Path) -> io::Result<Vec<String>> {
 }
 
 // Check that `path` names a file that may be put in the project at `root`,
-// whose assets folder is called `assets`: one of a kind gathered, in that
-// folder or the archive, outside hidden folders.
+// whose assets folder is called `assets`: a `.jsonl` file directly in it, as an
+// application's is, or one of a kind gathered in that folder or the archive,
+// outside hidden folders.
 fn goes_back(root: &Path, assets: &str, path: &str) -> io::Result<()> {
     stays_under(root, &under(root, path))?;
     let archive = named(root, &archive_dir(root));
+    let path_in = Path::new(path);
+    let top = path_in.components().count() == 1;
     let inside = [assets, &archive]
         .iter()
-        .find_map(|folder| Path::new(path).strip_prefix(folder).ok());
+        .find_map(|folder| path_in.strip_prefix(folder).ok())
+        .or_else(|| top.then_some(path_in));
+    let kinds = if top { &KINDS[..1] } else { &KINDS[..] };
     let plain = |part: Component<'_>| matches!(part, Component::Normal(name) if !name.to_string_lossy().starts_with('.'));
     let taken = inside.is_some_and(|inside| {
         inside.components().all(plain)
             && inside
                 .extension()
-                .is_some_and(|kind| KINDS.iter().any(|known| kind.eq_ignore_ascii_case(known)))
+                .is_some_and(|kind| kinds.iter().any(|known| kind.eq_ignore_ascii_case(known)))
     });
     if taken {
         Ok(())
@@ -304,16 +309,11 @@ fn own_folders(root: &Path, path: &str, make: bool) -> io::Result<()> {
 
 // List `items` in the project at `root` as agents' again, as they were.
 fn list_again(root: &Path, items: &[Item]) {
-    let Ok(assets) = assets_in(root) else {
-        return;
-    };
     Generated::of(root).change(|files| {
         for item in items {
-            if let Some(made) = &item.made
-                && let Some(path) = within_assets(&assets, &item.path)
-            {
+            if let Some(made) = &item.made {
                 files
-                    .entry(path.to_string())
+                    .entry(item.path.clone())
                     .or_insert_with(|| made.clone());
             }
         }
@@ -323,21 +323,20 @@ fn list_again(root: &Path, items: &[Item]) {
 // Take the files at `paths` in the project at `root` off the list of those
 // agents made: they are gone, or another is there now.
 fn unlist<'a>(root: &Path, paths: impl Iterator<Item = &'a str>) {
-    let Ok(assets) = assets_in(root) else {
-        return;
-    };
     Generated::of(root).change(|files| {
         for path in paths {
-            if let Some(path) = within_assets(&assets, path) {
-                files.remove(path);
-            }
+            files.remove(path);
         }
     });
 }
 
-// Move the file at `from` to `to`, over no file but an empty one: false when
-// there is one.
-fn place(from: &Path, to: &Path) -> io::Result<bool> {
+/// Move the file at `from` to `to`, over no file but an empty one: false when
+/// there is one.
+///
+/// # Errors
+///
+/// When the file cannot be moved.
+pub(super) fn place(from: &Path, to: &Path) -> io::Result<bool> {
     // The name is taken first, so a file someone puts there meanwhile stays.
     let taken = match std::fs::File::create_new(to) {
         Ok(_) => true,

@@ -55,6 +55,8 @@ pub mod compile;
 // Stat-based identity behind the cook's read memos, and the settle window that
 // keeps a same-tick equal-length rewrite from being served stale.
 mod file_stamp;
+#[cfg(test)]
+mod held_tests;
 /// Source-file readers: the scene expansion and the container readers it
 /// dispatches into.
 pub mod import;

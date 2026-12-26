@@ -13,8 +13,8 @@ use concinnity_cook::build_only::include::with_includes;
 /// that an `Include` brings in is refused: its line is in the included file.
 pub(crate) fn rm_at_path(world_path: &Path, name: &str) -> std::io::Result<()> {
     let mut removed = false;
-    let root = crate::project::content_root();
-    let root = root.as_deref();
+    let root = crate::project::root();
+    let root = root.as_ref();
 
     patch_world_jsonl_to(world_path, world_path, |assets| {
         let found = line_index(assets, world_path, root, name)
@@ -60,7 +60,7 @@ pub(crate) fn rm_at_path(world_path: &Path, name: &str) -> std::io::Result<()> {
 fn line_index(
     lines: &[serde_json::Value],
     world_file: &Path,
-    root: Option<&Path>,
+    root: Option<&concinnity_host::store::source::Root>,
     name: &str,
 ) -> Result<Option<usize>, String> {
     let sourced = with_includes(lines.to_vec(), Some(world_file), root)?;
@@ -129,7 +129,14 @@ mod tests {
         .unwrap();
 
         rm_at_path(&path, "log").unwrap();
-        assert_eq!(known_names(&path, Some(dir.path())).unwrap(), ["log2"]);
+        assert_eq!(
+            known_names(
+                &path,
+                Some(&concinnity_host::store::source::Root::at(dir.path()))
+            )
+            .unwrap(),
+            ["log2"]
+        );
         assert!(!dir.path().join("data").exists());
     }
 
@@ -161,22 +168,48 @@ mod tests {
             serde_json::json!({"type": "Prop", "args": {"mesh": "b"}}),
         ];
         assert_eq!(
-            line_index(&lines, &world, Some(dir.path()), "Prop#0"),
+            line_index(
+                &lines,
+                &world,
+                Some(&concinnity_host::store::source::Root::at(dir.path())),
+                "Prop#0"
+            ),
             Ok(Some(0))
         );
         assert_eq!(
-            line_index(&lines, &world, Some(dir.path()), "Prop#2"),
+            line_index(
+                &lines,
+                &world,
+                Some(&concinnity_host::store::source::Root::at(dir.path())),
+                "Prop#2"
+            ),
             Ok(Some(2))
         );
         assert_eq!(
-            line_index(&lines, &world, Some(dir.path()), "Include#0"),
+            line_index(
+                &lines,
+                &world,
+                Some(&concinnity_host::store::source::Root::at(dir.path())),
+                "Include#0"
+            ),
             Ok(Some(1))
         );
         assert_eq!(
-            line_index(&lines, &world, Some(dir.path()), "Prop#3"),
+            line_index(
+                &lines,
+                &world,
+                Some(&concinnity_host::store::source::Root::at(dir.path())),
+                "Prop#3"
+            ),
             Ok(None)
         );
-        let err = line_index(&lines, &world, Some(dir.path()), "Prop#1").unwrap_err();
+        let err = line_index(
+            &lines,
+            &world,
+            Some(&concinnity_host::store::source::Root::at(dir.path())),
+            "Prop#1",
+        )
+        .unwrap_err();
         assert!(
             err.contains("props.jsonl") && err.contains("remove it there"),
             "{err}"

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use super::{Drive, RunEvent};
 use crate::api::agent::process::Agent;
 use crate::api::agent::prompt::Who;
-use crate::api::agent::provider::{Activity, Adapter, Brief, Permit, Read, others_keys};
+use crate::api::agent::provider::{Activity, Adapter, Brief, Read, others_keys};
 use crate::api::agent::tools::Role;
 use crate::api::router::token::Token;
 
@@ -134,19 +134,9 @@ impl Drive<'_> {
         let Read {
             activities,
             replies,
-            permits,
-            done,
         } = live.adapter.read(line);
-        if let Who::Worker(id) = who {
-            for request in done {
-                self.left.done(id, &request);
-            }
-        }
         if !replies.is_empty() && !self.say(who, "a reply", |_| replies) {
             return;
-        }
-        for Permit { request, wants } in permits {
-            self.permit(who, &request, &wants);
         }
         for activity in activities {
             let spend = matches!(activity, Activity::Spend { .. });
@@ -272,12 +262,12 @@ impl Drive<'_> {
             tools_url: self.context.tools_url.clone(),
             token: token.as_str().to_string(),
             choice: self.context.choice.clone(),
-            folder: self.context.folder.clone(),
+            folder: self.context.root().to_path_buf(),
         };
         let context = &self.context;
         // A folder each, so one ending never takes the next one's files.
         let files = RunFiles::at(&context.files.join(format!("{}-{number}", role.name())));
-        let mut adapter = (context.provider.adapter)(&context.folder);
+        let mut adapter = (context.provider.adapter)(context.root());
         let launch = adapter
             .start(&brief, &files.0)
             .map_err(|e| format!("the agent's files could not be written: {e}"))?;
@@ -295,9 +285,9 @@ impl Drive<'_> {
             );
         let agent = Agent::launch(
             &context.program,
-            &launch.args,
+            &launch,
             &others_keys(context.provider.id),
-            &context.folder,
+            context.root(),
             self.sender.clone(),
             move |output| RunEvent::Output(number, output),
         );

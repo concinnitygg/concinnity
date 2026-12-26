@@ -20,10 +20,9 @@ pub(super) struct Left {
     root: PathBuf,
     // Each file's hash as the prompt last left it, `None` for no file.
     files: BTreeMap<String, Option<String>>,
-    // The files an agent was let write whose write is not known to be done:
-    // the task, and the request the write was let under. What is in one is
-    // not known meanwhile.
-    writing: BTreeMap<String, (String, String)>,
+    // The files an agent was let write whose write is not known to be done, each
+    // with its task. What is in one is not known meanwhile.
+    writing: BTreeMap<String, String>,
 }
 
 impl Left {
@@ -35,36 +34,18 @@ impl Left {
         }
     }
 
-    /// Task `task`'s agent is let write the file at `path` under `request`:
-    /// whether something else changed the file since the prompt left it, or,
-    /// where the prompt has not written it yet, since the task began with it
-    /// as `began`, `None` for no file.
-    pub(super) fn let_write(
-        &mut self,
-        path: &str,
-        task: &str,
-        request: &str,
-        began: Option<&str>,
-    ) -> bool {
-        let writing = (task.to_string(), request.to_string());
-        if self.writing.insert(path.to_string(), writing).is_some() {
+    /// Task `task`'s agent is let write the file at `path`: whether something
+    /// else changed the file since the prompt left it, or, where the prompt has
+    /// not written it yet, since the task began with it as `began`, `None` for
+    /// no file.
+    pub(super) fn let_write(&mut self, path: &str, task: &str, began: Option<&str>) -> bool {
+        let writing = self.writing.insert(path.to_string(), task.to_string());
+        if writing.is_some() {
             return false;
         }
         let now = hash_now(&self.root.join(path));
         let left = self.files.get(path).map_or(began, Option::as_deref);
         left != now.as_deref()
-    }
-
-    /// The write task `task`'s agent was let make under `request` is done.
-    pub(super) fn done(&mut self, task: &str, request: &str) {
-        let path = self
-            .writing
-            .iter()
-            .find(|(_, (t, r))| t == task && r == request)
-            .map(|(path, _)| path.clone());
-        if let Some(path) = path {
-            self.written(&path);
-        }
     }
 
     /// The write an agent was let make to the file at `path` is done.
@@ -80,7 +61,7 @@ impl Left {
         let open: Vec<String> = self
             .writing
             .iter()
-            .filter(|(_, (t, _))| t == task)
+            .filter(|(_, writer)| *writer == task)
             .map(|(path, _)| path.clone())
             .collect();
         for path in open {
@@ -132,20 +113,20 @@ mod tests {
         let tree = TempTree::new();
         let mut left = Left::of(tree.path());
         // The first write of a file compares it with what its task began with.
-        assert!(!left.let_write("a.jsonl", "1.1", "r1", None));
+        assert!(!left.let_write("a.jsonl", "1.1", None));
         tree.write("a.jsonl", "one\n");
-        left.done("1.1", "r1");
-        assert!(!left.let_write("a.jsonl", "1.1", "r2", None));
+        left.written("a.jsonl");
+        assert!(!left.let_write("a.jsonl", "1.1", None));
         tree.write("a.jsonl", "two\n");
-        left.done("1.1", "r2");
+        left.written("a.jsonl");
         tree.write("a.jsonl", "mine\n");
-        assert!(left.let_write("a.jsonl", "1.2", "r1", None));
+        assert!(left.let_write("a.jsonl", "1.2", None));
         tree.write("b.jsonl", "mine\n");
         let began = hash_now(&tree.path().join("b.jsonl"));
-        assert!(left.let_write("b.jsonl", "1.2", "r2", None));
-        left.done("1.2", "r2");
+        assert!(left.let_write("b.jsonl", "1.2", None));
+        left.written("b.jsonl");
         tree.write("c.jsonl", "mine\n");
-        assert!(!left.let_write("c.jsonl", "1.2", "r3", began.as_deref()));
+        assert!(!left.let_write("c.jsonl", "1.2", began.as_deref()));
     }
 
     #[test]
@@ -154,11 +135,11 @@ mod tests {
         let mut left = Left::of(tree.path());
         tree.write("a.jsonl", "one\n");
         left.settle(["a.jsonl"]);
-        assert!(!left.let_write("a.jsonl", "1.1", "r1", None));
+        assert!(!left.let_write("a.jsonl", "1.1", None));
         tree.write("a.jsonl", "two\n");
         assert!(left.strayed().is_empty());
         // A second write before the first is known done compares nothing.
-        assert!(!left.let_write("a.jsonl", "1.1", "r2", None));
+        assert!(!left.let_write("a.jsonl", "1.1", None));
         left.over("1.1");
         assert!(left.strayed().is_empty());
         tree.write("a.jsonl", "mine\n");

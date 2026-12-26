@@ -4,14 +4,13 @@
 // mesh's own `lod_levels` decimation, which keeps every vertex (so every
 // target and skin weight) and only shortens the index list.
 
-use std::path::Path;
+use concinnity_host::store::source::Root;
 
 use super::synthesize::{MorphSet, synthesize};
 use super::{builtin_schema, validate};
 use crate::authoring::registry::build_only::{CharacterModel, CharacterSchema};
 use crate::authoring::world::WorldJsonlAsset;
 use crate::import::glb::{ImportedSkinnedMesh, import_skinned_from_doc};
-use crate::import::gltf_source::GltfDoc;
 use concinnity_engine::components::SkinSelector;
 
 // Import `model`'s source against `schema`.
@@ -19,14 +18,14 @@ pub(crate) fn import_model(
     name: &str,
     schema: &CharacterSchema,
     model: &CharacterModel,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<ImportedSkinnedMesh, String> {
     let errors = validate::model_errors(model);
     if !errors.is_empty() {
         return Err(format!("CharacterModel '{name}': {}", errors.join("; ")));
     }
     let source = &model.source;
-    let doc = GltfDoc::parse_file(&crate::import::glb::resolve_source(source, root))?;
+    let doc = crate::import::glb::parse_glb(source, root)?;
     let mut mesh = import_skinned_from_doc(&doc, source, SkinSelector::whole(model.skin_index))?;
     let errors = validate::source_errors(schema, &mesh.skeleton, &mesh.morph_target_names);
     if !errors.is_empty() {
@@ -81,15 +80,12 @@ impl CharacterModelArg {
     }
 
     // The file the model reads, under `root`.
-    pub(crate) fn source_files(&self, root: Option<&Path>) -> Vec<std::path::PathBuf> {
-        if self.model.source.is_empty() {
-            Vec::new()
-        } else {
-            vec![concinnity_host::store::source::resolve(
-                &self.model.source,
-                root,
-            )]
-        }
+    pub(crate) fn source_files(&self, root: Option<&Root>) -> Vec<std::path::PathBuf> {
+        Some(&self.model.source)
+            .filter(|source| !source.is_empty())
+            .and_then(|source| concinnity_host::store::source::resolve(source, root).ok())
+            .into_iter()
+            .collect()
     }
 }
 

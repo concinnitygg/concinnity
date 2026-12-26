@@ -15,7 +15,7 @@
 //!   plan     the coordinator's plan, checked whole
 //!   claim    what each live task holds
 //!   check    the server's check and cook, and who each problem goes to
-//!   files    the server's file tools, for a program whose own are off
+//!   files    the file tools its agents use
 //!   look     a worker's pictures of its own work
 //!   sessions the host's sessions, as a look and the page reach them
 //!   locate   finding the program and whether it is signed in
@@ -25,7 +25,7 @@
 //!   runner   a prompt on its own thread
 //!   brief    what each agent is told
 //!   outline  the project as the coordinator is first shown it
-//!   scope    what an agent may write
+//!   scope    what an agent may see and write
 //!   stage    the small world a task's work is looked at on
 //!   journal  undo, by the files' contents
 //!   generated the files agents made, and for which application
@@ -68,7 +68,6 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use concinnity_host::store::links::stay_in;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -79,7 +78,7 @@ use super::host::projects::Projects;
 use super::transport::server::Server;
 use crate::authoring::named;
 use crate::command::{WebRole, apps_under};
-use crate::project::{assets_name, assets_of, within_assets};
+use crate::project::Layout;
 use crate::settings::ToolSettings;
 use check::Routing;
 use claim::{Ask, Claim, Claims};
@@ -89,7 +88,7 @@ use look::{Look, Looker, Looks, Play, View};
 use past::Past;
 use plan::Plan;
 use prompt::{Prompt, RunView};
-use provider::{Choice, Files, Offers, PROVIDERS, Provider};
+use provider::{Choice, Offers, PROVIDERS, Provider};
 use recover::Wait;
 use run::TaskView;
 use runner::{Context, Make, Pass, Passes, RunEvent};
@@ -301,14 +300,10 @@ struct Live {
     id: String,
     // The project's folder.
     folder: PathBuf,
-    // Its assets folder, where it really is: the folder its agents work in.
-    assets: PathBuf,
-    // What the project calls that folder.
-    name: String,
+    // The project its agents work in.
+    layout: Layout,
     // Set when the user stops it, which a cook it is waiting on reads.
     stopping: Arc<AtomicBool>,
-    // How its program's workers write the project's files.
-    files: Files,
     // What its live agents present: a token for each, made as it starts and
     // gone once it ends.
     passes: Arc<Mutex<Passes>>,
@@ -368,11 +363,10 @@ impl Agents {
         let live = live.as_ref()?;
         let pass = lock(&live.passes).admits(token)?;
         Some(Server::new(
-            tools::list(pass.role, live.files),
+            tools::list(pass.role),
             AgentCalls {
                 runs: self.clone(),
                 pass,
-                files: live.files,
             },
         ))
     }
@@ -623,12 +617,11 @@ impl Agents {
         self.held(&folder)?;
         let passes = Arc::new(Mutex::new(Passes::default()));
         let stopping = Arc::new(AtomicBool::new(false));
-        let files = picked.provider.files;
         if let Some(wait) = settle(&store, &folder) {
             return Err(settling(wait));
         }
         let dir = project_dir(&store, &folder);
-        let name = assets_name(&folder).map_err(|e| e.to_string())?;
+        let layout = layout_of(&folder)?;
         let subject = Subject {
             app: app.as_deref(),
             new,
@@ -637,12 +630,10 @@ impl Agents {
         let context = Context {
             passes: Arc::clone(&passes),
             stopping: Arc::clone(&stopping),
-            ..self.context(&settings, picked, &folder, &name, subject, dir)?
+            ..self.context(&settings, picked, &layout, subject, dir)?
         };
-        let assets = context.folder.clone();
-        context.generated.drop_gone(&assets);
-        // Kept as the project names it, built from the file that was found.
-        let app = context.app.as_ref().map(|file| format!("{name}/{file}"));
+        context.generated.drop_gone(&folder);
+        let app = context.app.clone();
         let id = self.next_id().to_string();
         let look = if new {
             None
@@ -678,10 +669,8 @@ impl Agents {
         *live = Some(Live {
             id: id.clone(),
             folder,
-            assets,
-            name,
+            layout,
             stopping,
-            files,
             passes,
             events,
             view,
@@ -737,31 +726,23 @@ impl Agents {
         })
     }
 
-    // What a prompt in `folder`, whose assets folder is called `name` and
-    // whose runs are kept in `dir`, needs to run `picked` as `settings` say,
-    // on `subject`.
+    // What a prompt in the project at `layout`, whose runs are kept in `dir`,
+    // needs to run `picked` as `settings` say, on `subject`.
     fn context(
         &self,
         settings: &ToolSettings,
         picked: Picked,
-        folder: &Path,
-        name: &str,
+        layout: &Layout,
         subject: Subject<'_>,
         dir: PathBuf,
     ) -> Result<Context, String> {
         let history = History::at(dir.clone());
-        // Where its agents work: a new project is given the folder now.
-        // Its real path, as the paths an agent's program gives are real ones.
-        let root = folder.join(name);
-        let root = stay_in(folder, Path::new(name))
-            .and_then(|()| std::fs::create_dir_all(&root))
-            .and_then(|()| root.canonicalize())
-            .map_err(|e| format!("the project's {name} folder could not be made: {e}"))?;
+        let folder = layout.root();
         let cn =
             crate::installed::program().map_err(|e| format!("cn could not find itself: {e}"))?;
-        let app = subject.app.map(|app| about(name, &root, app)).transpose()?;
+        let app = subject.app.map(|app| about(folder, app)).transpose()?;
         let fresh = subject.new;
-        let make = fresh.then(|| maker(settings, folder, &root, name, dir.clone()));
+        let make = fresh.then(|| maker(settings, folder, dir.clone()));
         // A new application starts with nothing decided or asked of it.
         let (decisions, past) = if fresh {
             let others = history.runs();
@@ -771,26 +752,23 @@ impl Agents {
             };
             (Vec::new(), past)
         } else {
-            let app = app.as_ref().map(|file| format!("{name}/{file}"));
             let app = app.as_deref();
             (history.decisions(app), history.past(app))
         };
         let starter = subject.starter.map(str::to_string);
-        let scope = Scope::of(&root);
+        let scope = Scope::of(layout.clone()).with_apps(app.clone());
         let grant = {
             let agents = self.clone();
-            let (folder, root, scope) = (folder.to_path_buf(), root.clone(), scope.clone());
-            let settings = settings.clone();
-            Box::new(move |task: &str, app: Option<&str>, ask: &Ask| {
-                let granted = agents
-                    .0
-                    .claims
-                    .grant(&folder, &root, app, task, ask, &scope)?;
-                if granted.started {
-                    ignore_generated(&folder, &settings);
-                }
-                Ok(granted)
-            })
+            let (folder, settings) = (folder.to_path_buf(), settings.clone());
+            Box::new(
+                move |task: &str, app: Option<&str>, ask: &Ask, scope: &Scope| {
+                    let granted = agents.0.claims.grant(app, task, ask, scope)?;
+                    if granted.started {
+                        ignore_generated(&folder, &settings);
+                    }
+                    Ok(granted)
+                },
+            )
         };
         let release = {
             let agents = self.clone();
@@ -802,9 +780,6 @@ impl Agents {
         Ok(Context {
             program: picked.program,
             provider: picked.provider,
-            project: folder.to_path_buf(),
-            folder: root.clone(),
-            assets: name.to_string(),
             app: app.clone(),
             make,
             started: None,
@@ -833,8 +808,9 @@ impl Agents {
             coordinator_system: {
                 let skill = crate::command::web_skill(WebRole::Coordinator);
                 let earlier = past::coordinator(&past, app.as_deref());
+                let layout = layout.clone();
                 Box::new(move |app| {
-                    let outline = outline::outline(&root);
+                    let outline = outline::outline(&layout);
                     let about = brief::About {
                         app,
                         fresh,
@@ -849,9 +825,8 @@ impl Agents {
             history,
             cook: {
                 let cooking = Arc::clone(&self.0.cooking);
-                let project = folder.to_path_buf();
-                Arc::new(move |root: &Path, stop: &AtomicBool| {
-                    check::cook(&cn, &project, root, stop, &cooking)
+                Arc::new(move |project: &Path, stop: &AtomicBool| {
+                    check::cook(&cn, project, stop, &cooking)
                 })
             },
             grant,
@@ -917,31 +892,24 @@ impl Agents {
         let dir = project_dir(store, &folder);
         let history = History::at(dir.clone());
         let kept = history.find(&run).ok_or("no such run")?;
-        let assets = assets_of(&folder).map_err(|e| e.to_string())?;
         // Found before the undo, which may take its file away.
-        let within = assets_name(&folder).ok().and_then(|name| {
-            let app = kept.app.as_deref()?;
-            within_assets(&name, app).map(str::to_string)
-        });
-        let app = area::application(&assets, within.as_deref());
+        let app = area::application(&folder, kept.app.as_deref());
         let restored = Journal::at(dir)
-            .undo(&run, &assets)
+            .undo(&run, &folder)
             .map_err(|e| e.to_string())?;
         // Those taken since the prompt began show what it changed.
         if let Ok(app) = app {
-            forget_pictures(&folder, &named(&assets, &app.path), kept.started);
+            forget_pictures(&folder, &named(&folder, &app.path), kept.started);
         }
-        Generated::of(&folder).drop_gone(&assets);
+        Generated::of(&folder).drop_gone(&folder);
         // The application started for the prompt, back as it was started,
         // goes with what the prompt made of it.
         if let (Some(app), Some(text)) = (kept.app.as_deref(), kept.new_app.clone())
-            && let Ok(name) = assets_name(&folder)
-            && let Some(file) = within_assets(&name, app)
             && let Err(e) = (area::NewApp {
-                file: file.to_string(),
+                file: app.to_string(),
                 text,
             })
-            .take_away(&assets)
+            .take_away(&folder)
         {
             // What the prompt changed is back all the same.
             tracing::warn!("{app} could not be taken away: {e}");
@@ -993,7 +961,7 @@ impl Agents {
 
     // The task of the worker `pass` names, while it runs: its project, its
     // view, and the flag a stop sets.
-    fn task_of(&self, pass: &Pass) -> Option<(PathBuf, TaskView, Arc<AtomicBool>)> {
+    fn task_of(&self, pass: &Pass) -> Option<(Layout, TaskView, Arc<AtomicBool>)> {
         let id = pass.task.as_deref()?;
         let live = self.live();
         let live = live.as_ref()?;
@@ -1003,7 +971,7 @@ impl Agents {
             .iter()
             .find(|t| t.id == id && !t.state.is_over())?;
         Some((
-            live.folder.clone(),
+            live.layout.clone(),
             task.clone(),
             Arc::clone(&live.stopping),
         ))
@@ -1092,12 +1060,12 @@ impl Agents {
         pass: &Pass,
         see: impl FnOnce(&Looker<'_>, &Claim) -> Result<Look, String>,
     ) -> Result<Look, String> {
-        let (folder, task, stopping) = self.task_of(pass).ok_or("no task is running")?;
+        let (layout, task, stopping) = self.task_of(pass).ok_or("no task is running")?;
         let app = self.app();
         let looker = Looker {
             sessions: &self.0.sessions,
             looks: &self.0.looks,
-            root: &folder,
+            at: &layout,
             app: app.as_deref(),
             task: &task.id,
             whole: task.polish,
@@ -1109,15 +1077,14 @@ impl Agents {
 }
 
 impl Runs for Agents {
-    fn folder(&self) -> Option<PathBuf> {
-        self.live().as_ref().map(|live| live.assets.clone())
+    fn layout(&self) -> Option<Layout> {
+        self.live().as_ref().map(|live| live.layout.clone())
     }
 
     fn app(&self) -> Option<String> {
         let live = self.live();
         let live = live.as_ref()?;
-        let app = lock(&live.view).app.clone()?;
-        within_assets(&live.name, &app).map(str::to_string)
+        lock(&live.view).app.clone()
     }
 
     fn unnamed(&self) -> bool {
@@ -1184,8 +1151,7 @@ impl Runs for Agents {
             .map_err(|_| "the run did not answer the claim".to_string())?
     }
 
-    // Answered from the task's claim between the prompt's other events, as
-    // a write of the program's own is.
+    // Answered from the task's claim between the prompt's other events.
     fn write(&self, pass: &Pass, full: &Path) -> Result<String, String> {
         let (reply, answer) = channel();
         self.events()?
@@ -1209,12 +1175,10 @@ impl Runs for Agents {
     }
 }
 
-// Starts the new application a prompt in the project at `folder` asks for, whose
-// assets folder is `root`, called `name`, and whose runs are kept in `dir`.
-fn maker(settings: &ToolSettings, folder: &Path, root: &Path, name: &str, dir: PathBuf) -> Make {
-    let settings = settings.clone();
-    let (folder, root) = (folder.to_path_buf(), root.to_path_buf());
-    let name = name.to_string();
+// Starts the new application a prompt in the project at `folder`, whose runs are
+// kept in `dir`, asks for.
+fn maker(settings: &ToolSettings, folder: &Path, dir: PathBuf) -> Make {
+    let (settings, folder) = (settings.clone(), folder.to_path_buf());
     Box::new(move |title, note| {
         // What a kept prompt started stays that prompt's to take away.
         let journal = Journal::at(dir.clone());
@@ -1222,10 +1186,9 @@ fn maker(settings: &ToolSettings, folder: &Path, root: &Path, name: &str, dir: P
             .runs()
             .iter()
             .filter(|run| run.new_app.is_some() && journal.has(&run.id))
-            .filter_map(|run| within_assets(&name, run.app.as_deref()?))
-            .map(str::to_string)
+            .filter_map(|run| run.app.clone())
             .collect();
-        let new = area::start_new(&folder, &root, title, &held, note)?;
+        let new = area::start_new(&folder, title, &held, note)?;
         ignore_generated(&folder, &settings);
         // What was made for one that was in that file before is not its.
         Generated::of(&folder).change(|files| leave_behind(files, &new.file));
@@ -1234,20 +1197,22 @@ fn maker(settings: &ToolSettings, folder: &Path, root: &Path, name: &str, dir: P
     })
 }
 
-// The file in the assets folder `root`, which its project calls `assets`, of
-// the application the project names `app`, which a prompt is about, or why it
-// cannot be. It is one of the folder's applications as the folder spells it,
-// since the journal and the claims name a file by that spelling alone.
-fn about(assets: &str, root: &Path, app: &str) -> Result<String, String> {
-    within_assets(assets, app)
-        .filter(|file| {
-            let file = Some(OsStr::new(file));
-            apps_under(root)
-                .iter()
-                .any(|app| app.path.file_name() == file)
-        })
-        .map(str::to_string)
+// The file of the application the project at `root` names `app`, which a prompt
+// is about, or why it cannot be. It is one of the folder's applications as the
+// folder spells it, since the journal and the claims name a file by that
+// spelling alone.
+fn about(root: &Path, app: &str) -> Result<String, String> {
+    let file = Some(OsStr::new(app));
+    apps_under(root)
+        .iter()
+        .any(|found| found.path.file_name() == file)
+        .then(|| app.to_string())
         .ok_or_else(|| no_app(app))
+}
+
+// Where the files of the project at `folder` are.
+fn layout_of(folder: &Path) -> Result<Layout, String> {
+    Layout::of(folder).map_err(|e| format!("the project's assets folder could not be found: {e}"))
 }
 
 // Why a prompt cannot be about the file `app`.
@@ -1265,19 +1230,11 @@ fn settle(store: &Path, folder: &Path) -> Option<Wait> {
     if journal.interrupted().is_empty() {
         return None;
     }
-    let (Ok(assets), Ok(name)) = (assets_of(folder), assets_name(folder)) else {
-        return None;
-    };
-    // Its real path, as a prompt's agents work under it.
-    let assets = assets.canonicalize().unwrap_or(assets);
-    let within = |app: &str| within_assets(&name, app).map(str::to_string);
+    let layout = Layout::of(folder).ok()?;
     recover::recover(
-        folder,
-        &assets,
+        &layout,
         &journal,
         &History::at(dir),
-        &Scope::of(&assets),
-        &within,
         journal::nanos(std::time::SystemTime::now()),
     )
 }
@@ -1287,7 +1244,6 @@ fn settle(store: &Path, folder: &Path) -> Option<Wait> {
 fn listed(store: &Path, folder: &Path, live: Option<&RunView>) -> Vec<RunView> {
     let dir = project_dir(store, folder);
     let journal = Journal::at(dir.clone());
-    let assets = assets_of(folder).ok();
     let mut runs: Vec<RunView> = History::at(dir)
         .recent(LISTED)
         .into_iter()
@@ -1303,11 +1259,10 @@ fn listed(store: &Path, folder: &Path, live: Option<&RunView>) -> Vec<RunView> {
         // all and the latest about each application, as the rest are not
         // worth reading their files for.
         let latest = !passed.contains(&&run.app);
-        run.changed_since = match &assets {
-            Some(assets) if latest && run.undoable && !run.dismissed => {
-                journal.stale(&run.id, assets)
-            }
-            _ => Vec::new(),
+        run.changed_since = if latest && run.undoable && !run.dismissed {
+            journal.stale(&run.id, folder)
+        } else {
+            Vec::new()
         };
         passed.push(&run.app);
     }
@@ -1364,6 +1319,7 @@ mod tests {
     #[cfg(unix)]
     use super::tools::Role;
     use super::*;
+    use crate::api::agent::scope::tests::scope;
 
     struct Fixture {
         agents: Agents,
@@ -1455,25 +1411,24 @@ mod tests {
             .context(
                 &ToolSettings::default(),
                 picked,
-                &folder,
-                "assets",
+                &Layout::of(&folder).unwrap(),
                 Subject::default(),
                 dir,
             )
             .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(context.folder, folder.join("kept/content"));
-        assert_eq!(context.project, folder);
+        let layout = context.scope.layout();
+        assert_eq!((layout.root(), layout.assets()), (&*folder, "kept/content"));
     }
 
     #[test]
-    fn a_prompt_is_about_an_application_at_the_top_of_the_assets_folder_only() {
+    fn a_prompt_is_about_an_application_directly_in_the_project_only() {
         let fixture = fixture();
         let folder = canonical(fixture.project.path());
         let app = "[\"AppConfig\",{\"name\":\"bench\"}]\n";
-        fixture.project.write("assets/bench.jsonl", app);
+        fixture.project.write("bench.jsonl", app);
         fixture.project.write("assets/areas/inner.jsonl", app);
-        fixture.project.write("assets/notes.jsonl", "");
-        fixture.project.write("outside.jsonl", app);
+        fixture.project.write("notes.jsonl", "");
+        fixture.project.write("assets/inside.jsonl", app);
         let about = |app: &str| {
             let picked = Picked {
                 provider: provider::provider("claude").unwrap(),
@@ -1481,14 +1436,13 @@ mod tests {
                 choice: Choice::default(),
             };
             let dir = fixture.store.path().to_path_buf();
-            let name = assets_name(&folder).unwrap();
+            let layout = Layout::of(&folder).unwrap();
             fixture
                 .agents
                 .context(
                     &ToolSettings::default(),
                     picked,
-                    &folder,
-                    &name,
+                    &layout,
                     Subject {
                         app: Some(app),
                         ..Subject::default()
@@ -1497,30 +1451,19 @@ mod tests {
                 )
                 .map(|context| context.app)
         };
-        assert_eq!(about("assets/bench.jsonl"), Ok(Some("bench.jsonl".into())));
+        assert_eq!(about("bench.jsonl"), Ok(Some("bench.jsonl".into())));
         for other in [
-            "assets/Bench.jsonl",
-            "bench.jsonl",
+            "Bench.jsonl",
+            "./bench.jsonl",
+            "assets/../bench.jsonl",
             "assets/areas/inner.jsonl",
-            "assets/notes.jsonl",
-            "assets/../outside.jsonl",
-            "outside.jsonl",
+            "assets/inside.jsonl",
+            "notes.jsonl",
+            "gone.jsonl",
         ] {
             let refused = about(other).unwrap_err();
             assert_eq!(refused, format!("no application is in {other}"));
         }
-        // The folder is the one the project's settings name.
-        let settings = r#"{"assets_dir":"content"}"#;
-        fixture.project.write(".concinnity/settings.json", settings);
-        fixture.project.write("content/garden.jsonl", app);
-        assert_eq!(
-            about("content/garden.jsonl"),
-            Ok(Some("garden.jsonl".into()))
-        );
-        assert_eq!(
-            about("assets/bench.jsonl").unwrap_err(),
-            "no application is in assets/bench.jsonl"
-        );
     }
 
     #[test]
@@ -1529,10 +1472,7 @@ mod tests {
 
         let fixture = fixture();
         let app = "[\"AppConfig\",{\"name\":\"bench\"}]\n";
-        let settings = r#"{"assets_dir":"content"}"#;
-        fixture.project.write(".concinnity/settings.json", settings);
-        fixture.project.write("content/bench.jsonl", app);
-        fixture.project.write("assets/bench.jsonl", app);
+        fixture.project.write("bench.jsonl", app);
         let agents = failing_at_once(fixture.agents);
         let folder = fixture.project.path().to_string_lossy().into_owned();
         let prompt = |app: &str| {
@@ -1543,10 +1483,10 @@ mod tests {
             prompt("assets/bench.jsonl").unwrap_err(),
             "no application is in assets/bench.jsonl"
         );
-        prompt("content/bench.jsonl").unwrap();
+        prompt("bench.jsonl").unwrap();
         eventually("the prompt ends", || agents.live().is_none().then_some(()));
         let status = call(&agents, "agent/status", &json!({ "folder": folder })).unwrap();
-        assert_eq!(status["runs"][0]["app"], "content/bench.jsonl");
+        assert_eq!(status["runs"][0]["app"], "bench.jsonl");
         assert_eq!(status["runs"][0]["state"], "failed");
     }
 
@@ -1630,11 +1570,11 @@ mod tests {
         let fixture = fixture();
         let app = "[\"AppConfig\",{\"name\":\"Pong\"}]\n";
         // A picture of an application that was in that file before.
-        fixture.project.write("assets/pong.jsonl", app);
+        fixture.project.write("pong.jsonl", app);
         let png = concinnity_testing::fixtures::png::solid(4, 4, [40, 80, 120, 255]);
         let project = fixture.project.path();
-        crate::api::console::apps::keep_look(project, "assets/pong.jsonl", &png).unwrap();
-        std::fs::remove_file(project.join("assets/pong.jsonl")).unwrap();
+        crate::api::console::apps::keep_look(project, "pong.jsonl", &png).unwrap();
+        std::fs::remove_file(project.join("pong.jsonl")).unwrap();
         let pictures = || {
             let kept = std::fs::read_dir(project.join(".concinnity/thumbnails")).unwrap();
             kept.flatten()
@@ -1650,10 +1590,8 @@ mod tests {
     // project does: its file.
     fn make(fixture: &Fixture, title: &str) -> String {
         let folder = canonical(fixture.project.path());
-        let assets = assets_of(&folder).unwrap();
-        std::fs::create_dir_all(&assets).unwrap();
         let dir = project_dir(fixture.store.path(), &folder);
-        let make = maker(&ToolSettings::default(), &folder, &assets, "assets", dir);
+        let make = maker(&ToolSettings::default(), &folder, dir);
         make(title, &mut |_| Ok(())).unwrap().file
     }
 
@@ -1661,9 +1599,9 @@ mod tests {
     fn undoing_a_prompt_for_a_new_application_takes_the_application_away() {
         let fixture = fixture();
         let app = "[\"AppConfig\",{\"name\":\"race\"}]\n";
-        fixture.project.write("assets/app-2.jsonl", app);
+        fixture.project.write("app-2.jsonl", app);
         let mut view = ran(&fixture);
-        view.app = Some("assets/app-2.jsonl".into());
+        view.app = Some("app-2.jsonl".into());
         view.new_app = Some(app.into());
         let folder = canonical(fixture.project.path());
         History::at(project_dir(fixture.store.path(), &folder))
@@ -1672,18 +1610,18 @@ mod tests {
         let asked = json!({ "folder": fixture.project.path().to_string_lossy(), "run": "7" });
         call(&fixture.agents, "agent/undo", &asked).unwrap();
         assert!(!fixture.project.join("assets/scene.jsonl").exists());
-        assert!(!fixture.project.join("assets/app-2.jsonl").exists());
+        assert!(!fixture.project.join("app-2.jsonl").exists());
     }
 
     #[test]
     fn undoing_a_prompt_takes_away_the_application_its_agent_changed() {
         let fixture = fixture();
         let started = "[\"AppConfig\",{\"name\":\"bench\"}]\n";
-        fixture.project.write("assets/app-2.jsonl", started);
+        fixture.project.write("app-2.jsonl", started);
         // The agent named it and gave it a light.
         let changed = "[\"AppConfig\",{\"name\":\"Race\"}]\n[\"PointLight\",{}]\n";
-        let mut view = ran_writing(&fixture, "assets/app-2.jsonl", changed);
-        view.app = Some("assets/app-2.jsonl".into());
+        let mut view = ran_writing(&fixture, "app-2.jsonl", changed);
+        view.app = Some("app-2.jsonl".into());
         view.new_app = Some(started.into());
         let folder = canonical(fixture.project.path());
         History::at(project_dir(fixture.store.path(), &folder))
@@ -1691,7 +1629,7 @@ mod tests {
             .unwrap();
         let asked = json!({ "folder": fixture.project.path().to_string_lossy(), "run": "7" });
         call(&fixture.agents, "agent/undo", &asked).unwrap();
-        assert!(!fixture.project.join("assets/app-2.jsonl").exists());
+        assert!(!fixture.project.join("app-2.jsonl").exists());
     }
 
     #[test]
@@ -1700,9 +1638,9 @@ mod tests {
         // The prompt's own application was thrown away, and another is in
         // its file now.
         let other = "[\"AppConfig\",{\"name\":\"pong\"}]\n";
-        fixture.project.write("assets/app-2.jsonl", other);
+        fixture.project.write("app-2.jsonl", other);
         let mut view = ran(&fixture);
-        view.app = Some("assets/app-2.jsonl".into());
+        view.app = Some("app-2.jsonl".into());
         view.new_app = Some("[\"AppConfig\",{\"name\":\"race\"}]\n".into());
         let folder = canonical(fixture.project.path());
         History::at(project_dir(fixture.store.path(), &folder))
@@ -1711,7 +1649,7 @@ mod tests {
         let asked = json!({ "folder": fixture.project.path().to_string_lossy(), "run": "7" });
         call(&fixture.agents, "agent/undo", &asked).unwrap();
         assert!(!fixture.project.join("assets/scene.jsonl").exists());
-        let kept = std::fs::read_to_string(fixture.project.join("assets/app-2.jsonl")).unwrap();
+        let kept = std::fs::read_to_string(fixture.project.join("app-2.jsonl")).unwrap();
         assert_eq!(kept, other);
     }
 
@@ -1721,14 +1659,14 @@ mod tests {
         let app = "[\"AppConfig\",{\"name\":\"Pong\"}]\n";
         // A kept prompt started `pong.jsonl`, which was thrown away since.
         let mut view = ran(&fixture);
-        view.app = Some("assets/pong.jsonl".into());
+        view.app = Some("pong.jsonl".into());
         view.new_app = Some(app.into());
         let folder = canonical(fixture.project.path());
         let dir = project_dir(fixture.store.path(), &folder);
         History::at(dir.clone()).save(&view, &folder).unwrap();
         assert_eq!(make(&fixture, "Pong"), "pong-2.jsonl");
         // With nothing left to undo, the name is free again.
-        std::fs::remove_file(folder.join("assets/pong-2.jsonl")).unwrap();
+        std::fs::remove_file(folder.join("pong-2.jsonl")).unwrap();
         Journal::at(dir).forget(["7"]).unwrap();
         assert_eq!(make(&fixture, "Pong"), "pong.jsonl");
     }
@@ -1743,12 +1681,11 @@ mod tests {
         let folder = canonical(fixture.project.path());
         let dir = project_dir(fixture.store.path(), &folder);
         let journal = Journal::at(dir.clone());
-        let scope = Scope::default();
-        let assets = assets_of(&folder).unwrap();
-        std::fs::create_dir_all(&assets).unwrap();
-        let before = journal.snapshot(&assets, &scope).unwrap();
+        std::fs::create_dir_all(folder.join("assets")).unwrap();
+        let scope = scope(&folder);
+        let before = journal.snapshot(&scope).unwrap();
         fixture.project.write(file, text);
-        let after = journal.snapshot(&assets, &scope).unwrap();
+        let after = journal.snapshot(&scope).unwrap();
         journal
             .record("7", &before, &after, &BTreeSet::new(), |_| true, &scope)
             .unwrap();
@@ -1808,8 +1745,7 @@ mod tests {
         let folder = canonical(fixture.project.path());
         let dir = project_dir(fixture.store.path(), &folder);
         let journal = Journal::at(dir);
-        let assets = assets_of(&folder).unwrap();
-        let (before, folders) = journal.noted(&assets, &Scope::of(&assets)).unwrap();
+        let (before, folders) = journal.noted(&scope(&folder)).unwrap();
         journal
             .open(&journal::Open {
                 task: "8.1".into(),
@@ -1897,7 +1833,7 @@ mod tests {
         let fixture = fixture();
         let folder = fixture.project.path().to_string_lossy().into_owned();
         let app = "[\"AppConfig\",{\"name\":\"bench\"}]\n";
-        fixture.project.write("assets/app.jsonl", app);
+        fixture.project.write("app.jsonl", app);
         let began = ran(&fixture).started;
         // A picture from before the prompt, one of its own, and a later play's.
         for at in [began - 1, began, began + 1] {
@@ -1919,7 +1855,7 @@ mod tests {
             &json!({ "folder": folder, "run": "7" }),
         )
         .unwrap();
-        assert_eq!(undone["restored"], json!(["scene.jsonl"]));
+        assert_eq!(undone["restored"], json!(["assets/scene.jsonl"]));
         assert_eq!(
             taken::all(fixture.project.path(), "app.jsonl"),
             [began - 1],
@@ -2056,7 +1992,7 @@ mod tests {
         );
         assert_eq!(answer.unwrap_err(), "that run is not running");
         assert!(fixture.agents.tools("anything").is_none());
-        assert!(fixture.agents.folder().is_none());
+        assert!(fixture.agents.layout().is_none());
         assert!(fixture.agents.answer("agent/unknown", &json!({})).is_none());
     }
 
@@ -2073,8 +2009,7 @@ mod tests {
         let folder = canonical(fixture.project.path());
         fixture.project.write("assets/scene.jsonl", "[]\n");
         let journal = Journal::at(project_dir(fixture.store.path(), &folder));
-        let assets = assets_of(&folder).unwrap();
-        let (before, folders) = journal.noted(&assets, &Scope::of(&assets)).unwrap();
+        let (before, folders) = journal.noted(&scope(&folder)).unwrap();
         let open = journal::Open {
             task: "7.2".into(),
             title: String::new(),
@@ -2128,10 +2063,8 @@ mod tests {
         *fixture.agents.live() = Some(Live {
             id: "8".into(),
             folder: PathBuf::new(),
-            assets: PathBuf::new(),
-            name: String::new(),
+            layout: Layout::of(fixture.project.path()).unwrap(),
             stopping: Arc::default(),
-            files: Files::Own,
             passes: Arc::default(),
             events,
             view: Arc::new(Mutex::new(
@@ -2166,11 +2099,9 @@ mod tests {
         let (events, _received) = channel();
         let run = |folder: PathBuf| Live {
             id: "8".into(),
-            assets: assets_of(&folder).unwrap(),
             folder,
-            name: String::new(),
+            layout: Layout::of(fixture.project.path()).unwrap(),
             stopping: Arc::default(),
-            files: Files::Own,
             passes: Arc::default(),
             events: events.clone(),
             view: Arc::new(Mutex::new(
@@ -2204,9 +2135,10 @@ mod tests {
     const STAND_IN: &str = r#"#!/bin/sh
 for arg in "$@"; do
   [ "$prev" = --mcp-config ] && config="$arg"
+  [ "$prev" = --settings ] && settings="$arg"
   prev="$arg"
 done
-case "$*" in *Read,Glob,Grep*) role=coordinator;; *) role=worker;; esac
+if grep -q __plan "$settings"; then role=coordinator; else role=worker; fi
 grep -o 'Bearer [0-9a-f]*' "$config" | cut -c8- > STORE/token.part
 mv STORE/token.part STORE/$role
 read message
@@ -2274,7 +2206,6 @@ while read more; do :; done
             AgentCalls {
                 runs: agents.clone(),
                 pass,
-                files: Files::Own,
             }
             .call(
                 tool,
@@ -2299,7 +2230,7 @@ while read more; do :; done
 
         call(&agents, "agent/stop", &json!({ "run": run })).unwrap();
         eventually("the prompt ends", || {
-            agents.folder().is_none().then_some(())
+            agents.layout().is_none().then_some(())
         });
         assert!(!fixture.host.is_open());
     }

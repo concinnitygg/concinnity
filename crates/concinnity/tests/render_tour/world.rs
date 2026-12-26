@@ -9,7 +9,7 @@ use concinnity_testing::TempTree;
 use crate::files::{self, Version};
 
 // The world's file name in the project.
-const WORLD: &str = "assets/world.jsonl";
+const WORLD: &str = "world.jsonl";
 
 // A sphere ringed by a torus: the raymarched surface.
 const ORB: &str = "static const float3 ORB_CENTER = float3(-2.5, 1.2, 0.0);
@@ -60,8 +60,8 @@ const SCENE: &str = r#"["Window",{"title":"Render tour","width":640,"height":360
 ["Prop",{"mesh":"slab","material":"stone","position":[0.0,-0.1,0.0]}]
 ["Prop",{"mesh":"block","material":"painted","position":[-1.2,0.5,-3.0],"rotation_deg":[0.0,30.0,0.0]}]
 ["WaterSurface",{"center":[5.0,0.02,3.0],"extent":[2.0,2.0],"subdivisions":32}]
-["SdfVolume",{"center":[-2.5,1.2,0.0],"fragment_shader":"shaders/orb.hlsl","cast_shadows":true}]
-["SdfVolume",{"center":[2.5,1.5,-2.0],"extent":[1.2,1.2,1.2],"fragment_shader":"shaders/haze.hlsl","volumetric":true}]
+["SdfVolume",{"center":[-2.5,1.2,0.0],"fragment_shader":"assets/shaders/orb.hlsl","cast_shadows":true}]
+["SdfVolume",{"center":[2.5,1.5,-2.0],"extent":[1.2,1.2,1.2],"fragment_shader":"assets/shaders/haze.hlsl","volumetric":true}]
 ["GlassPanel",{"center":[0.0,1.2,2.0],"half_size":[1.2,1.0],"opacity":0.35}]
 ["Decal",{"position":[0.0,0.0,3.5],"size":[2.0,0.5,2.0],"tint":[0.6,0.2,0.1,0.8]}]
 ["ParticleEmitter",{"position":[2.5,0.2,2.0],"spawn_rate":48.0}]

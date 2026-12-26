@@ -1,7 +1,7 @@
 // Build-time expansion: MaterialPalette -> Material assets.
 
 use crate::world_builder::Diagnostic;
-use std::path::Path;
+use concinnity_host::store::source::Root;
 
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::registry::build_only::{MaterialPalette, PaletteEntry};
@@ -10,7 +10,7 @@ use crate::build_only::preset::load_preset_obj;
 
 pub(crate) fn expand_material_palettes(
     asset_values: &mut Vec<serde_json::Value>,
-    assets_dir: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<(), Diagnostic> {
     let mut result: Vec<serde_json::Value> = Vec::new();
     for value in asset_values.drain(..) {
@@ -19,7 +19,7 @@ pub(crate) fn expand_material_palettes(
             continue;
         }
         let palette_name = asset_name(&value);
-        let entries = resolve_palette_entries(&palette_name, value.get("args"), assets_dir)?;
+        let entries = resolve_palette_entries(&palette_name, value.get("args"), root)?;
         result.extend(entries.iter().map(|e| material_value(&palette_name, e)));
     }
     *asset_values = result;
@@ -30,7 +30,7 @@ pub(crate) fn expand_material_palettes(
 fn resolve_palette_entries(
     name: &str,
     args: Option<&serde_json::Value>,
-    assets_dir: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<Vec<PaletteEntry>, Diagnostic> {
     let ty = RegisteredType::MaterialPalette;
     let palette: MaterialPalette = schema_args(ty, name, args)?;
@@ -41,7 +41,7 @@ fn resolve_palette_entries(
     if !hardcoded.is_empty() {
         return Ok(hardcoded);
     }
-    let loaded = load_preset_obj(&palette.preset, "palettes", assets_dir);
+    let loaded = load_preset_obj(&palette.preset, "palettes", root);
     let preset: MaterialPalette = schema_args(ty, name, loaded.get("args"))
         .map_err(|e| e.within(&format!("preset '{}'", palette.preset)))?;
     Ok(preset.entries)

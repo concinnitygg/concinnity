@@ -25,7 +25,6 @@ mod tests;
 use concinnity_engine::components::{MorphDelta, SkeletonJoint, SkinSelector, SkinnedVertexData};
 use concinnity_engine::simulation::animation::skeleton::{Skeleton, blend_skin_matrices};
 use concinnity_engine::transform::mat4_transform_point;
-use std::path::Path;
 
 use crate::import::gltf_source::GltfDoc;
 pub use animation::{
@@ -153,13 +152,12 @@ fn morph_target_names(mesh: &gltf::Mesh<'_>, target_count: usize) -> Vec<String>
 ///
 /// Returns an error if the file cannot be read, is not a valid glTF, or a
 /// buffer cannot be resolved.
-pub fn parse_glb(source: &str, root: Option<&Path>) -> Result<GltfDoc, String> {
-    GltfDoc::parse_file(&resolve_source(source, root))
-}
-
-// Resolve a model `source` to an on-disk path against the build's content root.
-pub(crate) fn resolve_source(source: &str, root: Option<&Path>) -> std::path::PathBuf {
-    concinnity_host::store::source::resolve(source, root)
+pub fn parse_glb(
+    source: &str,
+    root: Option<&concinnity_host::store::source::Root>,
+) -> Result<GltfDoc, String> {
+    let path = concinnity_host::store::source::resolve(source, root).map_err(|e| e.to_string())?;
+    GltfDoc::parse_file(&path, root)
 }
 
 // A glTF node carrying both a mesh and a skin, with both already resolved so

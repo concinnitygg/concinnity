@@ -108,13 +108,14 @@ impl Projects {
     ///
     /// # Errors
     ///
-    /// When `folder` is not a folder, or is the person's home directory.
+    /// When `folder` is not a folder, or is the person's home directory or in
+    /// the tool's own folder.
     pub(in crate::api) fn add(&self, folder: &Path, grant: Grant) -> io::Result<bool> {
         let folder = folder.canonicalize()?;
         if !folder.is_dir() {
             return Err(io::Error::new(io::ErrorKind::NotADirectory, "not a folder"));
         }
-        crate::per_user::refuse_home(&folder)?;
+        crate::per_user::refuse_as_project(&folder)?;
         let mut known = self.lock();
         if let Some(entry) = known.iter_mut().find(|entry| entry.folder == folder) {
             entry.grants |= grant.bit();
@@ -259,6 +260,20 @@ mod tests {
                 .is_err()
         );
         assert!(shared.add(&dir.join("missing"), Grant::Client).is_err());
+    }
+
+    // The demo is kept in the tool's own folder, and is opened as the demo
+    // only: as a project an agent could rewrite it.
+    #[test]
+    fn the_demos_folder_is_no_project() {
+        let demo = crate::per_user::folder().unwrap().join("demo/nested");
+        std::fs::create_dir_all(&demo).unwrap();
+        let projects = Projects::new([demo.clone()]);
+        for folder in [&demo, &demo.join("..")] {
+            assert!(projects.add(folder, Grant::Client).is_err());
+            assert!(!projects.admits(folder));
+        }
+        assert!(projects.folders().is_empty());
     }
 
     // A folder the settings no longer list goes, unless something else grants

@@ -129,8 +129,8 @@ impl Fixture {
     fn new() -> Self {
         let project = TempTree::new();
         project.write(
-            "assets/app.jsonl",
-            "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Camera3D\",{\"$id\":\"eye\"}]\n[\"Include\",{\"path\":\"areas/market/market.jsonl\"}]\n",
+            "app.jsonl",
+            "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Camera3D\",{\"$id\":\"eye\"}]\n[\"Include\",{\"path\":\"assets/areas/market/market.jsonl\"}]\n",
         );
         project.write(
             "assets/areas/market/market.jsonl",
@@ -158,7 +158,7 @@ impl Fixture {
         views: &[View],
     ) -> Result<Look, String> {
         let claim = Claim {
-            areas: [area.to_string()].into(),
+            areas: [format!("assets/areas/{area}")].into(),
             ..Claim::default()
         };
         self.with(task, wait, |looker| looker.look(&claim, views))
@@ -173,7 +173,7 @@ impl Fixture {
         see(&Looker {
             sessions: &self.host.sessions(),
             looks: &self.looks,
-            root: self.project.path(),
+            at: &Layout::of(self.project.path()).unwrap(),
             app: None,
             task,
             whole: self.whole,
@@ -219,8 +219,8 @@ fn a_look_draws_the_stage_in_a_session_the_task_closes() {
 fn tasks_running_at_once_take_turns_at_the_session_and_keep_their_own_counts() {
     let fixture = Fixture::new();
     fixture.project.write(
-        "assets/app.jsonl",
-        "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Include\",{\"path\":\"areas/market/market.jsonl\"}]\n[\"Include\",{\"path\":\"areas/lamps/lamps.jsonl\"}]\n",
+        "app.jsonl",
+        "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Include\",{\"path\":\"assets/areas/market/market.jsonl\"}]\n[\"Include\",{\"path\":\"assets/areas/lamps/lamps.jsonl\"}]\n",
     );
     fixture.project.write(
         "assets/areas/lamps/lamps.jsonl",
@@ -278,9 +278,7 @@ fn a_session_open_on_the_stage_is_looked_through_and_left_open() {
 #[test]
 fn a_look_waits_for_another_session_then_gives_up() {
     let fixture = Fixture::new();
-    fixture
-        .host
-        .playing(&fixture.project.join("assets/app.jsonl"));
+    fixture.host.playing(&fixture.project.join("app.jsonl"));
     assert_eq!(fixture.look().unwrap_err(), PLAYING);
     assert!(fixture.host.is_open());
     std::thread::scope(|scope| {
@@ -337,15 +335,13 @@ fn the_opening_view_is_the_whole_application_before_anything_is_framed() {
     );
     // In a session the user has open on it, it is where they are.
     fixture.looks.release(TASK, &fixture.host.sessions());
-    fixture
-        .host
-        .playing(&fixture.project.join("assets/app.jsonl"));
+    fixture.host.playing(&fixture.project.join("app.jsonl"));
     let look = fixture.look_for(Duration::ZERO, &[View::Opening]).unwrap();
     assert_eq!(look.text, OPENING_SHARED);
     // One that declares no camera is not said to be seen through its own.
     fixture.project.write(
-        "assets/app.jsonl",
-        "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Include\",{\"path\":\"areas/market/market.jsonl\"}]\n",
+        "app.jsonl",
+        "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Include\",{\"path\":\"assets/areas/market/market.jsonl\"}]\n",
     );
     let look = fixture.look_for(Duration::ZERO, &[View::Opening]).unwrap();
     assert_eq!(look.text, NO_CAMERA);
@@ -418,9 +414,7 @@ fn a_look_that_opens_the_whole_application_keeps_how_it_starts_as_its_picture() 
 #[test]
 fn a_look_in_someone_elses_session_keeps_no_picture() {
     let fixture = Fixture::new();
-    fixture
-        .host
-        .playing(&fixture.project.join("assets/app.jsonl"));
+    fixture.host.playing(&fixture.project.join("app.jsonl"));
     fixture.look_for(Duration::ZERO, &[View::Opening]).unwrap();
     assert!(!fixture.project.join(".concinnity/thumbnails").exists());
 }
@@ -456,7 +450,7 @@ fn a_play_starts_the_whole_application_afresh() {
     assert_eq!(read["asked"], json!([{ "key": "Space" }]));
     assert_eq!(read["pictures"], json!([0.5, 2.0]));
     assert_eq!(played.pictures.len(), 2);
-    let world = fixture.project.path().join("assets/app.jsonl");
+    let world = fixture.project.path().join("app.jsonl");
     assert!(on(fixture.host.host().open.as_ref().unwrap(), &world));
 
     fixture.looks.release(TASK, &fixture.host.sessions());
@@ -469,7 +463,7 @@ fn a_play_never_takes_the_users_session() {
     let fixture = Fixture::new();
     fixture
         .host
-        .playing(&fixture.project.path().join("assets/app.jsonl"));
+        .playing(&fixture.project.path().join("app.jsonl"));
     let refused = fixture.play(Duration::ZERO, json!({ "seconds": 1.0 }));
     assert_eq!(refused, Err(PLAYING.to_string()));
     assert!(fixture.host.take_calls().is_empty());
@@ -518,7 +512,7 @@ fn a_play_that_others_stop_is_given_back() {
     fixture.host.host().restarts = false;
     assert!(play().is_ok());
 
-    std::fs::remove_file(fixture.project.path().join("assets/app.jsonl")).unwrap();
+    std::fs::remove_file(fixture.project.path().join("app.jsonl")).unwrap();
     let refused = (0..20)
         .map(|_| play().unwrap_err())
         .find(|e| e.starts_with("a task gets 8 plays"));

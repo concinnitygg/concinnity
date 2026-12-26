@@ -33,7 +33,7 @@ pub(super) fn dispatch(
     open: bool,
     tree: &StateTree,
 ) -> std::io::Result<()> {
-    let folder = tree.project_dir();
+    let folder = tree.content_root();
     // A command that launches an application installs its own logging as it starts.
     if cli.quiet && cli.command.launch_args(cli.quiet).is_none() {
         concinnity_runtime::install_logging(true);

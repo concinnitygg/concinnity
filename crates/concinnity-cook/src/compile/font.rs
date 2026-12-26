@@ -4,6 +4,7 @@
 
 use crate::compile::CompileError;
 use concinnity_engine::components::Font;
+use concinnity_host::store::source::Root;
 use serde::Deserialize;
 
 // Compile a Font asset's arguments into the binary blob payload format.
@@ -13,7 +14,7 @@ use serde::Deserialize;
 // read under `root`.
 pub(crate) fn compile_font_payload(
     args: &serde_json::Value,
-    root: Option<&std::path::Path>,
+    root: Option<&Root>,
 ) -> Result<Vec<u8>, CompileError> {
     let font: Font = Deserialize::deserialize(args)
         .map_err(|e| CompileError::Invalid(format!("Font: invalid args: {e}")))?;
@@ -22,10 +23,7 @@ pub(crate) fn compile_font_payload(
     let ttf_bytes: Vec<u8> = if path.is_empty() {
         concinnity_engine::bake::font::BUILTIN_FONT_BYTES.to_vec()
     } else {
-        CompileError::read(
-            concinnity_host::store::source::resolve(path, root),
-            "Font: could not read",
-        )?
+        CompileError::read(CompileError::find(path, root)?, "Font: could not read")?
     };
     let source = if path.is_empty() { "<built-in>" } else { path };
 

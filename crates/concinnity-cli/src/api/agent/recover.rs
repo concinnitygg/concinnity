@@ -8,7 +8,6 @@
 //! doubt the whole task stays, and none of it goes to the prompt's undo.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use super::area;
 use super::generated::Generated;
@@ -21,42 +20,42 @@ use super::run::{FileChange, Run, State, TaskView};
 use super::runner::{Ended, Kept};
 use super::scope::Scope;
 use crate::authoring::named;
+use crate::project::Layout;
 
-/// Put back the tasks a server that stopped left open in the project at
-/// `project`, whose assets are under `folder`, as a failed task is put back:
-/// what was written for each and what its agent was let write goes, its new
-/// areas and their lines in the application's file with them, and each
-/// prompt's record and kept view say so, so the prompt's undo finds every file
-/// as its record left it. A prompt that said it ran moments before `now` is
-/// left for a later call, as its server may be running yet, and so is one
-/// whose project cannot be read. `within` names a prompt's application as the
-/// assets folder does. No prompt may be running in the project. Returns how
-/// long a prompt's tasks still wait to be put back, if any do.
+/// Put back the tasks a server that stopped left open in the project at `at`,
+/// as a failed task is put back: what was written for each and what its agent
+/// was let write goes, its new areas and their lines in the application's file
+/// with them, and each prompt's record and kept view say so, so the prompt's
+/// undo finds every file as its record left it. A prompt that said it ran
+/// moments before `now` is left for a later call, as its server may be running
+/// yet, and so is one whose project cannot be read. No prompt may be running in
+/// the project. Returns how long a prompt's tasks still wait to be put back, if
+/// any do.
 pub(super) fn recover(
-    project: &Path,
-    folder: &Path,
+    at: &Layout,
     journal: &Journal,
     history: &History,
-    scope: &Scope,
-    within: &dyn Fn(&str) -> Option<String>,
     now: u128,
 ) -> Option<Wait> {
     let mut waits = None;
     for id in journal.interrupted() {
         let view = history.find(&id);
-        let app = view
-            .as_ref()
-            .and_then(|view| view.app.as_deref())
-            .and_then(within);
+        let app = view.as_ref().and_then(|view| view.app.clone());
+        let opens = journal.opened(&id);
+        // An application the prompt's tasks began with is still one when its
+        // `AppConfig` line does not read, or its file is gone.
+        let begun = opens
+            .iter()
+            .flat_map(|open| open.before.keys())
+            .filter(|path| !path.contains('/'))
+            .cloned();
         let halted = Halted {
-            project,
-            folder,
             journal,
-            scope,
+            scope: Scope::of(at.clone()).with_apps(begun.chain(app.clone())),
             id: &id,
             app: app.as_deref(),
         };
-        match halted.plan(now) {
+        match halted.plan(opens, now) {
             Plan::Wait(wait) => waits = waits.max(Some(wait)),
             Plan::PutOff(opens, why) => {
                 tracing::warn!(
@@ -139,22 +138,20 @@ struct Seen {
     beside: Vec<BTreeSet<String>>,
 }
 
-// A prompt a server stopped under, and where its project is.
+// A prompt a server stopped under, and its project.
 struct Halted<'a> {
-    project: &'a Path,
-    folder: &'a Path,
     journal: &'a Journal,
-    scope: &'a Scope,
+    scope: Scope,
     id: &'a str,
     // The file of the application the prompt is about, when it names one.
     app: Option<&'a str>,
 }
 
 impl Halted<'_> {
-    // Read the prompt's open tasks and its project, once, and decide what
-    // becomes of each task. Nothing in the project is written.
-    fn plan(&self, now: u128) -> Plan {
-        let journal = self.journal;
+    // Read the prompt's project, once, and decide what becomes of each of its
+    // open tasks `opens`. Nothing in the project is written.
+    fn plan(&self, opens: Vec<Open>, now: u128) -> Plan {
+        let (journal, folder) = (self.journal, self.scope.layout().root());
         // A stamp well past now was noted before the clock was set back:
         // when the server stopped is then not known.
         let stamp = journal
@@ -166,17 +163,16 @@ impl Halted<'_> {
         if journal.put_off(self.id, now) {
             return Plan::Wait(Wait::Minute);
         }
-        let opens = journal.opened(self.id);
-        let decisions = match journal.snapshot(self.folder, self.scope) {
+        let decisions = match journal.snapshot(&self.scope) {
             Ok(after) => {
                 let changed = stamp.map_or_else(Vec::new, |at| {
-                    Journal::later(at, after.keys().map(String::as_str), self.folder)
+                    Journal::later(at, after.keys().map(String::as_str), folder)
                 });
                 let seen = Seen {
                     stamp,
-                    app: area::application(self.folder, self.app)
+                    app: area::application(folder, self.app)
                         .ok()
-                        .map(|app| named(self.folder, &app.path)),
+                        .map(|app| named(folder, &app.path)),
                     changed: changed.into_iter().collect(),
                     let_written: opens
                         .iter()
@@ -188,7 +184,7 @@ impl Halted<'_> {
                         .collect(),
                     after,
                 };
-                decide(&opens, &seen, self.scope)
+                decide(&opens, &seen, &self.scope)
             }
             Err(e) if journal.put_offs(self.id) + 1 < PUT_OFF_TRIES => {
                 return Plan::PutOff(opens, e.to_string());
@@ -202,7 +198,8 @@ impl Halted<'_> {
     // Carry out what was decided for each task, the last begun first, and
     // keep the prompt as it then is.
     fn carry_out(&self, tasks: Vec<(Open, Decision)>, view: Option<RunView>, history: &History) {
-        let (journal, folder) = (self.journal, self.folder);
+        let (journal, at) = (self.journal, self.scope.layout());
+        let folder = at.root();
         let mut view = view;
         // What putting the tasks back has written so far.
         let mut written = BTreeSet::new();
@@ -216,11 +213,11 @@ impl Halted<'_> {
             let since = journal.last_alive(self.id).is_none_or(changed);
             (new, !since)
         });
-        let generated = Generated::of(self.project);
+        let generated = Generated::of(folder);
         let befores: Vec<Snapshot> = tasks.iter().map(|(open, _)| open.before.clone()).collect();
         for (n, (open, decision)) in tasks.into_iter().enumerate() {
             let kept = Kept {
-                project: self.project,
+                at,
                 app: self.app,
                 journal,
                 generated: &generated,
@@ -228,7 +225,7 @@ impl Halted<'_> {
                 live: befores[n + 1..].iter().collect(),
             };
             stays |= matches!(decision, Decision::Stay(_));
-            let task = put_back_or_stay(&kept, &open, decision, folder, &mut written);
+            let task = put_back_or_stay(&kept, &open, decision, &mut written);
             if let Some(view) = &mut view {
                 match view.tasks.iter_mut().find(|t| t.id == task.id) {
                     Some(shown) => {
@@ -274,7 +271,7 @@ impl Halted<'_> {
         }
         view.undoable = journal.has(self.id);
         view.rev += 1;
-        if let Err(e) = history.save(&view, self.project) {
+        if let Err(e) = history.save(&view, folder) {
             tracing::warn!("the prompt could not be kept: {e}");
         }
     }
@@ -313,22 +310,23 @@ fn decide_one(
     scope: &Scope,
     held: &mut BTreeSet<String>,
 ) -> Decision {
+    let at = scope.layout();
     let (open, let_written, beside) = (&opens[n], &seen.let_written[n], &seen.beside[n]);
     // Made for the task for sure: the grant said it wrote the index, and
     // the index was not there before the task.
     let sure = |name: &&String| {
-        let index = area::index_of(name);
+        let index = area::index_of(at, name);
         open.wrote.contains(&index) && !open.before.contains_key(&index)
     };
     let made: Vec<String> = open.made.iter().filter(sure).cloned().collect();
     // Named by the task, there now and not before it, and not known to
     // be made for it: the grant may have made it, or someone else.
     let unsure = open.made.iter().find(|name| {
-        let within = format!("{}/{name}/", area::AREAS);
+        let within = format!("{}/", area::folder_of(at, name));
         let there = |files: &Snapshot| files.keys().any(|path| path.starts_with(&within));
         !sure(name) && there(&seen.after) && !there(&open.before)
     });
-    let index: Vec<String> = made.iter().map(|name| area::index_of(name)).collect();
+    let index: Vec<String> = made.iter().map(|name| area::index_of(at, name)).collect();
     let joined = seen.app.clone().filter(|_| !made.is_empty());
     let theirs = |path: &str| {
         let_written.contains(path)
@@ -373,7 +371,7 @@ fn decide_one(
     match stays {
         Some(why) => {
             held.extend(record.paths().map(str::to_string));
-            held.extend(open.made.iter().map(|name| area::index_of(name)));
+            held.extend(open.made.iter().map(|name| area::index_of(at, name)));
             // An area it names may have joined the application's file,
             // whether or not it is known to be the task's.
             if !open.made.is_empty() {
@@ -400,7 +398,6 @@ fn put_back_or_stay(
     kept: &Kept<'_>,
     open: &Open,
     decision: Decision,
-    folder: &Path,
     written: &mut BTreeSet<String>,
 ) -> TaskView {
     let mut run = Run::new(open.task.clone(), open.title.clone(), 0);
@@ -426,7 +423,7 @@ fn put_back_or_stay(
         if taken.is_empty() {
             continue;
         }
-        match kept.journal.noted_now(taken, folder) {
+        match kept.journal.noted_now(taken, kept.at.root()) {
             Ok(noted) => record.join(noted),
             Err(e) => {
                 run.put_back(Some(format!("a file could not be read: {e}")));
@@ -438,13 +435,16 @@ fn put_back_or_stay(
         return run.view().clone();
     }
     written.extend(record.paths().map(str::to_string));
-    let all = !open.folders.contains(area::AREAS);
+    let above = area::folders_since(kept.at, &open.folders);
     let ended = Ended::Halted {
         wrote_app: back.wrote_app,
     };
-    let put = kept.put_back(record, &mut run, folder, false, all, ended);
+    let put = kept.put_back(record, &mut run, false, &above, ended);
     if let Some((why, names)) = put.stayed {
-        let left: Vec<String> = names.iter().map(|name| area::index_of(name)).collect();
+        let left: Vec<String> = names
+            .iter()
+            .map(|name| area::index_of(kept.at, name))
+            .collect();
         run.left_behind(&format!("{why}: {}", left.join(", ")));
     }
     run.view().clone()
@@ -464,9 +464,14 @@ mod tests {
     use crate::api::agent::journal::{self, UndoError};
     use crate::api::agent::plan::Task;
     use crate::api::agent::prompt::Prompt;
+    use crate::api::agent::scope::tests::scope;
     use crate::api::console::apps::taken;
 
     const APP: &str = "[\"AppConfig\",{\"name\":\"arena\"}]\n";
+
+    fn index_of(name: &str) -> String {
+        format!("assets/areas/{name}/{name}.jsonl")
+    }
 
     fn paths(files: &[FileChange]) -> Vec<String> {
         files.iter().map(|file| file.path.clone()).collect()
@@ -524,14 +529,15 @@ mod tests {
         fn granted(areas: &[&str], told: bool) -> Self {
             let project = TempTree::new();
             let store = TempTree::new();
-            project.write("assets/app.jsonl", APP);
-            let folder = project.join("assets").canonicalize().unwrap();
-            let scope = Scope::of(&folder);
+            project.write("app.jsonl", APP);
+            project.write("assets/notes.txt", "");
+            let folder = project.path().canonicalize().unwrap();
+            let scope = scope(&folder);
             let journal = Journal::at(store.join("journal"));
             let history = History::at(store.join("history"));
-            let before = journal.snapshot(&folder, &scope).unwrap();
+            let before = journal.snapshot(&scope).unwrap();
             fs::write(folder.join("app.jsonl"), NAMED).unwrap();
-            let after = journal.snapshot(&folder, &scope).unwrap();
+            let after = journal.snapshot(&scope).unwrap();
             journal
                 .record("1", &before, &after, &BTreeSet::new(), |_| true, &scope)
                 .unwrap();
@@ -546,7 +552,7 @@ mod tests {
             let claims = Claims::default();
             for (n, area) in areas.iter().enumerate() {
                 let id = format!("1.{}", n + 2);
-                let (files, folders) = journal.noted(&folder, &scope).unwrap();
+                let (files, folders) = journal.noted(&scope).unwrap();
                 let open = Open {
                     task: id.clone(),
                     title: (*area).into(),
@@ -563,9 +569,7 @@ mod tests {
                     new_areas: vec![(*area).into()],
                     ..Ask::default()
                 };
-                let granted = claims
-                    .grant(project.path(), &folder, None, &id, &ask, &scope)
-                    .unwrap();
+                let granted = claims.grant(None, &id, &ask, &scope).unwrap();
                 if told {
                     let open = Open {
                         claim: granted.claim,
@@ -574,7 +578,7 @@ mod tests {
                     };
                     journal.open(&open).unwrap();
                 }
-                assert!(folder.join(area::index_of(area)).exists());
+                assert!(folder.join(area::index_of(scope.layout(), area)).exists());
             }
             let joined = fs::read_to_string(folder.join("app.jsonl")).unwrap() != NAMED;
             assert_eq!(joined, !areas.is_empty());
@@ -590,7 +594,7 @@ mod tests {
         // writing the area.
         fn midway() -> Self {
             let stopped = Self::granted(&["map"], true);
-            for path in ["areas/map/map.jsonl", "areas/map/kit.jsonl"] {
+            for path in ["assets/areas/map/map.jsonl", "assets/areas/map/kit.jsonl"] {
                 stopped.journal().let_write("1.2", path);
                 fs::write(stopped.folder.join(path), "[]\n").unwrap();
             }
@@ -612,15 +616,7 @@ mod tests {
 
         // As `recover_at`, and how long the prompt then waits.
         fn wait_at(&self, now: u128) -> Option<Wait> {
-            recover(
-                self.project.path(),
-                &self.folder,
-                &self.journal(),
-                &self.history(),
-                &self.scope,
-                &|app| Some(app.to_string()),
-                now,
-            )
+            recover(self.scope.layout(), &self.journal(), &self.history(), now)
         }
 
         // Recover the project a while after its prompt last ran, and return
@@ -661,7 +657,7 @@ mod tests {
             // The area is gone, its line with it, and what the finished task
             // did stays.
             assert_eq!(stopped.app(), NAMED);
-            assert!(!stopped.has("areas"));
+            assert!(!stopped.has("assets/areas"));
             assert_eq!(states(&view), [State::Skipped, State::Failed]);
             assert!(put_back(&view, 1), "{:?}", view.tasks[1].error);
             assert!(view.tasks[1].files.is_empty());
@@ -685,7 +681,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         let view = stopped.recovered();
         assert_eq!(stopped.app(), NAMED);
-        assert!(!stopped.has("areas"));
+        assert!(!stopped.has("assets/areas"));
         assert_eq!(
             states(&view),
             [State::Skipped, State::Failed, State::Failed]
@@ -700,15 +696,18 @@ mod tests {
         let stopped = Stopped::midway();
         // Both in what the task holds: a file in its area, and the
         // application's file, which the task's area joined.
-        fs::write(stopped.folder.join("areas/map/notes.jsonl"), MINE).unwrap();
+        fs::write(stopped.folder.join("assets/areas/map/notes.jsonl"), MINE).unwrap();
         let app = stopped.app() + MINE;
         fs::write(stopped.folder.join("app.jsonl"), app).unwrap();
         let view = stopped.recovered();
         assert!(put_back(&view, 1), "{:?}", view.tasks[1].error);
         // Only the task's own line left the application's file.
         assert_eq!(stopped.app(), format!("{NAMED}{MINE}"));
-        assert!(!stopped.has("areas/map/map.jsonl") && !stopped.has("areas/map/kit.jsonl"));
-        let notes = fs::read_to_string(stopped.folder.join("areas/map/notes.jsonl"));
+        assert!(
+            !stopped.has("assets/areas/map/map.jsonl")
+                && !stopped.has("assets/areas/map/kit.jsonl")
+        );
+        let notes = fs::read_to_string(stopped.folder.join("assets/areas/map/notes.jsonl"));
         assert_eq!(notes.unwrap(), MINE);
     }
 
@@ -724,21 +723,21 @@ mod tests {
         assert!(error.ends_with("; its changes stay, as when the server stopped is not known"));
         assert_eq!(taken::all(stopped.project.path(), "app.jsonl"), [began]);
         assert_eq!(stopped.app(), with_area);
-        assert!(stopped.has("areas/map/kit.jsonl"));
+        assert!(stopped.has("assets/areas/map/kit.jsonl"));
         assert!(stopped.journal().interrupted().is_empty());
         // None of it is the prompt's undo's either, which is refused for
         // the file the task left changed.
         let refused = UndoError::Changed(vec!["app.jsonl".into()]);
         assert_eq!(stopped.journal().undo("1", &stopped.folder), Err(refused));
         assert_eq!(stopped.app(), with_area);
-        assert!(stopped.has("areas/map/kit.jsonl"));
+        assert!(stopped.has("assets/areas/map/kit.jsonl"));
     }
 
     #[test]
     fn a_file_changed_after_the_server_stopped_is_never_put_back() {
         let stopped = Stopped::midway();
         // The user saves a file of the area well after the prompt last ran.
-        let edited = stopped.folder.join("areas/map/kit.jsonl");
+        let edited = stopped.folder.join("assets/areas/map/kit.jsonl");
         fs::write(&edited, MINE).unwrap();
         written_at(
             &edited,
@@ -747,7 +746,9 @@ mod tests {
         let view = stopped.recovered();
         let error = view.tasks[1].error.as_deref().unwrap();
         assert!(
-            error.ends_with("; its changes stay, as these changed since: areas/map/kit.jsonl"),
+            error.ends_with(
+                "; its changes stay, as these changed since: assets/areas/map/kit.jsonl"
+            ),
             "{error}"
         );
         assert!(paths(&view.tasks[1].files).is_empty());
@@ -756,7 +757,7 @@ mod tests {
         let refused = UndoError::Changed(vec!["app.jsonl".into()]);
         assert_eq!(stopped.journal().undo("1", &stopped.folder), Err(refused));
         assert_eq!(stopped.app(), app);
-        assert!(stopped.has("areas/map/map.jsonl"));
+        assert!(stopped.has("assets/areas/map/map.jsonl"));
         assert_eq!(fs::read_to_string(&edited).unwrap(), MINE);
     }
 
@@ -766,7 +767,7 @@ mod tests {
         // The area's index includes the other file the agent wrote, and no
         // earlier task's record holds the application's file.
         let index = "[\"Include\",{\"path\":\"kit.jsonl\"}]\n";
-        fs::write(stopped.folder.join("areas/map/map.jsonl"), index).unwrap();
+        fs::write(stopped.folder.join("assets/areas/map/map.jsonl"), index).unwrap();
         fs::remove_file(stopped.store.join("journal/undo/1.json")).unwrap();
         let app = stopped.app() + MINE;
         fs::write(stopped.folder.join("app.jsonl"), &app).unwrap();
@@ -784,7 +785,9 @@ mod tests {
             Err(UndoError::Unknown)
         );
         assert_eq!(stopped.app(), app);
-        assert!(stopped.has("areas/map/map.jsonl") && stopped.has("areas/map/kit.jsonl"));
+        assert!(
+            stopped.has("assets/areas/map/map.jsonl") && stopped.has("assets/areas/map/kit.jsonl")
+        );
     }
 
     #[test]
@@ -793,7 +796,7 @@ mod tests {
         // application's file and a file it then included there.
         let stopped = Stopped::granted(&[], true);
         let journal = stopped.journal();
-        let (files, folders) = journal.noted(&stopped.folder, &stopped.scope).unwrap();
+        let (files, folders) = journal.noted(&stopped.scope).unwrap();
         journal.alive("1");
         let open = Open {
             task: "1.2".into(),
@@ -807,7 +810,7 @@ mod tests {
         };
         journal.open(&open).unwrap();
         let app = format!("{NAMED}[\"Include\",{{\"path\":\"kit.jsonl\"}}]\n{MINE}");
-        for (path, text) in [("kit.jsonl", "[]\n"), ("app.jsonl", app.as_str())] {
+        for (path, text) in [("assets/kit.jsonl", "[]\n"), ("app.jsonl", app.as_str())] {
             journal.let_write("1.2", path);
             fs::write(stopped.folder.join(path), text).unwrap();
         }
@@ -817,7 +820,7 @@ mod tests {
         stopped.recover_at(real_now() + LATER.as_nanos());
         assert_eq!(journal.undo("1", &stopped.folder), Err(UndoError::Unknown));
         assert_eq!(stopped.app(), app);
-        assert!(stopped.has("kit.jsonl"));
+        assert!(stopped.has("assets/kit.jsonl"));
     }
 
     // What a task a server stopped under did.
@@ -846,7 +849,7 @@ mod tests {
                     .then(|| area.clone())
                     .into_iter()
                     .collect();
-                let (files, folders) = journal.noted(folder, &stopped.scope).unwrap();
+                let (files, folders) = journal.noted(&stopped.scope).unwrap();
                 let mut open = Open {
                     task: id.clone(),
                     title: id.clone(),
@@ -864,23 +867,14 @@ mod tests {
                             new_areas: made,
                             ..Ask::default()
                         };
-                        let granted = claims
-                            .grant(
-                                stopped.project.path(),
-                                folder,
-                                None,
-                                &id,
-                                &ask,
-                                &stopped.scope,
-                            )
-                            .unwrap();
+                        let granted = claims.grant(None, &id, &ask, &stopped.scope).unwrap();
                         open.claim = granted.claim;
                         open.wrote = granted.wrote;
                         journal.open(&open).unwrap();
-                        area::index_of(&area)
+                        index_of(&area)
                     }
                     Did::App => "app.jsonl".to_string(),
-                    Did::Plain => format!("plain{n}.jsonl"),
+                    Did::Plain => format!("assets/plain{n}.jsonl"),
                 };
                 journal.let_write(&id, &path);
                 let text = fs::read_to_string(folder.join(&path)).unwrap_or_default();
@@ -922,9 +916,9 @@ mod tests {
                     assert!(stopped.app().ends_with(MINE), "{case}");
                 } else {
                     assert_eq!(stopped.app(), NAMED, "{case}");
-                    assert!(!stopped.has("areas"), "{case}");
+                    assert!(!stopped.has("assets/areas"), "{case}");
                     assert!(
-                        !stopped.has("plain0.jsonl") && !stopped.has("plain1.jsonl"),
+                        !stopped.has("assets/plain0.jsonl") && !stopped.has("assets/plain1.jsonl"),
                         "{case}"
                     );
                 }
@@ -952,7 +946,7 @@ mod tests {
         for stage in ["during the grant", "granted", "index written"] {
             let stopped = Stopped::granted(&[], true);
             let journal = stopped.journal();
-            let (files, folders) = journal.noted(&stopped.folder, &stopped.scope).unwrap();
+            let (files, folders) = journal.noted(&stopped.scope).unwrap();
             let mut open = Open {
                 task: "1.2".into(),
                 title: "map".into(),
@@ -971,14 +965,7 @@ mod tests {
                 ..Ask::default()
             };
             let granted = Claims::default()
-                .grant(
-                    stopped.project.path(),
-                    &stopped.folder,
-                    None,
-                    "1.2",
-                    &ask,
-                    &stopped.scope,
-                )
+                .grant(None, "1.2", &ask, &stopped.scope)
                 .unwrap();
             if stage != "during the grant" {
                 open.claim = granted.claim;
@@ -986,8 +973,8 @@ mod tests {
                 journal.open(&open).unwrap();
             }
             if stage == "index written" {
-                journal.let_write("1.2", "areas/map/map.jsonl");
-                fs::write(stopped.folder.join("areas/map/map.jsonl"), "[]\n").unwrap();
+                journal.let_write("1.2", "assets/areas/map/map.jsonl");
+                fs::write(stopped.folder.join("assets/areas/map/map.jsonl"), "[]\n").unwrap();
             }
             journal.alive("1");
             assert_ne!(stopped.app(), NAMED, "{stage}");
@@ -997,13 +984,13 @@ mod tests {
             if stage == "during the grant" {
                 // Whether the grant made the area is not known, so it stays.
                 assert_eq!(stopped.app(), joined, "{stage}");
-                assert!(stopped.has("areas/map/map.jsonl"), "{stage}");
+                assert!(stopped.has("assets/areas/map/map.jsonl"), "{stage}");
                 let refused = UndoError::Changed(vec!["app.jsonl".into()]);
                 assert_eq!(undone, Err(refused), "{stage}");
             } else {
                 assert!(undone.is_ok(), "{stage}: {undone:?}");
                 assert_eq!(stopped.app(), APP, "{stage}");
-                assert!(!stopped.has("areas"), "{stage}");
+                assert!(!stopped.has("assets/areas"), "{stage}");
             }
         }
     }
@@ -1014,13 +1001,13 @@ mod tests {
         // a server that stopped while that claim was being refused left it so.
         let stopped = Stopped::granted(&[], true);
         let docks = "[\"dock\"]\n";
-        let app = format!("{NAMED}[\"Include\",{{\"path\":\"areas/docks/docks.jsonl\"}}]\n");
+        let app = format!("{NAMED}[\"Include\",{{\"path\":\"assets/areas/docks/docks.jsonl\"}}]\n");
         stopped
             .project
             .write("assets/areas/docks/docks.jsonl", docks);
         fs::write(stopped.folder.join("app.jsonl"), &app).unwrap();
         let journal = stopped.journal();
-        let (files, folders) = journal.noted(&stopped.folder, &stopped.scope).unwrap();
+        let (files, folders) = journal.noted(&stopped.scope).unwrap();
         journal
             .open(&Open {
                 task: "1.2".into(),
@@ -1035,14 +1022,15 @@ mod tests {
             .unwrap();
         // Its agent wrote a file of its own, so there is something to put
         // back.
-        journal.let_write("1.2", "plain.jsonl");
-        fs::write(stopped.folder.join("plain.jsonl"), "[]\n").unwrap();
+        journal.let_write("1.2", "assets/plain.jsonl");
+        fs::write(stopped.folder.join("assets/plain.jsonl"), "[]\n").unwrap();
         journal.alive("1");
         stopped.recover_at(real_now() + LATER.as_nanos());
         assert!(journal.interrupted().is_empty());
-        assert!(!stopped.has("plain.jsonl"));
+        assert!(!stopped.has("assets/plain.jsonl"));
         assert_eq!(stopped.app(), app);
-        let index = fs::read_to_string(stopped.folder.join("areas/docks/docks.jsonl")).unwrap();
+        let index =
+            fs::read_to_string(stopped.folder.join("assets/areas/docks/docks.jsonl")).unwrap();
         assert_eq!(index, docks);
     }
 
@@ -1051,9 +1039,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let stopped = Stopped::granted(&["map", "cars"], true);
         let joined = stopped.app();
-        let locked = stopped.folder.join("areas/map/kit.jsonl");
+        let locked = stopped.folder.join("assets/areas/map/kit.jsonl");
         fs::write(&locked, "[\"more\"]\n").unwrap();
-        stopped.journal().let_write("1.2", "areas/map/kit.jsonl");
+        stopped
+            .journal()
+            .let_write("1.2", "assets/areas/map/kit.jsonl");
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
         let now = real_now() + LATER.as_nanos();
         // Nothing is written, and both tasks wait.
@@ -1067,7 +1057,7 @@ mod tests {
         assert!(!stopped.recover_at(now + journal::PUT_OFF_NS));
         assert!(stopped.journal().interrupted().is_empty());
         assert_eq!(stopped.app(), NAMED);
-        assert!(!stopped.has("areas"));
+        assert!(!stopped.has("assets/areas"));
         stopped.journal().undo("1", &stopped.folder).unwrap();
         assert_eq!(stopped.app(), APP);
     }
@@ -1077,7 +1067,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let stopped = Stopped::midway();
         let joined = stopped.app();
-        let locked = stopped.folder.join("areas/map/kit.jsonl");
+        let locked = stopped.folder.join("assets/areas/map/kit.jsonl");
         fs::write(&locked, "[\"more\"]\n").unwrap();
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
         let now = real_now() + LATER.as_nanos();
@@ -1097,7 +1087,7 @@ mod tests {
     // What the plan reads of `stopped`, as it is a while after it stopped.
     fn read(stopped: &Stopped, opens: &[Open]) -> Seen {
         let journal = stopped.journal();
-        let after = journal.snapshot(&stopped.folder, &stopped.scope).unwrap();
+        let after = journal.snapshot(&stopped.scope).unwrap();
         Seen {
             stamp: journal.last_alive("1"),
             app: Some("app.jsonl".into()),
@@ -1129,7 +1119,7 @@ mod tests {
     #[test]
     fn the_plan_puts_a_task_back_only_when_nothing_is_in_doubt() {
         type Doubt = fn(&mut Seen, &mut Vec<Open>);
-        let kit = "these changed since: areas/map/kit.jsonl";
+        let kit = "these changed since: assets/areas/map/kit.jsonl";
         let table: [(&str, Doubt, Option<&str>); 8] = [
             ("nothing", |_, _| (), None),
             (
@@ -1144,7 +1134,10 @@ mod tests {
             ),
             (
                 "a file of the task's changed since",
-                |seen, _| seen.changed.extend(["areas/map/kit.jsonl".to_string()]),
+                |seen, _| {
+                    seen.changed
+                        .extend(["assets/areas/map/kit.jsonl".to_string()]);
+                },
                 Some(kit),
             ),
             (
@@ -1166,7 +1159,7 @@ mod tests {
                 "the area was there before the task",
                 |_, opens| {
                     let entry = opens[0].before.values().next().unwrap().clone();
-                    opens[0].before.insert(area::index_of("map"), entry);
+                    opens[0].before.insert(index_of("map"), entry);
                 },
                 None,
             ),
@@ -1194,45 +1187,45 @@ mod tests {
         let stopped = Stopped::pair(Did::Plain, Did::Plain);
         let opens = stopped.journal().opened("1");
         let mut seen = read(&stopped, &opens);
-        seen.changed.insert("plain1.jsonl".into());
+        seen.changed.insert("assets/plain1.jsonl".into());
         let decisions = decide(&opens, &seen, &stopped.scope);
-        let changed = "these changed since: plain1.jsonl";
+        let changed = "these changed since: assets/plain1.jsonl";
         assert_eq!(stays(&decisions), [Some(changed), None]);
         // The later one also wrote the earlier one's file, so both stay.
         let stopped = Stopped::pair(Did::Plain, Did::Plain);
-        stopped.journal().let_write("1.3", "plain0.jsonl");
-        fs::write(stopped.folder.join("plain0.jsonl"), MINE).unwrap();
+        stopped.journal().let_write("1.3", "assets/plain0.jsonl");
+        fs::write(stopped.folder.join("assets/plain0.jsonl"), MINE).unwrap();
         let opens = stopped.journal().opened("1");
         let mut seen = read(&stopped, &opens);
-        seen.changed.insert("plain1.jsonl".into());
+        seen.changed.insert("assets/plain1.jsonl".into());
         let decisions = decide(&opens, &seen, &stopped.scope);
-        let shared = "these changed since: plain0.jsonl";
+        let shared = "these changed since: assets/plain0.jsonl";
         assert_eq!(stays(&decisions), [Some(changed), Some(shared)]);
         // The earlier one's file changed, and it wrote the later one's too:
         // a task that stays holds its files against those begun after it.
         let stopped = Stopped::pair(Did::Plain, Did::Plain);
-        stopped.journal().let_write("1.2", "plain1.jsonl");
+        stopped.journal().let_write("1.2", "assets/plain1.jsonl");
         let opens = stopped.journal().opened("1");
         let mut seen = read(&stopped, &opens);
-        seen.changed.insert("plain0.jsonl".into());
+        seen.changed.insert("assets/plain0.jsonl".into());
         let decisions = decide(&opens, &seen, &stopped.scope);
         assert_eq!(
             stays(&decisions),
             [
-                Some("these changed since: plain1.jsonl"),
-                Some("these changed since: plain0.jsonl")
+                Some("these changed since: assets/plain1.jsonl"),
+                Some("these changed since: assets/plain0.jsonl")
             ]
         );
         // The later one's index changed: both hold the application's file.
         let stopped = Stopped::pair(Did::App, Did::Area);
         let opens = stopped.journal().opened("1");
         let mut seen = read(&stopped, &opens);
-        seen.changed.insert(area::index_of("map1"));
+        seen.changed.insert(index_of("map1"));
         let decisions = decide(&opens, &seen, &stopped.scope);
         assert_eq!(
             stays(&decisions),
             [
-                Some("these changed since: areas/map1/map1.jsonl"),
+                Some("these changed since: assets/areas/map1/map1.jsonl"),
                 Some("these changed since: app.jsonl")
             ]
         );
@@ -1247,12 +1240,12 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         for _ in 0..20 {
             let stopped = Stopped::midway();
-            let edited = stopped.folder.join("areas/map/kit.jsonl");
+            let edited = stopped.folder.join("assets/areas/map/kit.jsonl");
             fs::write(&edited, MINE).unwrap();
             let later = std::time::SystemTime::now() + Duration::from_secs(60);
             written_at(&edited, later);
             let done = Arc::new(AtomicBool::new(false));
-            let (over, temporary) = (Arc::clone(&done), stopped.folder.join("notes.tmp"));
+            let (over, temporary) = (Arc::clone(&done), stopped.folder.join("assets/notes.tmp"));
             let churn = std::thread::spawn(move || {
                 while !over.load(Ordering::Relaxed) {
                     drop(fs::write(&temporary, "x"));
@@ -1270,11 +1263,11 @@ mod tests {
     fn an_area_made_since_the_task_began_is_never_taken_away() {
         let stopped = Stopped::granted(&[], true);
         let journal = stopped.journal();
-        let (files, folders) = journal.noted(&stopped.folder, &stopped.scope).unwrap();
+        let (files, folders) = journal.noted(&stopped.scope).unwrap();
         // Made after the task began, by the user or a task that finished,
         // and named by a claim the server stopped under.
         let docks = "[\"dock\"]\n";
-        let app = format!("{NAMED}[\"Include\",{{\"path\":\"areas/docks/docks.jsonl\"}}]\n");
+        let app = format!("{NAMED}[\"Include\",{{\"path\":\"assets/areas/docks/docks.jsonl\"}}]\n");
         stopped
             .project
             .write("assets/areas/docks/docks.jsonl", docks);
@@ -1291,12 +1284,13 @@ mod tests {
                 made: vec!["docks".into()],
             })
             .unwrap();
-        journal.let_write("1.2", "plain.jsonl");
-        fs::write(stopped.folder.join("plain.jsonl"), "[]\n").unwrap();
+        journal.let_write("1.2", "assets/plain.jsonl");
+        fs::write(stopped.folder.join("assets/plain.jsonl"), "[]\n").unwrap();
         journal.alive("1");
         stopped.recover_at(real_now() + LATER.as_nanos());
         assert_eq!(stopped.app(), app);
-        let index = fs::read_to_string(stopped.folder.join("areas/docks/docks.jsonl")).unwrap();
+        let index =
+            fs::read_to_string(stopped.folder.join("assets/areas/docks/docks.jsonl")).unwrap();
         assert_eq!(index, docks);
     }
 
@@ -1324,14 +1318,14 @@ mod tests {
                     }
                     _ => {
                         let other = "[\"AppConfig\",{\"name\":\"other\"}]\n";
-                        stopped.project.write("assets/other.jsonl", other);
+                        stopped.project.write("other.jsonl", other);
                     }
                 }
                 let includes = || {
                     let text = fs::read_to_string(&main).unwrap();
-                    text.contains("areas/map/map.jsonl")
-                        && stopped.has("areas/map/map.jsonl")
-                        && stopped.has("areas/map/kit.jsonl")
+                    text.contains("assets/areas/map/map.jsonl")
+                        && stopped.has("assets/areas/map/map.jsonl")
+                        && stopped.has("assets/areas/map/kit.jsonl")
                 };
                 let case = format!("{case}, an earlier task kept: {kept_earlier}");
                 stopped.recover_at(real_now() + LATER.as_nanos());
@@ -1352,7 +1346,11 @@ mod tests {
         stopped
             .journal()
             .alive_at("1", real_now() - Duration::from_secs(60).as_nanos());
-        for path in ["app.jsonl", "areas/map/map.jsonl", "areas/map/kit.jsonl"] {
+        for path in [
+            "app.jsonl",
+            "assets/areas/map/map.jsonl",
+            "assets/areas/map/kit.jsonl",
+        ] {
             written_at(
                 &stopped.folder.join(path),
                 std::time::SystemTime::now() - hour,
@@ -1362,7 +1360,7 @@ mod tests {
         let view = stopped.recovered();
         assert!(!put_back(&view, 1), "{:?}", view.tasks[1].error);
         assert_eq!(stopped.app(), with_area);
-        assert!(stopped.has("areas/map/kit.jsonl"));
+        assert!(stopped.has("assets/areas/map/kit.jsonl"));
     }
 
     #[test]
@@ -1385,7 +1383,7 @@ mod tests {
             "{error}"
         );
         assert_eq!(stopped.app(), joined);
-        assert!(stopped.has("areas/map/map.jsonl"));
+        assert!(stopped.has("assets/areas/map/map.jsonl"));
         assert!(stopped.journal().interrupted().is_empty());
     }
 
@@ -1400,7 +1398,7 @@ mod tests {
             let journal = stopped.journal();
             let ended = journal.opened("1").remove(0);
             assert_eq!(ended.task, "1.3");
-            let after = journal.snapshot(&stopped.folder, &stopped.scope).unwrap();
+            let after = journal.snapshot(&stopped.scope).unwrap();
             let (record, _) = Journal::task(
                 &ended.before,
                 &after,
@@ -1441,13 +1439,13 @@ mod tests {
         // wrote the application's file: the lines do not come back.
         let stopped = Stopped::pair(Did::Area, Did::App);
         let journal = stopped.journal();
-        journal.beside("1.3", ["app.jsonl", "areas/map0/map0.jsonl"]);
+        journal.beside("1.3", ["app.jsonl", "assets/areas/map0/map0.jsonl"]);
         journal.shut("1.2");
         area::unmake(
-            &stopped.folder,
+            stopped.scope.layout(),
             &stopped.folder.join("app.jsonl"),
             &["map0".to_string()],
-            true,
+            &["assets/areas".to_string()],
         )
         .unwrap();
         let app = stopped.app();
@@ -1458,12 +1456,14 @@ mod tests {
         // Its agent wrote the index of an area made beside it: the index is
         // not taken away.
         let stopped = Stopped::pair(Did::Plain, Did::Area);
-        stopped.journal().let_write("1.2", "areas/map1/map1.jsonl");
-        fs::write(stopped.folder.join("areas/map1/map1.jsonl"), MINE).unwrap();
+        stopped
+            .journal()
+            .let_write("1.2", "assets/areas/map1/map1.jsonl");
+        fs::write(stopped.folder.join("assets/areas/map1/map1.jsonl"), MINE).unwrap();
         let stopped = Stopped::ended_second(stopped);
         let error = why(&stopped);
-        assert!(error.contains("areas/map1/map1.jsonl"), "{error}");
-        assert!(stopped.has("areas/map1/map1.jsonl"));
+        assert!(error.contains("assets/areas/map1/map1.jsonl"), "{error}");
+        assert!(stopped.has("assets/areas/map1/map1.jsonl"));
         assert!(stopped.loads());
 
         // Two areas made side by side share only the application's file,
@@ -1471,8 +1471,8 @@ mod tests {
         let stopped = Stopped::outlived(Did::Area, Did::Area);
         let view = stopped.recovered();
         assert!(put_back(&view, 1), "{:?}", view.tasks[1].error);
-        assert!(!stopped.has("areas/map0"));
-        assert!(stopped.app().contains("areas/map1/"));
+        assert!(!stopped.has("assets/areas/map0"));
+        assert!(stopped.app().contains("assets/areas/map1/"));
         assert!(stopped.loads());
     }
 
@@ -1488,7 +1488,7 @@ mod tests {
         let view = stopped.recovered();
         assert!(put_back(&view, 1), "{:?}", view.tasks[1].error);
         assert_eq!(stopped.app(), NAMED);
-        assert!(!stopped.has("areas"));
+        assert!(!stopped.has("assets/areas"));
 
         // A line that names the area and cannot be read keeps the task.
         let stopped = Stopped::midway();
@@ -1497,9 +1497,12 @@ mod tests {
         stopped.journal().alive("1");
         let view = stopped.recovered();
         let error = view.tasks[1].error.as_deref().unwrap();
-        assert!(error.contains("still names areas/map/map.jsonl"), "{error}");
+        assert!(
+            error.contains("still names assets/areas/map/map.jsonl"),
+            "{error}"
+        );
         assert_eq!(stopped.app(), broken);
-        assert!(stopped.has("areas/map/kit.jsonl"));
+        assert!(stopped.has("assets/areas/map/kit.jsonl"));
     }
 
     const THEIRS: &str = "[\"Theirs\",{}]\n";
@@ -1541,7 +1544,7 @@ mod tests {
         let stopped = Stopped::outlived(Did::Area, Did::Area).edited_while_running();
         stopped.recovered();
         assert!(stopped.app().ends_with(THEIRS));
-        assert!(!stopped.app().contains("areas/map0/"));
+        assert!(!stopped.app().contains("assets/areas/map0/"));
         assert_eq!(stopped.journal().undo("1", &stopped.folder), refused);
         assert!(stopped.app().ends_with(THEIRS));
         assert!(stopped.loads());
@@ -1551,7 +1554,7 @@ mod tests {
         stopped.recovered();
         stopped.journal().undo("1", &stopped.folder).unwrap();
         assert_eq!(stopped.app(), APP);
-        assert!(!stopped.has("areas"));
+        assert!(!stopped.has("assets/areas"));
     }
 
     // Putting a task back onto a file someone changed before it began does
@@ -1560,17 +1563,17 @@ mod tests {
     fn a_file_changed_between_two_tasks_is_not_the_undos_once_put_back() {
         let stopped = Stopped::granted(&[], true);
         let journal = stopped.journal();
-        let index = area::index_of("map");
+        let index = index_of("map");
         // A task that finished made the file, and the prompt's record has it.
-        let (before, folders) = journal.noted(&stopped.folder, &stopped.scope).unwrap();
-        fs::create_dir_all(stopped.folder.join("areas/map")).unwrap();
+        let (before, folders) = journal.noted(&stopped.scope).unwrap();
+        fs::create_dir_all(stopped.folder.join("assets/areas/map")).unwrap();
         fs::write(stopped.folder.join(&index), "[]\n").unwrap();
-        let after = journal.snapshot(&stopped.folder, &stopped.scope).unwrap();
+        let after = journal.snapshot(&stopped.scope).unwrap();
         let (record, _) = Journal::task(&before, &after, &folders, |_| true, &stopped.scope);
         journal.keep("1", record.since(2), &[]).unwrap();
         // Someone changed it, and then a later task's agent wrote it.
         fs::write(stopped.folder.join(&index), MINE).unwrap();
-        let (before, folders) = journal.noted(&stopped.folder, &stopped.scope).unwrap();
+        let (before, folders) = journal.noted(&stopped.scope).unwrap();
         let open = Open {
             task: "1.3".into(),
             title: "later".into(),
@@ -1612,7 +1615,7 @@ mod tests {
         assert!(!view.undoable);
         assert!(!stopped.journal().has("1"));
         assert!(!stopped.has("app.jsonl"));
-        assert!(!stopped.has("areas"));
+        assert!(!stopped.has("assets/areas"));
     }
 
     // The application of the fixture, as started for its prompt.
@@ -1688,9 +1691,9 @@ mod tests {
         let seen = read(&stopped, &opens);
         let decision = decide(&opens, &seen, &stopped.scope).remove(0);
         assert!(matches!(decision, Decision::PutBack(_)));
-        fs::write(stopped.folder.join("areas/map/map.jsonl"), MINE).unwrap();
+        fs::write(stopped.folder.join("assets/areas/map/map.jsonl"), MINE).unwrap();
         let kept = Kept {
-            project: stopped.project.path(),
+            at: stopped.scope.layout(),
             app: Some("app.jsonl"),
             journal: &journal,
             generated: &Generated::of(stopped.project.path()),
@@ -1699,13 +1702,13 @@ mod tests {
         };
         let open = opens.remove(0);
         let mut written = BTreeSet::new();
-        let task = put_back_or_stay(&kept, &open, decision, &stopped.folder, &mut written);
+        let task = put_back_or_stay(&kept, &open, decision, &mut written);
         let error = task.error.unwrap();
-        assert!(error.contains("areas/map/map.jsonl"), "{error}");
-        let index = fs::read_to_string(stopped.folder.join("areas/map/map.jsonl")).unwrap();
+        assert!(error.contains("assets/areas/map/map.jsonl"), "{error}");
+        let index = fs::read_to_string(stopped.folder.join("assets/areas/map/map.jsonl")).unwrap();
         assert_eq!(index, MINE);
         assert_eq!(stopped.app(), joined);
-        assert!(stopped.has("areas/map/kit.jsonl"));
+        assert!(stopped.has("assets/areas/map/kit.jsonl"));
     }
 
     // The areas' lines come out of the application's file before anything
@@ -1722,8 +1725,8 @@ mod tests {
         let error = view.tasks[1].error.as_deref().unwrap();
         assert!(error.contains("app.jsonl is read-only"), "{error}");
         assert_eq!(stopped.app(), joined);
-        assert!(stopped.has("areas/map/map.jsonl"));
-        assert!(stopped.has("areas/map/kit.jsonl"));
+        assert!(stopped.has("assets/areas/map/map.jsonl"));
+        assert!(stopped.has("assets/areas/map/kit.jsonl"));
         assert!(stopped.loads());
     }
 
@@ -1758,7 +1761,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let stopped = Stopped::midway();
         let joined = stopped.app();
-        let locked = stopped.folder.join("areas/map/kit.jsonl");
+        let locked = stopped.folder.join("assets/areas/map/kit.jsonl");
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
         // Nothing can be written where the count is kept.
         fs::create_dir_all(stopped.store.join("journal/open/1.later")).unwrap();
@@ -1776,7 +1779,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let stopped = Stopped::midway();
         assert_eq!(stopped.wait_at(real_now()), Some(Wait::Moment));
-        let locked = stopped.folder.join("areas/map/kit.jsonl");
+        let locked = stopped.folder.join("assets/areas/map/kit.jsonl");
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
         let now = real_now() + LATER.as_nanos();
         assert_eq!(stopped.wait_at(now), Some(Wait::Minute));
@@ -1806,7 +1809,7 @@ mod tests {
             // Put back, nothing of the prompt is left, and the application
             // goes; staying, it does not.
             assert_eq!(stopped.has("app.jsonl"), !timed, "timed: {timed}");
-            assert_eq!(stopped.has("plain0.jsonl"), !timed, "timed: {timed}");
+            assert_eq!(stopped.has("assets/plain0.jsonl"), !timed, "timed: {timed}");
         }
     }
 
@@ -1816,7 +1819,7 @@ mod tests {
         fs::remove_dir_all(stopped.store.join("history")).unwrap();
         stopped.recover_at(real_now() + LATER.as_nanos());
         assert_eq!(stopped.app(), NAMED);
-        assert!(!stopped.has("areas"));
+        assert!(!stopped.has("assets/areas"));
         assert!(stopped.journal().interrupted().is_empty());
     }
 }

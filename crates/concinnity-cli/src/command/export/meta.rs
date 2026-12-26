@@ -2,7 +2,6 @@
 
 use concinnity_cook::authoring::registry::RegisteredType;
 use concinnity_cook::authoring::world::{WorldJsonlAsset, WorldSource, load_world};
-use concinnity_cook::build_only::prepare_world;
 use std::io;
 use std::path::PathBuf;
 
@@ -16,7 +15,8 @@ pub(super) fn world_app_meta(
     cli_version: Option<&str>,
 ) -> io::Result<AppMeta> {
     let invalid = |msg: String| io::Error::new(io::ErrorKind::InvalidData, msg);
-    let loaded = prepare_world(source).map_err(|errs| invalid(errs.to_string()))?;
+    let loaded =
+        concinnity_cook::prepare_world(source).map_err(|errs| invalid(errs.to_string()))?;
     let authored = load_world(source)
         .map_err(|errs| {
             let errs: Vec<String> = errs.iter().map(ToString::to_string).collect();
@@ -30,7 +30,8 @@ pub(super) fn world_app_meta(
     // The build saw the icon's path from its root, which is where it is read.
     meta.icon = meta
         .icon
-        .map(|icon| concinnity_host::store::source::resolve(&icon.to_string_lossy(), source.root));
+        .map(|icon| concinnity_host::store::source::resolve(&icon.to_string_lossy(), source.root))
+        .transpose()?;
     Ok(meta)
 }
 

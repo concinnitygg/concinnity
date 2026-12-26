@@ -21,30 +21,31 @@ const LIMIT: Duration = Duration::from_mins(2);
 const PAUSE: Duration = Duration::from_millis(50);
 
 const PROJECT: &str = "project";
-const ASSETS: &str = "assets";
 const HOME: &str = "home";
+// Where the tools keep files of their own, in the project as in the home.
+const TOOLS: &str = ".concinnity";
 const MARKS: &str = "marks";
 // The name of the scenario, which the agents read.
 const NAME: &str = "scenario";
 const SERVER_LOG: &str = "server.log";
 
-/// The assets folder by path, each file with its text, and each folder that
-/// holds nothing as itself with a `/`.
+/// The project by path, without what the tools keep in it, each file with its
+/// text, and each folder that holds nothing as itself with a `/`.
 pub(crate) type Tree = BTreeMap<String, String>;
 
 /// Where a scenario plays.
 pub(crate) struct Stage {
     root: PathBuf,
-    assets: PathBuf,
+    project: PathBuf,
 }
 
 impl Stage {
     /// Set `scenario` up in the empty folder `root`, with `agent` the program
     /// its server runs.
     pub(crate) fn set(root: &Path, scenario: &Scenario, agent: &Path) -> Self {
-        let assets = root.join(PROJECT).join(ASSETS);
+        let project = root.join(PROJECT);
         for (path, text) in start() {
-            write_into(&assets, &path, text);
+            write_into(&project, &path, text);
         }
         write_into(root, NAME, scenario.name);
         fs::create_dir(root.join(MARKS)).expect("the marks' folder is made");
@@ -57,20 +58,23 @@ impl Stage {
                 "codex": { "path": root.join("no-such-program") },
             },
         });
-        let kept = root.join(HOME).join(".concinnity");
+        let kept = root.join(HOME).join(TOOLS);
         write_into(&kept, "settings.json", settings.to_string());
         Self {
             root: root.to_path_buf(),
-            assets,
+            project,
         }
     }
 
-    /// The stage whose project's assets folder is `assets`.
-    pub(crate) fn around(assets: &Path) -> Self {
-        let root = assets.ancestors().nth(2).expect("a stage around it");
+    /// The stage that `path` is somewhere in.
+    pub(crate) fn around(path: &Path) -> Self {
+        let root = path
+            .ancestors()
+            .find(|folder| folder.join(NAME).is_file())
+            .expect("a stage around it");
         Self {
             root: root.to_path_buf(),
-            assets: assets.to_path_buf(),
+            project: root.join(PROJECT),
         }
     }
 
@@ -83,12 +87,8 @@ impl Stage {
             .expect("the scenario")
     }
 
-    pub(crate) fn project(&self) -> PathBuf {
-        self.root.join(PROJECT)
-    }
-
-    pub(crate) fn assets(&self) -> &Path {
-        &self.assets
+    pub(crate) fn project(&self) -> &Path {
+        &self.project
     }
 
     pub(crate) fn home(&self) -> PathBuf {
@@ -136,21 +136,24 @@ impl Stage {
 
     /// Make the user's `edit`.
     pub(crate) fn edit(&self, edit: &Edit) {
-        let file = self.assets.join(edit.file);
+        let file = self.project.join(edit.file);
         let text = fs::read_to_string(&file).expect("the file to edit reads");
         fs::write(file, text + &edit.line).expect("the edit is written");
         self.mark(Event::Edited);
     }
 
-    /// The assets folder as it is.
+    /// The project as it is.
     pub(crate) fn tree(&self) -> Tree {
         let mut tree = Tree::new();
-        for (path, is_dir) in walk(&self.assets) {
+        for (path, is_dir) in walk(&self.project) {
             let name = path
-                .strip_prefix(&self.assets)
-                .expect("under the assets folder")
+                .strip_prefix(&self.project)
+                .expect("under the project")
                 .to_string_lossy()
                 .replace('\\', "/");
+            if name.starts_with(TOOLS) {
+                continue;
+            }
             if !is_dir {
                 tree.insert(name, fs::read_to_string(&path).expect("the file reads"));
             } else if fs::read_dir(&path).is_ok_and(|mut held| held.next().is_none()) {

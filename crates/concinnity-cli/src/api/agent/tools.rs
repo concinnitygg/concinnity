@@ -1,9 +1,9 @@
 //! The tools a prompt's agents are offered, and only they, by role: the
 //! coordinator reads the reference, plans and asks; a task's worker reads the
 //! reference, widens its claim, checks, looks at its work, asks and says it is
-//! done. An agent program that uses the server's file tools is also offered
-//! those: the coordinator's only read. None waits on a person: `ask` ends the
-//! agent's turn, and the answer comes as its next message.
+//! done. Each also reads the project's files with them, and a worker writes
+//! them. None waits on a person: `ask` ends the agent's turn, and the answer
+//! comes as its next message.
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -17,7 +17,6 @@ use super::files;
 use super::look::{Look, Play, View};
 use super::plan::{self, Plan};
 use super::problem::{capped, listed};
-use super::provider::Files;
 use super::run::{Question, Report};
 use super::runner::Pass;
 use super::scope::Scope;
@@ -26,6 +25,7 @@ use crate::api::transport::server::{Executor, Reply};
 use crate::api::transport::tools::{call_result, picture_result};
 use crate::api::verb::{Access, Kind, Param, Tool, optional, required};
 use crate::api::verbs::play;
+use crate::project::Layout;
 
 /// Which agent tool a call is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,29 +66,17 @@ impl Role {
         }
     }
 
-    /// The server's tools it is offered, by name, when its program writes
-    /// `files` as it does: the server's file tools only for a program that
-    /// uses them, and only the reading ones for the coordinator.
-    pub(super) fn tools(self, files: Files) -> Vec<&'static str> {
-        let (own, reads, writes): (&[&str], &[&str], &[&str]) = match self {
-            Self::Coordinator => (&["docs", "plan", "ask"], &FILE_READS, &[]),
-            Self::Worker => (
-                &["docs", "claim", "check", "look", "play", "ask", "done"],
-                &FILE_READS,
-                &FILE_WRITES,
-            ),
-        };
-        let mut tools = own.to_vec();
-        if files == Files::Server {
-            tools.extend(reads.iter().chain(writes));
+    /// The tools it is offered, by name.
+    pub(super) fn tools(self) -> &'static [&'static str] {
+        match self {
+            Self::Coordinator => &["docs", "plan", "ask", "read", "find", "search"],
+            Self::Worker => &[
+                "docs", "claim", "check", "look", "play", "ask", "done", "read", "find", "search",
+                "write", "edit",
+            ],
         }
-        tools
     }
 }
-
-// The server's file tools that read, and those that write.
-const FILE_READS: [&str; 3] = ["read", "find", "search"];
-const FILE_WRITES: [&str; 2] = ["write", "edit"];
 
 // A plan's task, as the `plan` tool takes it.
 const TASK_FIELDS: &[Param] = &[
@@ -110,12 +98,12 @@ const TASK_FIELDS: &[Param] = &[
     optional(
         "areas",
         Kind::TextList,
-        "Areas already in `areas/` the task changes.",
+        "Areas already in `assets/areas/` the task changes, by name.",
     ),
     optional(
         "files",
         Kind::TextList,
-        "Files outside `areas/` the task changes, such as the application's file.",
+        "Files outside `assets/areas/` the task changes, such as the application's own file, `arena.jsonl`.",
     ),
     optional(
         "docs",
@@ -185,7 +173,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "claim",
         topic: Topic::Agent,
-        description: "Worker only. Claim more than your task holds, in one call: areas to make (`new_areas`), areas already there (`areas`), and files outside `areas/` (`files`), such as the application's file. All of it is granted or none; a part a later task of the request writes, or another task holds, is refused, naming it. A new area is the folder `areas/NAME/` with the index file `areas/NAME/NAME.jsonl`, which the server makes and includes from the application. Each call adds to what you hold.",
+        description: "Worker only. Claim more than your task holds, in one call: areas to make (`new_areas`), areas already there (`areas`), and files outside `assets/areas/` (`files`), such as the application's file. All of it is granted or none; a part a later task of the request writes, or another task holds, is refused, naming it. A new area is the folder `assets/areas/NAME/` with the index file `assets/areas/NAME/NAME.jsonl`, which the server makes and includes from the application. Each call adds to what you hold.",
         access: Access::Mutating,
         params: &[
             optional(
@@ -196,12 +184,12 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
             optional(
                 "areas",
                 Kind::TextList,
-                "Areas already in `areas/` to change.",
+                "Areas already in `assets/areas/` to change, by name.",
             ),
             optional(
                 "files",
                 Kind::TextList,
-                "Files outside `areas/` to change or make, named from the assets folder, such as `arena.jsonl`.",
+                "Files outside `assets/areas/` to change or make, named from the project's folder, such as `arena.jsonl` or `assets/sky.jsonl`. A new one goes in `assets/`.",
             ),
         ],
         run: AgentCall::Claim,
@@ -217,7 +205,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "look",
         topic: Topic::Agent,
-        description: "Worker only. Draw what your task has made and see it: its areas alone on a stage with a floor and a sky, framed from each view in `views`. With the view `opening`, or when you hold only files outside `areas/`, it is the whole application instead, as far as every task has built it: `opening` is what the user first sees, through the application's own camera, and the other views frame what you hold within it, drawn without its HUD and screens. Answers with a picture for each. A task gets three looks, and one waits up to a minute while the user plays.",
+        description: "Worker only. Draw what your task has made and see it: its areas alone on a stage with a floor and a sky, framed from each view in `views`. With the view `opening`, or when you hold only files outside `assets/areas/`, it is the whole application instead, as far as every task has built it: `opening` is what the user first sees, through the application's own camera, and the other views frame what you hold within it, drawn without its HUD and screens. Answers with a picture for each. A task gets three looks, and one waits up to a minute while the user plays.",
         access: Access::ReadOnly,
         params: &[optional(
             "views",
@@ -296,13 +284,13 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "read",
         topic: Topic::Agent,
-        description: "Read a file of the project, each line numbered: from line `offset`, `limit` lines, at most 2000. Paths are named from the assets folder, such as `areas/market/market.jsonl`.",
+        description: "Read a file of the project, each line numbered: from line `offset`, `limit` lines, at most 2000. A PNG, JPEG, GIF or WebP picture is shown. Paths are named from the project's folder, such as `assets/areas/market/market.jsonl`. Only the files in `assets/` and the applications' own can be read.",
         access: Access::ReadOnly,
         params: &[
             required(
                 "path",
                 Kind::Name,
-                "The file, named from the assets folder.",
+                "The file, named from the project's folder.",
             ),
             optional(
                 "offset",
@@ -316,7 +304,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "find",
         topic: Topic::Agent,
-        description: "Name the project's files whose path matches `pattern`: `*` and `?` within a name, `**` across folders, such as `areas/**/*.jsonl`. A pattern with no `/` matches a file's name in any folder. Hidden entries are passed by.",
+        description: "Name the project's files whose path matches `pattern`: `*` and `?` within a name, `**` across folders, such as `assets/areas/**/*.jsonl`. A pattern with no `/` matches a file's name in any folder. Hidden entries are passed by.",
         access: Access::ReadOnly,
         params: &[required(
             "pattern",
@@ -349,7 +337,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
             required(
                 "path",
                 Kind::Name,
-                "The file, named from the assets folder.",
+                "The file, named from the project's folder.",
             ),
             required("content", Kind::Text, "All of the file's text."),
         ],
@@ -364,7 +352,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
             required(
                 "path",
                 Kind::Name,
-                "The file, named from the assets folder.",
+                "The file, named from the project's folder.",
             ),
             required("old", Kind::Name, "The text to replace, exactly as it is."),
             required("new", Kind::Text, "The text to put in its place."),
@@ -374,22 +362,19 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     },
 ];
 
-/// The tools `role` is offered when its program writes `files` as it does,
-/// as `tools/list` entries. Each list is built once, as every request of an
-/// agent's asks for its own.
-pub(super) fn list(role: Role, files: Files) -> Arc<[Value]> {
-    static LISTS: [OnceLock<Arc<[Value]>>; 4] = [const { OnceLock::new() }; 4];
-    let at = match (role, files) {
-        (Role::Coordinator, Files::Own) => 0,
-        (Role::Coordinator, Files::Server) => 1,
-        (Role::Worker, Files::Own) => 2,
-        (Role::Worker, Files::Server) => 3,
+/// The tools `role` is offered, as `tools/list` entries. Each list is built
+/// once, as every request of an agent's asks for its own.
+pub(super) fn list(role: Role) -> Arc<[Value]> {
+    static LISTS: [OnceLock<Arc<[Value]>>; 2] = [const { OnceLock::new() }; 2];
+    let at = match role {
+        Role::Coordinator => 0,
+        Role::Worker => 1,
     };
-    Arc::clone(LISTS[at].get_or_init(|| entries(role, files)))
+    Arc::clone(LISTS[at].get_or_init(|| entries(role)))
 }
 
-fn entries(role: Role, files: Files) -> Arc<[Value]> {
-    let offered = role.tools(files);
+fn entries(role: Role) -> Arc<[Value]> {
+    let offered = role.tools();
     AGENT_TOOLS
         .iter()
         .filter(|tool| offered.contains(&tool.name))
@@ -411,13 +396,12 @@ pub(in crate::api) enum Told {
     CheckFailed(String),
 }
 
-/// Where the agent tools reach the live prompt: the assets folder its agents
-/// work in, where what an agent tells goes, and the claim of the task of the agent `pass` names.
-/// `None` when no prompt is live.
+/// Where the agent tools reach the live prompt: the project its agents work in,
+/// where what an agent tells goes, and the claim of the task of the agent `pass`
+/// names. `None` when no prompt is live.
 pub(in crate::api) trait Runs: Send + Sync {
-    fn folder(&self) -> Option<std::path::PathBuf>;
-    /// The file, in that folder, of the application the live prompt is about,
-    /// when it names one.
+    fn layout(&self) -> Option<Layout>;
+    /// The file of the application the live prompt is about, when it names one.
     fn app(&self) -> Option<String>;
     /// Whether the live prompt asks for a new application that has no file
     /// yet.
@@ -443,11 +427,10 @@ pub(in crate::api) trait Runs: Send + Sync {
 }
 
 /// Answers the agent tools the agent `pass` names is offered, for the live
-/// prompt of `runs`, its program writing `files` as it does.
+/// prompt of `runs`.
 pub(in crate::api) struct AgentCalls<R> {
     pub(super) runs: R,
     pub(super) pass: Pass,
-    pub(super) files: Files,
 }
 
 // What a call answers with.
@@ -468,13 +451,15 @@ impl<R: Runs> Executor for AgentCalls<R> {
 
 impl<R: Runs> AgentCalls<R> {
     fn answer(&self, name: &str, arguments: Map<String, Value>) -> Result<Answer, String> {
-        let offered = self.pass.role.tools(self.files);
+        let offered = self.pass.role.tools();
         let tool = AGENT_TOOLS
             .iter()
             .find(|tool| tool.name == name && offered.contains(&tool.name))
             .ok_or_else(|| format!("unknown tool: {name}"))?;
         let args = tool.arguments(arguments)?;
-        let folder = self.runs.folder().ok_or("no run is live")?;
+        let at = self.runs.layout().ok_or("no run is live")?;
+        // What the agent may see now, where a read or a search needs it.
+        let seen = || Scope::seen(at.clone()).with_apps(self.runs.app());
         let fields: Result<Value, String> = match tool.run {
             AgentCall::Look => {
                 let asked: LookArgs = args.parse()?;
@@ -495,11 +480,10 @@ impl<R: Runs> AgentCalls<R> {
                 let topic = |page: &str| crate::docs::topic_page(page).is_ok();
                 let app = self.runs.app();
                 plan::check(
-                    &folder,
                     app.as_deref(),
                     self.runs.unnamed(),
                     &planned,
-                    &Scope::of(&folder),
+                    &Scope::of(at.clone()).with_apps(app.clone()),
                     topic,
                 )?;
                 let tasks = planned.tasks.len();
@@ -514,7 +498,7 @@ impl<R: Runs> AgentCalls<R> {
                 let claim = self.runs.claim(&self.pass, &ask)?;
                 Ok(json!({ "granted": true, "holding": claim }))
             }
-            AgentCall::Check => Ok(self.check(&folder)),
+            AgentCall::Check => Ok(self.check(&at)),
             AgentCall::Ask => {
                 let asked: AskArgs = args.parse()?;
                 if asked.choices.len() > CHOICES {
@@ -531,21 +515,27 @@ impl<R: Runs> AgentCalls<R> {
             }
             AgentCall::Read => {
                 let asked: ReadArgs = args.parse()?;
-                files::read(&folder, &asked.path, asked.offset, asked.limit)
+                if let Some(picture) = files::picture(&seen(), &asked.path)? {
+                    return Ok(Answer::Saw(Look {
+                        text: asked.path,
+                        pictures: vec![picture],
+                    }));
+                }
+                files::read(&seen(), &asked.path, asked.offset, asked.limit)
                     .map(|text| json!({ "text": text }))
             }
             AgentCall::Find => {
                 let asked: FindArgs = args.parse()?;
-                Ok(json!({ "files": files::find(&folder, &asked.pattern) }))
+                Ok(json!({ "files": files::find(&seen(), &asked.pattern) }))
             }
             AgentCall::Search => {
                 let asked: SearchArgs = args.parse()?;
-                let found = files::search(&folder, &asked.text, asked.files.as_deref());
+                let found = files::search(&seen(), &asked.text, asked.files.as_deref());
                 Ok(json!({ "found": found }))
             }
             AgentCall::Write => {
                 let asked: WriteArgs = args.parse()?;
-                let (full, _) = files::resolve(&folder, &asked.path)?;
+                let (full, _) = files::resolve(&seen(), &asked.path)?;
                 let named = self.runs.write(&self.pass, &full)?;
                 let wrote = files::write(&full, &asked.content);
                 self.runs.written(&named);
@@ -554,7 +544,7 @@ impl<R: Runs> AgentCalls<R> {
             }
             AgentCall::Edit => {
                 let asked: EditArgs = args.parse()?;
-                let (full, _) = files::resolve(&folder, &asked.path)?;
+                let (full, _) = files::resolve(&seen(), &asked.path)?;
                 let named = self.runs.write(&self.pass, &full)?;
                 let replaced = files::edit(&full, &asked.old, &asked.new, asked.all);
                 self.runs.written(&named);
@@ -571,9 +561,9 @@ impl<R: Runs> AgentCalls<R> {
         fields.map(Answer::Fields)
     }
 
-    // The check of the project at `folder`, by whose each problem is.
-    fn check(&self, folder: &Path) -> Value {
-        let checked = check(folder);
+    // The check of the project at `at`, by whose each problem is.
+    fn check(&self, at: &Layout) -> Value {
+        let checked = check(at);
         let files = checked.files;
         let Some(routing) = self.runs.routing(&self.pass) else {
             let found = checked.known().problems;
@@ -757,8 +747,8 @@ mod tests {
     }
 
     impl Runs for &Fake {
-        fn folder(&self) -> Option<PathBuf> {
-            self.folder.clone()
+        fn layout(&self) -> Option<Layout> {
+            Some(Layout::of(self.folder.as_deref()?).unwrap())
         }
 
         fn app(&self) -> Option<String> {
@@ -845,16 +835,6 @@ mod tests {
     }
 
     fn called(fake: &Fake, role: Role, name: &str, arguments: Value) -> Result<Value, String> {
-        calls(fake, role, Files::Own, name, arguments)
-    }
-
-    fn calls(
-        fake: &Fake,
-        role: Role,
-        files: Files,
-        name: &str,
-        arguments: Value,
-    ) -> Result<Value, String> {
         let Value::Object(arguments) = arguments else {
             panic!("an object");
         };
@@ -863,11 +843,7 @@ mod tests {
             agent: 1,
             task: (role == Role::Worker).then(|| "7.1".to_string()),
         };
-        let agent = AgentCalls {
-            runs: fake,
-            pass,
-            files,
-        };
+        let agent = AgentCalls { runs: fake, pass };
         match agent.answer(name, arguments)? {
             Answer::Fields(fields) => Ok(fields),
             Answer::Saw(look) => Ok(json!(look.text)),
@@ -965,19 +941,23 @@ mod tests {
     #[test]
     fn the_check_lists_each_problem_by_its_file() {
         let tree = TempTree::new();
-        tree.write("app.jsonl", "[\"PhysicsConfig\",{\"$id\":\"phys\"}]\n");
+        tree.write(
+            "assets/app.jsonl",
+            "[\"PhysicsConfig\",{\"$id\":\"phys\"}]\n",
+        );
         let fake = live(&tree);
         let passed = call(&fake, "check", json!({})).unwrap();
         assert_eq!(passed, json!({ "passed": true, "files": 1 }));
-        tree.write("scenes/bad.jsonl", "[\"NotARealAssetType\",{}]\n");
+        tree.write("assets/scenes/bad.jsonl", "[\"NotARealAssetType\",{}]\n");
         let failed = call(&fake, "check", json!({})).unwrap();
         assert_eq!(failed["passed"], false);
         let problems = failed["problems"].as_array().unwrap();
         assert!(!problems.is_empty());
         assert!(
-            problems
-                .iter()
-                .all(|p| p.as_str().unwrap().starts_with("scenes/bad.jsonl:1: ")),
+            problems.iter().all(|p| p
+                .as_str()
+                .unwrap()
+                .starts_with("assets/scenes/bad.jsonl:1: ")),
             "{problems:?}"
         );
     }
@@ -987,18 +967,18 @@ mod tests {
         let tree = TempTree::new();
         tree.write(
             "app.jsonl",
-            "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Include\",{\"path\":\"scenes/old.jsonl\"}]\n\
-             [\"Include\",{\"path\":\"scenes/theirs.jsonl\"}]\n",
+            "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Include\",{\"path\":\"assets/scenes/old.jsonl\"}]\n\
+             [\"Include\",{\"path\":\"assets/scenes/theirs.jsonl\"}]\n",
         );
-        tree.write("scenes/theirs.jsonl", "");
-        tree.write("scenes/old.jsonl", "[\"NotARealAssetType\",{}]\n");
-        tree.write("scenes/left.jsonl", "[\"NotARealAssetType\",{}]\n");
-        let before = check(tree.path()).known();
-        tree.write("scenes/mine.jsonl", "[\"Lampp\",{}]\n");
-        tree.write("scenes/theirs.jsonl", "[\"Lamppp\",{}]\n");
+        tree.write("assets/scenes/theirs.jsonl", "");
+        tree.write("assets/scenes/old.jsonl", "[\"NotARealAssetType\",{}]\n");
+        tree.write("assets/scenes/left.jsonl", "[\"NotARealAssetType\",{}]\n");
+        let before = check(&Layout::of(tree.path()).unwrap()).known();
+        tree.write("assets/scenes/mine.jsonl", "[\"Lampp\",{}]\n");
+        tree.write("assets/scenes/theirs.jsonl", "[\"Lamppp\",{}]\n");
         let fake = Fake {
             routing: Some(Routing {
-                wrote: BTreeSet::from(["scenes/mine.jsonl".to_string()]),
+                wrote: BTreeSet::from(["assets/scenes/mine.jsonl".to_string()]),
                 before,
                 ..Routing::default()
             }),
@@ -1014,13 +994,16 @@ mod tests {
                 .collect()
         };
         assert_eq!(answer["passed"], false);
-        assert_eq!(list("problems"), ["scenes/mine.jsonl"]);
+        assert_eq!(list("problems"), ["assets/scenes/mine.jsonl"]);
         let told = format!("check failed {}", answer["problems"][0].as_str().unwrap());
         assert_eq!(*fake.told.lock().unwrap(), [told], "only its own");
-        assert_eq!(list("appeared_elsewhere"), ["scenes/theirs.jsonl"]);
-        assert_eq!(list("not_yours"), ["scenes/old.jsonl"]);
+        assert_eq!(list("appeared_elsewhere"), ["assets/scenes/theirs.jsonl"]);
+        assert_eq!(list("not_yours"), ["assets/scenes/old.jsonl"]);
         // What the agent wrote is told to it though nothing includes it yet.
-        assert_eq!(list("unused"), ["scenes/left.jsonl", "scenes/mine.jsonl"]);
+        assert_eq!(
+            list("unused"),
+            ["assets/scenes/left.jsonl", "assets/scenes/mine.jsonl"]
+        );
     }
 
     #[test]
@@ -1107,7 +1090,7 @@ mod tests {
         let fake = live(&tree);
         let refused = call(&fake, "plan", json!({ "answer": "hi" })).unwrap_err();
         assert_eq!(refused, "unknown tool: plan");
-        for tool in ["claim", "check", "look", "play", "done"] {
+        for tool in ["claim", "check", "look", "play", "done", "write", "edit"] {
             let refused = called(&fake, Role::Coordinator, tool, json!({})).unwrap_err();
             assert_eq!(refused, format!("unknown tool: {tool}"));
         }
@@ -1115,12 +1098,8 @@ mod tests {
 
     #[test]
     fn each_role_is_listed_its_tools_with_their_schemas() {
-        let names = |role| -> Vec<Value> {
-            list(role, Files::Own)
-                .iter()
-                .map(|tool| tool["name"].clone())
-                .collect()
-        };
+        let names =
+            |role| -> Vec<Value> { list(role).iter().map(|tool| tool["name"].clone()).collect() };
         assert_eq!(
             names(Role::Worker),
             [
@@ -1130,105 +1109,81 @@ mod tests {
                 json!("look"),
                 json!("play"),
                 json!("ask"),
-                json!("done")
+                json!("done"),
+                json!("read"),
+                json!("find"),
+                json!("search"),
+                json!("write"),
+                json!("edit")
             ]
         );
         assert_eq!(
             names(Role::Coordinator),
-            [json!("docs"), json!("plan"), json!("ask")]
+            [
+                json!("docs"),
+                json!("plan"),
+                json!("ask"),
+                json!("read"),
+                json!("find"),
+                json!("search")
+            ]
         );
         assert_eq!(
-            list(Role::Worker, Files::Own)[5]["inputSchema"]["required"],
+            list(Role::Worker)[5]["inputSchema"]["required"],
             json!(["question"])
         );
-        let tasks = &list(Role::Coordinator, Files::Own)[1]["inputSchema"]["properties"]["tasks"];
+        let tasks = &list(Role::Coordinator)[1]["inputSchema"]["properties"]["tasks"];
         assert_eq!(tasks["items"]["required"], json!(["title", "brief"]));
         assert_eq!(tasks["items"]["properties"]["after"]["type"], "array");
     }
 
     #[test]
-    fn the_servers_file_tools_are_offered_only_to_a_program_that_uses_them() {
-        let names = |role, files| -> Vec<String> {
-            list(role, files)
-                .iter()
-                .map(|tool| tool["name"].as_str().unwrap().to_string())
-                .collect()
-        };
-        for tool in ["read", "find", "search", "write", "edit"] {
-            assert!(
-                !names(Role::Worker, Files::Own).contains(&tool.into()),
-                "{tool}"
-            );
-            assert!(
-                names(Role::Worker, Files::Server).contains(&tool.into()),
-                "{tool}"
-            );
-        }
-        let coordinator = names(Role::Coordinator, Files::Server);
-        assert!(coordinator.contains(&"read".into()));
-        assert!(!coordinator.contains(&"write".into()));
-        let tree = TempTree::new();
-        let fake = live(&tree);
-        let refused = calls(
-            &fake,
-            Role::Coordinator,
-            Files::Server,
-            "write",
-            json!({ "path": "a.jsonl", "content": "" }),
-        )
-        .unwrap_err();
-        assert_eq!(refused, "unknown tool: write");
-        let refused = call(&fake, "read", json!({ "path": "a.jsonl" })).unwrap_err();
-        assert_eq!(refused, "unknown tool: read");
-    }
-
-    #[test]
     fn a_server_write_is_asked_of_the_run_for_the_task_and_then_made() {
         let tree = TempTree::new();
-        tree.write("scenes/lamp.jsonl", "[\"PointLight\",{}]\n");
+        tree.write("assets/scenes/lamp.jsonl", "[\"PointLight\",{}]\n");
         let fake = live(&tree);
-        let server = |name: &str, arguments: Value| {
-            calls(&fake, Role::Worker, Files::Server, name, arguments)
-        };
+        let server = |name: &str, arguments: Value| call(&fake, name, arguments);
         let written = server(
             "write",
-            json!({ "path": "scenes/market.jsonl", "content": "[]\n" }),
+            json!({ "path": "assets/scenes/market.jsonl", "content": "[]\n" }),
         )
         .unwrap();
-        assert_eq!(written["written"], "scenes/market.jsonl");
+        assert_eq!(written["written"], "assets/scenes/market.jsonl");
         let edited = server(
             "edit",
-            json!({ "path": "scenes/lamp.jsonl", "old": "PointLight", "new": "SpotLight" }),
+            json!({ "path": "assets/scenes/lamp.jsonl", "old": "PointLight", "new": "SpotLight" }),
         )
         .unwrap();
         assert_eq!(edited["replaced"], 1);
         assert_eq!(
-            std::fs::read_to_string(tree.join("scenes/lamp.jsonl")).unwrap(),
+            std::fs::read_to_string(tree.join("assets/scenes/lamp.jsonl")).unwrap(),
             "[\"SpotLight\",{}]\n"
         );
-        let read = server("read", json!({ "path": "scenes/market.jsonl" })).unwrap();
+        let read = server("read", json!({ "path": "assets/scenes/market.jsonl" })).unwrap();
         assert!(read["text"].as_str().unwrap().contains("[]"), "{read}");
+        // A picture is shown, not read as text.
+        tree.write("assets/logo.png", b"\x89PNG\r\n\x1a\n\0");
+        let shown = server("read", json!({ "path": "assets/logo.png" })).unwrap();
+        assert_eq!(shown, "assets/logo.png");
         assert_eq!(
             *fake.told.lock().unwrap(),
             [
-                "7.1 wrote scenes/market.jsonl",
-                "7.1 wrote scenes/lamp.jsonl"
+                "7.1 wrote assets/scenes/market.jsonl",
+                "7.1 wrote assets/scenes/lamp.jsonl"
             ]
         );
 
         let refusing = Fake {
-            refuse: Some("scenes/x.jsonl is not yours".into()),
+            refuse: Some("assets/scenes/x.jsonl is not yours".into()),
             ..live(&tree)
         };
-        let refused = calls(
+        let refused = call(
             &refusing,
-            Role::Worker,
-            Files::Server,
             "write",
-            json!({ "path": "scenes/x.jsonl", "content": "[]\n" }),
+            json!({ "path": "assets/scenes/x.jsonl", "content": "[]\n" }),
         )
         .unwrap_err();
-        assert_eq!(refused, "scenes/x.jsonl is not yours");
-        assert!(!tree.join("scenes/x.jsonl").exists());
+        assert_eq!(refused, "assets/scenes/x.jsonl is not yours");
+        assert!(!tree.join("assets/scenes/x.jsonl").exists());
     }
 }

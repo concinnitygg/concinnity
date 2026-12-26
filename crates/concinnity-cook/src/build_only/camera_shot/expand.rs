@@ -1,7 +1,7 @@
 // Build-time expansion: CameraShot -> Camera3D.
 
 use crate::world_builder::Diagnostic;
-use std::path::Path;
+use concinnity_host::store::source::Root;
 
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::registry::build_only::CameraShot;
@@ -10,7 +10,7 @@ use crate::build_only::preset::load_preset_obj;
 
 pub(crate) fn expand_camera_shots(
     asset_values: &mut Vec<serde_json::Value>,
-    assets_dir: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<(), Diagnostic> {
     let mut result: Vec<serde_json::Value> = Vec::new();
     for value in asset_values.drain(..) {
@@ -19,7 +19,7 @@ pub(crate) fn expand_camera_shots(
             continue;
         }
         let shot_name = asset_name(&value);
-        let shot = resolve_shot(&shot_name, value.get("args"), assets_dir)?;
+        let shot = resolve_shot(&shot_name, value.get("args"), root)?;
         result.push(serde_json::json!({
             "type": "Camera3D",
             "args": {
@@ -42,7 +42,7 @@ pub(crate) fn expand_camera_shots(
 fn resolve_shot(
     name: &str,
     args: Option<&serde_json::Value>,
-    assets_dir: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<CameraShot, Diagnostic> {
     let ty = RegisteredType::CameraShot;
     let inline: CameraShot = schema_args(ty, name, args)?;
@@ -51,7 +51,7 @@ fn resolve_shot(
     }
     let hardcoded = camera_shot_preset(&inline.preset);
     let mut merged = if hardcoded.is_null() {
-        load_preset_obj(&inline.preset, "shots", assets_dir)
+        load_preset_obj(&inline.preset, "shots", root)
             .get("args")
             .cloned()
             .unwrap_or(serde_json::json!({}))

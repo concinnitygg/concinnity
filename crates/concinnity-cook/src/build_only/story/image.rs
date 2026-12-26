@@ -1,9 +1,13 @@
+use concinnity_host::store::source::{Root, resolve};
+
 use super::helpers::file_extension;
 
 // Read an image file's pixel dimensions from its header, without decoding
 // the pixels.
-pub(super) fn probe_image_dims(path: &str) -> Result<(u32, u32), String> {
-    let file = std::fs::File::open(path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+pub(super) fn probe_image_dims(path: &str, root: Option<&Root>) -> Result<(u32, u32), String> {
+    let file = resolve(path, root)
+        .and_then(std::fs::File::open)
+        .map_err(|e| format!("cannot read '{path}': {e}"))?;
     if file_extension(path) == "png" {
         let decoder = png::Decoder::new(std::io::BufReader::new(file));
         let reader = decoder.read_info().map_err(|e| format!("'{path}': {e}"))?;
@@ -36,13 +40,13 @@ mod tests {
         writer.write_image_data(&[0u8; 6 * 9]).unwrap();
         drop(writer);
 
-        let (w, h) = probe_image_dims(path.to_str().unwrap()).expect("probe png");
+        let (w, h) = probe_image_dims(path.to_str().unwrap(), None).expect("probe png");
         assert_eq!((w, h), (6, 9));
     }
 
     #[test]
     fn missing_file_surfaces_a_read_error() {
-        let err = probe_image_dims("/no/such/portrait.png").unwrap_err();
+        let err = probe_image_dims("/no/such/portrait.png", None).unwrap_err();
         assert!(err.contains("cannot read"), "got: {err}");
     }
 
@@ -51,7 +55,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("portrait.png");
         std::fs::write(&path, b"not a png at all").unwrap();
-        let err = probe_image_dims(path.to_str().unwrap()).unwrap_err();
+        let err = probe_image_dims(path.to_str().unwrap(), None).unwrap_err();
         assert!(err.contains("portrait.png"), "got: {err}");
         assert!(!err.contains("cannot read"), "got: {err}");
     }
@@ -67,7 +71,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("portrait.jpg");
         std::fs::write(&path, JPEG_6X9_HEADER).unwrap();
-        let (w, h) = probe_image_dims(path.to_str().unwrap()).expect("probe jpeg");
+        let (w, h) = probe_image_dims(path.to_str().unwrap(), None).expect("probe jpeg");
         assert_eq!((w, h), (6, 9));
     }
 
@@ -77,7 +81,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("portrait.jpeg");
         std::fs::write(&path, JPEG_6X9_HEADER).unwrap();
-        assert_eq!(probe_image_dims(path.to_str().unwrap()), Ok((6, 9)));
+        assert_eq!(probe_image_dims(path.to_str().unwrap(), None), Ok((6, 9)));
     }
 
     #[test]
@@ -85,7 +89,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("portrait.jpg");
         std::fs::write(&path, b"not a jpeg at all").unwrap();
-        let err = probe_image_dims(path.to_str().unwrap()).unwrap_err();
+        let err = probe_image_dims(path.to_str().unwrap(), None).unwrap_err();
         assert!(err.contains("portrait.jpg"), "got: {err}");
         assert!(!err.contains("cannot read"), "got: {err}");
     }

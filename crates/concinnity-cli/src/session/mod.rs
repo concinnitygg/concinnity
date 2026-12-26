@@ -22,6 +22,8 @@ mod spec;
 use std::any::Any;
 use std::io;
 use std::path::PathBuf;
+
+use concinnity_host::store::paths::StateTree;
 use std::sync::Arc;
 
 use concinnity_core::platform::Platform;
@@ -104,8 +106,20 @@ impl Session {
 
     /// [`open`](Self::open), reporting the cook's stages to `status`.
     pub(crate) fn open_reporting(spec: SessionSpec, status: &Reporter) -> io::Result<Self> {
-        let log = SessionLog::default();
         let tree = crate::project::tree_for(&spec.project)?;
+        Self::open_in(&tree, spec, status)
+    }
+
+    /// [`open_reporting`](Self::open_reporting) for a session a server drives,
+    /// which an agent may look at and play: it reads only what an agent sees of
+    /// the project, unless it is the demo.
+    pub(crate) fn open_seen(spec: SessionSpec, status: &Reporter) -> io::Result<Self> {
+        let tree = crate::project::tree_served(&spec.project)?;
+        Self::open_in(&tree, spec, status)
+    }
+
+    fn open_in(tree: &StateTree, spec: SessionSpec, status: &Reporter) -> io::Result<Self> {
+        let log = SessionLog::default();
         let scope = app::Scope::open(tree.clone(), spec.launch.quiet, log.clone())?;
 
         let api = ApiHook::new();
@@ -119,7 +133,7 @@ impl Session {
             gate: Arc::new(gate),
             errors: log.errors,
         };
-        let built = app::build(spec, &tree, api, status)?;
+        let built = app::build(spec, tree, api, status)?;
         // The build chose the API.
         let graphics_api = concinnity_runtime::platform::current();
         let runtime = built.runtime;

@@ -3,6 +3,8 @@
 
 use std::path::Path;
 
+use concinnity_host::store::source::Root;
+
 /// World file text, the file it was read from, and the root its relative
 /// paths resolve against.
 ///
@@ -16,12 +18,12 @@ pub struct WorldSource<'a> {
     /// The file the text was read from.
     pub file: Option<&'a Path>,
     /// The build's root.
-    pub root: Option<&'a Path>,
+    pub root: Option<&'a Root>,
 }
 
 impl<'a> WorldSource<'a> {
     /// Text read from `file`, built under `root`.
-    pub fn file(text: &'a str, file: &'a Path, root: Option<&'a Path>) -> Self {
+    pub fn file(text: &'a str, file: &'a Path, root: Option<&'a Root>) -> Self {
         Self {
             text,
             file: Some(file),
@@ -30,7 +32,7 @@ impl<'a> WorldSource<'a> {
     }
 
     /// Text held in memory, built under `root`.
-    pub fn text(text: &'a str, root: Option<&'a Path>) -> Self {
+    pub fn text(text: &'a str, root: Option<&'a Root>) -> Self {
         Self {
             text,
             file: None,

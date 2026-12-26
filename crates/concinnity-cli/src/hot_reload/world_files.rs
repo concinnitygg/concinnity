@@ -4,6 +4,7 @@
 
 use concinnity_cook::authoring::world::parse_entry;
 use concinnity_cook::build_only::include::{SourcedEntry, with_includes};
+use concinnity_host::store::source::{Root, joined};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -20,7 +21,7 @@ pub(crate) struct WorldFiles {
 // The files `world` reads, resolved against the build's `root`. A malformed
 // line is skipped, and an include chain that does not resolve leaves the top
 // file's own entries.
-pub(crate) fn world_files(world: &Path, root: Option<&Path>) -> WorldFiles {
+pub(crate) fn world_files(world: &Path, root: Option<&Root>) -> WorldFiles {
     let mut files = WorldFiles {
         dirs: BTreeSet::from([parent_dir(world)]),
         stories: BTreeSet::new(),
@@ -38,7 +39,7 @@ pub(crate) fn world_files(world: &Path, root: Option<&Path>) -> WorldFiles {
             .map(|entry| SourcedEntry {
                 entry,
                 file: None,
-                root: root.map(Path::to_path_buf),
+                root: root.map(|root| root.dir().to_path_buf()),
                 line: None,
             })
             .collect()
@@ -48,7 +49,7 @@ pub(crate) fn world_files(world: &Path, root: Option<&Path>) -> WorldFiles {
             files.dirs.insert(parent_dir(file));
         }
         if let Some(source) = story_source(&sourced.entry) {
-            let path = concinnity_host::store::source::resolve(source, sourced.root.as_deref());
+            let path = joined(source, sourced.root.as_deref());
             files.dirs.insert(parent_dir(&path));
             files.stories.insert(normalize(&path));
         }
@@ -84,7 +85,10 @@ mod tests {
     }
 
     fn dirs(world: &Path, root: &Path) -> Vec<PathBuf> {
-        world_files(world, Some(root)).dirs.into_iter().collect()
+        world_files(world, Some(&Root::at(root)))
+            .dirs
+            .into_iter()
+            .collect()
     }
 
     #[test]
@@ -128,7 +132,7 @@ mod tests {
             dirs(&world, tree.path()),
             [tree.path().to_path_buf(), tree.path().join("stories")]
         );
-        let stories: Vec<_> = world_files(&world, Some(tree.path()))
+        let stories: Vec<_> = world_files(&world, Some(&Root::at(tree.path())))
             .stories
             .into_iter()
             .collect();

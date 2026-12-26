@@ -14,10 +14,10 @@ function field(name: string, label: string, tab: string): Field {
 const SEARCHED: Searched = {
   folder: { id: "f1", name: "Games" },
   apps: [
-    { name: "Meadow", file: "assets/app.jsonl", preview: null },
-    { name: "Lighthouse", file: "assets/lighthouse.jsonl", preview: null },
+    { name: "Meadow", file: "app.jsonl", preview: null },
+    { name: "Lighthouse", file: "lighthouse.jsonl", preview: null },
   ],
-  app: { name: "Meadow", file: "assets/app.jsonl", preview: null },
+  app: { name: "Meadow", file: "app.jsonl", preview: null },
   assets: [asset("PointLight", "sun_light"), asset("PointLight", "lamp"), asset("Material", "lighting_grade")],
   tabs: [
     { id: "general", title: "General" },
@@ -49,7 +49,7 @@ describe("find", () => {
 
   it("says where each match is and what opening it does", () => {
     const [apps, assets, settings] = find("light", SEARCHED);
-    expect(apps.hits[0]).toMatchObject({ at: 0, hint: "Games", target: { go: "/app/f1/assets%2Flighthouse.jsonl" } });
+    expect(apps.hits[0]).toMatchObject({ at: 0, hint: "Games", target: { go: "/app/f1/lighthouse.jsonl" } });
     expect(assets.hits[1]).toMatchObject({ at: 4, hint: "Lights", target: { filter: "sun_light" } });
     expect(settings.hits[0]).toMatchObject({ at: 0, hint: "General", target: { go: "/settings/general" } });
   });

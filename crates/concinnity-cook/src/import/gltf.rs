@@ -10,7 +10,7 @@
 // The `.glb` container decode lives in `crate::import::glb`; the asset-level
 // desugar wrappers here call into it for parsing, shared geometry reads, and
 // the Imported* payload types.
-use std::path::Path;
+use concinnity_host::store::source::Root;
 
 use crate::import::glb::{
     ImportedAnimation, ImportedSkinnedMesh, import_glb_animation_from_doc, import_skinned_from_doc,
@@ -25,7 +25,7 @@ use concinnity_engine::components::SkinSelector;
 pub(crate) fn import_skinned_glb(
     source: &str,
     selector: SkinSelector,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<ImportedSkinnedMesh, String> {
     let doc = parse_glb(source, root)?;
     import_skinned_from_doc(&doc, source, selector)
@@ -54,7 +54,7 @@ pub(crate) fn import_glb_animation(
     source: &str,
     index: u32,
     skin_index: u32,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<ImportedAnimation, String> {
     let doc = parse_glb(source, root)?;
     import_glb_animation_from_doc(&doc, source, skin_index, index, "")
@@ -65,7 +65,7 @@ pub(crate) fn import_glb_animation(
 // `animation_index` and we need to look up the index.
 pub(crate) fn glb_animation_names(
     source: &str,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<Vec<String>, String> {
     Ok(parse_glb(source, root)?
         .doc

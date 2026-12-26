@@ -53,6 +53,7 @@ ureq = { workspace = true }
 zip = { workspace = true, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
+same-file = { workspace = true }
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]

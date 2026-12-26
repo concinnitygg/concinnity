@@ -117,12 +117,10 @@ export function workOf(
   for (const run of Object.values(runs)) {
     if (run.folder !== folder || !isLive(run.state)) continue;
     // A task's files are listed once it is over, and what it holds before that.
-    // Both are named from the assets folder, which an application's file is
-    // directly in.
     const held = runningTasks(run).flatMap((task) => task.claim.files);
     const changed = new Set([...run.files.map(({ path }) => path), ...held]);
     for (const { file } of apps) {
-      if (file === run.app || changed.has(baseName(file))) work.set(file, "changing");
+      if (file === run.app || changed.has(file)) work.set(file, "changing");
     }
   }
   const on = session?.open ? appOf(session, folder, apps) : null;
@@ -187,10 +185,6 @@ export function missingNote(component: string, downloading: boolean): string {
   const tool = component === "tint" ? "WebGPU shader translator" : "shader compiler";
   return downloading ? `Installing the ${tool}` : `The ${tool} isn't installed`;
 }
-
-// The window event that says a project's applications may be at other paths
-// now, as when its settings name another assets folder.
-export const APPS_MOVED = "concinnity:apps-moved";
 
 // Changes whenever an application comes to a folder or its archive, or leaves.
 export function placesKey(apps: App[], archived: ArchivedApp[]): string {

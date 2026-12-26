@@ -69,11 +69,11 @@ impl Drive<'_> {
             .prompt
             .worker(id)
             .map_or_else(Vec::new, |run| run.made().to_vec());
+        let at = self.context.scope.layout();
         made.iter()
-            .map(|name| area::index_of(name))
+            .map(|name| area::index_of(at, name))
             .filter(|index| {
-                fs::read_to_string(self.context.folder.join(index))
-                    .is_ok_and(|text| text.trim().is_empty())
+                fs::read_to_string(at.root().join(index)).is_ok_and(|text| text.trim().is_empty())
             })
             .collect()
     }
@@ -95,7 +95,7 @@ impl Drive<'_> {
             let Some(routing) = self.routing(&id) else {
                 continue;
             };
-            let folder = self.context.folder.clone();
+            let at = self.context.scope.layout().clone();
             let cook = Arc::clone(&self.context.cook);
             let stopping = Arc::clone(&self.context.stopping);
             let sender = self.sender.clone();
@@ -104,7 +104,7 @@ impl Drive<'_> {
                 .name("agent-check".to_string())
                 .spawn(move || {
                     let cook = |root: &Path| cook(root, &stopping);
-                    let (verdict, routed) = verify(&folder, &routing, &cook);
+                    let (verdict, routed) = verify(&at, &routing, &cook);
                     drop(sender.send(RunEvent::Verified {
                         task,
                         verdict,

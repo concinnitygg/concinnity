@@ -419,7 +419,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let hidden = TempTree::new();
-        hidden.write("locked/arena/assets/app.jsonl", "");
+        hidden.write("locked/arena/app.jsonl", "");
         let folder = hidden.path().canonicalize().unwrap().join("locked/arena");
         let (tools, arena) = tools(&folder);
         let agents = agents(&tools, Sessions::idle());

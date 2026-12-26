@@ -19,12 +19,12 @@ warnings the build raises.
 ```sh
 cn cook
 cn cook --app Arena
-cn cook -f assets/arena.jsonl --verbose
+cn cook -f arena.jsonl --verbose
 ```
 
 Usage: `cn cook [OPTIONS]`
 
-- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's `assets/` folder that declares an `AppConfig`.
+- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
 - `-v, --verbose`: Also show the cook's informational messages, such as each imported mesh.
 
@@ -32,19 +32,19 @@ Usage: `cn cook [OPTIONS]`
 
 Validate assets without cooking them
 
-Without `-f`, checks every `.jsonl` file in the project's `assets/`
-folder, skipping hidden files and directories. A file another
-one includes is checked within it, so it may use what its includer
-declares. Each problem names the file and line it is written at.
+Without `-f`, checks the project's applications and every `.jsonl` file
+in its `assets/` folder, skipping hidden files and directories. A file
+another one includes is checked within it, so it may use what its
+includer declares. Each problem names the file and line it is written at.
 
 ```sh
 cn check
-cn check -f assets/arena.jsonl
+cn check -f arena.jsonl
 ```
 
 Usage: `cn check [OPTIONS]`
 
-- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to every `.jsonl` file in the project's `assets/` folder.
+- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the project's applications and every `.jsonl` file in its `assets/` folder.
 
 ## `cn run`
 
@@ -63,7 +63,7 @@ folder and serves it to a browser on this machine until stopped.
 ```sh
 cn run
 cn run --app Arena
-cn run -f assets/arena.jsonl
+cn run -f arena.jsonl
 cn run --graphics-api vulkan --graphics-quality high --no-vsync
 cn run --platform web
 cn run --platform web --from dist/Arena-web
@@ -71,7 +71,7 @@ cn run --platform web --from dist/Arena-web
 
 Usage: `cn run [OPTIONS]`
 
-- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's `assets/` folder that declares an `AppConfig`.
+- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
 - `--platform <PLATFORM>`: Run in a web browser instead of here. One of `web`.
 - `--from <DIR>`: Serve the web export already in this folder.
@@ -119,7 +119,7 @@ cn bench --state-dir target/bench --report target/bench.json
 
 Usage: `cn bench [OPTIONS]`
 
-- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's `assets/` folder that declares an `AppConfig`.
+- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
 - `--background`: Open the window without asking to be in front or to have focus.
 - `--graphics-quality <PRESET>`: Force the graphics-quality preset for this run. One of `auto`, `low`, `medium`, `high`, `ultra`, `custom`.
@@ -155,22 +155,20 @@ Usage: `cn bench [OPTIONS]`
 Add assets to a file
 
 Adds to the file `-f` names, else to the application. With no
-application, makes the `assets/` folder and starts one there, named
-after the project's directory, as in `assets/pong.jsonl`, and writes a
-`.gitignore` for the folders the tools write to, unless the settings
-say not to.
+application, starts one named after the project's directory, as in
+`pong.jsonl`, and writes a `.gitignore` for the folders the tools write
+to, unless the settings say not to.
 
 Each TARGET is one of:
 
 - A file path, such as `assets/shaders/pbr.hlsl` or
   `assets/models/scene.glb`, relative to the working directory as any
-  command's is. The file is in the project's `assets/` folder, and the
-  line added names it from there (`models/scene.glb`): one outside that
-  folder is refused, and nothing is copied. The type comes from the
-  file extension or the JSON `type` field. A `.jsonl` file joins with
-  an `Include` line, once its lines parse and it declares no
+  command's is. The line added names it from the project's directory. A
+  file outside the project's assets folder is refused, and nothing is
+  copied. The type comes from the file extension or the JSON `type` field. A `.jsonl` file
+  joins with an `Include` line, once its lines parse and it declares no
   `AppConfig`.
-- A directory, such as `assets/props/`, in that folder and named the
+- A directory, such as `assets/props/`, in the assets folder and named the
   same way. Each `.jsonl` file under it joins as a file does, unless the
   file added to or another file there already includes it. Run it again
   to add the files that are new since.
@@ -193,7 +191,7 @@ cn add PointLight --id lamp -f assets/props/lights.jsonl
 
 Usage: `cn add [OPTIONS] <TARGET>...`
 
-- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's `assets/` folder that declares an `AppConfig`.
+- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
 - `<TARGET>`: Paths to asset files or directories, type names, or entries like '["Window", {}]'.
 - `-i, --id <ID>`: The `$id` written into the file, for a single TARGET. Without one, a file target's id comes from its file name, and a type name or an entry without one is added anonymous.
@@ -214,7 +212,7 @@ cn rm 'Prop#3' -f assets/props/outdoor.jsonl
 
 Usage: `cn rm [OPTIONS] <ID>`
 
-- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's `assets/` folder that declares an `AppConfig`.
+- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
 - `<ID>`: The asset's `$id`, or the `<Type>#<ordinal>` of an anonymous one.
 
@@ -229,7 +227,7 @@ cn list --expanded --systems
 
 Usage: `cn list [OPTIONS]`
 
-- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's `assets/` folder that declares an `AppConfig`.
+- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
 - `--expanded`: List the expanded assets the cook produces. Cook-time macros are expanded and injected defaults included, each row tagged with where it came from: authored, injected or expanded.
 - `--systems`: List the systems these assets run, in order, each with the condition that includes it.
@@ -244,13 +242,13 @@ pasted into the file as it stands to override a default.
 
 ```sh
 cn explain lamp
-cn explain 'Window#0' -f assets/arena.jsonl
+cn explain 'Window#0' -f arena.jsonl
 ```
 
 Usage: `cn explain [OPTIONS] <ID>`
 
 - `<ID>`: The asset's `$id`, or the `<Type>#<ordinal>` of an anonymous one.
-- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's `assets/` folder that declares an `AppConfig`.
+- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
 
 ## `cn docs`
@@ -307,7 +305,7 @@ cn export --platform web --format dir
 
 Usage: `cn export [OPTIONS]`
 
-- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's `assets/` folder that declares an `AppConfig`.
+- `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file directly in the project's directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
 - `-n, --name <NAME>`: Override the application name.
 - `--version <VERSION>`: Override the application version.

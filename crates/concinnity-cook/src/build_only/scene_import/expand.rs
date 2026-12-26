@@ -3,8 +3,8 @@
 // contents and options.
 
 use crate::world_builder::Diagnostic;
+use concinnity_host::store::source::Root;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::registry::build_only::SceneImport;
@@ -21,7 +21,7 @@ const EXPANSION: crate::cache::CacheEntryKind = crate::cache::CacheEntryKind::Ex
 pub(crate) fn expand_scene_imports(
     assets: &mut Vec<serde_json::Value>,
     report: &mut ExpandReport,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<(), Diagnostic> {
     if !assets
         .iter()
@@ -192,7 +192,7 @@ fn type_of(v: &serde_json::Value) -> String {
 fn expand_one(
     source: &str,
     opts: &ImportOptions,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> std::io::Result<SceneExpansion> {
     let key_args = serde_json::json!({
         "prefix": opts.name_prefix,
@@ -201,7 +201,7 @@ fn expand_one(
         "light_intensity_scale": opts.light_intensity_scale,
         "emit_camera": opts.emit_camera,
     });
-    let key = crate::cache::expand_key(source, &key_args, root);
+    let key = crate::cache::expand_key(source, &key_args, root)?;
 
     if let Some(bytes) = crate::cache::load(EXPANSION, &key)
         && let Ok(expansion) = serde_json::from_slice(&bytes)
@@ -306,7 +306,7 @@ mod tests {
 
     // A one-triangle text `.gltf` plus the `geo.bin` it references, so a full
     // expansion runs without a binary fixture in the repo.
-    fn triangle_gltf(dir: &Path) -> String {
+    fn triangle_gltf(dir: &std::path::Path) -> String {
         let mut json = crate::import::glb::test_fixtures::static_triangle_json();
         json["buffers"][0]["uri"] = "geo.bin".into();
         std::fs::write(

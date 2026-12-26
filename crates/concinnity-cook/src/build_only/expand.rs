@@ -2,7 +2,7 @@
 // Operates purely on serde_json::Value; no type registry or blob compilation.
 
 use crate::world_builder::Diagnostic;
-use std::path::Path;
+use concinnity_host::store::source::Root;
 
 use super::app_config::apply_app_config;
 use super::camera_shot::expand::expand_camera_shots;
@@ -193,10 +193,11 @@ impl ExpandReport {
 }
 
 // Run all expansion passes in order, reporting what the injection passes added.
-// `root` is the content root imports and presets resolve against.
+// `root` is the content root imports resolve against and presets are found by
+// name in.
 pub(crate) fn expand_world(
     assets: &mut Vec<serde_json::Value>,
-    root: Option<&Path>,
+    root: Option<&Root>,
 ) -> Result<ExpandReport, Diagnostic> {
     let mut report = ExpandReport::default();
     // The assets the world declares itself, snapshotted before any pass runs:
@@ -211,21 +212,19 @@ pub(crate) fn expand_world(
     // Imports expand first so the assets they generate (materials, meshes,
     // props, a framed camera) flow through every later pass, including
     // companion injection.
-    // A preset is found by name, anywhere under the root.
-    let presets = root;
     expand_scene_imports(assets, &mut report, root)?;
     // Stories expand to External UI assets (Screens, TextLabels, HitRegions)
     // that need no further expansion but must exist before companion
     // injection so their TextLabels pull in Window + Font companions.
     expand_stories(assets, root)?;
-    expand_camera_shots(assets, presets)?;
+    expand_camera_shots(assets, root)?;
     // Character models become the skinned meshes they emit, under their own
     // names, so every later pass (companions, references) sees a SkinnedMesh.
     expand_character_models(assets)?;
-    expand_light_rigs(assets, presets)?;
-    expand_material_palettes(assets, presets)?;
+    expand_light_rigs(assets, root)?;
+    expand_material_palettes(assets, root)?;
     expand_surfaces(assets)?;
-    expand_prefabs(assets, &authored, &mut report, presets)?;
+    expand_prefabs(assets, &authored, &mut report, root)?;
     expand_room_textures(assets);
     // First companion round: materialize the Window implied by everything
     // authored or expanded above, so the defaults pass can key off "this world

@@ -42,8 +42,8 @@ pub(crate) const REBUILT: [&str; 6] = [
 const NAME_LIMIT: usize = 40;
 
 /// The tree of the project in `folder`: what a person authors is read from
-/// its assets folder, and what a build or a run writes goes to the project's
-/// own folder in the tool's. On a machine with no per-user folder that is the
+/// that folder, and what a build or a run writes goes to the project's own
+/// folder in the tool's. On a machine with no per-user folder that is the
 /// top of the project's.
 ///
 /// # Errors
@@ -125,8 +125,8 @@ fn tree_at(folder: &Path, assets: PathBuf) -> StateTree {
 }
 
 fn tree_writing_to(folder: &Path, assets: PathBuf, outputs: &Path) -> StateTree {
-    StateTree::at(assets)
-        .with_project(folder)
+    StateTree::at(folder)
+        .with_assets(assets)
         .with_build(outputs)
         .with_writable(outputs)
 }
@@ -182,7 +182,7 @@ fn outputs_in(tools: &Path, folder: &Path) -> PathBuf {
 ///
 /// When the folder or its record cannot be written.
 pub(super) fn settle(tree: &StateTree) -> io::Result<()> {
-    let project = tree.project_dir();
+    let project = tree.content_root();
     let outputs = outputs_of(project);
     if outputs == project || outputs != tree.writable_root() {
         return Ok(());
@@ -546,7 +546,7 @@ mod tests {
     #[test]
     fn a_tree_kept_elsewhere_takes_nothing_and_replaces_nobody_elses_files() {
         let dir = concinnity_testing::TempTree::new();
-        dir.write("arena/assets/app.jsonl", "");
+        dir.write("arena/app.jsonl", "");
         dir.write("arena/cook-lock.json", "{}");
         dir.write("arena/saves/save1", "mine");
         dir.write("theirs/settings", "mine");
@@ -557,7 +557,7 @@ mod tests {
             settle(&tree).unwrap();
             assert_eq!(tree.settings_path(), kept.join("settings"));
             assert_eq!(tree.build_root(), kept);
-            assert_eq!(tree.project_dir(), project);
+            assert_eq!(tree.content_root(), project);
             std::fs::write(tree.settings_path(), "the run's").unwrap();
         }
         assert_eq!(read(project.join("saves/save1")), "mine");
@@ -576,7 +576,7 @@ mod tests {
     #[test]
     fn a_projects_own_folder_is_no_place_for_a_runs_state() {
         let dir = concinnity_testing::TempTree::new();
-        dir.write("arena/assets/app.jsonl", "");
+        dir.write("arena/app.jsonl", "");
         dir.write("own/saves/save1", "mine");
         let (project, own) = (dir.join("arena"), dir.join("own"));
         settle_in(&project, &own).unwrap();

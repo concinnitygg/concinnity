@@ -5,11 +5,9 @@
 //! message sent while a turn goes on waits for it to end, so each message is
 //! one turn, as with every provider.
 //!
-//! Codex reads files with its shell, which is off here, and writes with
-//! patches it cannot be told why one was refused, so it uses the server's
-//! file tools for both, as `Files::Server` says. Its sandbox is read-only and
-//! it asks for no approval, so a write of its own fails; any approval it asks
-//! for anyway is declined.
+//! It reads and writes files with the server's tools: its shell is off, its
+//! sandbox is read-only and it asks for no approval, so a write of its own
+//! fails; any approval it asks for anyway is declined.
 //!
 //! It reports the tokens its thread has used as a turn goes on. A prompt at
 //! its token limit interrupts the turn before killing it.
@@ -22,8 +20,7 @@ use serde_json::{Map, Value, json};
 
 use super::offers::{Level, Model, Offers};
 use super::{
-    Activity, Adapter, Brief, Done, Files, Launch, Provider, Read, SERVER_NAME, Setup, TOOL_TIME,
-    step,
+    Activity, Adapter, Brief, Done, Launch, Provider, Read, SERVER_NAME, Setup, TOOL_TIME, step,
 };
 use crate::api::agent::locate::{self, Login};
 
@@ -60,7 +57,6 @@ pub(super) const PROVIDER: Provider = Provider {
     keys: &["OPENAI_API_KEY", "CODEX_API_KEY"],
     offers,
     efforts: &["low", "medium", "high", "xhigh"],
-    files: Files::Server,
     adapter: |folder| Box::new(Codex::new(folder)),
 };
 
@@ -315,7 +311,6 @@ impl Codex {
                             error: Some(message(error)),
                         }],
                         replies: self.next_turn(),
-                        ..Read::default()
                     }
                 }
                 Some(at) => {
@@ -358,7 +353,6 @@ impl Codex {
             return Read {
                 activities: vec![Activity::TurnEnded { error }],
                 replies: self.next_turn(),
-                ..Read::default()
             };
         }
         self.activities(method, params).into()
@@ -465,6 +459,7 @@ impl Adapter for Codex {
         Ok(Launch {
             args: vec!["app-server".into()],
             lines: vec![hello()],
+            ..Launch::default()
         })
     }
 
@@ -483,7 +478,6 @@ impl Adapter for Codex {
             (Some(method), Some(id)) => Read {
                 activities: vec![Activity::Step(format!("Refused {}", asked(method)))],
                 replies: vec![decline(id, method)],
-                ..Read::default()
             },
             (Some(method), None) => self.notified(method, &line["params"]),
             (None, Some(id)) => match id.as_u64() {
@@ -492,11 +486,6 @@ impl Adapter for Codex {
             },
             (None, None) => Read::default(),
         }
-    }
-
-    // It asks before nothing: writes go through the server's own tools.
-    fn permit(&mut self, _request: &str, _refusal: Option<&str>) -> Vec<String> {
-        Vec::new()
     }
 
     fn interrupt(&mut self) -> Vec<String> {
@@ -781,7 +770,7 @@ mod tests {
             json!({ "method": "turn/started", "params": { "turn": { "id": "tu1" } } }),
             json!({ "method": "item/started", "params": { "item": {
                 "type": "mcpToolCall", "server": SERVER_NAME, "tool": "write",
-                "arguments": { "path": "areas/lamps/lamps.jsonl" } } } }),
+                "arguments": { "path": "assets/areas/lamps/lamps.jsonl" } } } }),
             json!({ "method": "item/completed", "params": { "item": {
                 "type": "agentMessage", "text": "Added a lamp.\n" } } }),
             json!({ "method": "thread/tokenUsage/updated", "params": { "tokenUsage": { "total": {
@@ -795,7 +784,7 @@ mod tests {
         assert_eq!(
             read,
             [
-                Activity::Step("Writing areas/lamps/lamps.jsonl".into()),
+                Activity::Step("Writing assets/areas/lamps/lamps.jsonl".into()),
                 Activity::Said("Added a lamp.".into()),
                 // 0.5M read afresh and 0.1M written.
                 Activity::Spend { tokens: 600_000 },

@@ -108,7 +108,7 @@ mod tests {
         let failed = |stderr| reason(stderr, Exit::Code(1));
         assert_eq!(
             failed(
-                "Building assets/app.jsonl\nerror: Nope 'a': unknown type\n\
+                "Building app.jsonl\nerror: Nope 'a': unknown type\n\
                  error: Shader 's': no file\nFailed after 0ms\nError: validation failed\n"
             ),
             "Nope 'a': unknown type\nShader 's': no file"

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 fn watch_dirs_of<'a>(paths: impl Iterator<Item = &'a str>, root: &Path) -> Vec<PathBuf> {
     let mut dirs: BTreeSet<PathBuf> = BTreeSet::new();
     for path in paths {
-        let path = concinnity_host::store::source::resolve(path, Some(root));
+        let path = concinnity_host::store::source::joined(path, Some(root));
         let parent = path.parent().unwrap_or_else(|| Path::new(""));
         dirs.insert(if parent.as_os_str().is_empty() {
             PathBuf::from(".")

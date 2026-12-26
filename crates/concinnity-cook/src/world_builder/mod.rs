@@ -5,6 +5,7 @@
 //! by the value rather than spelled as a string. The result is either a
 //! runnable [`World`] or a blob file, from the same declarations.
 
+use concinnity_host::store::source::Root;
 use std::path::{Path, PathBuf};
 
 use concinnity_core::platform::PlatformSet;
@@ -284,10 +285,10 @@ impl WorldBuilder {
         }
 
         // Paths resolve under the root the embedder named (`rooted_at`).
-        let root = self.root.clone();
+        let root = self.root().map(Root::at);
         let text = write_world_jsonl(&self.entries).map_err(WorldBuildError::Build)?;
-        let loaded: LoadedWorld = prepare_world(WorldSource::text(&text, root.as_deref()))?;
-        build_compiled(loaded.assets, root.as_deref(), self.targets)
+        let loaded: LoadedWorld = prepare_world(WorldSource::text(&text, root.as_ref()))?;
+        build_compiled(loaded.assets, root.as_ref(), self.targets)
     }
 }
 
