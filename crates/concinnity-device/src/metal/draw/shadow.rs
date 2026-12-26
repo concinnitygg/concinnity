@@ -185,6 +185,7 @@ impl MtlContext {
         else {
             return 0;
         };
+        self.diagnostics.content.shadow_view();
         enc.pushDebugGroup(&objc2_foundation::NSString::from_str(
             "shadow view indirect",
         ));

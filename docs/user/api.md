@@ -268,7 +268,7 @@ Report the resolved thread and memory budgets alongside the current resident set
 
 ### `profile`
 
-Report last-frame CPU time per system plus render draw-call, object, per-pass GPU timings, and the CPU's blocked-on-GPU time. Read-only.
+Report last-frame CPU time per system plus render draw-call, object, per-pass GPU timings, and the CPU's blocked-on-GPU time. `render.content` counts draws and triangles per kind of content, for the camera's view (`main`) and for the shadow maps (`shadow`, summed over `shadow_views`); `counted` is `pre-cull` for content handed to the GPU cull (an upper bound: what the cull kept is not counted) or `drawn` for draws the engine issued itself, and `triangles` is null where none are counted. `render.content` is null on a backend that does not count (WebGPU). Decals, SDF volumes, lines, sky and clouds are not listed, and reflection, probe and grass pre-pass redraws are not added. Read-only.
 
 ### `cull-status`
 

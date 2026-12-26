@@ -8,6 +8,9 @@ use concinnity_core::math::SaturatingFrom;
 
 use concinnity_core::fanout::FanOutTiming;
 
+mod content;
+pub use content::{ContentCount, ContentCounts, ContentKind, ContentView, CountStage};
+
 /// Maximum number of per-pass GPU timings tracked by [`RenderStats`]: one per
 /// render-graph `PassId`, which a compile-time assertion in
 /// `render::pass_timing` holds it to, with headroom for new passes. Unused
@@ -88,6 +91,9 @@ pub struct RenderStats {
     /// SSAO, TAA, bloom) issue a fixed handful of fullscreen draws and are not
     /// counted here -- `gpu_frame_us` still covers their GPU time.
     pub draw_calls: u32,
+    /// Draws and triangles per kind of content, the camera's view and the
+    /// shadow views apart. `None` on a backend that does not count them.
+    pub content: Option<ContentCounts>,
     /// Renderable objects in the scene this frame: static draw objects, every
     /// instanced-cluster instance, and skinned meshes.
     pub objects: u32,
@@ -230,6 +236,7 @@ impl Default for RenderStats {
     fn default() -> Self {
         Self {
             draw_calls: 0,
+            content: None,
             objects: 0,
             skinned_visible: 0,
             skinned_pool_free: 0,

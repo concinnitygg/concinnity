@@ -2640,7 +2640,7 @@ error screen uses. There is no per-glyph font fallback.
 | HUD              | Contents                                                                                                       |
 | ---------------- | -------------------------------------------------------------------------------------------------------------- |
 | Stat HUD         | Frame rate, GPU wait, VRAM, RAM, exposure, and display headroom chips; the first three follow a video setting. |
-| Debug HUD        | Pass timings, mouse, camera, and system chips; toggled with F1; active only in debug builds and dev sessions.  |
+| Debug HUD        | Pass timing, content count, mouse, camera and system chips; F1 toggles it; debug builds and dev sessions only. |
 | FPS counter      | A label updated once per second.                                                                               |
 | Loading overlay  | Backdrop and progress shown during scene changes; the world pauses while streaming continues.                  |
 
@@ -2953,6 +2953,30 @@ also its timing slot (Appendix A). Registering a pass and its timing name is one
 declaration, so a pass cannot exist without a slot. Timing-only identities time
 work recorded inside another node (the SSAO sub-steps, the reflection composite,
 the sky).
+
+**Content counts.** Each frame counts draws and triangles per kind of content
+(static meshes, planet tiles, instances, skinned meshes, grass, water, glass and
+particles), the camera's view apart from the shadow views. A kind is counted at
+one fixed point, and a count is never moved to the other:
+
+- _Before the cull_, for the kinds the GPU cull draws (static, planet tile,
+  instanced, skinned): the records handed to the cull at their active levels of
+  detail, tallied as they are packed. What the cull kept is known only on the
+  GPU and is not counted. Each shadow view culls every record, so the shadow
+  counts are one view's records times the views drawn that frame.
+- _As drawn_, for the kinds the CPU issues draws for: water and glass by their
+  indices, a particle emitter as its whole pool, and grass as draws alone, since
+  the GPU picks each draw's blades.
+
+Decals, SDF volumes, lines, the sky and clouds are not counted. Planar
+reflections, glass reflection layers, probe captures and the grass pre-pass draw
+content again without adding to its counts.
+
+Metal, DirectX 12 and Vulkan count the same way. WebGPU does not count, and its
+`RenderStats.content` stays `None`, so nothing shows a zero for it. The debug
+HUD's content chip and the `profile` verb show the counts with the point each
+was taken at (`pre-cull` or `drawn`); for `None` the chip reads
+`CONTENT not counted` and `profile` gives `content: null`.
 
 **Recording statistics.** Fan-out wall time, first-job latency, summed job time,
 and per-pass recording time.

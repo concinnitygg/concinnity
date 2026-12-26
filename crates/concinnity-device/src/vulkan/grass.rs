@@ -20,6 +20,7 @@
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::environment::planet::Rebase;
+use concinnity_engine::profile::ContentView;
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::environment::grass::bend::GRASS_BEND_WORDS;
 use concinnity_engine::render::environment::grass::frame::{
@@ -817,6 +818,7 @@ impl VkContext {
             draw();
         }
         self.inc_draw_calls(1);
+        self.content.grass_draws(ContentView::Shadow, 1);
     }
 
     // Encode the `Grass` node: place, cull and append this frame's blades.
@@ -922,6 +924,8 @@ impl VkContext {
                 ],
             );
         });
+        self.content
+            .grass_draws(ContentView::Main, u32::saturating_from(GRASS_REGION_COUNT));
     }
 
     // The draws both passes issue, one per region: a strip per visible blade,

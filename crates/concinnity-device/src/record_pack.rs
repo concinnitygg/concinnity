@@ -8,6 +8,7 @@ use std::cell::Cell;
 use concinnity_core::fanout::FanOut;
 use concinnity_core::fanout::{FanOutJudge, FanOutTiming};
 use concinnity_engine::gfx::render_types::{DrawObject, GpuObjectData};
+use concinnity_engine::profile::ContentCounts;
 use concinnity_engine::render::record_pack::{
     MAX_PACK_CHUNKS, PackChunk, PackView, StaticPack, chunk_count,
 };
@@ -25,6 +26,16 @@ pub(crate) use scene::{InstancedState, RecordSource, pack_scene_records};
 // even to slightly ahead, from ~0.5 ms (8k) it cuts the wait by a quarter.
 const MIN_FANOUT_WORK_NS: u64 = 300_000;
 
+/// What one pack of cull records reports.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct Packed {
+    /// How long the calling thread was held against the static draws' work.
+    pub(crate) timing: FanOutTiming,
+    /// The draws and triangles the records hand to the camera view's cull and
+    /// to one shadow view's.
+    pub(crate) counts: ContentCounts,
+}
+
 /// The render thread's record packer. Holds the fan-out judge's measurements
 /// across frames; scheduling never changes the bytes written.
 #[derive(Debug, Default)]
@@ -34,8 +45,9 @@ pub(crate) struct RecordPacker {
 
 impl RecordPacker {
     /// Pack `pack` for `view`, each draw's object record from `record`, and
-    /// report how long the calling thread was held against the work.
-    pub(crate) fn pack<F>(&self, pack: StaticPack<'_>, view: &PackView, record: &F) -> FanOutTiming
+    /// report how long the calling thread was held against the work and what
+    /// the records hand to the culls.
+    pub(crate) fn pack<F>(&self, pack: StaticPack<'_>, view: &PackView, record: &F) -> Packed
     where
         F: Fn(&DrawObject) -> GpuObjectData + Sync,
     {
@@ -50,14 +62,20 @@ impl RecordPacker {
         };
         let mut chunks: [Option<PackChunk<'_>>; MAX_PACK_CHUNKS] = Default::default();
         let used = pack.split(count, &mut chunks);
-        let timing = jobs.for_each_timed(&mut chunks[..used], |chunk| {
+        // Each chunk beside the counts its job leaves.
+        let mut jobs_in = chunks.map(|chunk| (chunk, ContentCounts::default()));
+        let timing = jobs.for_each_timed(&mut jobs_in[..used], |(chunk, counts)| {
             if let Some(chunk) = chunk.take() {
-                chunk.pack(view, record);
+                *counts = chunk.pack(view, record);
             }
         });
         judge.observe(records, used > 1, timing);
         self.judge.set(judge);
-        timing
+        let mut counts = ContentCounts::default();
+        for (_, chunk_counts) in &jobs_in[..used] {
+            counts.merge(chunk_counts);
+        }
+        Packed { timing, counts }
     }
 }
 

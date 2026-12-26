@@ -483,11 +483,15 @@ impl MtlContext {
         enc.set_fragment_texture(front.as_ref(), slots::GLASS_REFLECTION.index);
         enc.set_fragment_texture(back.as_ref(), slots::GLASS_REFLECTION_BACK.index);
 
+        let content = &self.diagnostics.content;
         for &i in order {
+            let water = matches!(draws[i].params, DrawParams::Water(_));
             encode_transparent_draw(&enc, &draws[i], &draws[i].pipeline);
+            content.transparent_draw(water, draws[i].index_count);
             if let Some(then) = &draws[i].then {
                 enc.set_pipeline(&then.pipeline);
                 draw_slice(&enc, &draws[i], then.index_count, then.index_offset_bytes);
+                content.transparent_draw(water, then.index_count);
             }
         }
 

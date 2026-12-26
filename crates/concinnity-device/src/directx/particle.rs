@@ -651,6 +651,9 @@ impl DxContext {
                 // SAFETY: the pipeline and every root argument the draw reads are bound above.
                 unsafe { cmd.DrawInstanced(4, emitter.record.max_particles, 0, 0) };
                 self.inc_draw_calls(1);
+                self.diagnostics
+                    .content
+                    .emitter_draw(emitter.record.max_particles);
             }
         }
     }

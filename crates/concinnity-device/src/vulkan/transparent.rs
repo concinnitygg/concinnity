@@ -2086,7 +2086,8 @@ impl VkContext {
                             .expect("the draw order only names live producers")
                             .pipeline(textured),
                     );
-                    self.draw_transparent_entry(transparent, &frame, kind, i, None);
+                    let drawn = self.draw_transparent_entry(transparent, &frame, kind, i, None);
+                    self.content.transparent_draw(false, drawn);
                     continue;
                 }
                 let p = transparent.producer(kind);
@@ -2097,7 +2098,15 @@ impl VkContext {
                     .flatten()
                 {
                     bind(draw.pipeline);
-                    self.draw_transparent_entry(transparent, &frame, kind, i, Some(draw.indices));
+                    let drawn = self.draw_transparent_entry(
+                        transparent,
+                        &frame,
+                        kind,
+                        i,
+                        Some(draw.indices),
+                    );
+                    self.content
+                        .transparent_draw(kind == Producer::Water, drawn);
                 }
             }
         });
@@ -2228,7 +2237,7 @@ impl VkContext {
     // Bind one draw-order entry's params set and geometry and draw it under the
     // bound pipeline. A mesh draws its DrawObject slice of the shared scene
     // buffers; a pane or water surface draws its record's own pair, `indices`
-    // of it or all of it.
+    // of it or all of it. Returns the indices drawn.
     fn draw_transparent_entry(
         &self,
         transparent: &TransparentResources,
@@ -2236,11 +2245,12 @@ impl VkContext {
         kind: Producer,
         i: usize,
         indices: Option<std::ops::Range<u32>>,
-    ) {
+    ) -> u32 {
         let rec = frame.rec;
+        let index_count;
         if kind == Producer::GlassMesh {
             let Some(meshes) = transparent.glass_mesh.as_ref() else {
-                return;
+                return 0;
             };
             let d = &frame.mesh_draws[i];
             // The mesh's params set matches set 1 of `frame.layout`.
@@ -2259,6 +2269,7 @@ impl VkContext {
                 vk::IndexType::UINT32,
             );
             rec.draw_indexed(d.index_count, 1, d.index_offset, d.base_vertex, 0);
+            index_count = d.index_count;
         } else {
             let r = &transparent.producer(kind).records[i];
             // The record's per-frame params set matches set 1 of `frame.layout`.
@@ -2273,9 +2284,11 @@ impl VkContext {
             rec.bind_vertex_buffers(0, &[vertex_buffer], &[0]);
             rec.bind_index_buffer(r.gpu.index_buffer.buffer(), 0, vk::IndexType::UINT16);
             let indices = indices.unwrap_or(0..r.gpu.index_count);
-            rec.draw_indexed(indices.end - indices.start, 1, indices.start, 0, 0);
+            index_count = indices.end - indices.start;
+            rec.draw_indexed(index_count, 1, indices.start, 0, 0);
         }
         self.inc_draw_calls(1);
+        index_count
     }
 }
 

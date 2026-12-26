@@ -10,7 +10,6 @@ mod streams;
 mod variants;
 mod view;
 
-#[cfg(test)]
 pub(crate) use draw::DrawArgsFlags;
 pub use draw::{
     DrawIndex, DrawObject, GpuDrawArgs, GpuObjectData, GpuTileMorph, InstancedCluster, LodSlice,

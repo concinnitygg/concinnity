@@ -446,6 +446,7 @@ impl VkContext {
             world_shader: world_programs.cloned(),
             frame_stats: Cell::default(),
             draw_calls_accum: std::sync::atomic::AtomicU32::default(),
+            content: crate::content_tally::ContentTally::default(),
             descriptors,
             instanced: crate::record_pack::InstancedState::new(world.instanced_clusters),
             geometry,

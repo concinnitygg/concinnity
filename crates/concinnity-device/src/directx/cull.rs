@@ -15,7 +15,7 @@
 //! object id) followed by `D3D12_DRAW_INDEXED_ARGUMENTS`, matching the command
 //! signature built by `create_cull_command_signature`. Mirrors src/metal/cull.rs.
 
-use concinnity_core::fanout::FanOutTiming;
+use crate::record_pack::Packed;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::cull_status::CullStatus;
 use concinnity_engine::gfx::frustum::{Frustum, Plane};
@@ -403,19 +403,20 @@ impl DxContext {
     // Pack ring slot `slot`'s object and draw-arg records, each draw's LOD picked
     // by distance from `cam_pos`. Static draws pack across the job pool when that
     // pays; the runtime reserve and skinned tail follow, and the instance tail only
-    // has its LOD patched. Returns the static packing time.
+    // has its LOD patched. Returns the static packing time and what the records
+    // hand to the culls.
     pub(in crate::directx) fn build_record_buffers(
         &self,
         slot: usize,
         cam_pos: [f32; 3],
         history: HistoryMode,
-    ) -> FanOutTiming {
+    ) -> Packed {
         use concinnity_engine::gfx::render_types::{GpuDrawArgs, GpuObjectData};
         let (Some(&objects), Some(&args)) = (
             self.cull.object_buffer_ptrs.get(slot),
             self.cull.draw_args_buffer_ptrs.get(slot),
         ) else {
-            return FanOutTiming::default();
+            return Packed::default();
         };
         let n_cull = self.state.draw.record_count();
         // SAFETY: both buffers were mapped at init with room for `draw.record_count()`
@@ -428,7 +429,7 @@ impl DxContext {
         let draw_args = unsafe { mapped_records::<GpuDrawArgs>(args, n_cull) };
         let (Some(records), Some(draw_args)) = (records, draw_args) else {
             tracing::error!("directx: cull record buffers are not mapped for {n_cull} records");
-            return FanOutTiming::default();
+            return Packed::default();
         };
         let source = crate::record_pack::RecordSource {
             state: &self.state,
@@ -438,7 +439,7 @@ impl DxContext {
             mesh_glass_active: self.mesh_glass_active(),
         };
         let lod_clusters = self.instanced.lod_clusters();
-        let packing = crate::record_pack::pack_scene_records(
+        let mut packed = crate::record_pack::pack_scene_records(
             &source,
             records,
             draw_args,
@@ -446,8 +447,9 @@ impl DxContext {
             history,
             lod_clusters,
         );
+        packed.counts.add_fixed_instances(&self.instanced.clusters);
         self.write_cull_variants(slot);
-        packing
+        packed
     }
 
     // Dispatch the main cull: test every object against the frustum, distance and

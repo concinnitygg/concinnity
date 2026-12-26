@@ -41,6 +41,7 @@ fn a_rendering_world_gets_the_debug_hud_its_chips_and_a_font() {
     let hud = world.query::<DebugHud>().next().expect("a debug HUD");
     let named = [
         hud.passes_label,
+        hud.content_label,
         hud.mouse_label,
         hud.camera_label,
         hud.sys_label,
@@ -48,7 +49,7 @@ fn a_rendering_world_gets_the_debug_hud_its_chips_and_a_font() {
     assert!(named.iter().all(Option::is_some), "every chip is named");
 
     let chips = labels(&world);
-    assert_eq!(chips.len(), 4);
+    assert_eq!(chips.len(), 5);
     // Every chip is one of the HUD's, drawn with the one baked face.
     let font = world.resource::<FontTable>().expect("a font table");
     assert_eq!(font.len(), 1);
@@ -86,8 +87,8 @@ fn an_authored_debug_hud_keeps_the_labels_it_names() {
     assert_eq!(world.query::<DebugHud>().count(), 1);
     let hud = world.query::<DebugHud>().next().unwrap();
     assert_eq!(hud.passes_label, Some(Ref::new(AssetId(7))));
-    // Only the three unset slots minted a chip.
-    assert_eq!(labels(&world).len(), 3);
+    // Only the four unset slots minted a chip.
+    assert_eq!(labels(&world).len(), 4);
 }
 
 // The stats strip is driven by menu toggles the runtime cannot see, so it is
@@ -104,8 +105,8 @@ fn a_stat_hud_is_completed_but_never_synthesized() {
     let hud = world.query::<StatHud>().next().unwrap();
     assert!(hud.fps_label.is_some() && hud.edr_label.is_some());
     assert!(hud.time_label.is_some() && hud.draws_label.is_some());
-    // Seventeen stat chips plus the debug HUD's four, all on one font.
-    assert_eq!(labels(&world).len(), 21);
+    // Seventeen stat chips plus the debug HUD's five, all on one font.
+    assert_eq!(labels(&world).len(), 22);
     assert_eq!(world.resource::<FontTable>().expect("fonts").len(), 1);
 }
 
@@ -372,6 +373,7 @@ fn the_debug_hud_chips_are_laid_out_down_the_top_right() {
         hud.camera_label,
         hud.sys_label,
         hud.passes_label,
+        hud.content_label,
     ]
     .into_iter()
     .flatten()

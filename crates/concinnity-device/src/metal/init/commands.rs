@@ -62,5 +62,6 @@ pub(super) fn build_diagnostics(gpu: &InitGpu<'_>) -> Diagnostics {
         gpu_done: Arc::new(Mutex::new(None)),
         gpu_span_end_ns: Arc::new(AtomicU64::new(0)),
         draw_calls_accum: AtomicU32::new(0),
+        content: crate::content_tally::ContentTally::default(),
     }
 }
