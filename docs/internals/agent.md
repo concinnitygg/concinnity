@@ -164,10 +164,12 @@ slash commands off. It also adds to its request, unasked, each file a message
 names with `@` and what git says of the folder it runs in, so its attachments
 are off and it is started in an empty folder among the run's files. Codex runs as `codex app-server`, with a
 thread started with a read-only sandbox, no approvals, no web search, its
-shell, apps, plugins, memories, skills and other features off, the user's own
-MCP servers turned off and only this one on. Its token reaches it as this
-server's `Authorization` header in the thread's settings, over its input,
-never on its command line, in a file or in its environment.
+shell, apps, plugins, memories, skills, agents of its own and other features
+off, the user's own MCP servers turned off and only this one on, with its
+tools approved ahead, since Codex otherwise refuses each call for want of an
+approval. Its token reaches it as this server's `Authorization` header in the
+thread's settings, over its input, never on its command line, in a file or in
+its environment.
 
 No agent is given another provider's keys: each provider names the
 environment variables its own sign-in reads (`keys`), and every other
