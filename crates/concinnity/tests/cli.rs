@@ -1319,6 +1319,103 @@ fn a_warm_build_of_generated_payloads_reproduces_the_cold_one() {
     assert_warm_build_reproduces_the_cold_one(&Project::with_app(GENERATED_APP));
 }
 
+// An app whose assets name each other by position in every way the cook bakes:
+// materials naming textures, a room and a skinned mesh naming those, props. It
+// also holds a mesh two shapes bake into, and a File whose path names no kind.
+const REFERENCES_APP: [&str; 18] = [
+    r#"["AppConfig",{"name":"References"}]"#,
+    r#"["Surface",{"$id":"first","look":"wood","resolution":64}]"#,
+    r#"["Surface",{"$id":"second","look":"stone","resolution":64}]"#,
+    r#"["Texture",{"$id":"brick_tex","generator":"brick","resolution":32}]"#,
+    r#"["Material",{"$id":"brick_mat","albedo":"brick_tex"}]"#,
+    r#"["Room",{"$id":"room","size":[16,20,3.5],"texture":"brick_tex"}]"#,
+    r#"["SkinnedMesh",{"$id":"body","source":"body.glb","material":"brick_mat"}]"#,
+    r#"["SkinnedMesh",{"$id":"npc","vertices":[{"pos":[0,0,0]},{"pos":[1,0,0]},{"pos":[0,1,0]}],"indices":[0,1,2],"skeleton":[{"name":"root","parent":-1}],"material":"second"}]"#,
+    r#"["BlockType",{"$id":"stone","uv_min":[0,0],"uv_max":[1,1]}]"#,
+    r#"["VoxelChunk",{"$id":"chunk","palette":["stone"],"dim":[1,1,1],"blocks":[0],"block_size":1.0}]"#,
+    r#"["ProceduralMesh",{"$id":"ball","generator":"sphere","radius":1.0,"segments":16}]"#,
+    r#"["Prop",{"$id":"ball_prop","mesh":"ball","material":"second"}]"#,
+    r#"["Prop",{"$id":"chunk_prop","mesh":"chunk","material":"brick_mat"}]"#,
+    r#"["File",{"$id":"rock","path":"rock","kind":"obj"}]"#,
+    r#"["Prop",{"$id":"rock_prop","mesh":"rock","material":"brick_mat"}]"#,
+    r#"["SkinnedMesh",{"$id":"hero","source":"body.glb","material":"brick_mat","capsule":{"half_height":0.9,"radius":0.35}}]"#,
+    r#"["CharacterShape",{"$id":"tall","target":"hero","bake":true,"proportions":[{"joint":"tip","length":0.25}]}]"#,
+    r#"["CharacterShape",{"$id":"broad","target":"hero","bake":true,"proportions":[{"joint":"root","scale":1.2}]}]"#,
+];
+
+// The File's contents, with its last corner at `x`.
+fn rock_obj(x: f32) -> String {
+    format!("v 0 0 0\nv 1 0 0\nv {x} 1 0\nf 1 2 3\n")
+}
+
+// Every reference bakes to a position in the world, which adding, removing or
+// moving another asset shifts. A cook over a cache from before such an edit has
+// to write what a cook with no cache does, and still replay the payloads the
+// edit left alone.
+#[test]
+fn a_cook_after_an_edit_matches_a_clean_one_byte_for_byte() {
+    let app = REFERENCES_APP.map(String::from).to_vec();
+    let mut removed = app.clone();
+    removed.remove(1);
+    let mut added = app.clone();
+    added.insert(
+        1,
+        r#"["Texture",{"$id":"extra_tex","generator":"checker","resolution":32}]"#.to_string(),
+    );
+    let mut reordered = app.clone();
+    reordered.swap(1, 3);
+    reordered.swap(4, 9);
+    let mut edited = app.clone();
+    edited[8] = r#"["BlockType",{"$id":"stone","uv_min":[0,0],"uv_max":[0.5,0.5]}]"#.to_string();
+    let mut reshaped = app.clone();
+    reshaped[17] = reshaped[17].replace("1.2", "1.4");
+    assert_ne!(reshaped, app);
+    let refiled = app.clone();
+
+    std::thread::scope(|scope| {
+        for (edit, after) in [
+            ("removed", removed),
+            ("added", added),
+            ("reordered", reordered),
+            ("edited", edited),
+            ("reshaped", reshaped),
+            ("refiled", refiled),
+        ] {
+            let before = app.join("\n");
+            scope.spawn(move || {
+                let project = Project::with_app(&before);
+                project.write_asset("body.glb", &skinned_morph_glb(SKINNED_MORPH_GLTF));
+                project.write_asset("rock", rock_obj(0.0).as_bytes());
+                expect_ok(&project.cn(&["cook"]), "first cook");
+                let first = project.blob();
+
+                project.write("assets/app.jsonl", &after.join("\n"));
+                if edit == "refiled" {
+                    project.write_asset("rock", rock_obj(0.5).as_bytes());
+                }
+                let second = project.cn(&["cook"]);
+                expect_ok(&second, edit);
+                assert!(
+                    compile_step(&second).contains("cached"),
+                    "{edit}: the second cook should replay what the edit left alone: {}",
+                    stderr(&second)
+                );
+                let over_cache = project.blob();
+                assert!(first != over_cache, "{edit}: the edit changes the world");
+
+                std::fs::remove_dir_all(project.outputs().join("cache")).expect("drop the cache");
+                let clean = project.cn(&["cook"]);
+                expect_ok(&clean, edit);
+                assert!(!compile_step(&clean).contains("cached"), "{edit}: clean");
+                assert!(
+                    over_cache == project.blob(),
+                    "{edit}: the second cook differs from a clean one"
+                );
+            });
+        }
+    });
+}
+
 // The second cook replays the import's expansion from the build cache, and has
 // to warn about what it leaves out all the same.
 #[test]

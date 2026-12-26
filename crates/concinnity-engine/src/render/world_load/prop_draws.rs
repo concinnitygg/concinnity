@@ -1,6 +1,7 @@
 //! The static draw list: every prop and instanced prop baked into draw
 //! objects, with each prop entity given its draw slots and init world matrix.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use hashbrown::HashMap;
 
@@ -37,11 +38,15 @@ pub struct PropDrawInputs<'a> {
 /// Build the draw list, attach a `RenderHandle` and `GlobalTransform` to every
 /// prop entity, and (under a `PickIndex`, the editor's opt-in) refill
 /// `pick_candidates`. Drains `InstancedProp`: every instance becomes a baked draw.
+///
+/// # Errors
+///
+/// Returns an error if a placement references an asset that is missing.
 pub fn assemble_prop_draws(
     ctx: &mut PipelineContext<'_>,
     inputs: PropDrawInputs<'_>,
     pick_candidates: &mut Vec<PickCandidate>,
-) -> Option<DrawListData> {
+) -> Result<DrawListData, String> {
     // Drained before taking prop references because a drain shifts the column.
     let (instanced_ids, instanced_props): (Vec<Option<AssetId>>, Vec<InstancedProp>) =
         ctx.drain_with_ids::<InstancedProp>().into_iter().unzip();
@@ -99,7 +104,7 @@ pub fn assemble_prop_draws(
             });
         }
     }
-    Some(data)
+    Ok(data)
 }
 
 // The box around the cluster of each instanced prop with an asset id. A prop with no mesh or no

@@ -42,7 +42,8 @@ that phase. Its name must not collide with a table entry.
    each `Prop` into per-instance components and drains the `Prop` column.
 4. Each system's `init`, with `init_first` entries going first. A system
    caches what it needs from the blob here; the blob's payloads are released
-   right after.
+   right after. An `init` that cannot go on inserts a `StartFailure`, which
+   ends the start with its error before the next system's `init`.
 5. Schedule construction: edges are checked and the declared access is
    grouped into waves.
 

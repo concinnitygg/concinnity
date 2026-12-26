@@ -14,17 +14,6 @@ impl BuildAsset for Material {
         compile_material_data(args, ctx.all_assets)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
-
-    // The Shader's `params` say which slot each of the material's names fills.
-    fn dependency_args(args: &Value, ctx: &BuildCtx<'_>) -> Vec<Value> {
-        if args.get("params").is_none() {
-            return Vec::new();
-        }
-        material_params::shader_of(args, ctx.all_assets)
-            .map(|shader| serde_json::json!({"params": material_params::names(&shader.args)}))
-            .into_iter()
-            .collect()
-    }
 }
 
 // Bake a Material into its resource `data_bytes`: resolve its texture references
@@ -51,9 +40,9 @@ mod tests {
     use serde_json::json;
 
     // Two Shaders listing the same names in another order bake one material to
-    // different bytes, so they key it apart too.
+    // different bytes.
     #[test]
-    fn a_material_bakes_and_caches_by_its_shaders_order() {
+    fn a_material_bakes_by_its_shaders_order() {
         let shader = |names: Value| {
             let args = json!({"fragment": "x.hlsl", "params": names});
             [asset("neon", RegisteredType::Shader, args)]
@@ -63,15 +52,11 @@ mod tests {
             let ctx = BuildCtx::new("sign", PlatformSet::single(Platform::Metal), None, assets);
             let bytes = Material::compile_payload(&args, &ctx).unwrap();
             let material: Material = postcard::from_bytes(&bytes).unwrap();
-            (
-                material.params.slots(),
-                Material::dependency_args(&args, &ctx),
-            )
+            material.params.slots()
         };
-        let (glow_first, key) = bake(&shader(json!(["glow", "speed"])));
-        let (speed_first, other_key) = bake(&shader(json!(["speed", "glow"])));
+        let glow_first = bake(&shader(json!(["glow", "speed"])));
+        let speed_first = bake(&shader(json!(["speed", "glow"])));
         assert_eq!(glow_first[..3], [2.0, 3.0, 0.0]);
         assert_eq!(speed_first[..3], [3.0, 2.0, 0.0]);
-        assert_ne!(key, other_key);
     }
 }

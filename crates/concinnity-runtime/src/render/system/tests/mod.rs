@@ -299,13 +299,21 @@ fn configured_scene(title: &str, graphics: GraphicsConfig) -> WorldBuilder {
 
 // Run the same pre-init pass World::start performs (Prop decomposition),
 // then GraphicsSystem init with the injected hooks. A successful init parks
-// the built backend in the world's `ActiveRenderBackend` slot.
+// the built backend in the world's `ActiveRenderBackend` slot, and any other
+// leaves the start its cause.
 fn init_graphics(world: &mut World, hooks: TestHooks) -> GraphicsSystem {
     let mut gs = GraphicsSystem::new(None);
     gs.test_hooks = Some(hooks);
     let mut ctx = world.context();
     concinnity_engine::ecs::decompose::run(&mut ctx);
     concinnity_engine::ecs::System::init(&mut gs, &mut ctx);
+    assert_eq!(
+        world
+            .resource::<concinnity_engine::ecs::StartFailure>()
+            .is_some(),
+        gs.failed,
+        "a failed init, and only that, ends the start"
+    );
     gs
 }
 

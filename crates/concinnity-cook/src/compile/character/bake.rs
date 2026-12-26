@@ -4,6 +4,8 @@
 // capsule follows, and the shape asset is consumed. The mesh that comes out
 // is a plain SkinnedMesh with no shape work left for the runtime.
 
+use std::collections::HashMap;
+
 use concinnity_core::math::vec3;
 use concinnity_engine::components::{
     CharacterCapsule, CharacterShape, MorphDelta, SkeletonJoint, SkinnedMesh, cook,
@@ -24,8 +26,8 @@ pub(crate) struct BakeReport {
 }
 
 // What a bake scaled its target's capsule by. Read off the pre-bake bind pose,
-// which a stored payload no longer carries, so it is recorded beside that
-// payload and replayed with it.
+// which a stored payload no longer carries, so each bake's is recorded beside
+// that payload and replayed with it.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CapsuleScale {
     // Factor applied to the authored half-height.
@@ -35,16 +37,17 @@ pub(crate) struct CapsuleScale {
 }
 
 // The payload cache's standing on one bake target. `replayed` is the capsule
-// scaling a previous build recorded, present exactly when this build replays
-// that build's payload; `key` is where this build records its own.
+// scalings a previous build recorded, one per bake in the order they ran,
+// present exactly when this build replays that build's payload; `key` is where
+// this build records its own.
 pub(crate) struct TargetCache {
     pub key: String,
-    pub replayed: Option<CapsuleScale>,
+    pub replayed: Option<Vec<CapsuleScale>>,
 }
 
-// Record a bake's capsule scaling beside its target's cached payload.
-fn store_capsule_scale(payload_key: &str, scale: CapsuleScale) {
-    if let Ok(bytes) = postcard::to_allocvec(&scale) {
+// Record a target's capsule scalings beside its cached payload.
+fn store_capsule_scales(payload_key: &str, scales: &[CapsuleScale]) {
+    if let Ok(bytes) = postcard::to_allocvec(scales) {
         crate::cache::store(
             crate::cache::CacheEntryKind::Payload,
             &crate::cache::bake_key(payload_key),
@@ -53,9 +56,9 @@ fn store_capsule_scale(payload_key: &str, scale: CapsuleScale) {
     }
 }
 
-// The capsule scaling recorded beside `payload_key`, when the entry is present
+// The capsule scalings recorded beside `payload_key`, when the entry is present
 // and readable.
-pub(crate) fn load_capsule_scale(payload_key: &str) -> Option<CapsuleScale> {
+pub(crate) fn load_capsule_scales(payload_key: &str) -> Option<Vec<CapsuleScale>> {
     let bytes = crate::cache::load(
         crate::cache::CacheEntryKind::Payload,
         &crate::cache::bake_key(payload_key),
@@ -168,15 +171,17 @@ fn is_baking(a: &WorldJsonlAsset) -> bool {
         && a.args.get("bake").and_then(serde_json::Value::as_bool) == Some(true)
 }
 
-// The args of the baking shape that targets `mesh`, if one does.
-pub(crate) fn baking_shape_args(
-    assets: &[WorldJsonlAsset],
+// The args of every baking shape that targets `mesh`, in world order, which
+// their bakes depend on.
+pub(crate) fn baking_shape_args<'a>(
+    assets: &'a [WorldJsonlAsset],
     mesh: &str,
-) -> Option<serde_json::Value> {
+) -> Vec<&'a serde_json::Value> {
     assets
         .iter()
-        .find(|a| is_baking(a) && a.args.get("target").and_then(|v| v.as_str()) == Some(mesh))
-        .map(|a| a.args.clone())
+        .filter(|a| is_baking(a) && a.args.get("target").and_then(|v| v.as_str()) == Some(mesh))
+        .map(|a| &a.args)
+        .collect()
 }
 
 // Apply every `bake: true` CharacterShape to its target and drop the shape. A
@@ -193,6 +198,8 @@ pub(crate) fn bake_shapes(
         .filter(|(_, a)| is_baking(a))
         .map(|(i, _)| i)
         .collect();
+    // Each target's capsule scalings so far, one per shape baked into it.
+    let mut scales: HashMap<String, Vec<CapsuleScale>> = HashMap::new();
     for &i in baked.iter().rev() {
         let name = assets[i].id.clone();
         let shape = CharacterShape {
@@ -238,12 +245,16 @@ pub(crate) fn bake_shapes(
                 ))
             })
         };
+        let applied = scales.entry(target.clone()).or_default();
         if mesh.vertices.is_empty() {
-            let scale = cache(&target).and_then(|c| c.replayed).ok_or_else(|| {
-                invalid(format!(
-                    "Asset '{name}': bake target '{target}' has no geometry to bake"
-                ))
-            })?;
+            let scale = cache(&target)
+                .and_then(|c| c.replayed?.get(applied.len()).copied())
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "Asset '{name}': bake target '{target}' has no geometry to bake"
+                    ))
+                })?;
+            applied.push(scale);
             if let Some(c) = &mut mesh.capsule {
                 scale_capsule(c, scale);
                 args.insert("capsule".into(), encode(serde_json::to_value(c))?);
@@ -253,8 +264,9 @@ pub(crate) fn bake_shapes(
             continue;
         }
         let report = bake(&shape, &mut mesh, &mut joints);
+        applied.push(report.capsule_scale);
         if let Some(entry) = cache(&target) {
-            store_capsule_scale(&entry.key, report.capsule_scale);
+            store_capsule_scales(&entry.key, applied);
         }
         args.insert(
             "vertices".into(),
@@ -548,12 +560,12 @@ mod tests {
                 args: shape_args.clone(),
             },
         ];
-        assert_eq!(baking_shape_args(&assets, "body"), Some(shape_args));
-        assert_eq!(baking_shape_args(&assets, "other"), None);
+        assert_eq!(baking_shape_args(&assets, "body"), [&shape_args]);
+        assert_eq!(baking_shape_args(&assets, "other").len(), 0);
         bake_shapes(&mut assets, |name| {
             (name == "body").then(|| TargetCache {
                 key: "body-key".into(),
-                replayed: Some(report.capsule_scale),
+                replayed: Some(vec![report.capsule_scale]),
             })
         })
         .expect("bake");

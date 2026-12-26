@@ -18,7 +18,7 @@ pub(super) fn hit_cache(name: &str) -> std::collections::HashMap<String, MeshCac
         MeshCacheEntry {
             key: "k".to_string(),
             bytes: Some(vec![1, 2, 3]),
-            capsule_scale: None,
+            capsule_scales: None,
         },
     );
     m

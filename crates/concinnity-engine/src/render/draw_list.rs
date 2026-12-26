@@ -265,16 +265,20 @@ pub struct MeshSourceMeta {
 /// remaining geometry producers (`ProceduralMesh`, `VoxelChunk`, mesh-kind File) are
 /// still components and are decoded after it, in the same fixed block order cook
 /// assigned handles, so `geometry[h]` is the source cook gave handle `h`.
-/// Returns None if any payload is missing or malformed. Also returns a
+/// Also returns a
 /// handle-keyed source-meta map for file-backed Mesh declarations, read from
 /// the `MeshSources` catalog when `capture_sources` is set (a development
 /// loop), and the asset id -> handle map for the still-component producers.
+///
+/// # Errors
+///
+/// Returns an error naming the mesh whose payload is missing or malformed.
 pub fn load_mesh_geometry(
     ctx: &mut PipelineContext<'_>,
     deferred: &DeferredMeshSources,
     blob_disk_backed: bool,
     capture_sources: bool,
-) -> Option<MeshGeometry> {
+) -> Result<MeshGeometry, String> {
     let mesh_table = ctx.resource::<MeshTable>().cloned().unwrap_or_default();
     let mut mesh_sources: hashbrown::HashMap<usize, MeshSourceMeta> = hashbrown::HashMap::new();
     if capture_sources && let Some(sources) = ctx.resource::<crate::resource::MeshSources>() {
@@ -308,10 +312,9 @@ pub fn load_mesh_geometry(
         .unwrap_or_default();
     for (id, _) in &baked_meshes {
         if id.is_none_or(|id| baked_payloads.get(id).is_none()) {
-            tracing::error!(
-                "graphics: ProceduralMesh {id:?} was baked at start but left no payload"
-            );
-            return None;
+            return Err(format!(
+                "ProceduralMesh {id:?} was baked at start but left no payload"
+            ));
         }
     }
     let voxel_chunks = ctx.drain_with_ids::<VoxelChunk>();
@@ -338,13 +341,16 @@ pub fn load_mesh_geometry(
     // Mesh block first: each resource-table entry lands at its own handle.
     for (handle, entry) in mesh_table.0.iter().enumerate() {
         let Some(locator) = &entry.payload else {
-            tracing::error!(
-                "graphics: Mesh handle {} has no compiled payload; did the build succeed?",
-                handle
-            );
-            return None;
+            return Err(format!(
+                "Mesh handle {handle} has no compiled payload; did the build succeed?"
+            ));
         };
-        sink.push(ctx, locator, deferred.resource_bounds(handle), "Mesh")?;
+        sink.push(
+            ctx,
+            locator,
+            deferred.resource_bounds(handle),
+            &format!("Mesh handle {handle}"),
+        )?;
     }
 
     sink.push_components(
@@ -379,7 +385,7 @@ pub fn load_mesh_geometry(
         ..
     } = sink;
 
-    Some(MeshGeometry {
+    Ok(MeshGeometry {
         meshes: geometry,
         sources: mesh_sources,
         component_handles,
@@ -387,36 +393,28 @@ pub fn load_mesh_geometry(
     })
 }
 
-// Decode one compiled mesh payload, logging a malformed one under `label`.
-fn decode_loaded(bytes: &[u8], label: &str) -> Option<LoadedMesh> {
-    match mesh_payload::deserialize_with_lods(bytes) {
-        Ok((vertices, indices, lod_alternates)) => Some(LoadedMesh {
-            vertices,
-            indices,
-            lod_alternates,
-            bounds: None,
-            counts: None,
-        }),
-        Err(e) => {
-            tracing::error!("graphics: malformed {label} payload: {e}");
-            None
-        }
-    }
+// Decode one compiled mesh payload, whose failure names `label`.
+fn decode_loaded(bytes: &[u8], label: &str) -> Result<LoadedMesh, String> {
+    let (vertices, indices, lod_alternates) = mesh_payload::deserialize_with_lods(bytes)
+        .map_err(|e| format!("malformed {label} payload: {e}"))?;
+    Ok(LoadedMesh {
+        vertices,
+        indices,
+        lod_alternates,
+        bounds: None,
+        counts: None,
+    })
 }
 
-// Read the payload behind `locator`, logging a failed read under `label`.
+// Read the payload behind `locator`, whose failure names `label`.
 fn read_payload(
     ctx: &mut PipelineContext<'_>,
     locator: &PayloadLocator,
     label: &str,
-) -> Option<Vec<u8>> {
-    match ctx.read_payload(locator) {
-        Ok(bytes) => Some(bytes.to_vec()),
-        Err(e) => {
-            tracing::error!("graphics: failed to read {label} payload: {e}");
-            None
-        }
-    }
+) -> Result<Vec<u8>, String> {
+    ctx.read_payload(locator)
+        .map(<[u8]>::to_vec)
+        .map_err(|e| format!("failed to read {label} payload: {e}"))
 }
 
 // The dense geometry table `load_mesh_geometry` fills in handle order, plus the
@@ -450,7 +448,7 @@ impl<'a> MeshSink<'a> {
         locator: &PayloadLocator,
         bounds: Option<([f32; 3], [f32; 3])>,
         label: &str,
-    ) -> Option<usize> {
+    ) -> Result<usize, String> {
         let handle = self.geometry.len();
         let mesh = match bounds {
             None => decode_loaded(&read_payload(ctx, locator, label)?, label)?,
@@ -481,7 +479,7 @@ impl<'a> MeshSink<'a> {
             }
         };
         self.geometry.push(mesh);
-        Some(handle)
+        Ok(handle)
     }
 
     // Push one component-backed mesh block, recording each asset id against its
@@ -492,56 +490,44 @@ impl<'a> MeshSink<'a> {
         ctx: &mut PipelineContext<'_>,
         label: &str,
         items: impl Iterator<Item = (Option<AssetId>, Option<&'m PayloadLocator>)>,
-    ) -> Option<()> {
+    ) -> Result<(), String> {
         for (i, (id, locator)) in items.enumerate() {
             let (Some(id), Some(locator)) = (id, locator) else {
-                tracing::error!("graphics: {label}[{i}] {id:?} has no compiled payload");
-                return None;
+                return Err(format!("{label}[{i}] {id:?} has no compiled payload"));
             };
             let bounds = self.deferred.def_bounds(id, self.geometry.len());
-            let handle = self.push(ctx, locator, bounds, label)?;
+            let handle = self.push(ctx, locator, bounds, &format!("{label} {id}"))?;
             self.component_handles.insert(id, handle);
         }
-        Some(())
+        Ok(())
     }
 }
 
 /// Decode all Room mesh payloads and collect blob indices for the release step.
-/// Returns None if any payload is missing or malformed (error already logged).
-pub fn load_room_geometry(ctx: &mut PipelineContext<'_>) -> Option<(Vec<RoomGeometry>, Vec<u32>)> {
+///
+/// # Errors
+///
+/// Returns an error naming the room whose payload is missing or malformed.
+pub fn load_room_geometry(
+    ctx: &mut PipelineContext<'_>,
+) -> Result<(Vec<RoomGeometry>, Vec<u32>), String> {
     let rooms = ctx.drain_with_ids::<Room>();
     let mut room_geometry: Vec<RoomGeometry> = Vec::new();
     let mut blob_indices: Vec<u32> = Vec::new();
 
     for (i, (id, room)) in rooms.into_iter().enumerate() {
-        let locator = if let Some(l) = &room.locator {
-            l.clone()
-        } else {
-            tracing::error!(
-                "graphics: Room[{}] {:?} has no compiled payload; did the build succeed?",
-                i,
-                id
-            );
-            return None;
+        let label = format!("Room[{i}] {id:?}");
+        let Some(locator) = room.locator.clone() else {
+            return Err(format!(
+                "{label} has no compiled payload; did the build succeed?"
+            ));
         };
         blob_indices.push(locator.blob_index);
-        let bytes = match ctx.read_payload(&locator) {
-            Ok(b) => b.to_vec(),
-            Err(e) => {
-                tracing::error!("graphics: failed to read Room {:?} payload: {}", id, e);
-                return None;
-            }
-        };
-        match mesh_payload::deserialize_with_lods(&bytes) {
-            Ok((verts, idxs, alternates)) => room_geometry.push((room, verts, idxs, alternates)),
-            Err(e) => {
-                tracing::error!("graphics: malformed Room payload: {}", e);
-                return None;
-            }
-        }
+        let mesh = decode_loaded(&read_payload(ctx, &locator, &label)?, &label)?;
+        room_geometry.push((room, mesh.vertices, mesh.indices, mesh.lod_alternates));
     }
 
-    Some((room_geometry, blob_indices))
+    Ok((room_geometry, blob_indices))
 }
 
 /// The read-only scene lookup tables consumed by [`build_draw_list`]: the
@@ -575,8 +561,11 @@ pub struct DrawListInputs<'a> {
 /// scene geometry (props, rooms, terrains). A mesh nothing places draws
 /// nothing. Also returns the per-prop draw-index table for runtime model-matrix
 /// updates and the GPU-instanced cluster list (one entry per `InstancedProp`).
-/// Returns None if any referenced asset is missing (error already logged).
-pub fn build_draw_list(inputs: DrawListInputs<'_>) -> Option<DrawListData> {
+///
+/// # Errors
+///
+/// Returns an error naming the reference to an asset that is missing.
+pub fn build_draw_list(inputs: DrawListInputs<'_>) -> Result<DrawListData, String> {
     let mut builder = DrawListBuilder {
         inputs,
         out: DrawListData {
@@ -597,7 +586,7 @@ pub fn build_draw_list(inputs: DrawListInputs<'_>) -> Option<DrawListData> {
     builder.append_instanced_props()?;
     builder.append_rooms();
     builder.append_terrains()?;
-    Some(builder.out)
+    Ok(builder.out)
 }
 
 // The draw list under construction, appended to in scene order: props,
@@ -643,7 +632,11 @@ impl DrawListBuilder<'_> {
 
     // One placed item: a draw object per sub-mesh of its model, or one for its
     // single mesh, plus its draw-index and local-bounds table entries.
-    fn append_prop(&mut self, item: &RenderableItem, model_mat: [[f32; 4]; 4]) -> Option<()> {
+    fn append_prop(
+        &mut self,
+        item: &RenderableItem,
+        model_mat: [[f32; 4]; 4],
+    ) -> Result<(), String> {
         let single = [SubMeshRef {
             mesh: item.mesh,
             material: item.material,
@@ -651,12 +644,10 @@ impl DrawListBuilder<'_> {
         let parts = match item.model {
             Some(model_id) => {
                 let Some(submeshes) = self.inputs.model_map.get(&model_id) else {
-                    tracing::error!(
-                        "graphics: Prop {:?} references unknown model {}; add a Model asset with that id",
-                        item.asset_id,
-                        model_id
-                    );
-                    return None;
+                    return Err(format!(
+                        "Prop {:?} references unknown model {}; add a Model asset with that id",
+                        item.asset_id, model_id
+                    ));
                 };
                 submeshes.as_slice()
             }
@@ -689,7 +680,7 @@ impl DrawListBuilder<'_> {
         } else {
             UNCULLED_BB
         });
-        Some(())
+        Ok(())
     }
 
     // One draw object of a placed item, returning its slot and its mesh's local
@@ -699,34 +690,28 @@ impl DrawListBuilder<'_> {
         item: &RenderableItem,
         part: &SubMeshRef,
         model: [[f32; 4]; 4],
-    ) -> Option<(DrawIndex, Aabb)> {
+    ) -> Result<(DrawIndex, Aabb), String> {
         let Some(mesh_handle) = part.mesh.map(MeshHandle::index) else {
-            tracing::error!(
-                "graphics: Prop {:?} (model {:?}) has a part with no mesh",
-                item.asset_id,
-                item.model
-            );
-            return None;
+            return Err(format!(
+                "Prop {:?} (model {:?}) has a part with no mesh",
+                item.asset_id, item.model
+            ));
         };
         let Some(mesh) = self.append_mesh(mesh_handle) else {
-            tracing::error!(
-                "graphics: Prop {:?} (model {:?}) references out-of-range mesh handle {}; add a Mesh or ProceduralMesh asset with that name",
-                item.asset_id,
-                item.model,
-                mesh_handle
-            );
-            return None;
+            return Err(format!(
+                "Prop {:?} (model {:?}) references out-of-range mesh handle {}; add a Mesh or ProceduralMesh asset with that name",
+                item.asset_id, item.model, mesh_handle
+            ));
         };
         let material = match resolve_material_slots(part.material, self.inputs.material_map) {
             Ok(entry) => entry,
             Err(mat_id) => {
-                tracing::error!(
-                    "graphics: Prop {:?} (model {:?}) references unknown material {}; add a Material asset with that id",
+                return Err(format!(
+                    "Prop {:?} (model {:?}) references unknown material {}; add a Material asset with that id",
                     item.asset_id,
                     item.model,
                     mat_id.index()
-                );
-                return None;
+                ));
             }
         };
         let (bb_min, bb_max, local_bounds) = culled_bounds(mesh.local_min, mesh.local_max, model);
@@ -759,14 +744,14 @@ impl DrawListBuilder<'_> {
             cull_distance: item.cull_distance,
             lod_alternates: mesh.lod_alternates,
         });
-        Some((slot, (mesh.local_min, mesh.local_max)))
+        Ok((slot, (mesh.local_min, mesh.local_max)))
     }
 
     // InstancedProp -> one GPU-instanced cluster per InstancedProp.
     // The cluster mesh is appended once; per-instance model matrices are
     // resolved up front and uploaded to the GPU each frame. The cluster's
     // union AABB is used as a single frustum-cull test for the whole batch.
-    fn append_instanced_props(&mut self) -> Option<()> {
+    fn append_instanced_props(&mut self) -> Result<(), String> {
         let DrawListInputs {
             instanced_props,
             material_map,
@@ -781,22 +766,18 @@ impl DrawListBuilder<'_> {
             // picks its slice by camera distance in its cull record (see
             // `lod::for_each_instance_lod`).
             let Some(mesh) = self.append_mesh(mesh_handle) else {
-                tracing::error!(
-                    "graphics: InstancedProp[{}] references out-of-range mesh handle {}",
-                    cluster,
-                    mesh_handle
-                );
-                return None;
+                return Err(format!(
+                    "InstancedProp[{cluster}] references out-of-range mesh handle {mesh_handle}"
+                ));
             };
             let mat_entry = match resolve_material_slots(inst.material, material_map) {
                 Ok(entry) => entry,
                 Err(mat_id) => {
-                    tracing::error!(
-                        "graphics: InstancedProp[{}] references unknown material {}",
+                    return Err(format!(
+                        "InstancedProp[{}] references unknown material {}",
                         cluster,
                         mat_id.index()
-                    );
-                    return None;
+                    ));
                 }
             };
 
@@ -836,7 +817,7 @@ impl DrawListBuilder<'_> {
                 lod_alternates: mesh.lod_alternates,
             });
         }
-        Some(())
+        Ok(())
     }
 
     // Room components at the world origin, never culled since they enclose the
@@ -894,7 +875,7 @@ impl DrawListBuilder<'_> {
         }
     }
 
-    fn append_terrains(&mut self) -> Option<()> {
+    fn append_terrains(&mut self) -> Result<(), String> {
         for terrain in self.inputs.terrains {
             let material = match resolve_material_slots(
                 terrain.terrain.material,
@@ -902,11 +883,10 @@ impl DrawListBuilder<'_> {
             ) {
                 Ok(entry) => entry,
                 Err(mat_id) => {
-                    tracing::error!(
-                        "graphics: a Terrain references unknown material {}; add a Material asset with that id",
+                    return Err(format!(
+                        "a Terrain references unknown material {}; add a Material asset with that id",
                         mat_id.index()
-                    );
-                    return None;
+                    ));
                 }
             };
             crate::render::environment::terrain::append_terrain_draws(
@@ -917,7 +897,7 @@ impl DrawListBuilder<'_> {
                 &mut self.out.draw_objects,
             );
         }
-        Some(())
+        Ok(())
     }
 }
 
@@ -1395,15 +1375,14 @@ mod tests {
         assert_eq!(draw_objects[0].normal_map_slot, NO_NORMAL_MAP_SLOT);
     }
 
-    // Every missing-reference branch returns None (the error is logged and the
-    // build aborts) rather than emitting a partial draw list.
+    // Every missing reference is an error rather than a partial draw list.
     #[test]
-    fn build_draw_list_returns_none_on_missing_references() {
+    fn build_draw_list_refuses_missing_references() {
         let mesh = || vec![unit_quad_mesh()];
-        let none = |inputs: DrawListInputs<'_>| build_draw_list(inputs).is_none();
+        let refused = |inputs: DrawListInputs<'_>| build_draw_list(inputs).is_err();
 
         // Model referenced by an item but absent from the model_map.
-        assert!(none(DrawListInputs {
+        assert!(refused(DrawListInputs {
             items: &[model_item(AssetId(1))],
             instanced_props: &[],
             world_mats: &[IDENTITY4],
@@ -1424,7 +1403,7 @@ mod tests {
                 material: None,
             }],
         );
-        assert!(none(DrawListInputs {
+        assert!(refused(DrawListInputs {
             items: &[model_item(AssetId(1))],
             instanced_props: &[],
             world_mats: &[IDENTITY4],
@@ -1445,7 +1424,7 @@ mod tests {
                 material: None,
             }],
         );
-        assert!(none(DrawListInputs {
+        assert!(refused(DrawListInputs {
             items: &[model_item(AssetId(1))],
             instanced_props: &[],
             world_mats: &[IDENTITY4],
@@ -1466,7 +1445,7 @@ mod tests {
                 material: Some(MaterialHandle::new(404)),
             }],
         );
-        assert!(none(DrawListInputs {
+        assert!(refused(DrawListInputs {
             items: &[model_item(AssetId(1))],
             instanced_props: &[],
             world_mats: &[IDENTITY4],
@@ -1479,7 +1458,7 @@ mod tests {
         }));
 
         // Single-mesh item whose mesh id has no geometry.
-        assert!(none(DrawListInputs {
+        assert!(refused(DrawListInputs {
             items: &[mesh_item(AssetId(999))],
             instanced_props: &[],
             world_mats: &[IDENTITY4],
@@ -1494,7 +1473,7 @@ mod tests {
         // Single-mesh item referencing a material absent from the material_map.
         let mut item_bad_mat = mesh_item(AssetId(0));
         item_bad_mat.material = Some(MaterialHandle::new(404));
-        assert!(none(DrawListInputs {
+        assert!(refused(DrawListInputs {
             items: &[item_bad_mat],
             instanced_props: &[],
             world_mats: &[IDENTITY4],
@@ -1513,7 +1492,7 @@ mod tests {
             cull_distance: 0.0,
             instances: vec![InstanceTransform::default()],
         };
-        assert!(none(DrawListInputs {
+        assert!(refused(DrawListInputs {
             items: &[],
             instanced_props: &[inst_bad_mesh],
             world_mats: &[],
@@ -1532,7 +1511,7 @@ mod tests {
             cull_distance: 0.0,
             instances: vec![InstanceTransform::default()],
         };
-        assert!(none(DrawListInputs {
+        assert!(refused(DrawListInputs {
             items: &[],
             instanced_props: &[inst_bad_mat],
             world_mats: &[],
@@ -1758,7 +1737,7 @@ mod tests {
     // A mesh baked at start whose payload never reached the map aborts the
     // load, the way a missing compiled payload does.
     #[test]
-    fn load_mesh_geometry_baked_mesh_without_a_payload_returns_none() {
+    fn load_mesh_geometry_refuses_a_baked_mesh_without_a_payload() {
         let mut b = BlobWorld::new();
         b.push_identified(
             AssetId(3),
@@ -1773,31 +1752,32 @@ mod tests {
         let mut world = b.seal();
         let mut ctx = world.context();
         assert!(
-            load_mesh_geometry(&mut ctx, &DeferredMeshSources::default(), false, false).is_none()
+            load_mesh_geometry(&mut ctx, &DeferredMeshSources::default(), false, false).is_err()
         );
     }
 
     // A Mesh with no compiled payload aborts the whole load.
     #[test]
-    fn load_mesh_geometry_missing_locator_returns_none() {
+    fn load_mesh_geometry_refuses_a_missing_locator() {
         let mut world = with_mesh_table(BlobWorld::new().seal(), vec![None]);
         let mut ctx = world.context();
         assert!(
-            load_mesh_geometry(&mut ctx, &DeferredMeshSources::default(), false, false).is_none()
+            load_mesh_geometry(&mut ctx, &DeferredMeshSources::default(), false, false).is_err()
         );
     }
 
     // A malformed payload (too short to hold its declared vertices) aborts.
     #[test]
-    fn load_mesh_geometry_malformed_payload_returns_none() {
+    fn load_mesh_geometry_names_the_mesh_of_a_malformed_payload() {
         let mut b = BlobWorld::new();
         // Claims one vertex but carries no vertex bytes.
         let loc = b.payload(&1u32.to_le_bytes());
         let mut world = with_mesh_table(b.seal(), vec![Some(loc)]);
         let mut ctx = world.context();
-        assert!(
-            load_mesh_geometry(&mut ctx, &DeferredMeshSources::default(), false, false).is_none()
-        );
+        let error = load_mesh_geometry(&mut ctx, &DeferredMeshSources::default(), false, false)
+            .err()
+            .expect("refused");
+        assert!(error.contains("Mesh handle 0"), "{error}");
     }
 
     // An empty world (no mesh sources at all) still succeeds with empty maps.
@@ -1828,7 +1808,7 @@ mod tests {
     // Bytes too short to hold their declared vertices do not decode.
     #[test]
     fn decode_loaded_rejects_a_truncated_payload() {
-        assert!(decode_loaded(&1u32.to_le_bytes(), "Mesh").is_none());
+        assert!(decode_loaded(&1u32.to_le_bytes(), "Mesh").is_err());
     }
 
     // A deferred push against a disk-backed blob keeps only the locator, since
@@ -1845,7 +1825,7 @@ mod tests {
         let bounds = ([-1.0; 3], [1.0; 3]);
 
         let mut sink = MeshSink::new(&deferred, true);
-        assert_eq!(sink.push(&mut ctx, &loc, Some(bounds), "Mesh"), Some(0));
+        assert_eq!(sink.push(&mut ctx, &loc, Some(bounds), "Mesh"), Ok(0));
 
         let seed = sink.deferred_payloads.get(&0).expect("seed captured");
         assert!(seed.bytes.is_none(), "a disk-backed seed re-reads the blob");
@@ -1891,12 +1871,12 @@ mod tests {
 
     // A Room with no compiled payload aborts the load.
     #[test]
-    fn load_room_geometry_missing_locator_returns_none() {
+    fn load_room_geometry_refuses_a_missing_locator() {
         let mut b = BlobWorld::new();
         b.push(test_room(None));
         let mut world = b.seal();
         let mut ctx = world.context();
-        assert!(load_room_geometry(&mut ctx).is_none());
+        assert!(load_room_geometry(&mut ctx).is_err());
     }
 
     #[test]

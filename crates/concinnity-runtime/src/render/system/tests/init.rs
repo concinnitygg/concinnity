@@ -628,3 +628,28 @@ fn a_shader_payload_that_does_not_decode_fails_the_build() {
     let gs = init_graphics(&mut world, hooks);
     assert!(gs.failed);
 }
+
+// A live reload hands the running backend to a world whose cooked data does not
+// decode. The start ends there, before physics inits without what graphics
+// makes, with the cause named and the backend still there for the world that
+// ran.
+#[test]
+fn a_world_that_does_not_decode_ends_its_start_and_leaves_the_backend_on_gpu() {
+    let _lease = concinnity_testing::gpu_lease();
+    let mut b = scene_builder();
+    let bad = b.payload(b"not-a-texture");
+    b.texture_records[0].payload = Some(bad);
+    b.push(concinnity_engine::components::PhysicsConfig::default());
+    let mut world = b.build();
+    world.insert_resource(backend::render_mode::RenderMode::Rendered);
+    let (_state, backend) = backend::recording::recording_backend();
+    world.insert_resource(crate::live_edit::PendingBackend::new(Box::new(backend)));
+
+    let error = world
+        .start(crate::lend::SYSTEMS)
+        .expect_err("the world cannot draw")
+        .to_string();
+    assert!(error.contains("Texture handle 0"), "{error}");
+    let pending = world.remove_resource::<crate::live_edit::PendingBackend>();
+    assert!(pending.is_some_and(|p| p.into_backend().is_some()));
+}

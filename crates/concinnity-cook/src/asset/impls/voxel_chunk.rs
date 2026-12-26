@@ -1,20 +1,38 @@
 use concinnity_engine::components::VoxelChunk;
 
 use crate::authoring::registry::RegisteredType;
+use crate::authoring::world::WorldJsonlAsset;
+
+// The args of the BlockType named `name`, among the world's assets.
+fn block_type_args<'a>(assets: &'a [WorldJsonlAsset], name: &str) -> Option<&'a serde_json::Value> {
+    assets
+        .iter()
+        .find(|a| a.asset_type == RegisteredType::BlockType && a.id == name)
+        .map(|a| &a.args)
+}
 
 impl crate::asset::BuildAsset for VoxelChunk {
     fn compile_payload(
         args: &serde_json::Value,
         ctx: &crate::asset::BuildCtx<'_>,
     ) -> std::io::Result<Vec<u8>> {
-        let palette_lookup = |bt_name: &str| {
-            ctx.all_assets
-                .iter()
-                .find(|a| a.asset_type == RegisteredType::BlockType && a.id == bt_name)
-                .map(|a| a.args.clone())
-        };
-        crate::compile::geometry::compile_voxel_chunk_payload(args, palette_lookup)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+        crate::compile::geometry::compile_voxel_chunk_payload(args, |name| {
+            block_type_args(ctx.all_assets, name).cloned()
+        })
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    }
+
+    // The block types the palette names give each face its color and UVs.
+    fn dependency_args(
+        args: &serde_json::Value,
+        ctx: &crate::asset::BuildCtx<'_>,
+    ) -> Vec<serde_json::Value> {
+        let palette = args.get("palette").and_then(|v| v.as_array());
+        palette
+            .into_iter()
+            .flatten()
+            .filter_map(|v| block_type_args(ctx.all_assets, v.as_str()?).cloned())
+            .collect()
     }
 }
 
@@ -53,6 +71,24 @@ mod tests {
         })
         .unwrap();
         assert_eq!(payload, expected);
+    }
+
+    // Editing a block type the palette names has to miss the chunk's cache.
+    #[test]
+    fn a_chunk_depends_on_the_block_types_its_palette_names() {
+        let assets = [block_type("dirt"), block_type("stone")];
+        let ctx = BuildCtx::new(
+            "chunk",
+            concinnity_core::platform::PlatformSet::single(
+                concinnity_core::platform::Platform::Metal,
+            ),
+            None,
+            &assets,
+        );
+        assert_eq!(
+            VoxelChunk::dependency_args(&args(), &ctx),
+            [assets[1].args.clone()]
+        );
     }
 
     #[test]

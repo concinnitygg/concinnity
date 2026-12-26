@@ -20,7 +20,6 @@ use crate::app::budget::main_thread_role;
 use crate::app::render_mode;
 use crate::app::startup_error::StartupError;
 use crate::lend::SYSTEMS;
-use crate::render::system::RenderInitFailure;
 use concinnity_core::platform::Platform;
 use concinnity_engine::input::mailbox::InputMailbox;
 use concinnity_engine::launch::{LaunchArgs, LaunchRequest};
@@ -295,15 +294,9 @@ impl Runtime {
             concinnity_device::release_gpu();
         }
         self.world.insert_resource(mode);
-        self.world.start(SYSTEMS)?;
+        // Set first, since a start that fails part way cannot be run again.
         self.status = RuntimeStatus::Started;
-        // A world that resolved to a windowed run and then could not build one
-        // has a GPU that refused, not a machine without one. Report it rather
-        // than leaving the loop to spin over a renderer that draws nothing.
-        if let Some(failure) = self.world.remove_resource::<RenderInitFailure>() {
-            return Err(WorldError::RenderUnavailable(failure.0));
-        }
-        Ok(())
+        self.world.start(SYSTEMS)
     }
 
     /// How this world runs: with a window and a renderer, or with neither.

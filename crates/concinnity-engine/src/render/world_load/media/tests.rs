@@ -7,9 +7,9 @@ use alloc::vec;
 fn a_world_without_the_media_loads_without_it() {
     let mut world = World::new();
     let mut ctx = world.context();
-    assert_eq!(environment_map_payload(&mut ctx), Some(None));
-    assert_eq!(color_lut_payload(&mut ctx), Some(None));
-    assert_eq!(environment_background(&ctx), Some(true));
+    assert_eq!(environment_map_payload(&mut ctx), Ok(None));
+    assert_eq!(color_lut_payload(&mut ctx), Ok(None));
+    assert_eq!(environment_background(&ctx), Ok(true));
 }
 
 // A baked payload is read from the entry itself; only the first declaration
@@ -23,7 +23,7 @@ fn the_first_baked_payload_is_the_one_read() {
     ]));
     assert_eq!(
         color_lut_payload(&mut world.context()),
-        Some(Some(vec![1, 2, 3]))
+        Ok(Some(vec![1, 2, 3]))
     );
 }
 
@@ -32,7 +32,7 @@ fn the_first_baked_payload_is_the_one_read() {
 fn an_entry_without_a_payload_reads_none() {
     let mut world = World::new();
     world.insert_resource(EnvironmentMapTable(vec![ResourceEntry::default()]));
-    assert_eq!(environment_map_payload(&mut world.context()), Some(None));
+    assert_eq!(environment_map_payload(&mut world.context()), Ok(None));
 }
 
 // Sprites and story stages share the pool: each texture once, in handle order.

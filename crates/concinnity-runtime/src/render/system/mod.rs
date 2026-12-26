@@ -5,9 +5,9 @@
 use crate::render::streaming::loaders::StreamWorkers;
 use concinnity_engine::components::Background;
 use concinnity_engine::ecs::Parked;
-use concinnity_engine::ecs::{PipelineContext, StepResult, System, World};
+use concinnity_engine::ecs::{PipelineContext, StartFailure, StepResult, System, World};
+use concinnity_engine::error::WorldError;
 use concinnity_engine::render::backend::RenderBackend;
-use concinnity_engine::render::backend::error::RenderError;
 use concinnity_engine::render::backend::render_mode::RenderMode;
 use concinnity_engine::render::frame::extract::FrameExtractor;
 use concinnity_engine::render::frame::outcome::FrameCounter;
@@ -36,14 +36,6 @@ pub(crate) fn reach(slot: &mut Option<OwnedBackend>) -> Option<&mut (dyn RenderB
         .and_then(ThreadBound::get_mut)
         .map(Box::as_mut)
 }
-
-/// Why the renderer could not be built, left by `GraphicsSystem`'s init for
-/// `Runtime::start` to pick up and report.
-///
-/// Only a world that already resolved to a windowed run can leave one, so this
-/// always means a GPU that refused. A machine with no GPU never builds the
-/// system that publishes it.
-pub(crate) struct RenderInitFailure(pub RenderError);
 
 /// Drives the render backend: builds it at init, submits a frame per step.
 pub(crate) struct GraphicsSystem {
@@ -218,8 +210,12 @@ impl System for GraphicsSystem {
     }
 
     fn init(&mut self, ctx: &mut PipelineContext<'_>) {
-        if self.try_init(ctx).is_none() {
+        if let Err(error) = self.try_init(ctx) {
+            tracing::error!("GraphicsSystem: {error}");
             self.failed = true;
+            // Ends `World::start`: the run already resolved to a windowed one,
+            // so this is a failure rather than a machine with no GPU.
+            ctx.insert_resource(StartFailure(WorldError::RenderUnavailable(error)));
         }
     }
 

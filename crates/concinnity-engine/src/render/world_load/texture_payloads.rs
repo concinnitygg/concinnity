@@ -2,6 +2,8 @@
 //! streamer re-decodes after init.
 
 use alloc::collections::BTreeSet;
+use alloc::format;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use hashbrown::HashSet;
@@ -31,13 +33,17 @@ pub struct TextureSlotSkips<'a> {
 }
 
 /// Decode every texture slot. A skipped slot enters the pool as a 1x1
-/// placeholder. `None` when a payload cannot be read or decoded.
+/// placeholder.
+///
+/// # Errors
+///
+/// Returns an error naming the texture whose payload cannot be read or decoded.
 pub fn decode_texture_payloads(
     ctx: &mut PipelineContext<'_>,
     locators: &[PayloadLocator],
     skips: TextureSlotSkips<'_>,
     blob_disk_backed: bool,
-) -> Option<TexturePayloads> {
+) -> Result<TexturePayloads, String> {
     let mut images = Vec::with_capacity(locators.len());
     let mut payloads = Vec::new();
     for (slot, locator) in locators.iter().enumerate() {
@@ -51,26 +57,20 @@ pub fn decode_texture_payloads(
         let deferred = skips.deferred.contains(&slot);
         let needs_bytes = !deferred || !blob_disk_backed;
         let bytes = if needs_bytes {
-            match ctx.read_payload(locator) {
-                Ok(b) => Some(b.to_vec()),
-                Err(e) => {
-                    tracing::error!("failed to read texture payload: {}", e);
-                    return None;
-                }
-            }
+            let bytes = ctx
+                .read_payload(locator)
+                .map_err(|e| format!("failed to read Texture handle {slot} payload: {e}"))?;
+            Some(bytes.to_vec())
         } else {
             None
         };
         if deferred {
             images.push(TextureImage::rgba8(1, 1, vec![0, 0, 0, 255]));
         } else {
-            match texture::deserialize(bytes.as_deref().unwrap_or_default()) {
-                Ok(t) => images.push(t),
-                Err(e) => {
-                    tracing::error!("malformed texture payload: {}", e);
-                    return None;
-                }
-            }
+            images.push(
+                texture::deserialize(bytes.as_deref().unwrap_or_default())
+                    .map_err(|e| format!("malformed Texture handle {slot} payload: {e}"))?,
+            );
         }
         if !blob_disk_backed && let Some(bytes) = bytes {
             payloads.push(bytes);
@@ -82,7 +82,7 @@ pub fn decode_texture_payloads(
             skips.deferred.len()
         );
     }
-    Some(TexturePayloads { images, payloads })
+    Ok(TexturePayloads { images, payloads })
 }
 
 #[cfg(test)]

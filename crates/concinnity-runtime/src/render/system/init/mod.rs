@@ -13,6 +13,7 @@ use concinnity_engine::gfx::render_types::{
     CanopyRange, DrawIndex, DrawObject, FarFieldTint, InstancedCluster,
 };
 use concinnity_engine::protocol::OverlayImages;
+use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::config::apply::{ApplyPlan, LiveChanges, apply_plan};
 use concinnity_engine::render::environment::grass::CanopyField;
 use concinnity_engine::render::frame::queues::ActiveDeviceCaps;
@@ -29,7 +30,7 @@ use concinnity_host::store::blob::BlobLayout;
 use super::backend_handoff::RuntimeHandoff;
 use super::skinned_templates::SkinnedUpload;
 use super::streaming::StreamingSetup;
-use super::{FrameCounter, GraphicsSystem, RenderInitFailure, flow, maps};
+use super::{FrameCounter, GraphicsSystem, flow, maps};
 use crate::live_edit::hot_reload_sources::{
     HotReloadSources, procedural_mesh_snapshot, resolve_sdf_fields,
 };
@@ -330,7 +331,7 @@ impl GraphicsSystem {
         ctx: &mut PipelineContext<'_>,
         world: &WorldPayloads,
         streaming_config: Option<&StreamingConfig>,
-    ) -> Option<SceneDraws> {
+    ) -> Result<SceneDraws, String> {
         // A geometry-less world (e.g. text-only) is valid: the backend is
         // initialized with empty geometry buffers and only the text path runs.
         let data = assemble_prop_draws(
@@ -376,7 +377,7 @@ impl GraphicsSystem {
             config: streaming_config,
         });
 
-        Some(SceneDraws {
+        Ok(SceneDraws {
             vertices: all_vertices,
             indices: all_indices,
             draw_objects,
@@ -413,27 +414,16 @@ impl GraphicsSystem {
         fx
     }
 
-    // Build the backend and keep it, or leave the cause where `Runtime::start`
-    // reads it: the run already resolved to a windowed one, so this machine has a
-    // GPU that refused rather than no GPU at all, and the failure must reach the
-    // caller instead of a loop that draws nothing.
+    // Build the backend and keep it.
     fn install_backend(
         &mut self,
         ctx: &mut PipelineContext<'_>,
         inputs: BackendInputs<'_>,
-    ) -> Option<()> {
+    ) -> RenderResult<()> {
         let init = backend_inputs::assemble(ctx, inputs);
-        match self.build_backend(ctx, init) {
-            Ok(backend) => {
-                self.backend = Some(concinnity_host::thread::ThreadBound::new(backend));
-                Some(())
-            }
-            Err(e) => {
-                tracing::error!("GraphicsSystem: backend build failed: {e}");
-                ctx.insert_resource(RenderInitFailure(e));
-                None
-            }
-        }
+        let backend = self.build_backend(ctx, init)?;
+        self.backend = Some(concinnity_host::thread::ThreadBound::new(backend));
+        Ok(())
     }
 
     // Take from the built backend what the rest of the world reads off it, and
@@ -488,7 +478,7 @@ impl GraphicsSystem {
         ctx: &mut PipelineContext<'_>,
         skinned: &mut SkinnedAssembly,
         dev_loop: bool,
-    ) -> Option<()> {
+    ) -> RenderResult<()> {
         if dev_loop {
             ctx.insert_resource(live_preview::skinned::SkinnedRoom::reserving(
                 skinned.morphs.clone(),
@@ -502,12 +492,10 @@ impl GraphicsSystem {
         };
         let templates = core::mem::take(&mut skinned.templates);
         self.install_skinned_templates(ctx, upload, templates)
-            .map_err(|e| tracing::error!("GraphicsSystem: skinned upload failed: {e}"))
-            .ok()
     }
 
-    // Run init, marking the system failed when any step of it fails.
-    pub(super) fn try_init(&mut self, ctx: &mut PipelineContext<'_>) -> Option<()> {
+    // Run init. Every step returns why it failed, for `init` to report.
+    pub(super) fn try_init(&mut self, ctx: &mut PipelineContext<'_>) -> RenderResult<()> {
         let launch = ctx.resource::<LaunchRequest>().cloned().unwrap_or_default();
         let persisted = ctx
             .resource::<concinnity_engine::settings::StoredSettings>()
@@ -525,19 +513,23 @@ impl GraphicsSystem {
         // A development loop gathers the file-backed source maps the hot-reload
         // watcher consumes, and leaves room for what live edits may add.
         let dev_loop = launch.dev_loop;
-        let mut world = self.decode_world(
-            ctx,
-            WorldLoad {
-                streaming: config.streaming.is_some(),
-                capture_sources: dev_loop,
-                blob_layout: blob_layout.as_ref(),
-            },
-        )?;
+        let mut world = self
+            .decode_world(
+                ctx,
+                WorldLoad {
+                    streaming: config.streaming.is_some(),
+                    capture_sources: dev_loop,
+                    blob_layout: blob_layout.as_ref(),
+                },
+            )
+            .map_err(|e| unusable_data(&e))?;
         if dev_loop {
             compose::reserve_materials(ctx, &mut world);
         }
 
-        let mut draws = self.assemble_draws(ctx, &world, config.streaming.as_ref())?;
+        let mut draws = self
+            .assemble_draws(ctx, &world, config.streaming.as_ref())
+            .map_err(|e| unusable_data(&e))?;
         let fx = self.take_effects(ctx, &world, chunks.planet.as_ref(), &config.quality_ceiling);
         let planet_far_field = planet_far_field(&fx);
         let fog = fx.fog;
@@ -615,6 +607,11 @@ impl GraphicsSystem {
         );
         compose::log_ready(&settings, &counts);
         ctx.insert_resource(SettingsSlot::new(settings));
-        Some(())
+        Ok(())
     }
+}
+
+// The failure of a world whose cooked data cannot be drawn from.
+fn unusable_data(cause: &str) -> RenderError {
+    RenderError::Other(format!("decoding the world's render data: {cause}"))
 }
