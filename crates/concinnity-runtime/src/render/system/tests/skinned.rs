@@ -1,7 +1,7 @@
 use super::*;
 use concinnity_engine::blob::ResourceRecord;
 use concinnity_engine::components::{CharacterCapsule, SkinnedMesh};
-use concinnity_engine::ecs::ResourceKind;
+use concinnity_engine::ecs::{ResourceKind, StartFailure};
 use concinnity_engine::render::frame::queues::ActiveRenderQueues;
 use concinnity_engine::simulation::animation::skinned_mesh_map::SkinnedMeshNameIndex;
 
@@ -33,6 +33,14 @@ fn morph_target_upload_failure_fails_init() {
         let gs = init_graphics(&mut world, hooks);
 
         assert_eq!(gs.failed, failing);
+        let reported = world
+            .remove_resource::<StartFailure>()
+            .map(|failure| failure.0.to_string());
+        assert_eq!(
+            reported.is_some_and(|e| e.contains("morph buffer rejected")),
+            failing,
+            "the start reports the cause"
+        );
         let s = lock(&state);
         assert!(s.saw(&Call::UploadSkinnedMorphs), "{:?}", s.calls);
     }

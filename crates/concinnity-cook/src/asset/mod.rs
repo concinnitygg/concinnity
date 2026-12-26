@@ -67,6 +67,11 @@ impl<'a> BuildCtx<'a> {
 
 // An asset that compiles to a binary payload at build time.
 pub(crate) trait BuildAsset {
+    // The asset's payload, or its record's data for a `data` type. A payload is
+    // cached, so it holds nothing its cache key misses: an asset reference in it
+    // does not resolve to this world's, and what it reads of `ctx.name` or
+    // `ctx.all_assets` goes in `dependency_args`. References belong in the
+    // record's data, which every build bakes.
     fn compile_payload(args: &serde_json::Value, ctx: &BuildCtx<'_>) -> std::io::Result<Vec<u8>>;
 
     // The part of the compile target the payload depends on, or `None` when
@@ -81,9 +86,10 @@ pub(crate) trait BuildAsset {
         SourceFiles::Extra(Vec::new())
     }
 
-    // The args of the other assets this asset's `compile_payload` reads, such
-    // as a texture it decodes. The cache key folds each in, with the files its
-    // args name, so editing one invalidates this asset's cached payload too.
+    // What this asset's `compile_payload` reads of the world besides its own
+    // args, such as the args of a texture it decodes. The cache key folds each
+    // in, with the files it names, so editing one invalidates this asset's
+    // cached payload too.
     fn dependency_args(_args: &serde_json::Value, _ctx: &BuildCtx<'_>) -> Vec<serde_json::Value> {
         Vec::new()
     }
@@ -145,7 +151,7 @@ fn cache_inputs_of<T: BuildAsset>(args: &serde_json::Value, ctx: &BuildCtx<'_>) 
 pub(crate) struct CacheInputs {
     pub sources: SourceFiles,
     pub(crate) target: Option<String>,
-    // The args of the other assets the compile reads.
+    // What the compile reads of the world besides the asset's args.
     pub(crate) dependencies: Vec<serde_json::Value>,
 }
 

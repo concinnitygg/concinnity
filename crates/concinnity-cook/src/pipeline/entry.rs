@@ -275,7 +275,7 @@ fn compile_world(
             .get(name)
             .map(|e| crate::compile::character::bake::TargetCache {
                 key: e.key.clone(),
-                replayed: e.capsule_scale,
+                replayed: e.capsule_scales.clone(),
             })
     })?;
 

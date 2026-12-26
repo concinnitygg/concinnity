@@ -6,14 +6,16 @@ use concinnity_engine::blob::{BlobAssetDef, ResourceRecord};
 use concinnity_engine::blob::{MeshBoundsRecord, SceneGroup};
 use concinnity_engine::components::FileKind;
 use concinnity_engine::resource::TextureRole;
-use concinnity_host::thread::asset_id;
+use concinnity_host::thread::asset_id::{self, BuildScope, BuildTables};
 use rayon::prelude::*;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::desugar::is_built;
 use super::partition::ResourceJob;
 use super::progress::{BuildStage, Progress, StageProgress};
+use crate::asset::{BuildAssetEntry, BuildCtx};
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::world::WorldJsonlAsset;
 use crate::blob::PayloadPacker;
@@ -35,9 +37,10 @@ fn job_resource_kind(rt: RegisteredType) -> concinnity_engine::ecs::ResourceKind
 pub(in crate::pipeline) struct MeshCacheEntry {
     pub(in crate::pipeline) key: String,
     pub(in crate::pipeline) bytes: Option<Vec<u8>>,
-    // The capsule scaling recorded when the payload was compiled, for a target
-    // a `bake: true` shape claims. `Some` exactly when `bytes` is.
-    pub(in crate::pipeline) capsule_scale: Option<crate::compile::character::bake::CapsuleScale>,
+    // The capsule scaling of each bake recorded when the payload was compiled,
+    // for a target `bake: true` shapes claim. `Some` exactly when `bytes` is.
+    pub(in crate::pipeline) capsule_scales:
+        Option<Vec<crate::compile::character::bake::CapsuleScale>>,
 }
 
 // Hash the pre-desugar args and any referenced source file (`.glb` or `.fbx`) of
@@ -63,30 +66,31 @@ pub(in crate::pipeline) fn probe_mesh_payload_cache(
             RegisteredType::Mesh | RegisteredType::SkinnedMesh => asset.asset_type,
             _ => continue,
         };
-        let ctx = crate::asset::BuildCtx::new(asset.id.as_str(), targets, root, &empty);
+        let ctx = BuildCtx::new(asset.id.as_str(), targets, root, &empty);
         let discriminant = RESOURCE_CACHE_DISC_BASE + job_resource_kind(rt) as u8;
         let Some(build) = rt.build_asset() else {
             continue;
         };
         let inputs = (build.cache_inputs)(&asset.args, &ctx);
-        // A shape baked into the mesh changes its payload as much as the
-        // source does, so its args join the key.
-        let shape = crate::compile::character::bake::baking_shape_args(assets, &asset.id);
-        let keyed = match &shape {
-            Some(shape) => serde_json::json!({"mesh": asset.args, "baked_shape": shape}),
-            None => asset.args.clone(),
+        // Every shape baked into the mesh changes its payload as much as the
+        // source does, so their args join the key.
+        let shapes = crate::compile::character::bake::baking_shape_args(assets, &asset.id);
+        let baked = !shapes.is_empty();
+        let keyed = if baked {
+            serde_json::json!({"mesh": asset.args, "baked_shapes": shapes})
+        } else {
+            asset.args.clone()
         };
         let key = crate::cache::payload_key(discriminant, &keyed, &ctx, &inputs);
         let mut bytes = crate::cache::load(PAYLOAD, &key);
-        // That bake also scaled the capsule, by a factor drawn from the
+        // Each bake also scaled the capsule, by a factor drawn from the
         // pre-bake bind pose the payload replaces. Without the companion entry
-        // holding it the bake cannot be replayed, so the payload counts as a
+        // holding them the bakes cannot be replayed, so the payload counts as a
         // miss and the import runs again rather than the capsule going wrong.
-        let capsule_scale = shape
-            .is_some()
-            .then(|| crate::compile::character::bake::load_capsule_scale(&key))
+        let capsule_scales = baked
+            .then(|| crate::compile::character::bake::load_capsule_scales(&key))
             .flatten();
-        if shape.is_some() && capsule_scale.is_none() {
+        if baked && capsule_scales.is_none() {
             bytes = None;
         }
         out.insert(
@@ -94,7 +98,7 @@ pub(in crate::pipeline) fn probe_mesh_payload_cache(
             MeshCacheEntry {
                 key,
                 bytes,
-                capsule_scale,
+                capsule_scales,
             },
         );
     }
@@ -223,10 +227,9 @@ pub(in crate::pipeline) fn compile_and_pack_payloads(
     // Compile component and resource payloads in parallel. Jobs are independent and
     // the cache is content-addressed, and each collect keeps job order.
     let cache_hits = AtomicUsize::new(0);
-    let stage = progress.stage(
-        BuildStage::Compile,
-        u32::saturating_from(jobs.len() + resource_jobs.len()),
-    );
+    let data_jobs = resource_jobs.iter().filter(|(_, rt, _)| rt.is_data());
+    let payload_count = jobs.len() + resource_jobs.len() - data_jobs.count();
+    let stage = progress.stage(BuildStage::Compile, u32::saturating_from(payload_count));
     let texture_roles = super::texture_roles::texture_roles(assets);
     let shared = CompileShared {
         assets,
@@ -237,6 +240,7 @@ pub(in crate::pipeline) fn compile_and_pack_payloads(
         stage: &stage,
         cache_hits: &cache_hits,
         texture_roles: &texture_roles,
+        tables: &asset_id::current_tables(),
     };
     let (pending, resource_pending) = super::build_pool::build_pool()?.install(|| {
         rayon::join(
@@ -256,7 +260,7 @@ pub(in crate::pipeline) fn compile_and_pack_payloads(
     let (pending, resource_pending) = (pending?, resource_pending?);
 
     let cache_hits = cache_hits.into_inner();
-    let cache_misses = pending.len() + resource_pending.len() - cache_hits;
+    let cache_misses = payload_count - cache_hits;
 
     // Ownership of each payload, precomputed so the packing loops below can
     // mutate `named` freely. Resource jobs and `resource_pending` are
@@ -407,6 +411,20 @@ struct CompileShared<'a> {
     cache_hits: &'a AtomicUsize,
     // Every texture that is not a scene texture, by role (see `texture_roles`).
     texture_roles: &'a std::collections::HashMap<String, TextureRole>,
+    // The build's own tables, which a record's data resolves references through.
+    tables: &'a Arc<BuildTables>,
+}
+
+// Compile a payload for the cache. A name resolves to its position in the
+// world, which another asset's edit moves and no cache key covers, so the
+// compile gets throwaway tables: its bytes cannot depend on the world's.
+fn compile_cacheable(
+    build: &BuildAssetEntry,
+    args: &serde_json::Value,
+    ctx: &BuildCtx<'_>,
+) -> std::io::Result<Vec<u8>> {
+    let _throwaway = BuildScope::fresh();
+    (build.compile)(args, ctx)
 }
 
 // Compile one component payload, or serve it from the probe or the payload
@@ -423,8 +441,7 @@ fn compile_component(
     // partitioned out).
     let asset_args = &shared.assets[shared.named_src[*idx]].args;
 
-    let ctx =
-        crate::asset::BuildCtx::new(name.as_str(), shared.targets, shared.root, shared.assets);
+    let ctx = BuildCtx::new(name.as_str(), shared.targets, shared.root, shared.assets);
     let build = ct.build_asset().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -447,7 +464,7 @@ fn compile_component(
         if let Some(bytes) = &entry.bytes {
             return reused(bytes.clone());
         }
-        let compiled_bytes = (build.compile)(asset_args, &ctx)?;
+        let compiled_bytes = compile_cacheable(&build, asset_args, &ctx)?;
         crate::cache::store(PAYLOAD, &entry.key, &compiled_bytes);
         shared.stage.end(name, false);
         return Ok((*idx, compiled_bytes));
@@ -460,28 +477,31 @@ fn compile_component(
     if let Some(bytes) = crate::cache::load(PAYLOAD, &key) {
         return reused(bytes);
     }
-    let compiled_bytes = (build.compile)(asset_args, &ctx)?;
+    let compiled_bytes = compile_cacheable(&build, asset_args, &ctx)?;
     crate::cache::store(PAYLOAD, &key, &compiled_bytes);
     shared.stage.end(name, false);
     Ok((*idx, compiled_bytes))
 }
 
-// Compile one resource-stream payload, or serve it from the probe or the
-// payload cache when its inputs are unchanged.
+// Compile one resource-stream entry. A payload comes from the probe or the
+// payload cache when its inputs are unchanged; a record's data is baked by
+// every build, since the references in it resolve to positions in this world.
 fn compile_resource(
     (asset_idx, rt, handle): &ResourceJob,
     shared: &CompileShared<'_>,
 ) -> std::io::Result<PendingResource> {
     let asset = &shared.assets[*asset_idx];
-    shared.stage.begin(&asset.id);
+    // This job may run inside another's compile, when that one waits on the
+    // pool.
+    let _build = BuildScope::enter(Arc::clone(shared.tables));
     let texture_role = shared
         .texture_roles
         .get(&asset.id)
         .copied()
         .unwrap_or_default();
-    let ctx = crate::asset::BuildCtx {
+    let ctx = BuildCtx {
         texture_role,
-        ..crate::asset::BuildCtx::new(&asset.id, shared.targets, shared.root, shared.assets)
+        ..BuildCtx::new(&asset.id, shared.targets, shared.root, shared.assets)
     };
     let build = rt.build_asset().ok_or_else(|| {
         std::io::Error::new(
@@ -492,6 +512,16 @@ fn compile_resource(
             ),
         )
     })?;
+    if rt.is_data() {
+        return Ok(PendingResource {
+            kind: job_resource_kind(*rt),
+            handle: *handle,
+            bytes: (build.compile)(&asset.args, &ctx)?,
+            is_data: true,
+            extra_data: Vec::new(),
+        });
+    }
+    shared.stage.begin(&asset.id);
     let extra_data = if *rt == RegisteredType::Texture {
         Vec::new()
     } else {
@@ -504,7 +534,7 @@ fn compile_resource(
         if let Some(bytes) = &entry.bytes {
             (bytes.clone(), true)
         } else {
-            let compiled = (build.compile)(&asset.args, &ctx)?;
+            let compiled = compile_cacheable(&build, &asset.args, &ctx)?;
             crate::cache::store(PAYLOAD, &entry.key, &compiled);
             (compiled, false)
         }
@@ -521,7 +551,7 @@ fn compile_resource(
         if let Some(bytes) = crate::cache::load(PAYLOAD, &key) {
             (bytes, true)
         } else {
-            let compiled = (build.compile)(&asset.args, &ctx)?;
+            let compiled = compile_cacheable(&build, &asset.args, &ctx)?;
             crate::cache::store(PAYLOAD, &key, &compiled);
             (compiled, false)
         }
@@ -539,7 +569,7 @@ fn compile_resource(
         kind: job_resource_kind(*rt),
         handle: *handle,
         bytes,
-        is_data: rt.is_data(),
+        is_data: false,
         extra_data,
     })
 }
@@ -671,7 +701,7 @@ mod tests {
             MeshCacheEntry {
                 key: "shape-key".to_string(),
                 bytes: Some(vec![1, 2, 3]),
-                capsule_scale: None,
+                capsule_scales: None,
             },
         );
         cache.insert(
@@ -679,7 +709,7 @@ mod tests {
             MeshCacheEntry {
                 key: "body-key".to_string(),
                 bytes: Some(vec![4, 5, 6, 7]),
-                capsule_scale: None,
+                capsule_scales: None,
             },
         );
 
@@ -758,7 +788,7 @@ mod tests {
                 MeshCacheEntry {
                     key: "day-key".to_string(),
                     bytes: Some(vec![0xDD; 4]),
-                    capsule_scale: None,
+                    capsule_scales: None,
                 },
             ),
             (
@@ -766,7 +796,7 @@ mod tests {
                 MeshCacheEntry {
                     key: "bg-key".to_string(),
                     bytes: Some(vec![0xBB; 2]),
-                    capsule_scale: None,
+                    capsule_scales: None,
                 },
             ),
         ]);
@@ -862,7 +892,7 @@ mod tests {
         let miss = |key: &str| MeshCacheEntry {
             key: key.to_string(),
             bytes: None,
-            capsule_scale: None,
+            capsule_scales: None,
         };
         let cache = HashMap::from([
             ("shape".to_string(), miss("shape-key")),
@@ -1000,7 +1030,8 @@ mod tests {
             2..assets.len(),
             concinnity_core::platform::Platform::Metal,
         );
-        assert_eq!((out.cache_hits, out.cache_misses), (0, resource_jobs.len()));
+        let payloads = resource_jobs.iter().filter(|(_, rt, _)| !rt.is_data());
+        assert_eq!((out.cache_hits, out.cache_misses), (0, payloads.count()));
         assert_eq!(out.resources.len(), resource_jobs.len());
 
         for (&(i, rt, handle), record) in resource_jobs.iter().zip(&out.resources) {
@@ -1208,7 +1239,7 @@ mod tests {
                 MeshCacheEntry {
                     key: "a".to_string(),
                     bytes: Some(vec![0xAA; 6]),
-                    capsule_scale: None,
+                    capsule_scales: None,
                 },
             ),
             (
@@ -1216,7 +1247,7 @@ mod tests {
                 MeshCacheEntry {
                     key: "b".to_string(),
                     bytes: Some(vec![0xBB; 6]),
-                    capsule_scale: None,
+                    capsule_scales: None,
                 },
             ),
         ]);

@@ -48,6 +48,12 @@ recomputes, and deleting `cache/` only costs time. A cache entry's key must
 include every input that changes the output; a missing input serves stale
 results.
 
+A reference to another asset compiles to that asset's position in the world,
+which any added, removed or moved asset shifts. So a cached payload never holds
+one: `pipeline/pack` compiles payloads with empty name tables, and every cook
+bakes the records, where references belong. What a payload does read of other
+assets goes in `BuildAsset::dependency_args`.
+
 ## Rules
 
 - Source importers read files the process did not produce. Use bounds-checked

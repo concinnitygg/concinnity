@@ -91,6 +91,11 @@ impl crate::asset::BuildAsset for Shader {
         Some(ctx.targets.key())
     }
 
+    // The payload carries the Shader's name for diagnostics.
+    fn dependency_args(_: &serde_json::Value, ctx: &BuildCtx<'_>) -> Vec<serde_json::Value> {
+        vec![serde_json::json!({"name": ctx.name})]
+    }
+
     // Only the declared files are read, each under the build's root.
     fn source_files(args: &serde_json::Value, ctx: &BuildCtx<'_>) -> crate::asset::SourceFiles {
         use crate::asset::SourceFiles;
@@ -187,6 +192,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    // The payload names its Shader, so two Shaders over the same files do not
+    // share one.
+    #[test]
+    fn a_shader_keys_on_its_name() {
+        let named = |name| {
+            let ctx = BuildCtx::new(name, PlatformSet::single(Platform::Metal), None, &[]);
+            Shader::dependency_args(&args("f.hlsl"), &ctx)
+        };
+        assert_ne!(named("wall"), named("floor"));
     }
 
     // A declared path names a file under the build's root; with no root it is

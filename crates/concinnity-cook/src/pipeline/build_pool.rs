@@ -2,10 +2,11 @@
 //! build tables.
 //!
 //! Each thread resolves names and resource handles through the tables it was
-//! given, so concurrent builds cannot see each other's ids. A compile that
-//! resolves a reference (a Material's texture, a `SkinnedMesh`'s own name) on
-//! a pool worker reads the caller's own tables, and a name it interns there is
-//! the caller's too.
+//! given, so concurrent builds cannot see each other's ids. A record's data that
+//! resolves a reference (a Material's texture, a `SkinnedMesh`'s own name) on a
+//! pool worker reads the caller's own tables, and a name it interns there is the
+//! caller's too. A cached payload compiles with empty tables instead (see
+//! `pack`), so it can hold no reference.
 
 use std::sync::Arc;
 

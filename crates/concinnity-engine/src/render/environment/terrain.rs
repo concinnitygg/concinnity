@@ -4,7 +4,8 @@
 //! The components stay in place for the physics system, which inits after
 //! graphics and builds each terrain's collider from the same payload.
 
-use alloc::string::ToString;
+use alloc::format;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use concinnity_core::math::SaturatingFrom;
 use hashbrown::HashMap;
@@ -34,9 +35,15 @@ pub struct LoadedTerrain {
 }
 
 /// Decode every terrain's payload, plus the blobs they live in for the
-/// release step. `None` (with the error logged) when one is missing or
-/// malformed, which only a failed build leaves behind.
-pub fn load_terrains(ctx: &mut PipelineContext<'_>) -> Option<(Vec<LoadedTerrain>, Vec<u32>)> {
+/// release step.
+///
+/// # Errors
+///
+/// Returns an error naming the terrain whose payload is missing or malformed,
+/// which only a failed build leaves behind.
+pub fn load_terrains(
+    ctx: &mut PipelineContext<'_>,
+) -> Result<(Vec<LoadedTerrain>, Vec<u32>), String> {
     let terrains: Vec<(Option<AssetId>, Terrain)> = ctx
         .query_with_entity::<Terrain>()
         .map(|(entity, t)| (ctx.get::<Identity>(entity).map(|i| i.id()), t.clone()))
@@ -45,23 +52,16 @@ pub fn load_terrains(ctx: &mut PipelineContext<'_>) -> Option<(Vec<LoadedTerrain
     let mut blobs = Vec::with_capacity(terrains.len());
     for (id, terrain) in terrains {
         let Some(locator) = terrain.locator.clone() else {
-            tracing::error!(
-                "graphics: Terrain {id:?} has no compiled payload; did the build succeed?"
-            );
-            return None;
+            return Err(format!(
+                "Terrain {id:?} has no compiled payload; did the build succeed?"
+            ));
         };
         blobs.push(locator.blob_index);
-        let payload = match ctx
+        let payload = ctx
             .read_payload(&locator)
             .map_err(|e| e.to_string())
             .and_then(|bytes| TerrainPayload::decode(bytes, terrain.extent))
-        {
-            Ok(p) => p,
-            Err(e) => {
-                tracing::error!("graphics: Terrain {id:?} payload: {e}");
-                return None;
-            }
-        };
+            .map_err(|e| format!("Terrain {id:?} payload: {e}"))?;
         loaded.push(LoadedTerrain {
             terrain,
             payload,
@@ -72,7 +72,7 @@ pub fn load_terrains(ctx: &mut PipelineContext<'_>) -> Option<(Vec<LoadedTerrain
     for (t, far) in loaded.iter_mut().zip(fields) {
         t.far_field = far;
     }
-    Some((loaded, blobs))
+    Ok((loaded, blobs))
 }
 
 /// Every `Grass` in the world by id, read in place: the effects drain them

@@ -19,6 +19,21 @@ impl crate::asset::BuildAsset for File {
         )
         .map_err(std::io::Error::from)
     }
+
+    // The args walk only sees a path with an extension, and `kind` lets one do
+    // without.
+    fn source_files(
+        args: &serde_json::Value,
+        ctx: &crate::asset::BuildCtx<'_>,
+    ) -> crate::asset::SourceFiles {
+        let path = args.get("path").and_then(|v| v.as_str());
+        crate::asset::SourceFiles::Extra(
+            path.filter(|p| !p.is_empty())
+                .map(|p| concinnity_host::store::source::resolve(p, ctx.root))
+                .into_iter()
+                .collect(),
+        )
+    }
 }
 
 #[cfg(test)]

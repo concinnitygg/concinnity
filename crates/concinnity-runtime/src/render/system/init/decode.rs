@@ -10,9 +10,7 @@ use super::{
     retained_blobs, skinned, skinned_mesh_source_map, tables, texture, texture_catalog,
 };
 use crate::live_edit::shader_overrides::ShaderOverrides;
-use crate::render::system::RenderInitFailure;
 use concinnity_core::math::SaturatingFrom;
-use concinnity_engine::render::backend::error::RenderError;
 use concinnity_engine::render::environment::terrain::LoadedTerrain;
 use concinnity_engine::render::overlay::maps::{Atlas, AtlasPool};
 use concinnity_engine::render::overlay::text::load_face;
@@ -114,13 +112,13 @@ impl GraphicsSystem {
     // Drain the world's Shader components into the per-stage byte sets the backend's
     // pipeline table consumes, in cook's handle order; entry 0 is the world default.
     // Under hot-reload, also capture each Shader's source files. A world with no
-    // Shader gets one empty bucket for the engine's own program. Returns `None` on a
-    // missing or unreadable payload.
+    // Shader gets one empty bucket for the engine's own program. Fails on a missing
+    // or unreadable payload.
     pub(super) fn decode_shaders(
         &mut self,
         ctx: &mut PipelineContext<'_>,
         load: WorldLoad<'_>,
-    ) -> Option<DecodedShaders> {
+    ) -> Result<DecodedShaders, String> {
         let WorldLoad {
             streaming,
             capture_sources,
@@ -129,7 +127,7 @@ impl GraphicsSystem {
         let (shader_ids, world_shaders): (Vec<Option<AssetId>>, Vec<Shader>) =
             ctx.drain_with_ids::<Shader>().into_iter().unzip();
         if world_shaders.is_empty() {
-            return Some(DecodedShaders {
+            return Ok(DecodedShaders {
                 locators: Vec::new(),
                 shaders: vec![DecodedShader::default()],
                 source_map: ShaderSourceMap::default(),
@@ -148,11 +146,8 @@ impl GraphicsSystem {
         let mut locators = Vec::with_capacity(world_shaders.len());
         let mut shaders = Vec::with_capacity(world_shaders.len());
         for (bucket, shader) in world_shaders.iter().enumerate() {
-            let locator = if let Some(l) = &shader.locator {
-                l.clone()
-            } else {
-                tracing::error!("GraphicsSystem: Shader has no compiled payload");
-                return None;
+            let Some(locator) = shader.locator.clone() else {
+                return Err(format!("Shader handle {bucket} has no compiled payload"));
             };
             if self
                 .shader_deferral
@@ -186,19 +181,11 @@ impl GraphicsSystem {
             // Read the stage container before the blob is released: it may
             // share one blob with the mesh/texture payloads read elsewhere in
             // init.
-            let payload = match ctx.read_payload(&locator) {
-                Ok(b) => match ShaderPrograms::decode(b) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        tracing::error!("GraphicsSystem: shader payload decode: {:?}", e);
-                        return None;
-                    }
-                },
-                Err(e) => {
-                    tracing::error!("GraphicsSystem: failed to read shader payload: {}", e);
-                    return None;
-                }
-            };
+            let bytes = ctx
+                .read_payload(&locator)
+                .map_err(|e| format!("failed to read Shader handle {bucket} payload: {e}"))?;
+            let payload = ShaderPrograms::decode(bytes)
+                .map_err(|e| format!("malformed Shader handle {bucket} payload: {e:?}"))?;
             locators.push(locator);
             shaders.push(DecodedShader {
                 programs: Some(payload),
@@ -229,7 +216,7 @@ impl GraphicsSystem {
             ShaderSourceMap::default()
         };
 
-        Some(DecodedShaders {
+        Ok(DecodedShaders {
             locators,
             source_map,
             overrides,
@@ -240,12 +227,12 @@ impl GraphicsSystem {
     // The sole EnvironmentMap's (handle 0) IBL payload, and, with
     // `capture_sources`, the resolved HDR source path and convolution sizing the
     // hot-reload watcher rebuilds it from (procedural generators have no file to
-    // watch). None, failing init, if the payload is unreadable.
+    // watch). Fails if the payload is unreadable.
     pub(super) fn decode_environment_map(
         &self,
         ctx: &mut PipelineContext<'_>,
         capture_sources: bool,
-    ) -> Option<(Option<Vec<u8>>, Option<EnvironmentMapSource>)> {
+    ) -> Result<(Option<Vec<u8>>, Option<EnvironmentMapSource>), String> {
         let env_map_bytes = media::environment_map_payload(ctx)?;
         let mut environment_map_source = None;
         if capture_sources
@@ -261,17 +248,17 @@ impl GraphicsSystem {
                 prefilter_clamp: info.prefilter_clamp,
             });
         }
-        Some((env_map_bytes, environment_map_source))
+        Ok((env_map_bytes, environment_map_source))
     }
 
     // The sole ColorLut's (handle 0) color-grading payload, and, with
     // `capture_sources`, its resolved source path for the hot-reload watcher.
-    // None, failing init, if the payload is unreadable.
+    // Fails if the payload is unreadable.
     pub(super) fn decode_color_lut(
         &self,
         ctx: &mut PipelineContext<'_>,
         capture_sources: bool,
-    ) -> Option<(Option<Vec<u8>>, Option<ColorLutSource>)> {
+    ) -> Result<(Option<Vec<u8>>, Option<ColorLutSource>), String> {
         let color_lut_bytes = media::color_lut_payload(ctx)?;
         let mut color_lut_source = None;
         if capture_sources
@@ -283,18 +270,18 @@ impl GraphicsSystem {
                 resolved_path: source_path_text(&src, self.content_root().as_deref()),
             });
         }
-        Some((color_lut_bytes, color_lut_source))
+        Ok((color_lut_bytes, color_lut_source))
     }
 
     // Build the shared text and sprite atlas pool: each Font's atlas (plus the
     // built-in face when needed), then each distinct Sprite and Story-stage texture.
-    // An unresolved sprite texture falls back to its tint. Returns `None` on a Font
-    // read or decode failure.
+    // An unresolved sprite texture falls back to its tint. Fails on a Font
+    // that cannot be read or decoded.
     pub(super) fn decode_text_atlases(
         &mut self,
         ctx: &mut PipelineContext<'_>,
         texture_locators: &[PayloadLocator],
-    ) -> Option<TextAtlases> {
+    ) -> Result<TextAtlases, String> {
         let font_table = ctx.resource::<FontTable>().cloned().unwrap_or_default();
         let mut pool = AtlasPool::default();
         for (slot, entry) in font_table.0.iter().enumerate() {
@@ -302,35 +289,20 @@ impl GraphicsSystem {
             // directly; a compiled one is read through its locator.
             let bytes = match (entry.baked_bytes(), &entry.payload) {
                 (Some(baked), _) => baked.to_vec(),
-                (None, Some(locator)) => match ctx.read_payload(&locator.clone()) {
-                    Ok(b) => b.to_vec(),
-                    Err(e) => {
-                        tracing::error!(
-                            "GraphicsSystem: failed to read Font handle {} payload: {}",
-                            slot,
-                            e
-                        );
-                        return None;
-                    }
-                },
+                (None, Some(locator)) => ctx
+                    .read_payload(locator)
+                    .map_err(|e| format!("failed to read Font handle {slot} payload: {e}"))?
+                    .to_vec(),
                 (None, None) => {
-                    tracing::error!(
-                        "GraphicsSystem: Font handle {} has no compiled payload; did the build succeed?",
-                        slot
-                    );
-                    return None;
+                    return Err(format!(
+                        "Font handle {slot} has no compiled payload; did the build succeed?"
+                    ));
                 }
             };
-            match load_face(slot, &bytes) {
-                Ok((face, atlas)) => {
-                    let handle = pool.push_font(atlas);
-                    self.loaded_fonts.insert(handle, face);
-                }
-                Err(e) => {
-                    tracing::error!("GraphicsSystem: malformed Font payload: {}", e);
-                    return None;
-                }
-            }
+            let (face, atlas) = load_face(slot, &bytes)
+                .map_err(|e| format!("malformed Font handle {slot} payload: {e}"))?;
+            let handle = pool.push_font(atlas);
+            self.loaded_fonts.insert(handle, face);
         }
 
         // Text naming no Font has no compiled face to draw with: nothing on
@@ -395,7 +367,7 @@ impl GraphicsSystem {
 
         let font_blob_indices: Vec<u32> = font_table.blob_indices().into_iter().collect();
         self.sprite_texture_slots.extend(pool.sprite_slots);
-        Some(TextAtlases {
+        Ok(TextAtlases {
             atlases: pool.atlases,
             font_blob_indices,
         })
@@ -408,7 +380,7 @@ impl GraphicsSystem {
         &mut self,
         ctx: &mut PipelineContext<'_>,
         load: WorldLoad<'_>,
-    ) -> Option<WorldPayloads> {
+    ) -> Result<WorldPayloads, String> {
         let WorldLoad {
             streaming,
             capture_sources,
@@ -435,9 +407,7 @@ impl GraphicsSystem {
             capture_sources,
         )?;
 
-        let (skinned_geometry, skinned_blob_indices) = skinned::decode_skinned(ctx)
-            .map_err(|e| decode_failed(ctx, &e))
-            .ok()?;
+        let (skinned_geometry, skinned_blob_indices) = skinned::decode_skinned(ctx)?;
 
         // drain Model components into a name-keyed map for Prop lookup
         let model_map: hashbrown::HashMap<AssetId, Vec<SubMeshRef>> = ctx
@@ -459,9 +429,7 @@ impl GraphicsSystem {
         let empty_textures = TextureTable::default();
         let texture_table = ctx.resource::<TextureTable>().unwrap_or(&empty_textures);
         let texture_count = texture_table.len();
-        let textures = tables::texture_pool(texture_table)
-            .map_err(|e| decode_failed(ctx, &e))
-            .ok()?;
+        let textures = tables::texture_pool(texture_table).map_err(|e| e.to_string())?;
         let (asset_source_map, texture_name_to_slot) = if capture_sources {
             texture_catalog(
                 ctx.resource::<concinnity_engine::resource::TextureSources>(),
@@ -475,15 +443,12 @@ impl GraphicsSystem {
             ctx.resource::<MaterialTable>().unwrap_or(&empty_materials),
             texture_count,
         )
-        .map_err(|e| decode_failed(ctx, &e))
-        .ok()?;
+        .map_err(|e| e.to_string())?;
 
         // Build skinned draw objects, the shared skinned vertex/index buffers,
         // and bind-pose skeletons from the decoded SkinnedMesh geometry. Runs
         // after the material map so SkinnedMesh material references resolve.
-        let skinned = skinned::assemble_skinned(&skinned_geometry, &materials.map)
-            .map_err(|e| decode_failed(ctx, &e))
-            .ok()?;
+        let skinned = skinned::assemble_skinned(&skinned_geometry, &materials.map)?;
         let skinned_mesh_source_map = if capture_sources {
             skinned_mesh_source_map(&skinned_geometry, &skinned)
         } else {
@@ -530,7 +495,7 @@ impl GraphicsSystem {
             ctx.release_blob(idx);
         }
 
-        Some(WorldPayloads {
+        Ok(WorldPayloads {
             mesh,
             deferred_mesh_sources,
             proc_mesh_args_snapshot,
@@ -556,43 +521,9 @@ impl GraphicsSystem {
     }
 }
 
-// Log a world decode failure and leave it where `Runtime::start` reports it,
-// so the run fails with its cause rather than stopping on a renderer that drew
-// nothing.
-fn decode_failed(ctx: &mut PipelineContext<'_>, error: &impl core::fmt::Display) {
-    tracing::error!("GraphicsSystem: {error}");
-    ctx.insert_resource(RenderInitFailure(RenderError::Other(format!(
-        "decoding the world's render data: {error}"
-    ))));
-}
-
 // A source's resolved path as the text the engine's no_std source catalogs hold.
 fn source_path_text(source: &str, root: Option<&std::path::Path>) -> String {
     concinnity_host::store::source::resolve(source, root)
         .to_string_lossy()
         .into_owned()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use concinnity_engine::ecs::World;
-
-    // A decode failure is left for `Runtime::start` with its cause named.
-    #[test]
-    fn a_decode_failure_is_left_for_start_to_report() {
-        let mut world = World::new();
-        decode_failed(&mut world.context(), &"material 3 names no texture");
-        let failure = world
-            .remove_resource::<RenderInitFailure>()
-            .expect("the failure is published");
-        assert!(
-            failure
-                .0
-                .to_string()
-                .contains("material 3 names no texture"),
-            "{}",
-            failure.0
-        );
-    }
 }

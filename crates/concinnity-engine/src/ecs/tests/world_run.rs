@@ -9,9 +9,10 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::components::TextLabel;
 use crate::ecs::{
-    Access, Clock, EventStore, Phase, PipelineContext, StepResult, System, SystemEntry,
-    SystemTable, World,
+    Access, Clock, EventStore, Phase, PipelineContext, StartFailure, StepResult, System,
+    SystemEntry, SystemTable, World,
 };
+use crate::error::WorldError;
 
 // Steps until it has run `stop_after` times, then reports Done. Each phase
 // leaves a labeled marker in the world, so a test reads the order the world
@@ -123,6 +124,42 @@ fn start_runs_the_load_pass_before_system_init() {
     assert_eq!(marks(&world), ["seed", "before_init", "init"]);
     assert_eq!(world.system_count(), 1);
     assert_eq!(world.systems()[0].name(), "Marker");
+}
+
+// A system whose `init` cannot go on.
+#[derive(Debug)]
+struct Failing;
+
+impl System for Failing {
+    fn init(&mut self, ctx: &mut PipelineContext<'_>) {
+        ctx.insert_resource(StartFailure(WorldError::NamedMaterialParams));
+    }
+
+    fn step(&mut self, _ctx: &mut PipelineContext<'_>) -> StepResult {
+        StepResult::Continue
+    }
+}
+
+// A failed init ends the start with its own error, before a system that inits
+// after it can trip over what it did not make.
+#[test]
+fn a_failed_init_stops_the_start_before_the_next_system_inits() {
+    const FAILING: SystemTable = SystemTable {
+        init_first: &["Failing"],
+        entries: &[
+            entry("Marker", gate),
+            entry("Failing", |_| Some(Box::new(Failing))),
+        ],
+        complete_world: None,
+        before_init: None,
+        prepare_events: None,
+    };
+    let mut world = seeded();
+    assert!(matches!(
+        world.start(&FAILING),
+        Err(WorldError::NamedMaterialParams)
+    ));
+    assert_eq!(marks(&world), ["seed"], "no later system inits");
 }
 
 // The manifest is the same gated set `start` builds, from the same table.

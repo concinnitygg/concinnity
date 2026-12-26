@@ -28,6 +28,11 @@ use crate::ecs::{
 use crate::error::WorldError;
 use crate::profile::FrameProfile;
 
+/// Why a system's `init` cannot go on, inserted as a resource by that `init`.
+/// [`World::start`] returns it before another system inits, so no system reads
+/// what the failed one did not make.
+pub struct StartFailure(pub WorldError);
+
 // The per-frame scratch reserve; the frame loop reports any frame that
 // outgrows it. 2,000 visibility requests measured 24 KiB.
 const FRAME_SCRATCH_BYTES: usize = 1 << 20;
@@ -517,8 +522,9 @@ impl World {
     ///
     /// # Errors
     ///
-    /// Returns an error if two systems share a name or the host's completion
-    /// pass fails.
+    /// Returns an error if two systems share a name, the host's completion pass
+    /// fails, or a system's `init` leaves a [`StartFailure`]. No later system
+    /// inits after that failure.
     pub fn start(&mut self, table: &SystemTable) -> Result<(), WorldError> {
         // Let injected components bring their systems into the schedule, once
         // per world. A repeated system name refuses the start.
@@ -543,6 +549,9 @@ impl World {
         let names: Vec<&str> = systems.iter().map(BuiltSystem::name).collect();
         for i in table.init_order(&names) {
             systems[i].init(&mut ctx);
+            if let Some(StartFailure(error)) = ctx.resources.remove::<StartFailure>() {
+                return Err(error);
+            }
         }
         // Every system has cached what it keeps, so free every blob section
         // still resident.
