@@ -17,20 +17,18 @@ use concinnity_engine::environment::water::ocean::OceanPlan;
 use concinnity_engine::gfx::render_types::DrawObject;
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::backend::init::SdfVolumeSource;
-use concinnity_engine::render::decal::{DecalRecord, DecalSet, MAX_DECALS};
+use concinnity_engine::render::decal::{DecalRecord, DecalSet, seeded_decals};
 use concinnity_engine::render::environment::volumetric_fog::FogSettings;
 use concinnity_engine::render::planar_reflection::PlanarReflectors;
 use concinnity_engine::render::post::glass_reflection;
 
-// The decal table, seeded by the authored decals, and the ring its GPU copies
-// live in.
+// The scene's decals, seeded by the authored ones, and the ring the records of
+// those in view live in.
 pub(in crate::metal::init) fn build_decals(
     gpu: &InitGpu<'_>,
     decals: &[DecalRecord],
 ) -> (DecalState, DecalSet) {
-    let mut set = DecalSet::new(MAX_DECALS, gpu.frames_in_flight);
-    set.seed(decals);
-    (DecalState::new(gpu.frames_in_flight), set)
+    (DecalState::new(gpu.frames_in_flight), seeded_decals(decals))
 }
 
 // The volumetric fog, built only when the world declares a `VolumetricFog`;

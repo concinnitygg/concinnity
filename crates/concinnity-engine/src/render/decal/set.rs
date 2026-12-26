@@ -1,44 +1,61 @@
-//! The decal table the backends share. Holds one slot per decal id with a
-//! tombstone free-list, keeps the GPU record of every slot packed in one
-//! array a backend uploads whole, and tracks which frame-in-flight copy of
-//! that array is still stale.
+//! Every decal of a scene, by the id its caller removes it with.
 
-use alloc::vec;
-use alloc::vec::Vec;
-
-use crate::render::decal::{DecalRecord, MAX_DECALS};
-use crate::render::light::cluster_range::farthest_corner;
-use crate::render::slots::frame_dirty::FrameDirty;
+use crate::environment::planet::Rebase;
+use crate::gfx::render_types::albedo_pool_index;
+use crate::render::decal::DecalRecord;
+use crate::render::decal::tree::{DecalTree, NodeTest, Sphere};
 use crate::render::slots::table::{AtCapacity, RemoveError, SlotTable};
 use crate::render::uniforms::GpuDecal;
+use crate::transform::Mat4;
 use concinnity_core::math::SaturatingFrom;
+use concinnity_core::math::vec3::length;
 
-// One live decal. `aabb_*` is derived from `record` at insert and never
-// recomputed: a decal's transform is fixed for the life of its slot.
-struct Slot {
-    record: DecalRecord,
-    aabb_min: [f32; 3],
-    aabb_max: [f32; 3],
+// One live decal, in the terms a view's records are written from.
+struct LiveDecal {
+    // The rows of the affine inverse model.
+    world_to_box: [[f32; 4]; 3],
+    tint: [f32; 4],
+    texture_slot: usize,
+    bounds: Sphere,
 }
 
-impl Slot {
-    fn new(record: DecalRecord) -> Self {
-        let (aabb_min, aabb_max) = record.aabb();
+impl LiveDecal {
+    fn new(record: &DecalRecord) -> Self {
+        let m = record.inv_model;
         Self {
-            record,
-            aabb_min,
-            aabb_max,
+            world_to_box: core::array::from_fn(|row| [m[0][row], m[1][row], m[2][row], m[3][row]]),
+            tint: record.tint,
+            texture_slot: record.texture_slot,
+            bounds: bounding_sphere(&record.model),
         }
+    }
+
+    fn rebase(&mut self, rebase: &Rebase, inverse: &Mat4) {
+        for row in &mut self.world_to_box {
+            let r = *row;
+            *row = core::array::from_fn(|c| (0..4).map(|k| r[k] * inverse[c][k]).sum());
+        }
+        self.bounds.center = rebase.apply_point(self.bounds.center);
     }
 }
 
-/// The decals the forward pass stamps onto the surfaces it shades, addressed
-/// by the slot id [`DecalSet::insert`] returns. That id is stable until
-/// [`DecalSet::remove`] tombstones it, and is the decal's index in
-/// [`DecalSet::take_upload`]'s records and its bit in a cluster's decal mask.
+// The sphere through the corners of the unit cube `model` places. The model's
+// axes are perpendicular, so half the box's diagonal reaches every corner.
+fn bounding_sphere(model: &Mat4) -> Sphere {
+    let axis = |c: usize| length([model[c][0], model[c][1], model[c][2]]);
+    Sphere {
+        center: [model[3][0], model[3][1], model[3][2]],
+        radius: 0.5 * length([axis(0), axis(1), axis(2)]),
+    }
+}
+
+/// The decals a scene holds, as many as fit in memory, addressed by the slot
+/// id [`DecalSet::insert`] returns. That id is stable until
+/// [`DecalSet::remove`] tombstones it. Where decals overlap, a higher id is
+/// stamped over a lower one.
 ///
-/// `capacity` caps the slot table, at [`MAX_DECALS`] at most; `frames` is the
-/// backend's frames in flight, which sizes the upload tracking.
+/// A frame draws only the ones its views see, which
+/// [`VisibleDecals`](super::VisibleDecals) picks.
 ///
 /// ```rust
 /// # use concinnity_engine::transform::IDENTITY;
@@ -49,110 +66,60 @@ impl Slot {
 /// #     texture_slot: 0,
 /// #     tint: [1.0; 4],
 /// # };
-/// let mut decals = DecalSet::new(2, 2);
-/// let id = decals.insert(record).expect("room for two");
-/// assert_eq!(decals.count(), 1);
+/// let mut decals = DecalSet::new();
+/// let id = decals.insert(record).expect("a free id");
+/// assert_eq!(decals.len(), 1);
 /// decals.remove(id).expect("live slot");
 /// assert!(decals.is_empty());
 /// ```
 pub struct DecalSet {
-    slots: SlotTable<Slot>,
-    // One record per slot the table can hold; a slot that is not live holds
-    // `GpuDecal::NONE`.
-    rows: Vec<GpuDecal>,
-    // One past the highest slot ever handed out.
-    count: u32,
-    // The texture pool size the rows' texture indices were resolved against.
-    texture_count: u32,
-    dirty: FrameDirty,
-    // Whether the log already says the set is full.
-    full_logged: bool,
+    slots: SlotTable<LiveDecal>,
+    tree: DecalTree,
+}
+
+impl Default for DecalSet {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl DecalSet {
     /// A set that holds no decal and takes none, for a view or a backend
     /// without decals.
     pub const fn none() -> Self {
-        Self {
-            slots: SlotTable::new(0),
-            rows: Vec::new(),
-            count: 0,
-            texture_count: 0,
-            dirty: FrameDirty::new(0),
-            full_logged: false,
-        }
+        Self::with_capacity_limit(0)
     }
 
-    /// An empty set holding at most `capacity` slots, tracking uploads for
-    /// `frames` frames in flight.
-    pub fn new(capacity: usize, frames: usize) -> Self {
-        let capacity = capacity.min(MAX_DECALS);
+    /// An empty set.
+    pub const fn new() -> Self {
+        // Every id a 32-bit index can name.
+        Self::with_capacity_limit(u32::MAX as usize)
+    }
+
+    const fn with_capacity_limit(capacity: usize) -> Self {
         Self {
             slots: SlotTable::new(capacity),
-            rows: vec![GpuDecal::NONE; capacity],
-            count: 0,
-            texture_count: 0,
-            dirty: FrameDirty::new(frames),
-            full_logged: false,
+            tree: DecalTree::new(),
         }
     }
 
-    /// Place the world's authored `records`, in order. A set too small for
-    /// them keeps the first that fit and logs once how many it left out.
-    pub fn seed(&mut self, records: &[DecalRecord]) {
-        let room = self
-            .slots
-            .capacity()
-            .saturating_sub(self.slots.iter().count());
-        if records.len() > room && !self.full_logged {
-            self.full_logged = true;
-            tracing::warn!(
-                "decals: the world has {} decals and at most {} are shown; the last {} are left out",
-                records.len(),
-                self.slots.capacity(),
-                records.len() - room
-            );
-        }
-        for record in records.iter().take(room) {
-            if self.insert(*record).is_err() {
-                break;
-            }
-        }
+    /// Whether the set takes decals at all.
+    pub fn takes_decals(&self) -> bool {
+        self.slots.capacity() > 0
     }
 
     /// Place `record` in a slot and return its id, reusing a tombstoned slot
-    /// before growing the table so a spawn / despawn cycle stays bounded.
-    /// Every frame's copy of the records is marked stale.
+    /// before growing the table.
     ///
     /// # Errors
     ///
-    /// Returns `AtCapacity` if the table has no free slot and cannot grow.
-    /// The first such refusal of a set that holds decals is logged.
+    /// Returns `AtCapacity` if the set takes no decals or is out of ids.
     pub fn insert(&mut self, record: DecalRecord) -> Result<usize, AtCapacity> {
-        let id = match self.slots.insert(Slot::new(record)) {
-            Ok(id) => id,
-            Err(full) => {
-                self.log_full();
-                return Err(full);
-            }
-        };
-        self.rows[id] = GpuDecal::new(&record, self.texture_count);
-        self.count = self.count.max(u32::saturating_from(id + 1));
-        self.dirty.mark_all();
+        let slot = LiveDecal::new(&record);
+        let bounds = slot.bounds;
+        let id = self.slots.insert(slot)?;
+        self.tree.insert(u32::saturating_from(id), bounds);
         Ok(id)
-    }
-
-    // Say once that the set is full; later refusals stay quiet.
-    fn log_full(&mut self) {
-        let capacity = self.slots.capacity();
-        if capacity == 0 || self.full_logged {
-            return;
-        }
-        self.full_logged = true;
-        tracing::warn!(
-            "decals: the scene already holds {capacity} decals, the most it can show; \
-             a decal added past that is left out"
-        );
     }
 
     /// Tombstone the slot at `id`, freeing it for the next [`Self::insert`].
@@ -162,243 +129,191 @@ impl DecalSet {
     /// Returns an error if `id` was never handed out or is already removed.
     pub fn remove(&mut self, id: usize) -> Result<(), RemoveError> {
         self.slots.remove(id)?;
-        self.rows[id] = GpuDecal::NONE;
-        self.dirty.mark_all();
+        self.tree.remove(u32::saturating_from(id));
         Ok(())
     }
 
     /// Carry every live decal into the frame `rebase` moves the world to,
-    /// keeping its id; every frame's copy of the records is marked stale.
-    pub fn rebase(&mut self, rebase: &crate::environment::planet::Rebase) {
-        let texture_count = self.texture_count;
+    /// keeping its id.
+    pub fn rebase(&mut self, rebase: &Rebase) {
+        let inverse = rebase.inverse_matrix();
+        self.tree.clear();
         for (id, slot) in self.slots.iter_mut() {
-            let mut record = slot.record;
-            record.model = rebase.apply_matrix(record.model);
-            record.inv_model =
-                crate::transform::mat4_mul(record.inv_model, rebase.inverse_matrix());
-            *slot = Slot::new(record);
-            self.rows[id] = GpuDecal::new(&record, texture_count);
+            slot.rebase(rebase, &inverse);
+            self.tree.insert(u32::saturating_from(id), slot.bounds);
         }
-        self.dirty.mark_all();
     }
 
-    /// The most decals the set holds.
-    pub fn capacity(&self) -> usize {
-        self.slots.capacity()
+    /// How many decals are live.
+    pub fn len(&self) -> usize {
+        self.slots.len()
     }
 
-    /// Whether no slot is live.
+    /// Whether no decal is live.
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
 
-    /// How many records the binning kernel and the forward pass read: one past
-    /// the highest slot ever handed out, or 0 while no decal is live. A
-    /// tombstoned slot below it holds a record no point falls inside.
-    pub fn count(&self) -> u32 {
-        if self.slots.is_empty() { 0 } else { self.count }
+    // Hand the bounds of every decal in a node `test` enters to `visit`.
+    pub(super) fn walk(&self, test: &impl NodeTest, visit: impl FnMut(u32, Sphere)) {
+        self.tree.walk(test, visit);
     }
 
-    /// The size in bytes of the whole record array, which a backend allocates
-    /// each copy at.
-    pub fn byte_len(&self) -> usize {
-        size_of_val(self.rows.as_slice())
+    // Decal `id` as the shaders read it, `fade` of it left and its image
+    // resolved against a pool of `texture_count` textures; `None` when no such
+    // decal is live.
+    pub(crate) fn row(&self, id: u32, fade: f32, texture_count: u32) -> Option<GpuDecal> {
+        let slot = self.slots.get(usize::saturating_from(id))?;
+        Some(GpuDecal {
+            world_to_box: slot.world_to_box,
+            tint: slot.tint,
+            texture_index: albedo_pool_index(slot.texture_slot, texture_count),
+            fade,
+            _pad: [0; 2],
+        })
     }
 
-    /// The farthest any live decal's box reaches from `point`, or 0 with none.
-    pub fn reach_from(&self, point: [f32; 3]) -> f32 {
-        self.slots
-            .iter()
-            .map(|(_, s)| farthest_corner(point, s.aabb_min, s.aabb_max))
-            .fold(0.0, f32::max)
+    pub(super) fn bounds(&self, id: u32) -> Option<Sphere> {
+        Some(self.slots.get(usize::saturating_from(id))?.bounds)
     }
+}
 
-    /// Every row of the table, live or not, as the shaders read it.
-    pub fn records(&self) -> &[GpuDecal] {
-        &self.rows
-    }
-
-    /// The records to write into `frame`'s copy, or `None` when that copy is
-    /// already current. `texture_count` is the texture pool's size this frame;
-    /// when it has changed, every record's texture index is resolved again.
-    pub fn take_upload(&mut self, frame: usize, texture_count: u32) -> Option<&[GpuDecal]> {
-        if texture_count != self.texture_count {
-            self.texture_count = texture_count;
-            for (id, slot) in self.slots.iter() {
-                self.rows[id] = GpuDecal::new(&slot.record, texture_count);
-            }
-            self.dirty.mark_all();
+/// A set holding a world's authored `records`, in order.
+pub fn seeded_decals(records: &[DecalRecord]) -> DecalSet {
+    let mut decals = DecalSet::new();
+    for record in records {
+        if decals.insert(*record).is_err() {
+            break;
         }
-        self.dirty.take(frame).then_some(self.rows.as_slice())
     }
+    decals
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gfx::render_types::NO_ALBEDO_SLOT;
     use crate::render::decal::{decal_model_matrix, invert_decal_model};
 
-    fn record_at(position: [f32; 3]) -> DecalRecord {
-        let model = decal_model_matrix(position, [0.0; 3], [1.0; 3]);
+    fn record(position: [f32; 3], rotation_deg: [f32; 3], size: [f32; 3]) -> DecalRecord {
+        let model = decal_model_matrix(position, rotation_deg, size);
         DecalRecord {
             model,
-            inv_model: invert_decal_model(model).expect("unit decal inverts"),
+            inv_model: invert_decal_model(model).expect("the box inverts"),
             texture_slot: 0,
             tint: [1.0; 4],
         }
     }
 
-    // A frame move carries every live decal's box and its inverse to where
-    // the move says, keeps ids and tombstones, and re-arms the uploads.
+    fn record_at(position: [f32; 3]) -> DecalRecord {
+        record(position, [0.0; 3], [1.0; 3])
+    }
+
+    fn to_box(row: &GpuDecal, p: [f32; 3]) -> [f32; 3] {
+        row.world_to_box
+            .map(|r| r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3])
+    }
+
+    fn corner(model: &Mat4, local: [f32; 3]) -> [f32; 3] {
+        core::array::from_fn(|i| {
+            model[0][i] * local[0] + model[1][i] * local[1] + model[2][i] * local[2] + model[3][i]
+        })
+    }
+
+    // The rows are the inverse model's, so a point of the box lands on its
+    // local coordinates.
+    #[test]
+    fn a_row_maps_world_points_into_the_box() {
+        let r = record([4.0, 1.0, -2.0], [20.0, 50.0, -10.0], [2.0, 1.0, 3.0]);
+        let mut set = DecalSet::new();
+        let id = u32::saturating_from(set.insert(r).unwrap());
+        let row = set.row(id, 0.25, 4).unwrap();
+        let local = [0.25, -0.5, 0.4];
+        let back = to_box(&row, corner(&r.model, local));
+        assert!(
+            (0..3).all(|i| (back[i] - local[i]).abs() < 1e-4),
+            "{back:?}"
+        );
+        assert_eq!((row.texture_index, row.fade), (0, 0.25));
+        assert_eq!(set.row(id + 1, 1.0, 4), None);
+    }
+
+    // An untextured decal reads the pool's white fallback, wherever that sits.
+    #[test]
+    fn a_row_without_an_image_reads_the_white_fallback() {
+        let mut set = DecalSet::new();
+        let plain = DecalRecord {
+            texture_slot: NO_ALBEDO_SLOT,
+            ..record_at([0.0; 3])
+        };
+        let id = u32::saturating_from(set.insert(plain).unwrap());
+        assert_eq!(set.row(id, 1.0, 3).unwrap().texture_index, 4);
+        assert_eq!(set.row(id, 1.0, 5).unwrap().texture_index, 6);
+    }
+
+    #[test]
+    fn the_bounds_reach_every_corner_and_no_farther() {
+        let r = record([4.0, 1.0, -2.0], [20.0, 50.0, -10.0], [2.0, 1.0, 3.0]);
+        let bounds = LiveDecal::new(&r).bounds;
+        for i in 0..8 {
+            let local = core::array::from_fn(|axis| if i >> axis & 1 == 1 { 0.5 } else { -0.5 });
+            let p = corner(&r.model, local);
+            let d = length(core::array::from_fn(|i| p[i] - bounds.center[i]));
+            assert!((d - bounds.radius).abs() < 1e-4, "{d} {bounds:?}");
+        }
+    }
+
+    struct Everywhere;
+    impl NodeTest for Everywhere {
+        fn enters(&self, _: [f32; 3], _: f32, _: f32) -> bool {
+            true
+        }
+    }
+
+    // A frame move carries every live decal's box and bounds to where the move
+    // says, where a view then finds them, and keeps ids and tombstones.
     #[test]
     fn a_frame_move_carries_every_live_decal() {
-        use crate::environment::planet::Rebase;
         let rebase = Rebase {
             rotation: concinnity_core::math::quat_from_axis_angle([1.0, 0.0, 0.0], 0.02),
             translation: [-1_000.0, 5.0, 3.0],
         };
-        let mut set = DecalSet::new(4, 2);
-        let a = set.insert(record_at([1_002.0, 0.0, -1.0])).unwrap();
+        let mut set = DecalSet::new();
+        let r = record_at([1_002.0, 0.0, -1.0]);
+        let kept = u32::saturating_from(set.insert(r).unwrap());
         let gone = set.insert(record_at([0.0; 3])).unwrap();
         set.remove(gone).unwrap();
-        assert!(set.take_upload(0, 1).is_some());
         set.rebase(&rebase);
 
-        let slot = set.slots.get(a).unwrap();
-        let corner = |m: crate::transform::Mat4, p: [f32; 3]| -> [f32; 3] {
-            core::array::from_fn(|i| m[0][i] * p[0] + m[1][i] * p[1] + m[2][i] * p[2] + m[3][i])
-        };
-        let moved = corner(slot.record.model, [0.5, 0.5, 0.5]);
-        let expected = rebase.apply_point([1_002.5, 0.5, -0.5]);
-        assert!(
-            (0..3).all(|i| (moved[i] - expected[i]).abs() < 1e-3),
-            "{moved:?}"
-        );
-        let back = corner(slot.record.inv_model, moved);
+        let moved = rebase.apply_point(corner(&r.model, [0.5; 3]));
+        let back = to_box(&set.row(kept, 1.0, 1).unwrap(), moved);
         assert!((0..3).all(|i| (back[i] - 0.5).abs() < 1e-3), "{back:?}");
-        let moved_row = GpuDecal::new(&slot.record, 1);
-        assert!(
-            set.slots.get(gone).is_none(),
-            "a tombstone stays a tombstone"
-        );
-        let rows = set.take_upload(0, 1).expect("re-uploaded");
-        assert_eq!(rows[a], moved_row);
-        assert_eq!(rows[gone], GpuDecal::NONE);
+        let center = rebase.apply_point([1_002.0, 0.0, -1.0]);
+        let bounds = set.bounds(kept).unwrap();
+        assert_eq!(bounds.center, center);
+        let mut found = alloc::vec::Vec::new();
+        set.walk(&Everywhere, |id, sphere| found.push((id, sphere)));
+        assert_eq!(found, [(kept, bounds)]);
+        assert_eq!(set.row(u32::saturating_from(gone), 1.0, 1), None);
+        assert_eq!(set.len(), 1);
     }
 
     #[test]
-    fn an_empty_set_reads_no_record() {
-        let decals = DecalSet::new(4, 2);
-        assert!(decals.is_empty());
-        assert_eq!(decals.count(), 0);
-        assert_eq!(decals.byte_len(), 4 * size_of::<GpuDecal>());
+    fn a_removed_id_is_reused_and_a_repeated_remove_is_refused() {
+        let mut set = DecalSet::new();
+        assert_eq!(set.remove(0), Err(RemoveError::OutOfRange));
+        let first = set.insert(record_at([0.0; 3])).unwrap();
+        set.insert(record_at([0.0; 3])).unwrap();
+        assert_eq!(set.remove(first), Ok(()));
+        assert_eq!(set.remove(first), Err(RemoveError::AlreadyRemoved));
+        assert_eq!(set.insert(record_at([0.0; 3])), Ok(first));
     }
 
     #[test]
-    fn the_capacity_never_passes_the_cluster_masks() {
-        assert_eq!(DecalSet::new(usize::MAX, 1).capacity(), MAX_DECALS);
-    }
-
-    #[test]
-    fn a_removed_slot_is_reused_before_the_table_grows() {
-        let mut decals = DecalSet::new(2, 2);
-        let first = decals.insert(record_at([0.0; 3])).expect("first slot");
-        decals.insert(record_at([0.0; 3])).expect("second slot");
-        decals.remove(first).expect("live slot");
-        assert_eq!(decals.insert(record_at([0.0; 3])), Ok(first));
-        // The table never grew past its capacity, so a third add still fails.
-        assert_eq!(decals.insert(record_at([0.0; 3])), Err(AtCapacity));
-    }
-
-    #[test]
-    fn remove_rejects_unknown_and_repeated_ids() {
-        let mut decals = DecalSet::new(2, 2);
-        assert_eq!(decals.remove(0), Err(RemoveError::OutOfRange));
-        let id = decals.insert(record_at([0.0; 3])).expect("free slot");
-        assert_eq!(decals.remove(id), Ok(()));
-        assert_eq!(decals.remove(id), Err(RemoveError::AlreadyRemoved));
-        assert!(decals.is_empty());
-    }
-
-    // The count spans every slot a live decal may sit in, and a tombstone
-    // below it holds the record nothing falls inside.
-    #[test]
-    fn the_count_spans_tombstones_below_a_live_decal() {
-        let mut decals = DecalSet::new(4, 1);
-        let low = decals.insert(record_at([0.0; 3])).unwrap();
-        let high = decals.insert(record_at([3.0, 0.0, 0.0])).unwrap();
-        decals.remove(low).unwrap();
-        assert_eq!(decals.count(), 2);
-        let rows = decals.take_upload(0, 1).unwrap();
-        assert_eq!(rows[low], GpuDecal::NONE);
-        assert_ne!(rows[high], GpuDecal::NONE);
-        decals.remove(high).unwrap();
-        assert_eq!(decals.count(), 0);
-    }
-
-    #[test]
-    fn a_change_uploads_once_per_frame_in_flight() {
-        let mut decals = DecalSet::new(4, 3);
-        let id = decals.insert(record_at([0.0; 3])).expect("free slot");
-        for frame in 0..3 {
-            assert!(decals.take_upload(frame, 1).is_some(), "frame {frame}");
-        }
-        // Steady state: the ring has caught up and every frame writes nothing.
-        for frame in (0..3).cycle().take(9) {
-            assert!(decals.take_upload(frame, 1).is_none(), "frame {frame}");
-        }
-        decals.remove(id).expect("live slot");
-        for frame in 0..3 {
-            assert!(decals.take_upload(frame, 1).is_some(), "frame {frame}");
-        }
-    }
-
-    // A record's texture index follows the pool: an untextured decal reads the
-    // white fallback past the real textures, wherever that sits this frame.
-    #[test]
-    fn a_resized_texture_pool_resolves_every_index_again() {
-        use crate::gfx::render_types::NO_ALBEDO_SLOT;
-        let mut decals = DecalSet::new(2, 1);
-        let plain = decals
-            .insert(DecalRecord {
-                texture_slot: NO_ALBEDO_SLOT,
-                ..record_at([0.0; 3])
-            })
-            .unwrap();
-        assert_eq!(decals.take_upload(0, 3).unwrap()[plain].texture_index, 4);
-        assert!(decals.take_upload(0, 3).is_none());
-        assert_eq!(decals.take_upload(0, 5).unwrap()[plain].texture_index, 6);
-    }
-
-    #[test]
-    fn the_reach_is_the_farthest_live_box_corner() {
-        let mut decals = DecalSet::new(4, 1);
-        assert_eq!(decals.reach_from([0.0; 3]), 0.0);
-        decals.insert(record_at([10.0, 0.0, 0.0])).unwrap();
-        let gone = decals.insert(record_at([50.0, 0.0, 0.0])).unwrap();
-        decals.remove(gone).unwrap();
-        let reach = decals.reach_from([0.0; 3]);
-        let expected = (10.5f32 * 10.5 + 0.5).sqrt();
-        assert!((reach - expected).abs() < 1e-4, "{reach}");
-    }
-
-    // A world with more decals than the set holds keeps the first ones, and a
-    // decal added once it is full is refused and leaves them as they were.
-    #[test]
-    fn a_full_set_keeps_its_first_decals() {
-        let mut decals = DecalSet::new(2, 1);
-        let records = [
-            record_at([1.0, 0.0, 0.0]),
-            record_at([2.0, 0.0, 0.0]),
-            record_at([3.0, 0.0, 0.0]),
-        ];
-        decals.seed(&records);
-        assert_eq!(decals.count(), 2);
-        let kept = decals.records().to_vec();
-        assert_eq!(kept[0], GpuDecal::new(&records[0], 0));
-        assert_eq!(kept[1], GpuDecal::new(&records[1], 0));
-        assert_eq!(decals.insert(records[2]), Err(AtCapacity));
-        assert_eq!(decals.insert(records[2]), Err(AtCapacity));
-        assert_eq!(decals.records(), kept);
+    fn a_set_without_decals_refuses_one() {
+        let mut set = DecalSet::none();
+        assert!(!set.takes_decals());
+        assert_eq!(set.insert(record_at([0.0; 3])), Err(AtCapacity));
+        assert!(set.is_empty());
     }
 }

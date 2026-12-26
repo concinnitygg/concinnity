@@ -303,8 +303,20 @@ pub(crate) fn empty_scene() -> crate::render::scene_state::SceneState {
         ),
         crate::render::material_params::MaterialParamTable::new(Vec::new(), 1),
         crate::render::environment::volumetric_fog::SceneFog::default(),
-        crate::render::decal::DecalSet::new(0, 1),
+        crate::render::decal::DecalSet::none(),
     )
+}
+
+// An untinted 1 m decal at `position`, reading the first texture.
+pub(crate) fn decal_at(position: [f32; 3]) -> crate::render::decal::DecalRecord {
+    use crate::render::decal::{DecalRecord, decal_model_matrix, invert_decal_model};
+    let model = decal_model_matrix(position, [0.0; 3], [1.0; 3]);
+    DecalRecord {
+        model,
+        inv_model: invert_decal_model(model).expect("the box inverts"),
+        texture_slot: 0,
+        tint: [1.0; 4],
+    }
 }
 
 // What an 8x8 frame through `camera` at `elapsed` plans from, lit by `lights`,

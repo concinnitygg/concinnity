@@ -110,7 +110,7 @@ SamplerState tex_sampler : register(s0, space2);
 // neighbors.
 [[vk::binding(17, 0)]] StructuredBuffer<float> mesh_vertices : register(t23);
 float mesh_float(uint i) { return mesh_vertices[i]; }
-// One record per decal slot, which a cluster's decal mask indexes.
+// The decals in view, which a cluster's decal mask indexes.
 [[vk::binding(18, 0)]] StructuredBuffer<GpuDecal> decal_records_sb : register(t24);
 #define DECAL_RECORDS decal_records_sb
 
@@ -166,7 +166,7 @@ StructuredBuffer<float4> canopy_tables_sb : register(t24);
 // its neighbors.
 ByteAddressBuffer mesh_vertices : register(t9);
 float mesh_float(uint i) { return asfloat(mesh_vertices.Load(i * 4u)); }
-// One record per decal slot, which a cluster's decal mask indexes.
+// The decals in view, which a cluster's decal mask indexes.
 StructuredBuffer<GpuDecal> decal_records_sb : register(t26);
 #define DECAL_RECORDS decal_records_sb
 // Bindless texture pool: [albedo textures..] ++ [normal maps..]. Unbounded so
@@ -250,7 +250,7 @@ float mesh_float(uint i) { return mesh_vertices[i]; }
 // The far shadow map past the cascades (see `far_shadow`).
 [[vk::binding(24, 0)]] Texture2D<float> far_shadow_map : register(t24);
 #ifndef CN_BACKEND_WEBGPU
-// One record per decal slot, which a cluster's decal mask indexes. The web
+// The decals in view, which a cluster's decal mask indexes. The web
 // renderer stamps no decals.
 [[vk::binding(25, 0)]] StructuredBuffer<GpuDecal> decal_records_sb : register(t25);
 #define DECAL_RECORDS decal_records_sb

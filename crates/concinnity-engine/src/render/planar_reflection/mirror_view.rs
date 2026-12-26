@@ -4,7 +4,7 @@
 
 use crate::gfx::frustum::Frustum;
 use crate::gfx::render_types::ClusterParams;
-use crate::render::decal::DecalSet;
+use crate::render::decal::{DecalSpan, DecalView};
 use crate::render::light::cluster_range::ClusterReach;
 use crate::render::planar_reflection::{
     PLANAR_CLIP_BIAS, PLANAR_CROP_MARGIN, PixelRect, PlanarFramePlan, PlanarMatrices,
@@ -50,16 +50,16 @@ impl MirrorFrame {
 
 impl MirrorFrame {
     /// The views `plan` renders this frame across the reflector `planes`, each
-    /// cropped to the target texels its reflectors cover.
+    /// cropped to the target texels its reflectors cover, with its plane's slot.
     pub fn views<'a>(
         &'a self,
         planes: &'a [[f32; 4]],
         plan: &PlanarFramePlan,
-    ) -> impl Iterator<Item = MirrorView> + 'a {
+    ) -> impl Iterator<Item = (usize, MirrorView)> + 'a {
         let crops = plan.crops(planes.len(), self.width, self.height, PLANAR_CROP_MARGIN);
         (0..crops.as_slice().len()).filter_map(move |i| {
             let (slot, crop) = *crops.as_slice().get(i)?;
-            Some(MirrorView::new(self, *planes.get(slot)?, crop))
+            Some((slot, MirrorView::new(self, *planes.get(slot)?, crop)))
         })
     }
 }
@@ -102,29 +102,39 @@ impl MirrorView {
 
     /// `base` (the main camera's cluster params) rebinned over the reflected
     /// view, reaching as far as `reach`'s lights, the reflection `probes` and
-    /// the `decals` do. The mirror bins the same probes and decals the main
-    /// camera does.
+    /// the `decals` this mirror picked do. The mirror bins the same lights and
+    /// probes the main camera does.
     pub fn cluster_params(
         &self,
         frame: &MirrorFrame,
         base: &ClusterParams,
         reach: &ClusterReach,
         probes: &[ProbeUniforms],
-        decals: &DecalSet,
+        decals: DecalSpan,
     ) -> ClusterParams {
         let range = reach.range(
             self.matrices.eye,
             base.z_near,
             probes,
-            decals,
+            decals.reach,
             frame.view_distance,
         );
-        base.with_camera(&self.matrices.cluster_camera(
-            base.z_near,
-            range,
-            frame.width,
-            frame.height,
-        ))
+        base.with_decals(decals.first, decals.count)
+            .with_camera(&self.matrices.cluster_camera(
+                base.z_near,
+                range,
+                frame.width,
+                frame.height,
+            ))
+    }
+
+    /// The camera this mirror's decals are picked for.
+    pub fn decal_view(&self, frame: &MirrorFrame) -> DecalView {
+        DecalView {
+            eye: self.matrices.eye,
+            frustum: self.frustum,
+            focal_px: 0.5 * frame.height as f32 * frame.proj[1][1].abs(),
+        }
     }
 
     /// The face camera the mirror's view block is built from.
@@ -200,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn the_mirror_bins_the_main_cameras_probes_and_decals() {
+    fn the_mirror_bins_the_main_cameras_probes_and_its_own_decals() {
         let f = frame([0.0, 5.0, 0.0]);
         let v = MirrorView::new(&f, [0.0, 1.0, 0.0, 0.0], full(&f));
         let base = ClusterParams::for_camera(
@@ -209,8 +219,27 @@ mod tests {
             3,
             2,
         );
-        let params = v.cluster_params(&f, &base, &ClusterReach::default(), &[], &DecalSet::none());
-        assert_eq!((params.num_probes, params.num_decals), (3, 2));
+        let own = DecalSpan {
+            first: 2,
+            count: 7,
+            reach: 40.0,
+        };
+        let params = v.cluster_params(&f, &base, &ClusterReach::default(), &[], own);
+        assert_eq!((params.num_lights, params.num_probes), (4, 3));
+        assert_eq!((params.first_decal, params.num_decals), (2, 7));
+        assert_eq!(params.z_far, 40.0);
         assert_eq!((params.screen_w, params.screen_h), (64.0, 32.0));
+    }
+
+    // A mirror judges a decal's size by its own target, at the main camera's
+    // field of view.
+    #[test]
+    fn a_mirrors_decals_are_picked_from_its_own_eye() {
+        let f = frame([0.0, 5.0, 0.0]);
+        let v = MirrorView::new(&f, [0.0, 1.0, 0.0, 0.0], full(&f));
+        let picked = v.decal_view(&f);
+        assert_eq!(picked.eye, v.matrices.eye);
+        let expected = crate::gfx::projection::focal_px(32.0, 1.0);
+        assert!((picked.focal_px - expected).abs() < 1e-3, "{picked:?}");
     }
 }

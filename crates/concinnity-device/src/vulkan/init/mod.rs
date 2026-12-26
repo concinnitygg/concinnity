@@ -38,7 +38,7 @@ use concinnity_engine::render::backend::init::{
 use concinnity_engine::render::backend::{RenderBackend, WorldReload};
 use concinnity_engine::render::config::ResolvedGraphics;
 use concinnity_engine::render::config::apply::FeatureRebuild as _;
-use concinnity_engine::render::decal::{DecalRecord, DecalSet, MAX_DECALS};
+use concinnity_engine::render::decal::{DecalRecord, DecalSet, seeded_decals};
 use concinnity_engine::render::environment::atmosphere::AtmosphereSettings;
 use concinnity_engine::render::environment::volumetric_fog::SceneFog;
 use concinnity_engine::render::light::state::LightState;
@@ -470,7 +470,7 @@ impl VkContext {
                     .with_capacity(light_capacity),
                 material_params,
                 SceneFog::new(fx.fog),
-                DecalSet::new(MAX_DECALS, frames),
+                DecalSet::new(),
             ),
             graph_scratch: None,
             submit_scratch: Vec::new(),
@@ -494,7 +494,7 @@ impl VkContext {
         cadence: ShadowCadence,
         graphics: &ResolvedGraphics,
     ) -> RenderResult<()> {
-        self.state.decals.seed(decals);
+        self.state.decals = seeded_decals(decals);
         // Same pattern for particle emitters: each world-authored record
         // routes through `add_emitter` so its pool, counter, and
         // descriptor sets land before the first frame.

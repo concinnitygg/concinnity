@@ -1,9 +1,13 @@
 //! The clustered light cull's bindings.
 
 use super::group::ThreadGroup;
+use crate::gfx::render_types::CLUSTER_COUNT;
 
 /// The cull's group.
 pub const CLUSTER_GROUP: ThreadGroup = ThreadGroup::new(64, 1, 1);
+
+// A group's threads wait for each other, so every one of them has a cluster.
+const _: () = assert!(CLUSTER_COUNT.is_multiple_of(CLUSTER_GROUP.size[0]));
 
 /// The DirectX registers.
 pub mod dx {

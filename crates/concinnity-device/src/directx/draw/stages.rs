@@ -531,6 +531,7 @@ impl DxContext {
             prefilter_mip_count: self.scene.env_map.prefilter_mip_count as f32,
             irradiance: self.irradiance_lane(),
             screen_bounce: self.screen_bounce(),
+            texture_count: u32::saturating_from(self.scene.textures.len()),
         };
         let inputs = PlanInputs {
             camera: camera_inputs(&self.state, params),

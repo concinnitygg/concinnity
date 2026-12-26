@@ -257,6 +257,7 @@ impl MtlContext {
             prefilter_mip_count: self.scene.env_map.prefilter_mip_count as f32,
             irradiance: self.irradiance_lane(),
             screen_bounce: self.screen_bounce(),
+            texture_count: u32::saturating_from(self.scene.textures.len()),
         };
         let inputs = PlanInputs {
             camera: camera_inputs(&self.state, params),
@@ -411,14 +412,10 @@ impl MtlContext {
         // Probe records for every pass that samples the set, built outside the
         // world-hidden gate since transparent and post passes read them too.
         self.probe.records_buf = Some(self.build_probe_records(ring_slot)?);
-        // The decal table rides the same gate: the light cull and every
-        // clustered pass read it.
-        self.decal.refresh(
-            &self.hw.device,
-            &mut self.state.decals,
-            ring_slot,
-            u32::saturating_from(self.scene.textures.len()),
-        )?;
+        // The decals in view ride the same gate: the light cull and every
+        // clustered pass read them.
+        self.decal
+            .upload(&self.hw.device, self.state.planner.decals.rows(), ring_slot)?;
         // The residency the bindless block's contents need. Refreshed before
         // any pass encodes, and a no-op on a frame whose textures are
         // unchanged, which is every frame between a stream-in or a bake.

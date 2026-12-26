@@ -1789,9 +1789,10 @@ without it, a small constant, scaled by the world's ambient intensity.
 froxel grid (screen tiles by exponential depth slices), testing each light's
 bounding sphere against each cluster's box. Each cluster holds up to 63 light
 indices, two 256-bit reflection-probe masks (influence and nearest) and a
-256-bit decal mask. The main, reflection, and transparent passes read the
-clusters; probe-face re-renders iterate all lights instead, and a mirror
-re-render bins a grid of its own.
+4096-bit decal mask, with a summary of which of its words are not zero. The
+main, reflection, and transparent passes read the clusters; probe-face
+re-renders iterate all lights instead, and a mirror re-render bins a grid of its
+own.
 
 ### 12.5 Image-based lighting
 
@@ -1964,8 +1965,12 @@ Every translucent producer writes the reactive mask (12.13).
 
 ### 12.12 Decals, particles, lines, and volumes
 
-**Decals.** Box decals (up to 256) are shaded in the main pass. The light cull
-bins each decal's box into the cluster grid, and a fragment tests the decals of
+**Decals.** Box decals are shaded in the main pass. A world holds any number of
+them, in a loose octree over their bounding spheres. Each frame the CPU walks the
+nodes the camera sees, and then those each planar mirror sees, for the decals
+that view stamps, so the cost follows what is in sight. The light cull bins the
+view's boxes into its cluster grid, first against the bounds of each thread
+group's clusters and then against each cluster, and a fragment tests the decals of
 its cluster: inside a box, the decal's image, projected along the box's up axis
 and fading toward its top and bottom faces, replaces the surface's base color
 before lighting. A decal is therefore lit, shadowed and occluded as its surface
@@ -1975,10 +1980,14 @@ part of that surface. Mirror re-renders bin their own grid and show them.
 Limits: decals change base color only, not the normal, roughness or metallic
 value, so one on a metallic surface only tints its reflections and looks faint.
 They land on what the main shading model draws: grass blades, raymarched SDF
-volumes, water and glass take none, and neither do reflection-probe captures.
-A world holds at most 256: the cook refuses a world that declares more, and a
-decal added to a full running scene is refused, the ones already there kept,
-and the log says so once. WebGPU draws no decals.
+volumes, water and glass take none, and neither do reflection-probe captures. A
+view stamps at most 4096: when it sees more, the ones that look smallest are
+left out. The last 512 of those places fade by rank, so from the 3585th largest
+decal on they are partly faded even in a view that is not full. A decal also
+fades as its radius shrinks from one pixel to half of one, and is left out below
+that. Both change gradually while the camera walks, runs or turns slowly, so
+decals do not pop then; in a view past the limit, a very fast turn can still
+make some pop. WebGPU draws no decals.
 
 **Particles.** One persistent GPU pool per emitter (up to 256 emitters, up to
 65,536 slots each). A compute pass ages and integrates live particles, then spawns

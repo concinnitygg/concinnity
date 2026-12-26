@@ -68,7 +68,7 @@ pub(in crate::vulkan) const CANOPY_TABLES_SSBO_BINDING: u32 = 22;
 pub(in crate::vulkan) const CLOUD_SHADOW_BINDING: u32 = 23;
 // The far shadow map past the cascades.
 pub(in crate::vulkan) const FAR_SHADOW_MAP_BINDING: u32 = 24;
-// The decal table the clustered passes stamp from.
+// The decals in view, which the clustered passes stamp from.
 pub(in crate::vulkan) const DECAL_RECORDS_SSBO_BINDING: u32 = 25;
 
 // Every binding of global set 0, each count 1. The layout, the per-stage budget

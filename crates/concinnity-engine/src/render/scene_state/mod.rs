@@ -187,11 +187,12 @@ impl SceneState {
 }
 
 impl SceneState {
-    /// Hand the shadow plan the mirrors `planar` renders this frame across
-    /// `reflectors`' planes into targets `size` texels across, which shade
-    /// with the sun's cascades. Called before the cascades are culled, with
-    /// the same `planar` the mirror render runs.
-    pub fn note_shadow_mirrors(
+    /// Ready the frame for the mirrors `planar` renders across `reflectors`'
+    /// planes into targets `size` texels across: they shade with the sun's
+    /// cascades, and each stamps the decals it sees. Called before the cascades
+    /// are culled and the decal records are uploaded, with the same `planar`
+    /// the mirror render runs.
+    pub fn note_mirrors(
         &mut self,
         plan: &FramePlan,
         reflectors: &PlanarReflectors,
@@ -210,7 +211,12 @@ impl SceneState {
         );
         self.planner
             .shadow
-            .set_mirrors(frame.views(reflectors.planes(), planar));
+            .set_mirrors(frame.views(reflectors.planes(), planar).map(|(_, m)| m));
+        for (slot, mirror) in frame.views(reflectors.planes(), planar) {
+            self.planner
+                .decals
+                .pick_mirror(&self.decals, &mirror.decal_view(&frame), slot);
+        }
     }
 }
 
@@ -529,12 +535,60 @@ mod tests {
             LightState::new(crate::gfx::render_types::LightUniforms::DEFAULT, &[], 1),
             MaterialParamTable::new(Vec::new(), 1),
             SceneFog::default(),
-            DecalSet::new(0, 1),
+            DecalSet::none(),
         );
         assert_eq!(scene.view.clear_color, [0.1, 0.2, 0.3, 1.0]);
         assert_eq!(scene.view.matrix, IDENTITY);
         assert_eq!(scene.view.scene_fade, 0.0);
         assert_eq!(scene.view.sky_rot, SkyOrientation::IDENTITY_ROWS);
         assert!(!scene.gpu_dirty.rt_topology);
+    }
+
+    // A mirror the frame renders stamps the decal standing over its floor, and
+    // a frame without planar reflections picks none for it.
+    #[test]
+    fn a_mirror_picks_the_decals_it_sees() {
+        use crate::components::GlassPanel;
+        use crate::render::backend::init::PlanarBudget;
+        use crate::render::config::pass_resolution::PassResolution;
+        use crate::render::frame::plan::CameraInputs;
+        use crate::test_support::{decal_at, empty_scene, small_plan_inputs};
+
+        let floor = GlassPanel {
+            center: [0.0, 0.0, -10.0],
+            normal: [0.0, 1.0, 0.0],
+            half_size: [5.0, 5.0],
+            ..Default::default()
+        };
+        let budget = PlanarBudget {
+            planes: 1,
+            resolution: PassResolution::Full,
+        };
+        let reflectors = PlanarReflectors::plan(&[], &[floor], budget);
+        let mut scene = empty_scene();
+        scene.decals = DecalSet::new();
+        scene.decals.insert(decal_at([0.0, 2.0, -10.0])).unwrap();
+        let eye = [0.0, 2.0, 0.0];
+        scene.view.matrix[3] = [-eye[0], -eye[1], -eye[2], 1.0];
+        let camera = CameraInputs {
+            view: scene.view.matrix,
+            position: eye,
+            fov_y_radians: 1.0,
+            near: 0.1,
+            view_distance: None,
+            ground: None,
+        };
+        let mut inputs = small_plan_inputs(camera, 0.0, &scene.lights);
+        inputs.decals = &scene.decals;
+        let mut plan = scene.planner.plan(&scene.view, &inputs).unwrap();
+
+        let planar = reflectors.frame_plan(plan.camera.vp);
+        assert!(planar.any());
+        plan.inputs.planar_reflection_enabled = false;
+        scene.note_mirrors(&plan, &reflectors, (64, 64), &planar);
+        assert_eq!(scene.planner.decals.mirror(0).count, 0);
+        plan.inputs.planar_reflection_enabled = true;
+        scene.note_mirrors(&plan, &reflectors, (64, 64), &planar);
+        assert_eq!(scene.planner.decals.mirror(0).count, 1);
     }
 }

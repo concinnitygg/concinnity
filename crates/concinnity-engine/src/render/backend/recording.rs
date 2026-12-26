@@ -416,7 +416,7 @@ impl RecordingBackend {
             ),
             crate::render::material_params::MaterialParamTable::new(Vec::new(), 1),
             volumetric_fog::SceneFog::default(),
-            crate::render::decal::DecalSet::new(0, 1),
+            crate::render::decal::DecalSet::none(),
         ));
         self
     }

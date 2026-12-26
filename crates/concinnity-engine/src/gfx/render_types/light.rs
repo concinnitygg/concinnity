@@ -57,15 +57,22 @@ pub(super) const CLUSTER_PROBE_MASK_WORDS: u32 = 8;
 #[cfg(test)]
 pub(super) const MAX_CLUSTERED_PROBES: u32 = CLUSTER_PROBE_MASK_WORDS * 32;
 /// `u32` words of a cluster's decal mask, which follows every cluster's probe
-/// masks in the same buffer: bit `i` is set when decal `i`'s box reaches the
-/// cluster. A frame writes and reads only the words its decal count needs.
-pub(super) const CLUSTER_DECAL_MASK_WORDS: u32 = 8;
-/// Decals a cluster mask can hold, which caps the decal table.
+/// masks in the same buffer: bit `i` is set when the `i`th decal of the view
+/// reaches the cluster. A frame writes and reads only the words its decal count
+/// needs.
+pub(super) const CLUSTER_DECAL_MASK_WORDS: u32 = 128;
+/// `u32` words ahead of a cluster's decal mask that say which of the mask's
+/// words are not zero, one bit each, so a reader skips the empty ones.
+pub(super) const CLUSTER_DECAL_SUMMARY_WORDS: u32 = CLUSTER_DECAL_MASK_WORDS.div_ceil(32);
+/// Decals a cluster mask can hold, which caps the decals one view stamps.
 pub const MAX_CLUSTERED_DECALS: u32 = CLUSTER_DECAL_MASK_WORDS * 32;
 /// `u32` slots in the whole per-cluster list buffer: every cluster's light list,
 /// then every cluster's two probe masks, then every cluster's decal mask.
 pub const CLUSTER_LIST_LEN: u32 = CLUSTER_COUNT
-    * (CLUSTER_LIGHT_LIST_STRIDE + 2 * CLUSTER_PROBE_MASK_WORDS + CLUSTER_DECAL_MASK_WORDS);
+    * (CLUSTER_LIGHT_LIST_STRIDE
+        + 2 * CLUSTER_PROBE_MASK_WORDS
+        + CLUSTER_DECAL_SUMMARY_WORDS
+        + CLUSTER_DECAL_MASK_WORDS);
 
 /// One directional light entry in `LightUniforms`.
 /// Layout (32 bytes) mirrors `DirLight` in `main_types.hlsl`, which spells each
@@ -273,11 +280,12 @@ pub struct ClusterParams {
     /// Number of reflection-probe records the kernel bins: the frame's
     /// `ProbeSet::count`.
     pub num_probes: u32,
-    /// Number of decal records the kernel bins: the decal table's
-    /// `DecalSet::count`.
+    /// Number of decal records the kernel bins: the ones this view picked.
     pub num_decals: u32,
+    /// The first of them in the frame's decal records.
+    pub first_decal: u32,
     /// Pads the block to a 16-byte multiple.
-    pub _pad: [u32; 3],
+    pub _pad: [u32; 2],
 }
 
 impl ClusterParams {
@@ -299,10 +307,12 @@ impl ClusterParams {
         use_clusters: 0,
         num_probes: 0,
         num_decals: 0,
-        _pad: [0; 3],
+        first_decal: 0,
+        _pad: [0; 2],
     };
 
-    /// The main camera's params for this frame. `use_clusters` is set while
+    /// The main camera's params for this frame, whose decal records come first
+    /// in the frame's. `use_clusters` is set while
     /// [`clustering_active`] holds for the counts; a negative
     /// `num_local_lights` bins none.
     pub fn for_camera(
@@ -325,7 +335,23 @@ impl ClusterParams {
         .with_camera(camera)
     }
 
-    /// The same lights and probes binned over `camera`'s grid instead: a
+    /// The same lights and probes with `count` decals from the record `first`
+    /// on, for a view that picked its own.
+    #[must_use]
+    pub fn with_decals(&self, first: u32, count: u32) -> Self {
+        Self {
+            use_clusters: u32::from(clustering_active(
+                i32::saturating_from(self.num_lights),
+                self.num_probes as usize,
+                count as usize,
+            )),
+            num_decals: count,
+            first_decal: first,
+            ..*self
+        }
+    }
+
+    /// The same lights, probes and decals binned over `camera`'s grid instead: a
     /// second viewpoint, such as a planar mirror, shading the frame's lights.
     #[must_use]
     pub fn with_camera(&self, camera: &ClusterCamera) -> Self {
@@ -401,9 +427,10 @@ impl AreaLightData {
 /// The binning kernel bins the local lights, the reflection probes' influence
 /// boxes and the decals' boxes, so it runs whenever any is live:
 /// `local_light_count` is the live light count the forward pass would iterate,
-/// `probe_count` the live probe records, `decal_count` the decal table's
-/// records. It dispatches one thread per cluster over the whole grid regardless
-/// of what it finds, so a world with none skips it.
+/// `probe_count` the live probe records, `decal_count` the decals in the scene
+/// or, for one view's params, in that view. It dispatches one thread per
+/// cluster over the whole grid regardless of what it finds, so a world with
+/// none skips it.
 ///
 /// This single-sources two things that must agree: `ClusterParams::use_clusters`
 /// and `FrameGraphInputs::clustering_enabled`. When it is false the

@@ -1,6 +1,6 @@
 //! Post and world effects: the temporal upscaler, the fixed descriptor slots of
 //! the live-toggleable passes, TAA and the screen-space passes sharing the
-//! unified G-buffer, and the decal table, fog, particle, auto-exposure, raymarch,
+//! unified G-buffer, and the decal, fog, particle, auto-exposure, raymarch,
 //! planar reflection and transparent resources.
 
 use concinnity_engine::components::GlassPanel;
@@ -11,7 +11,7 @@ use concinnity_engine::gfx::render_types::DrawObject;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::backend::init::SdfVolumeSource;
 use concinnity_engine::render::config::ResolvedGraphics;
-use concinnity_engine::render::decal::{DecalRecord, DecalSet, MAX_DECALS};
+use concinnity_engine::render::decal::{DecalRecord, DecalSet, seeded_decals};
 use concinnity_engine::render::environment::volumetric_fog::FogSettings;
 use concinnity_engine::render::planar_reflection::PlanarReflectors;
 use concinnity_engine::render::post::device::PostExtent;
@@ -315,15 +315,17 @@ pub(super) fn build_water_sim(
     .map(Some)
 }
 
-// The decal table, seeded by the authored decals, and its per-frame GPU copies.
+// The scene's decals, seeded by the authored ones, and the per-frame records of
+// those in view.
 pub(super) fn build_decals(
     gpu: &InitGpu<'_>,
     decals: &[DecalRecord],
 ) -> RenderResult<(DecalState, DecalSet)> {
     let hw = gpu.hw;
-    let mut decal_set = DecalSet::new(MAX_DECALS, hw.frames());
-    decal_set.seed(decals);
-    Ok((DecalState::new(&hw.alloc, hw.frames())?, decal_set))
+    Ok((
+        DecalState::new(&hw.alloc, hw.frames())?,
+        seeded_decals(decals),
+    ))
 }
 
 // Volumetric fog: pipeline + per-frame uniform ring. Built only when the world

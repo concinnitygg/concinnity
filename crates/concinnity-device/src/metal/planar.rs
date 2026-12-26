@@ -189,8 +189,8 @@ fn create_targets(
 
 impl MtlContext {
     // This frame's mirror work under the (jittered) view-projection the
-    // reflectors are rasterized with, handed to the shadow plan before the
-    // cascades are culled.
+    // reflectors are rasterized with, noted before the cascades are culled and
+    // the decal records are uploaded.
     pub(in crate::metal) fn plan_mirrors(
         &mut self,
         plan: &concinnity_engine::render::frame::plan::FramePlan,
@@ -200,7 +200,7 @@ impl MtlContext {
         };
         let planar = set.layout.frame_plan(plan.camera.vp);
         self.state
-            .note_shadow_mirrors(plan, &set.layout, (set.width, set.height), &planar);
+            .note_mirrors(plan, &set.layout, (set.width, set.height), &planar);
         planar
     }
 
@@ -281,7 +281,7 @@ impl MtlContext {
                 &self.cluster_params,
                 self.state.lights.cluster_reach(),
                 self.state.probes.records(),
-                &self.state.decals,
+                self.state.planner.decals.mirror(slot),
             );
             let clusters = (cluster_params.use_clusters != 0).then(|| ClusterGrid {
                 params: &cluster_params,

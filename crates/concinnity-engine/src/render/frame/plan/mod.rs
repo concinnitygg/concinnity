@@ -28,6 +28,7 @@ use crate::environment::planet::Rebase;
 use crate::gfx::auto_exposure::{ExposureAdaptation, PreExposure};
 use crate::gfx::camera::{camera_to_world, view_ray_scale};
 use crate::gfx::frustum::Frustum;
+use crate::gfx::projection::focal_px;
 use crate::gfx::render_types::clustering_active;
 use crate::gfx::render_types::{
     ClusterCamera, ClusterParams, FogFroxelParams, FogParams, ReflectionDenoiseParams,
@@ -37,7 +38,7 @@ use crate::gfx::view_modes::ViewMode;
 use crate::render::backend::error::{RenderError, RenderResult};
 use crate::render::backend::init::ShadowCadence;
 use crate::render::config::ResolvedGraphics;
-use crate::render::decal::DecalSet;
+use crate::render::decal::{DecalSet, DecalView, VisibleDecals};
 use crate::render::environment::atmosphere::AtmosphereView;
 use crate::render::environment::volumetric_fog::FogSettings;
 use crate::render::light::state::LightState;
@@ -75,6 +76,8 @@ pub struct SurfaceInputs {
     pub irradiance: f32,
     /// The surfaces take their indirect bounce from the screen-space trace.
     pub screen_bounce: bool,
+    /// Textures in the pool the decals' images are read from.
+    pub texture_count: u32,
 }
 
 /// The screen-space effects' live settings, each `None` while the effect is
@@ -128,7 +131,7 @@ pub struct PlanInputs<'a> {
     pub lights: &'a LightState,
     /// The baked reflection probes the clusters bin.
     pub probes: &'a [ProbeUniforms],
-    /// The scene's decals, which the clusters bin too.
+    /// The scene's decals; the clusters bin the ones in view.
     pub decals: &'a DecalSet,
     /// The live fog settings.
     pub fog: Option<FogSettings>,
@@ -198,6 +201,8 @@ pub struct FramePlanner {
     pub shadow: ShadowPlan,
     /// What the camera sees.
     pub view: ViewPlan,
+    /// The decals the frame's views stamp.
+    pub decals: VisibleDecals,
     temporal: TemporalState,
     graph: GraphCache,
     passes: Option<PassDecisions>,
@@ -221,6 +226,7 @@ impl FramePlanner {
             gates: FeatureGates::default(),
             shadow: ShadowPlan::new(cadence),
             view: ViewPlan::default(),
+            decals: VisibleDecals::default(),
             temporal: TemporalState::default(),
             graph: GraphCache::default(),
             passes: None,
@@ -366,9 +372,19 @@ impl FramePlanner {
         });
 
         let num_local_lights = inputs.lights.uniforms().num_local_lights;
-        let num_decals = inputs.decals.count();
+        let decals = self.decals.pick_camera(
+            inputs.decals,
+            &DecalView {
+                eye: cam.position,
+                frustum: camera.frustum,
+                focal_px: focal_px(height as f32, cam.fov_y_radians),
+            },
+            inputs.surface.texture_count,
+        );
+        // The pass stays in the graph while the scene holds a decal, so the
+        // graph does not change as the last one leaves the view.
         let clustered =
-            clustering_active(num_local_lights, inputs.probes.len(), num_decals as usize);
+            clustering_active(num_local_lights, inputs.probes.len(), inputs.decals.len());
         let facts = FrameFacts::derive(
             r,
             c,
@@ -469,7 +485,7 @@ impl FramePlanner {
                         cam.position,
                         cam.near,
                         inputs.probes,
-                        inputs.decals,
+                        decals.reach,
                         cam.view_distance,
                     ),
                     width,
@@ -477,7 +493,7 @@ impl FramePlanner {
                 },
                 num_local_lights,
                 u32::saturating_from(inputs.probes.len()),
-                num_decals,
+                decals.count,
             ),
             clustered,
             fog: inputs

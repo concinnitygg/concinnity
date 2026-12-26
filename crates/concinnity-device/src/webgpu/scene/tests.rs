@@ -158,7 +158,7 @@ impl Culled {
             LightState::new(LightUniforms::DEFAULT, &[], 1),
             MaterialParamTable::new(Vec::new(), 1),
             SceneFog::default(),
-            DecalSet::new(0, 1),
+            DecalSet::none(),
         );
         Some(Self {
             buffers,
@@ -593,7 +593,7 @@ fn an_upload_writes_what_changes_and_keeps_the_instance_tail_on_gpu() {
         LightState::new(LightUniforms::DEFAULT, &[], 1),
         MaterialParamTable::new(Vec::new(), 1),
         SceneFog::default(),
-        DecalSet::new(0, 1),
+        DecalSet::none(),
     );
     let mut clone = object(2.0, true);
     clone.index_count = 6;

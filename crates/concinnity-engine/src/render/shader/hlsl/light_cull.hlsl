@@ -45,6 +45,89 @@
 [[vk::binding(4, 0)]] StructuredBuffer<GpuDecal> decal_records : register(DECAL_RECORDS_REGISTER);
 #endif
 
+#ifndef CN_BACKEND_WEBGPU
+static const uint GROUP_SIZE = 64u;
+// Every cluster of the group's widened AABB, and the decals that reach their
+// union: a thread tests only those against its own cluster.
+groupshared float3 group_min[GROUP_SIZE];
+groupshared float3 group_max[GROUP_SIZE];
+groupshared uint group_decals[CLUSTER_DECAL_MASK_WORDS];
+
+// Whether `decal`'s box may reach the AABB of `center` and `half_size`, tested in
+// the box's space: the AABB's center there, grown by its half-extents along the
+// box's axes.
+bool decal_reaches(GpuDecal decal, float3 center, float3 half_size)
+{
+    float3 at = abs(decal_box_point(decal, center));
+    float3 grow = float3(dot(abs(decal.world_to_box[0].xyz), half_size),
+                         dot(abs(decal.world_to_box[1].xyz), half_size),
+                         dot(abs(decal.world_to_box[2].xyz), half_size));
+    return all(at <= 0.5 + grow);
+}
+
+// Fill `group_decals` for the group thread `index` is in, whose cluster spans
+// `lo` to `hi`. Every thread of the group calls this.
+void gather_group_decals(uint index, uint decals, float3 lo, float3 hi)
+{
+    group_min[index] = lo;
+    group_max[index] = hi;
+    for (uint w = index; w < CLUSTER_DECAL_MASK_WORDS; w += GROUP_SIZE)
+    {
+        group_decals[w] = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    for (uint i = 0u; i < GROUP_SIZE; ++i)
+    {
+        lo = min(lo, group_min[i]);
+        hi = max(hi, group_max[i]);
+    }
+    float3 center = 0.5 * (lo + hi);
+    float3 half_size = 0.5 * (hi - lo);
+    for (uint d = index; d < decals; d += GROUP_SIZE)
+    {
+        if (decal_reaches(decal_records[cluster.first_decal + d], center, half_size))
+        {
+            InterlockedOr(group_decals[d / 32u], 1u << (d % 32u));
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+}
+
+// Write cluster `cid`'s decal mask and its summary, from the group's decals and
+// the cluster's widened AABB.
+void write_decal_mask(uint cluster_count, uint cid, uint decals, float3 lo, float3 hi)
+{
+    float3 center = 0.5 * (lo + hi);
+    float3 half_size = 0.5 * (hi - lo);
+    uint sbase = cluster_decal_summary_base(cluster_count, cid);
+    uint dbase = sbase + CLUSTER_DECAL_SUMMARY_WORDS;
+    uint words = cluster_decal_mask_words(decals);
+    uint summary = 0u;
+    for (uint w = 0u; w < words; ++w)
+    {
+        uint reached = 0u;
+        uint bits = group_decals[w];
+        while (bits != 0u)
+        {
+            uint b = firstbitlow(bits);
+            bits &= bits - 1u;
+            if (decal_reaches(decal_records[cluster.first_decal + w * 32u + b], center, half_size))
+            {
+                reached |= 1u << b;
+            }
+        }
+        cluster_list[dbase + w] = reached;
+        summary |= (reached != 0u ? 1u : 0u) << (w % 32u);
+        if (w % 32u == 31u || w + 1u == words)
+        {
+            cluster_list[sbase + w / 32u] = summary;
+            summary = 0u;
+        }
+    }
+}
+#endif
+
 // Direction of the camera ray through a screen-NDC point.
 float3 cluster_corner_ray(float2 ndc)
 {
@@ -53,7 +136,7 @@ float3 cluster_corner_ray(float2 ndc)
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void light_cull_kernel(uint3 tid : SV_DispatchThreadID)
+void light_cull_kernel(uint3 tid : SV_DispatchThreadID, uint index : SV_GroupIndex)
 {
     uint cid = tid.x;
     uint cluster_count = cluster.grid_x * cluster.grid_y * cluster.grid_z;
@@ -169,31 +252,11 @@ void light_cull_kernel(uint3 tid : SV_DispatchThreadID)
     }
 
 #ifndef CN_BACKEND_WEBGPU
-    // Decal boxes against the same widened AABB, in each decal's box space: the
-    // AABB's center there, grown by its half-extents along the box's axes.
-    float3 center = 0.5 * (probe_min + probe_max);
-    float3 half_size = 0.5 * (probe_max - probe_min);
     uint decals = min(cluster.num_decals, CLUSTER_DECAL_MASK_WORDS * 32u);
-    uint dbase = cluster_decal_mask_base(cluster_count, cid);
-    uint decal_words = cluster_decal_mask_words(decals);
-    for (uint dw = 0u; dw < decal_words; ++dw)
+    if (decals != 0u)
     {
-        uint reached = 0u;
-        uint first = dw * 32u;
-        uint last = min(first + 32u, decals);
-        for (uint dj = first; dj < last; ++dj)
-        {
-            GpuDecal decal = decal_records[dj];
-            float3 at = abs(decal_box_point(decal, center));
-            float3 grow = float3(dot(abs(decal.world_to_box[0].xyz), half_size),
-                                 dot(abs(decal.world_to_box[1].xyz), half_size),
-                                 dot(abs(decal.world_to_box[2].xyz), half_size));
-            if (all(at <= 0.5 + grow))
-            {
-                reached |= 1u << (dj - first);
-            }
-        }
-        cluster_list[dbase + dw] = reached;
+        gather_group_decals(index, decals, probe_min, probe_max);
+        write_decal_mask(cluster_count, cid, decals, probe_min, probe_max);
     }
 #endif
 }
