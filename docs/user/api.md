@@ -162,10 +162,11 @@ Worker only. Play the whole application as a player does, as far as every task h
 
 ### `ask`
 
-Ask the user one question, offering up to four short choices where they fit, then end your turn. Their answer comes as the next message. Read-only.
+Ask the user one question, offering up to four short choices where they fit, then end your turn. Their answer comes as the next message. With `issue`, no task starts until they have answered, and a plan sent before it is dropped. Read-only.
 
-- `question`: A string. The question, in a sentence. Required.
+- `question`: A string. The question, in a sentence. With `issue`, say first what will not be built as asked and why. Required.
 - `choices`: An array of strings. Short answers the user can pick, at most four.
+- `issue`: True or false. Whether you cannot or will not build what the user asked for, or would build something materially different. Leave it out for any other question.
 
 ### `done`
 

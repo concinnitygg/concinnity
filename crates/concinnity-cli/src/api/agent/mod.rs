@@ -87,6 +87,7 @@ use history::{History, project_dir};
 use journal::Journal;
 use look::{Look, Looker, Looks, Play, View};
 use past::Past;
+use plan::Plan;
 use prompt::{Prompt, RunView};
 use provider::{Choice, Files, Offers, PROVIDERS, Provider};
 use recover::Wait;
@@ -1176,6 +1177,22 @@ impl Runs for Agents {
 
     fn play(&self, pass: &Pass, play: Play) -> Result<Look, String> {
         self.looking(pass, |looker, claim| looker.play(claim, play))
+    }
+
+    // Answered between the prompt's other events, so a question the agent
+    // asked before it counts.
+    fn plan(&self, pass: &Pass, plan: Plan) -> Result<(), String> {
+        let (reply, answer) = channel();
+        self.events()?
+            .send(RunEvent::Plan {
+                agent: pass.agent,
+                plan,
+                reply,
+            })
+            .map_err(|_| "that run has ended".to_string())?;
+        answer
+            .recv_timeout(CLAIM_WAIT)
+            .map_err(|_| "the run did not answer the plan".to_string())?
     }
 
     // The prompt grants it, between its other events, and so hears of it

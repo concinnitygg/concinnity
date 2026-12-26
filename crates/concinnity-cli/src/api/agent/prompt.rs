@@ -19,6 +19,10 @@ pub(super) const REPLANS: u32 = 2;
 // What the user sees of the polish task.
 const POLISH: &str = "Polish";
 
+// Why a plan is refused that its coordinator made without the user's answer.
+const UNANSWERED: &str = "you asked the user, and have not read their answer yet: end your \
+                          turn, and plan once it has come as a message";
+
 // Why a prompt kept while it ran never ended.
 pub(super) const CUT_SHORT: &str = "the server stopped before the prompt ended";
 
@@ -429,8 +433,24 @@ impl Prompt {
     }
 
     /// The coordinator sent `plan`, which is read once its turn ends.
-    pub(super) fn planned(&mut self, plan: Plan) {
+    ///
+    /// # Errors
+    ///
+    /// It raised an issue that waits for its answer, or has an answer of the
+    /// user's still to read.
+    pub(super) fn planned(&mut self, plan: Plan) -> Result<(), String> {
+        if self.coordinator.raises_issue() || self.coordinator.has_unread() {
+            return Err(UNANSWERED.to_string());
+        }
         self.plan = Some(plan);
+        Ok(())
+    }
+
+    /// Whether an issue one of its agents raised waits for the user's answer.
+    pub(super) fn issue_open(&self) -> bool {
+        std::iter::once(&self.coordinator)
+            .chain(&self.working)
+            .any(Run::raises_issue)
     }
 
     /// The plan its coordinator sent this turn, if any.
@@ -605,8 +625,12 @@ impl Prompt {
             .map(|run| &run.view().claim)
     }
 
-    /// Agent `who` asked the user `question`.
+    /// Agent `who` asked the user `question`. An issue the coordinator raises
+    /// drops the plan it sent before it.
     pub(super) fn ask(&mut self, who: &Who, question: Question) {
+        if question.issue && *who == Who::Coordinator {
+            self.plan = None;
+        }
         let Some(run) = self.run_of(who) else {
             return;
         };
@@ -1187,6 +1211,7 @@ mod tests {
         let question = || Question {
             question: "Which?".into(),
             choices: Vec::new(),
+            issue: false,
         };
         prompt.ask(&Who::Coordinator, question());
         assert_eq!(prompt.view().state, State::Asking);
@@ -1202,11 +1227,62 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_waits_for_the_answer_to_an_issue_its_coordinator_raised() {
+        let mut prompt = prompt();
+        let question = |issue| Question {
+            question: "Which?".into(),
+            choices: Vec::new(),
+            issue,
+        };
+        let end = |prompt: &mut Prompt| {
+            prompt.coordinator.fold(Activity::TurnEnded { error: None });
+        };
+        prompt.ask(&Who::Coordinator, question(false));
+        assert!(!prompt.issue_open());
+        assert_eq!(prompt.planned(Plan::default()), Ok(()));
+        prompt.ask(&Who::Coordinator, question(true));
+        assert!(prompt.take_plan().is_none(), "made before the issue");
+        // Asked again without the mark, it is still the issue.
+        prompt.ask(&Who::Coordinator, question(false));
+        assert!(prompt.issue_open());
+        assert!(prompt.planned(Plan::default()).is_err());
+        // Answered while the turn that raised it goes on, which has not read
+        // the answer.
+        assert!(prompt.coordinator.answered());
+        assert!(!prompt.issue_open());
+        assert!(prompt.planned(Plan::default()).is_err());
+        end(&mut prompt);
+        assert_eq!(prompt.planned(Plan::default()), Ok(()));
+    }
+
+    // A plain question and an issue, both answered in the turn that asked
+    // them: the next turn reads only the first answer.
+    #[test]
+    fn a_plan_waits_until_every_answer_is_read() {
+        let mut prompt = prompt();
+        for issue in [false, true] {
+            let question = Question {
+                question: "Which?".into(),
+                choices: Vec::new(),
+                issue,
+            };
+            prompt.ask(&Who::Coordinator, question);
+            assert!(prompt.coordinator.answered());
+        }
+        for _ in 0..2 {
+            assert!(prompt.planned(Plan::default()).is_err());
+            prompt.coordinator.fold(Activity::TurnEnded { error: None });
+        }
+        assert_eq!(prompt.planned(Plan::default()), Ok(()));
+    }
+
+    #[test]
     fn the_question_that_waited_longest_is_shown_until_it_is_answered() {
         let mut prompt = prompt();
         let question = || Question {
             question: "Which?".into(),
             choices: Vec::new(),
+            issue: false,
         };
         let worker = |id: &str| Who::Worker(id.into());
         prompt.take_tasks(vec![task("Lamps"), task("Stalls")]);

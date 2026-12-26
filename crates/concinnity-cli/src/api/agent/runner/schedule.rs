@@ -50,6 +50,10 @@ impl Drive<'_> {
             if !self.prompt.first_plan() {
                 self.keep_so_far();
             }
+            // An issue a worker raised held back the tasks that were ready.
+            if asked.issue && who != Who::Coordinator {
+                self.go_on();
+            }
         }
     }
 
@@ -105,8 +109,8 @@ impl Drive<'_> {
         self.fill();
     }
 
-    // Start every task that is ready, while a worker is free, or end the
-    // prompt when none is left.
+    // Start every task that is ready, while a worker is free and no issue is
+    // open, or end the prompt when none is left.
     fn fill(&mut self) {
         // Found once, as starting a task never moves it.
         let mut app = None;
@@ -115,7 +119,8 @@ impl Drive<'_> {
                 self.close(&Who::Coordinator);
                 return;
             }
-            if self.replan || self.workers.len() >= self.context.workers {
+            if self.replan || self.prompt.issue_open() || self.workers.len() >= self.context.workers
+            {
                 return;
             }
             if self.prompt.later().next().is_none() {

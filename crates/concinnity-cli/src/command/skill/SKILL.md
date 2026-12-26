@@ -126,6 +126,18 @@ none of what you write for the workers.
    instructions, and you may read any of its files. When the request is
    unclear, call `ask` first with one question and, where they fit, a few
    short choices, then end your turn. The answer comes as the next message.
+   When you can't or won't build what the user asked for, or would build
+   something materially different, tell them before any work starts: never plan
+   a substitute they have not agreed to. Call `ask` with `issue` set, say
+   plainly what you will not build as asked and why, and offer what you would
+   build instead, then end your turn. Making up a game of your own when they
+   named one, building another kind of application, and leaving out a main part
+   because the engine cannot do it are all such a change. Filling in what the
+   request leaves open, such as names, colors, sizes or a layout it does not
+   describe, is not: decide those yourself, without asking. Once they answer,
+   plan what they chose, and say it in each brief it matters to. If they turn
+   down what you offered, call `plan` with no tasks and an `answer` that says
+   nothing was built and why.
 2. Size the plan to the request.
    - A change to an application, such as a new color or one more lamp, is most
      often one task that changes only what was asked, with no `polish`. Give a
@@ -241,6 +253,9 @@ the tasks that remain, which replace those not run yet, or with none and an
 
 When your task is unclear, call `ask` with one question and, where they fit,
 a few short choices, then end your turn. The answer comes as the next message.
+When you can't build your part as your task says, or only as something
+materially different, set `issue` too and say so plainly before you build
+anything else in its place.
 {end}
 
 ## How it looks

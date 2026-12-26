@@ -125,7 +125,7 @@ describe("states", () => {
 
 describe("askingAgent", () => {
   it("finds the agent the run names, the coordinator or a task, whichever else asks", () => {
-    const asked = { question: "Which?", choices: [] };
+    const asked = { question: "Which?", choices: [], issue: false };
     const tasks = ["Lamps", "Stalls"].map((title, i) => task(`1.${i + 1}`, title, { state: "asking", asked }));
     expect(askingAgent(run("1", 1, { state: "asking", tasks, asker: "1.2" }))?.title).toBe("Stalls");
     const fromCoordinator = run("2", 1, { state: "asking", coordinator: task("2", "Planning", { asked }), asker: "2" });
