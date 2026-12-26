@@ -12,8 +12,7 @@
 //!   [lut_srv_slot]                 3D color-grading LUT SRV
 //!   [post_srv_base_slot..]         POST_TARGET_SLOTS shared post-pass target SRVs
 //!   [ssao_white_srv_slot]          1x1 white occlusion fallback (always)
-//!   [decal_depth_srv_slot]         main-depth SRV (decal + glass + line passes)
-//!   [decal_srv_base_slot..]        MAX_DECALS per-decal albedo SRVs
+//!   [main_depth_srv_slot]          main-depth SRV (glass + line + fog passes)
 //!   [particle_srv_base_slot..]     MAX_EMITTERS emitter albedo SRVs
 //!   [fog_froxel_uav_slot]          froxel-volume UAV
 //!   [fog_froxel_srv_slot]          froxel-volume SRV
@@ -53,7 +52,6 @@ use super::HIZ_MAX_MIPS;
 use crate::directx::atmosphere::{ATMOSPHERE_SRV_SLOTS, ATMOSPHERE_UAV_SLOTS, SKY_CUBE_SLOTS};
 use crate::directx::clouds::CLOUD_SLOTS;
 use crate::directx::context::BACK_BUFFERS;
-use crate::directx::decal::MAX_DECALS;
 use crate::directx::particle::MAX_EMITTERS;
 use crate::directx::post::descriptors::POST_TARGET_SLOTS;
 use crate::directx::probe_prefilter::PROBE_MAX_MIPS;
@@ -61,7 +59,7 @@ use crate::directx::prop_probe::PROP_PROBE_SLOTS;
 use crate::directx::water_sim::OCEAN_SLOTS;
 
 // Per-world feature counts that size the variable-length blocks of the SRV
-// heap. The fixed-size blocks (decals, particles, raymarch, Hi-Z, fog,
+// heap. The fixed-size blocks (particles, raymarch, Hi-Z, fog,
 // upscale) use module constants and are not parameters.
 pub(in crate::directx) struct SrvHeapParams {
     pub n_atlases: usize,
@@ -95,8 +93,7 @@ pub(in crate::directx) struct SrvHeapLayout {
     // so no world shifts later blocks.
     pub post_srv_base_slot: usize,
     pub ssao_white_srv_slot: usize,
-    pub decal_depth_srv_slot: usize,
-    pub decal_srv_base_slot: usize,
+    pub main_depth_srv_slot: usize,
     pub particle_srv_base_slot: usize,
     pub fog_froxel_uav_slot: usize,
     pub fog_froxel_srv_slot: usize,
@@ -168,9 +165,8 @@ impl SrvHeapLayout {
         // The white fallback is always present, so the main pass can bind a
         // pass-through occlusion when SSAO is disabled.
         let ssao_white_srv_slot = post_srv_base_slot + POST_TARGET_SLOTS;
-        let decal_depth_srv_slot = ssao_white_srv_slot + 1;
-        let decal_srv_base_slot = decal_depth_srv_slot + 1;
-        let particle_srv_base_slot = decal_srv_base_slot + MAX_DECALS;
+        let main_depth_srv_slot = ssao_white_srv_slot + 1;
+        let particle_srv_base_slot = main_depth_srv_slot + 1;
         let fog_froxel_uav_slot = particle_srv_base_slot + MAX_EMITTERS;
         let fog_froxel_srv_slot = fog_froxel_uav_slot + 1;
         let upscale_uav_slot = fog_froxel_srv_slot + 1;
@@ -221,8 +217,7 @@ impl SrvHeapLayout {
             lut_srv_slot,
             post_srv_base_slot,
             ssao_white_srv_slot,
-            decal_depth_srv_slot,
-            decal_srv_base_slot,
+            main_depth_srv_slot,
             particle_srv_base_slot,
             fog_froxel_uav_slot,
             fog_froxel_srv_slot,
@@ -290,9 +285,9 @@ pub(super) struct RtvHeapLayout {
     // `POST_TARGET_SLOTS` block sub-allocated at runtime by
     // `post/descriptors.rs`. A post target is color only, so it reserves no DSV.
     pub post_base_slot: usize,
-    // `hdr_resolve`, which the projected-decal pass renders into. Reserved only
+    // `hdr_resolve`, which the passes over the resolved scene render into. Reserved only
     // under MSAA; the MSAA-off path writes through the HDR scene RTV.
-    pub decal_resolve_slot: usize,
+    pub hdr_resolve_slot: usize,
     pub gbuffer_base_slot: usize,
     pub glass_reflection_base_slot: usize,
     // The reactive mask's view, then its sink's, which its writers bind in its
@@ -305,15 +300,15 @@ impl RtvHeapLayout {
     pub(super) fn compute(msaa_samples: u32) -> Self {
         let hdr_slot = BACK_BUFFERS;
         let post_base_slot = hdr_slot + 1;
-        let decal_resolve_slot = post_base_slot + POST_TARGET_SLOTS;
-        let gbuffer_base_slot = decal_resolve_slot + usize::from(msaa_samples > 1);
+        let hdr_resolve_slot = post_base_slot + POST_TARGET_SLOTS;
+        let gbuffer_base_slot = hdr_resolve_slot + usize::from(msaa_samples > 1);
         let glass_reflection_base_slot = gbuffer_base_slot + GBUFFER_TARGETS;
         let reactive_mask_base_slot = glass_reflection_base_slot + GLASS_REFLECTION_TARGETS;
         let rtv_slots = reactive_mask_base_slot + REACTIVE_MASK_RTVS;
         Self {
             hdr_slot,
             post_base_slot,
-            decal_resolve_slot,
+            hdr_resolve_slot,
             gbuffer_base_slot,
             glass_reflection_base_slot,
             reactive_mask_base_slot,
@@ -330,14 +325,13 @@ mod tests {
     // known sizes before it, and that `srv_slots` covers them all.
     fn assert_gap_free(p: &SrvHeapParams) {
         let l = SrvHeapLayout::compute(p);
-        let blocks: [(usize, usize); 34] = [
+        let blocks: [(usize, usize); 33] = [
             (l.atlas_base_slot, p.n_atlases.max(1)),
             (l.hdr_srv_slot, 1),
             (l.lut_srv_slot, 1),
             (l.post_srv_base_slot, POST_TARGET_SLOTS),
             (l.ssao_white_srv_slot, 1),
-            (l.decal_depth_srv_slot, 1),
-            (l.decal_srv_base_slot, MAX_DECALS),
+            (l.main_depth_srv_slot, 1),
             (l.particle_srv_base_slot, MAX_EMITTERS),
             (l.fog_froxel_uav_slot, 1),
             (l.fog_froxel_srv_slot, 1),
@@ -460,16 +454,16 @@ mod tests {
         assert!(l.hdr_srv_slot >= GLOBAL_SRV_COUNT);
     }
 
-    // The RTV blocks must follow the back buffers gap-free, with the decal
+    // The RTV blocks must follow the back buffers gap-free, with the HDR
     // resolve slot present only under MSAA. Sizes are restated independently of
     // `compute` so an offset slip there fails the assert.
     fn assert_rtv_gap_free(msaa_samples: u32) {
         let l = RtvHeapLayout::compute(msaa_samples);
-        let decal_resolve = usize::from(msaa_samples > 1);
+        let hdr_resolve = usize::from(msaa_samples > 1);
         let blocks: [(usize, usize); 6] = [
             (l.hdr_slot, 1),
             (l.post_base_slot, POST_TARGET_SLOTS),
-            (l.decal_resolve_slot, decal_resolve),
+            (l.hdr_resolve_slot, hdr_resolve),
             (l.gbuffer_base_slot, 3),
             (l.glass_reflection_base_slot, 2),
             (l.reactive_mask_base_slot, 2),
@@ -499,7 +493,7 @@ mod tests {
     fn rtv_post_block_follows_the_hdr_target() {
         let l = RtvHeapLayout::compute(1);
         assert_eq!(l.post_base_slot, BACK_BUFFERS + 1);
-        assert_eq!(l.decal_resolve_slot, l.gbuffer_base_slot);
+        assert_eq!(l.hdr_resolve_slot, l.gbuffer_base_slot);
     }
 
     // Main depth first, then a view per cascade and per shadowed spot slice,

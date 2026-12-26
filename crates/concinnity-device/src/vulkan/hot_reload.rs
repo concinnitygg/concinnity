@@ -54,7 +54,6 @@ const PIPELINE_SETS: &[&dyn PipelineSet<VkContext>] = &[
     &AUTO_EXPOSURE,
     &SHADOW_RECEIVERS,
     &VIEW_SAMPLES,
-    &DECAL,
     &LINES,
     &FOG,
     &ATMOSPHERE,
@@ -185,12 +184,6 @@ const VIEW_SAMPLES: Feature<VkContext, OwnedPipelineLayout, OwnedPipeline> = Fea
     state: |c| c.view_samples.as_ref().map(|v| &v.layout),
     pipelines: |c| c.view_samples.as_mut().map(|v| &mut v.pipeline),
     build: super::view_samples::build_view_samples_pipeline,
-};
-
-const DECAL: Feature<VkContext, OwnedPipelineLayout, OwnedPipeline> = Feature {
-    state: |c| c.decal.resources.as_ref().map(|d| &d.pipeline_layout),
-    pipelines: |c| c.decal.resources.as_mut().map(|d| &mut d.pipeline),
-    build: super::decal::build_decal_pipeline,
 };
 
 // Built once a frame published lines.

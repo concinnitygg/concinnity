@@ -10,6 +10,7 @@
 use std::path::Path;
 
 use concinnity_engine::components::{ParticleEmitter, Vocabulary, WindowMode};
+use concinnity_engine::gfx::render_types::NO_ALBEDO_SLOT;
 use concinnity_engine::launch::{DEFAULT_SCREENSHOTS_DIR, LaunchRequest};
 use concinnity_engine::protocol::{FrameCaptureRequest, UiHidden};
 use concinnity_engine::render::decal::{self, DecalRecord};
@@ -35,7 +36,7 @@ pub(in crate::api) const VERBS: &[Verb] = &[
             optional(
                 "texture",
                 Kind::TextOrNull,
-                "Texture asset name; omit for the built-in decal texture.",
+                "Texture asset name; omit for a decal of the tint alone.",
             ),
             optional(
                 "position",
@@ -319,7 +320,7 @@ fn default_burst_prefix() -> String {
 fn decal_add(call: &Call<'_>, args: Args) -> Reply {
     let decal: DecalAdd = args.parse()?;
     let id = call.on_backend(REPLY_TIMEOUT, move |backend, slots| {
-        let slot = texture_slot(decal.texture.as_deref(), slots)?;
+        let slot = decal_texture_slot(decal.texture.as_deref(), slots)?;
         backend
             .add_decal(decal_record(&decal, slot)?)
             .map_err(|e| e.to_string())
@@ -601,8 +602,19 @@ fn decal_record(decal: &DecalAdd, texture_slot: usize) -> Result<DecalRecord, St
     })
 }
 
-// A texture asset name's slot in the live pool. No name samples the renderer's
-// white fallback at slot 0, so the tint or color gradient still shows; a name
+// The slot a decal's texture name reads. No name reads the pool's white
+// fallback, so the tint alone shows.
+fn decal_texture_slot(
+    texture: Option<&str>,
+    slots: Option<&TextureNameSlots>,
+) -> Result<usize, String> {
+    match texture {
+        None => Ok(NO_ALBEDO_SLOT),
+        named => texture_slot(named, slots),
+    }
+}
+
+// A texture asset name's slot in the live pool. No name is slot 0; a name
 // that does not resolve is an error rather than a silent fallback. Names
 // resolve through the table graphics init parks under `cn run -f`.
 fn texture_slot(texture: Option<&str>, slots: Option<&TextureNameSlots>) -> Result<usize, String> {
@@ -916,6 +928,7 @@ mod tests {
         asset_id::begin_build();
 
         assert_eq!(texture_slot(None, None), Ok(0));
+        assert_eq!(decal_texture_slot(None, None), Ok(NO_ALBEDO_SLOT));
 
         let err = texture_slot(Some("ghost"), None).unwrap_err();
         assert!(err.contains("not found in interner"), "got: {err}");

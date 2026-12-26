@@ -21,7 +21,7 @@
 //! The pyramid is *not* a graph node; it runs inline on the outer "end" cmd
 //! list after `execute_graph` returns (see `directx/draw/mod.rs`). Treating
 //! it as an end-of-frame action keeps it off the graph's RMW chain on the
-//! main depth attachment (decals, fog, and SSAO/SSR pre-passes already share
+//! main depth attachment (fog and the SSAO/SSR pre-passes already share
 //! that target).
 
 use concinnity_core::math::SaturatingFrom;
@@ -75,7 +75,7 @@ pub(super) struct HiZResources {
     pub(super) srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
     pub(super) srv_gpu: SrvSlot,
     // GPU descriptor handle of the depth-source SRV the init kernel binds at
-    // t0 (the main-depth SRV the decal/fog passes also share).
+    // t0 (the main-depth SRV the fog pass also shares).
     pub(super) depth_srv_gpu: SrvSlot,
     // Per-mip UAV CPU/GPU descriptor pairs. Length = `mip_count`.
     pub(super) mip_uav_cpus: Vec<D3D12_CPU_DESCRIPTOR_HANDLE>,

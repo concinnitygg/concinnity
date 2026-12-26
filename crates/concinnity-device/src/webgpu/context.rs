@@ -13,10 +13,10 @@ use concinnity_engine::gfx::render_types::{
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::backend::init::BackendInit;
 use concinnity_engine::render::backend::{
-    BackendProbe, CullReadback, DecalPass, DeviceCapabilities, DrawStreaming, EmitterPass,
-    FrameCapture, FrameParams, GeometryBuffers, GeometryEdit, GeometryRebuild, GpuProfile,
-    LightTables, PlanetReshape, RenderBackend, SceneHost, SdfVolumeShaders, SkinnedDraws,
-    TextureUploads, WindowControl, WorldReload, WorldShaders,
+    BackendProbe, CullReadback, DeviceCapabilities, DrawStreaming, EmitterPass, FrameCapture,
+    FrameParams, GeometryBuffers, GeometryEdit, GeometryRebuild, GpuProfile, LightTables,
+    PlanetReshape, RenderBackend, SceneHost, SdfVolumeShaders, SkinnedDraws, TextureUploads,
+    WindowControl, WorldReload, WorldShaders,
 };
 use concinnity_engine::render::config::apply::SettingsTarget;
 use concinnity_engine::render::frame::plan::{FrameDevice, FramePlan, camera_inputs, drive_frame};
@@ -370,7 +370,6 @@ impl SettingsTarget for WebGpuContext {
         self.post.set_tunables(tunables);
     }
 }
-impl DecalPass for WebGpuContext {}
 impl EmitterPass for WebGpuContext {}
 impl LightTables for WebGpuContext {
     fn rewrite_light_tables(&mut self, data: &LightData) -> RenderResult<()> {

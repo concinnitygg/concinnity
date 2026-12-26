@@ -554,12 +554,6 @@ impl Uniforms {
     }
 }
 
-// Projected decals. Always built so a runtime `add_decal` works on a world that
-// started without any.
-pub(super) struct DecalState {
-    pub resources: Option<crate::vulkan::decal::DecalResources>,
-}
-
 // Volumetric fog. `resources` is `Some` only when the world declared a
 // `VolumetricFog` asset; with none the fog pass is skipped entirely. The live
 // settings are the scene's (`SceneState::fog`), and the sun it lights with is
@@ -988,8 +982,6 @@ pub(crate) struct VkContext {
     // Ray-tracing acceleration state. See [`RtState`].
     pub(super) rt: RtState,
 
-    // Projected decals. See [`DecalState`].
-    pub(super) decal: DecalState,
     // World-space line pass state: the resources, built on the first frame
     // that publishes lines. See [`crate::vulkan::line::LineState`].
     pub(super) lines: crate::vulkan::line::LineState,
@@ -1315,11 +1307,6 @@ impl VkContext {
         // output texture, via the backend trait.
         if let Some(mut up) = self.upscale.take() {
             up.destroy();
-        }
-
-        // Decal resources (pipeline + per-frame uniforms + per-decal sets).
-        if let Some(mut decals) = self.decal.resources.take() {
-            decals.destroy(device);
         }
 
         // Line resources (pipeline + per-frame uniforms + vertex buffers). Only

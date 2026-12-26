@@ -4,10 +4,10 @@
 //! be exercised without a GPU.
 
 use super::{
-    BackendProbe, CullReadback, DecalPass, DeviceCapabilities, DrawStreaming, EmitterPass,
-    FrameCapture, FrameParams, GeometryBuffers, GeometryEdit, GeometryRebuild, LightTables,
-    PlanetReshape, RenderBackend, RenderResult, SceneHost, SdfVolumeShaders, SkinnedDraws,
-    TextureUploads, WindowControl, WorldReload, WorldShaders,
+    BackendProbe, CullReadback, DeviceCapabilities, DrawStreaming, EmitterPass, FrameCapture,
+    FrameParams, GeometryBuffers, GeometryEdit, GeometryRebuild, LightTables, PlanetReshape,
+    RenderBackend, RenderResult, SceneHost, SdfVolumeShaders, SkinnedDraws, TextureUploads,
+    WindowControl, WorldReload, WorldShaders,
 };
 use crate::gfx::render_types::TextureSlot;
 use crate::input::snapshot::InputSnapshot;
@@ -96,7 +96,6 @@ impl GeometryBuffers for NullBackend {}
 impl GeometryRebuild for NullBackend {}
 impl PlanetReshape for NullBackend {}
 impl SettingsTarget for NullBackend {}
-impl DecalPass for NullBackend {}
 impl EmitterPass for NullBackend {}
 impl LightTables for NullBackend {}
 impl SdfVolumeShaders for NullBackend {}

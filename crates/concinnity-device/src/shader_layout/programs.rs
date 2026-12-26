@@ -210,11 +210,6 @@ pub(super) static RT_REFLECTIONS_TRACE: Program = Program {
     splices: &[],
 };
 
-pub(super) static DECAL_VERT: Program = Program {
-    row: &shared::DECAL_VERT,
-    splices: &[],
-};
-
 pub(super) static LINE_VERT: Program = Program {
     row: &shared::LINE_VERT,
     splices: &[],

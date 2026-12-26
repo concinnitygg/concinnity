@@ -44,6 +44,7 @@ pub(crate) fn check_shape(assets: &[WorldJsonlAsset], errors: &mut Vec<Diagnosti
     check_focus_ownership(assets, errors);
     check_renderable_contract(assets, errors);
     check_shader_budget(assets, errors);
+    check_decal_budget(assets, errors);
     check_material_shader_consumers(assets, errors);
     super::physics::check_layers(assets, errors);
 }
@@ -190,6 +191,43 @@ fn check_shader_budget(assets: &[WorldJsonlAsset], errors: &mut Vec<Diagnostic>)
              but at most {max} are supported ({}); share one Shader between more materials",
             names.len(),
             names.join(", ")
+        )));
+    }
+}
+
+// Whether the renderer skips a Decal, which then takes no slot: one authored
+// with `visible: false`, or with a `size` component that is not above zero.
+fn decal_is_skipped(decal: &WorldJsonlAsset) -> bool {
+    let hidden = decal
+        .args
+        .get("visible")
+        .and_then(serde_json::Value::as_bool)
+        == Some(false);
+    let flat = decal
+        .args
+        .get("size")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|size| {
+            size.iter()
+                .filter_map(serde_json::Value::as_f64)
+                .any(|side| side <= 0.0)
+        });
+    hidden || flat
+}
+
+// The renderer shows a fixed number of decals at once, so a world may not
+// declare more of the ones it draws.
+fn check_decal_budget(assets: &[WorldJsonlAsset], errors: &mut Vec<Diagnostic>) {
+    let decals = assets
+        .iter()
+        .filter(|a| a.asset_type == RegisteredType::Decal && !decal_is_skipped(a))
+        .count();
+    let max = concinnity_engine::render::decal::MAX_DECALS;
+    if decals > max {
+        errors.push(Diagnostic::world(format!(
+            "world has {decals} visible Decals but at most {max} are supported; \
+             remove {} or set `visible` to false on them",
+            decals - max
         )));
     }
 }
@@ -513,6 +551,47 @@ mod tests {
         // Exactly the cap passes.
         assets.pop();
         assert!(errors_for(&assets).is_empty());
+    }
+
+    // One Decal past the renderer's table is an error that gives both numbers;
+    // a hidden Decal and one with no size take no slot.
+    #[test]
+    fn more_decals_than_the_renderer_shows_is_an_error() {
+        let max = concinnity_engine::render::decal::MAX_DECALS;
+        let mut assets = render_stack();
+        for i in 0..max {
+            assets.push(asset(
+                &format!("mark_{i}"),
+                RegisteredType::Decal,
+                serde_json::json!({}),
+            ));
+        }
+        assets.push(asset(
+            "hidden",
+            RegisteredType::Decal,
+            serde_json::json!({"visible": false}),
+        ));
+        assets.push(asset(
+            "flat",
+            RegisteredType::Decal,
+            serde_json::json!({"size": [1.0, 0.0, 1.0]}),
+        ));
+        assert!(errors_for(&assets).is_empty(), "exactly the cap passes");
+        assets.push(asset(
+            "one_more",
+            RegisteredType::Decal,
+            serde_json::json!({}),
+        ));
+        let errs = errors_for(&assets);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(
+            errs[0].contains(&format!(
+                "world has {} visible Decals but at most {max} are supported; \
+                 remove 1 or set `visible` to false",
+                max + 1
+            )),
+            "{errs:?}"
+        );
     }
 
     // The draw paths that carry no shader bucket must not silently drop a

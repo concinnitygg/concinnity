@@ -105,8 +105,6 @@ static SCENE_PROGRAMS: &[&ShaderProgram] = &[
     &shared::PARTICLE_FRAG,
     &shared::PARTICLE_LIT_VERT,
     &shared::PARTICLE_LIT_FRAG,
-    &shared::DECAL_VERT,
-    &shared::DECAL_FRAG,
     &shared::LINE_VERT,
     &shared::LINE_FRAG,
     &shared::RT_REFLECTIONS_CLASSIFY,

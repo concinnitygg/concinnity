@@ -83,7 +83,7 @@ pub(in crate::metal) struct FaceTargets<'a> {
 }
 
 // A light-cluster grid: the params a fragment places itself in the grid with
-// and the per-cluster light lists and probe masks binned for them.
+// and the per-cluster light lists, probe masks and decal masks binned for them.
 #[derive(Clone, Copy)]
 pub(in crate::metal) struct ClusterGrid<'a> {
     pub params: &'a render_types::ClusterParams,
@@ -586,6 +586,10 @@ impl MtlContext {
         };
         enc.set_fragment_value(&params, main::CLUSTER.index);
         enc.set_fragment_buffer(lists, 0, main::CLUSTER_LIST.index);
+        // This frame's decal records, built before any pass encodes.
+        if let Some(records) = self.decal.records_buf.as_deref() {
+            enc.set_fragment_buffer(records, 0, main::DECAL_RECORDS.index);
+        }
     }
 
     // Apply the state every main-pass encode needs. Only buffers, since ICB

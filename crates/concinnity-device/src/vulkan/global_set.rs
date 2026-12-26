@@ -10,9 +10,9 @@ use super::context::{
 use super::descriptor_layout::{
     AREA_LIGHT_SSBO_BINDING, CANOPY_TABLES_SSBO_BINDING, CANOPY_UBO_BINDING, CLOUD_SHADOW_BINDING,
     CLUSTER_LIST_SSBO_BINDING, CLUSTER_PARAMS_UBO_BINDING, CUBE_SAMPLER_BINDING,
-    FAR_SHADOW_MAP_BINDING, IRRADIANCE_CUBE_BINDING, LIGHT_UBO_BINDING, LINEAR_SAMPLER_BINDING,
-    LOCAL_LIGHT_SSBO_BINDING, LTC_MAGNITUDE_BINDING, LTC_MATRIX_BINDING, PREFILTER_CUBE_BINDING,
-    PROBE_CUBES_BINDING, PROBE_RECORDS_SSBO_BINDING, PROBE_SET_UBO_BINDING,
+    DECAL_RECORDS_SSBO_BINDING, FAR_SHADOW_MAP_BINDING, IRRADIANCE_CUBE_BINDING, LIGHT_UBO_BINDING,
+    LINEAR_SAMPLER_BINDING, LOCAL_LIGHT_SSBO_BINDING, LTC_MAGNITUDE_BINDING, LTC_MATRIX_BINDING,
+    PREFILTER_CUBE_BINDING, PROBE_CUBES_BINDING, PROBE_RECORDS_SSBO_BINDING, PROBE_SET_UBO_BINDING,
     SCREEN_INDIRECT_BINDING, SHADOW_MAP_BINDING, SHADOW_SAMPLER_BINDING, SHADOW_UBO_BINDING,
     SPOT_SHADOW_DATA_SSBO_BINDING, SPOT_SHADOW_MAP_BINDING, VIEW_UBO_BINDING,
 };
@@ -90,6 +90,7 @@ impl GlobalBindings<'_> {
             probe_cubes: self.probes.bound_cubes().view(),
             probe_records: self.probes.records[frame].buffer(),
             cluster_params: self.light_cull.params_buffers[frame].buffer(),
+            decal_records: self.light_cull.decal_records[frame].buffer(),
             canopy: self.canopy(frame),
             ..self.shared()
         }
@@ -160,6 +161,8 @@ impl GlobalBindings<'_> {
             // read; any sampled 2D image holds it.
             cloud_shadow: self.cloud_shadow.unwrap_or(self.area_light.ltc_matrix.view),
             far_shadow_map: self.shadow.far_view(),
+            // Read only through a cluster grid, which brings its own frame's.
+            decal_records: self.light_cull.decal_records[0].buffer(),
         }
     }
 }
@@ -236,15 +239,23 @@ pub(in crate::vulkan) struct GlobalSetContents {
     canopy: CanopyBuffers,
     cloud_shadow: vk::ImageView,
     far_shadow_map: vk::ImageView,
+    decal_records: vk::Buffer,
 }
 
 impl GlobalSetContents {
     // These contents shading from the cluster grid `params` describes, binned
-    // into `lists`.
-    pub(in crate::vulkan) fn with_clusters(self, params: vk::Buffer, lists: vk::Buffer) -> Self {
+    // into `lists` from frame `frame`'s decal table.
+    pub(in crate::vulkan) fn with_clusters(
+        self,
+        params: vk::Buffer,
+        lists: vk::Buffer,
+        bindings: &GlobalBindings<'_>,
+        frame: usize,
+    ) -> Self {
         Self {
             cluster_params: params,
             cluster_lists: lists,
+            decal_records: bindings.light_cull.decal_records[frame].buffer(),
             ..self
         }
     }
@@ -320,7 +331,7 @@ impl GlobalDescriptor {
 }
 
 impl GlobalSetContents {
-    fn descriptors(&self) -> [GlobalDescriptor; 25] {
+    fn descriptors(&self) -> [GlobalDescriptor; 26] {
         let ubo = |binding, buffer| {
             GlobalDescriptor::buffer(binding, vk::DescriptorType::UNIFORM_BUFFER, buffer)
         };
@@ -357,6 +368,7 @@ impl GlobalSetContents {
             ssbo(CANOPY_TABLES_SSBO_BINDING, self.canopy.tables),
             image(CLOUD_SHADOW_BINDING, self.cloud_shadow),
             image(FAR_SHADOW_MAP_BINDING, self.far_shadow_map),
+            ssbo(DECAL_RECORDS_SSBO_BINDING, self.decal_records),
         ]
     }
 
@@ -417,6 +429,7 @@ mod tests {
             ltc_magnitude: vk::ImageView::null(),
             cloud_shadow: vk::ImageView::null(),
             far_shadow_map: vk::ImageView::null(),
+            decal_records: vk::Buffer::null(),
             probe_records: vk::Buffer::null(),
             samplers: GlobalSamplers {
                 shadow: vk::Sampler::null(),
@@ -477,6 +490,7 @@ mod tests {
             },
             cloud_shadow: view(123),
             far_shadow_map: view(124),
+            decal_records: buffer(125),
         }
     }
 

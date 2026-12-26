@@ -15,7 +15,6 @@ pub mod atmosphere;
 pub mod clouds;
 pub mod composite;
 pub mod cull;
-pub mod decal;
 mod dx;
 pub mod exposure;
 pub mod fog;

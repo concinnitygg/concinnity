@@ -22,8 +22,8 @@ pub use draw::{
 pub use light::{
     AreaLightData, CLUSTER_COUNT, CLUSTER_LIGHT_LIST_STRIDE, CLUSTER_LIST_LEN, ClusterCamera,
     ClusterParams, DirectionalLightData, GpuLight, LIGHT_KIND_AREA, LIGHT_KIND_POINT,
-    LIGHT_KIND_SPOT, LightUniforms, MAX_AREA_LIGHTS, MAX_DIRECTIONAL_LIGHTS, MAX_LOCAL_LIGHTS,
-    MAX_POINT_LIGHTS, MAX_SKY_OCCLUDERS, PointLightData, clustering_active,
+    LIGHT_KIND_SPOT, LightUniforms, MAX_AREA_LIGHTS, MAX_CLUSTERED_DECALS, MAX_DIRECTIONAL_LIGHTS,
+    MAX_LOCAL_LIGHTS, MAX_POINT_LIGHTS, MAX_SKY_OCCLUDERS, PointLightData, clustering_active,
 };
 pub use material::{
     CanopyRange, FALLBACK_TEXTURE_COUNT, FarFieldTint, GpuMaterialParams, MATERIAL_PARAM_COUNT,

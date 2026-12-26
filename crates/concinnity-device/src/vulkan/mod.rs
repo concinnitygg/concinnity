@@ -15,7 +15,6 @@ mod compact_tests;
 mod context;
 mod cull;
 mod cull_readback;
-mod decal;
 mod depth;
 mod descriptor_layout;
 mod device;
@@ -68,6 +67,7 @@ mod shadow_receivers;
 mod sky;
 mod spirv_inputs;
 mod staged_texture;
+mod static_buffer;
 mod streamline;
 mod swapchain;
 #[cfg(test)]

@@ -3,6 +3,8 @@ use crate::gfx::render_types::{LightUniforms, ReflectionScopeGpu};
 use crate::render::render_graph::{PassId, ResidentUpscaler};
 use crate::transform::IDENTITY;
 
+static NO_DECALS: DecalSet = DecalSet::none();
+
 fn resident() -> ResidentFeatures {
     ResidentFeatures {
         hdr_width: 64,
@@ -45,6 +47,7 @@ fn inputs(lights: &LightState, resident: ResidentFeatures) -> PlanInputs<'_> {
         upscaler_jitter: None,
         lights,
         probes: &[],
+        decals: &NO_DECALS,
         fog: None,
         pre_exposure: PreExposure::UNIT,
         adaptation: None,

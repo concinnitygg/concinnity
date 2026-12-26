@@ -218,7 +218,6 @@ impl VkContext {
             }),
             particles: self.particle.resources.is_some(),
             fog: self.fog.resources.is_some(),
-            decals: self.decal.resources.is_some(),
             lines: self.lines.resources.is_some(),
             atmosphere: self.atmosphere.is_some(),
             clouds: self.atmosphere.as_ref().is_some_and(|a| a.clouds.is_some()),
@@ -244,7 +243,6 @@ impl VkContext {
             emitters: !self.state.particles.is_empty(),
             late_emitters: self.state.particles.draws_after_transparent(),
             fog: self.state.fog.settings().is_some_and(|s| s.contributes()),
-            decals: !self.state.decals.is_empty(),
             visible_surfaces: self
                 .transparent
                 .as_ref()
@@ -307,6 +305,7 @@ impl VkContext {
             upscaler_jitter,
             lights: &self.state.lights,
             probes: self.state.probes.records(),
+            decals: &self.state.decals,
             fog: self.state.fog.settings(),
             pre_exposure: self.pre_exposure,
             adaptation: self.auto_exposure.adaptation.as_ref(),
@@ -537,6 +536,7 @@ impl FrameDevice for VkContext {
             water_stirs,
         );
         self.write_cluster_params(frame_idx, &plan.cluster);
+        self.upload_decal_records(frame_idx);
         self.uniforms.view_ubo_buffers[frame_idx].write_val(0, &plan.view);
 
         // Light uniforms for this frame. Written only into slots a live edit

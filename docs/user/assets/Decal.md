@@ -16,8 +16,19 @@ the world X-Z plane, projecting down from +Y. To stamp a wall, rotate so
 local +Y points into the surface (e.g. `rotation_deg:[0,0,90]` for a +X
 wall).
 
-Decals blend over the lit image without affecting depth, so they layer on
-top of the surfaces they stamp.
+A decal replaces the base color of the opaque surfaces it stamps, so it is
+lit and shadowed as they are.
+
+Limits:
+- A decal changes base color only. The surface keeps its roughness,
+  metallic value and normals, so a decal on a metallic surface only tints
+  its reflections and looks faint.
+- Grass blades, [`SdfVolume`](SdfVolume.md) surfaces, water and glass take no
+  decals.
+- A world holds at most 256 decals, not counting the ones with `visible`
+  false or a `size` component of zero or less; `cn check` and the cook
+  refuse more.
+- The WebGPU renderer draws no decals.
 
 ## Parameters
 
@@ -25,5 +36,5 @@ top of the surfaces they stamp.
 - `position`: An array of 3 floats. World-space position of the decal box's center. Defaults to `[0.0, 0.0, 0.0]`.
 - `rotation_deg`: An array of 3 floats. Euler rotation in degrees [pitch, yaw, roll], YXZ order, same as [Prop](Prop.md). Defaults to `[0.0, 0.0, 0.0]`.
 - `size`: An array of 3 floats. Local-space box extents. Local +Y is the projection axis; the texture is sampled on the local X-Z plane. A non-positive component disables the decal. Defaults to `[1.0, 1.0, 1.0]`.
-- `tint`: An array of 4 floats. Linear-space RGBA tint multiplied with the sampled texture. The alpha channel scales the final blend, so `[1,1,1,0]` hides the decal. Defaults to `[1.0, 1.0, 1.0, 1.0]`.
+- `tint`: An array of 4 floats. Linear-space RGBA tint multiplied with the sampled texture. The alpha channel scales how much of the surface the decal covers, so `[1,1,1,0]` hides the decal. Defaults to `[1.0, 1.0, 1.0, 1.0]`.
 - `visible`: A boolean. When false the decal is skipped each frame. Defaults to `true`.

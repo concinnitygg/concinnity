@@ -56,6 +56,8 @@ pub mod dx {
     pub const LTC_MAGNITUDE: Register<Srv> = Register::new("ltc_magnitude", 19);
     /// The material parameter table.
     pub const MATERIAL_PARAMS: Register<Srv> = Register::new("material_params_sb", 20);
+    /// The decal records.
+    pub const DECAL_RECORDS: Register<Srv> = Register::new("decal_records_sb", 26);
     /// The previous frame's model history, which the pre-pass reads.
     pub const PREV_MODELS: Register<Srv> = Register::new("prev_models", 21);
     /// This frame's draw arguments, which the pre-pass reads.
@@ -122,4 +124,6 @@ pub mod metal {
     pub const CANOPY_TABLES: Slot<Buffer> = Slot::new("canopy_tables_sb", 22);
     /// The shared vertex stream.
     pub const MESH_VERTICES: Slot<Buffer> = Slot::new("mesh_vertices", 23);
+    /// The decal records.
+    pub const DECAL_RECORDS: Slot<Buffer> = Slot::new("decal_records_sb", 24);
 }

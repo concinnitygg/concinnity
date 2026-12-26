@@ -4,6 +4,7 @@
 
 use crate::gfx::frustum::Frustum;
 use crate::gfx::render_types::ClusterParams;
+use crate::render::decal::DecalSet;
 use crate::render::light::cluster_range::ClusterReach;
 use crate::render::planar_reflection::{
     PLANAR_CLIP_BIAS, PLANAR_CROP_MARGIN, PixelRect, PlanarFramePlan, PlanarMatrices,
@@ -100,16 +101,24 @@ impl MirrorView {
     }
 
     /// `base` (the main camera's cluster params) rebinned over the reflected
-    /// view, reaching as far as `reach`'s lights and the reflection `probes`
-    /// do. The mirror bins the same probes the main camera does.
+    /// view, reaching as far as `reach`'s lights, the reflection `probes` and
+    /// the `decals` do. The mirror bins the same probes and decals the main
+    /// camera does.
     pub fn cluster_params(
         &self,
         frame: &MirrorFrame,
         base: &ClusterParams,
         reach: &ClusterReach,
         probes: &[ProbeUniforms],
+        decals: &DecalSet,
     ) -> ClusterParams {
-        let range = reach.range(self.matrices.eye, base.z_near, probes, frame.view_distance);
+        let range = reach.range(
+            self.matrices.eye,
+            base.z_near,
+            probes,
+            decals,
+            frame.view_distance,
+        );
         base.with_camera(&self.matrices.cluster_camera(
             base.z_near,
             range,
@@ -191,16 +200,17 @@ mod tests {
     }
 
     #[test]
-    fn the_mirror_bins_the_main_cameras_probes() {
+    fn the_mirror_bins_the_main_cameras_probes_and_decals() {
         let f = frame([0.0, 5.0, 0.0]);
         let v = MirrorView::new(&f, [0.0, 1.0, 0.0, 0.0], full(&f));
         let base = ClusterParams::for_camera(
             &v.matrices.cluster_camera(0.1, 100.0, f.width, f.height),
             4,
             3,
+            2,
         );
-        let params = v.cluster_params(&f, &base, &ClusterReach::default(), &[]);
-        assert_eq!(params.num_probes, 3);
+        let params = v.cluster_params(&f, &base, &ClusterReach::default(), &[], &DecalSet::none());
+        assert_eq!((params.num_probes, params.num_decals), (3, 2));
         assert_eq!((params.screen_w, params.screen_h), (64.0, 32.0));
     }
 }

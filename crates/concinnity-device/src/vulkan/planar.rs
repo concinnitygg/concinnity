@@ -300,7 +300,7 @@ fn global_contents(
             bindings.shadow.ubos[frame].buffer(),
             bindings.canopy(frame),
         )
-        .with_clusters(mirror.cluster_params, mirror.cluster_lists)
+        .with_clusters(mirror.cluster_params, mirror.cluster_lists, bindings, frame)
         .with_probes(bindings, frame)
 }
 
@@ -444,7 +444,7 @@ impl PlanarReflectionSet {
             global_contents(&bindings, mirror(i), i % frames).write(device, set);
         }
 
-        // Per-(plane, frame) binning sets, binning the frame's lights and probes
+        // Per-(plane, frame) binning sets, binning the frame's lights, probes and decals
         // over the plane's reflected view.
         let cluster_sets = pool.alloc(bindings.light_cull.set_layout.handle(), ring)?;
         for (i, set) in cluster_sets.iter().enumerate() {
@@ -456,6 +456,7 @@ impl PlanarReflectionSet {
                     lights: bindings.uniforms.local_light_buffer.buffer(),
                     lists: cluster_lists[i / frames].buffer(),
                     probe_records: Some(bindings.probes.records[i % frames].buffer()),
+                    decal_records: bindings.light_cull.decal_records[i % frames].buffer(),
                 },
             );
         }
@@ -743,6 +744,7 @@ impl VkContext {
                 &params.plan.cluster,
                 self.state.lights.cluster_reach(),
                 self.state.probes.records(),
+                &self.state.decals,
             );
             set.cluster_params_bufs[ring].write_val(0, &cluster_params);
             if cluster_params.use_clusters != 0 {

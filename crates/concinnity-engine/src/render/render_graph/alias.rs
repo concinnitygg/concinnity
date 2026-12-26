@@ -331,7 +331,7 @@ mod tests {
         let b = g.create_texture("b", tex(PixelFormat::Rgba16Float));
         let a1 = g.add_pass(PassId::Main, PassKind::Render).write_texture(a);
         let b1 = {
-            let mut p = g.add_pass(PassId::Decals, PassKind::Render);
+            let mut p = g.add_pass(PassId::Raymarch, PassKind::Render);
             p.read_texture(a1);
             p.write_texture(b)
         };
@@ -445,7 +445,7 @@ mod tests {
         let b = g.create_texture("b", tex(PixelFormat::Rgba16Float));
         let c = g.create_texture("c", tex(PixelFormat::Rgba16Float));
         let a1 = g.add_pass(PassId::Main, PassKind::Render).write_texture(a);
-        g.add_pass(PassId::Decals, PassKind::Render)
+        g.add_pass(PassId::Raymarch, PassKind::Render)
             .read_texture(a1);
         let b1 = g.add_pass(PassId::Fog, PassKind::Render).write_texture(b);
         g.add_pass(PassId::ParticlesDraw, PassKind::Render)

@@ -51,7 +51,6 @@ pub(in crate::render::render_graph) const TOGGLES: &[(&str, Toggle)] = &[
     ("particles", |i| i.facts.particles ^= true),
     ("late_particles", |i| i.facts.late_particles ^= true),
     ("fog", |i| i.facts.fog ^= true),
-    ("decals", |i| i.facts.decals ^= true),
     ("visible_surfaces", |i| i.facts.visible_surfaces ^= true),
     ("visible_see_through", |i| {
         i.facts.visible_see_through ^= true;

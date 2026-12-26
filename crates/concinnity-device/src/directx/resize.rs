@@ -169,8 +169,8 @@ impl DxContext {
         )?;
         if self.targets.hdr.msaa_samples > 1 {
             let resolve = create_hdr_resolve_target(&self.hw.device, render_w, render_h)?;
-            // Rewrite the resolve target's RTV at the slot the decal pass
-            // already binds. The CPU handle was captured at init when MSAA
+            // Rewrite the resolve target's RTV at the slot its passes
+            // already bind. The CPU handle was captured at init when MSAA
             // turned the slot on; it stays valid across resize.
             if let Some(rtv) = self.targets.hdr.resolve_rtv {
                 let rtv_desc = D3D12_RENDER_TARGET_VIEW_DESC {
@@ -192,7 +192,7 @@ impl DxContext {
         self.targets
             .reactive_mask
             .resize(&self.hw.device, (render_w, render_h))?;
-        // Recreate main depth (shader-readable so the decal/fog/auto-exposure
+        // Recreate main depth (shader-readable so the fog/auto-exposure
         // paths can sample it). The DSV is rewritten at the same slot.
         self.targets.depth.resource = create_main_depth_texture(
             &self.hw.device,
@@ -233,17 +233,14 @@ impl DxContext {
             HDR_FORMAT,
         );
 
-        // The main-depth SRV is shared by the decal pass and the fog pass.
-        // Both store the same `depth_srv_gpu`; rewrite the descriptor once
-        // and both consumers pick it up.
-        if let Some(decals) = self.decal.state.as_ref() {
-            crate::directx::decal::write_main_depth_srv(
-                &self.hw.device,
-                &self.targets.depth.resource,
-                srv_cpu_of(decals.depth_srv_gpu),
-                self.targets.hdr.msaa_samples,
-            );
-        }
+        // The main-depth SRV is shared by every pass that samples the depth;
+        // rewrite the descriptor once and each consumer picks it up.
+        crate::directx::texture::write_main_depth_srv(
+            &self.hw.device,
+            &self.targets.depth.resource,
+            srv_cpu_of(self.targets.main_depth_srv_gpu),
+            self.targets.hdr.msaa_samples,
+        );
 
         // Rebuild the transient pool first; bloom and SSAO re-view their targets from
         // it.
@@ -316,7 +313,7 @@ impl DxContext {
 
         // The transparent pass: recreate the scene snapshot at the new dims and
         // rewrite its SRV in place. The depth SRV the pass also binds is the
-        // main-depth slot, rewritten by the decal path.
+        // main-depth slot, rewritten above.
         if let Some(mut transparent) = self.transparent.take() {
             let resized = transparent.resize_to(&self.post_device(0), render_w, render_h);
             self.transparent = Some(transparent);

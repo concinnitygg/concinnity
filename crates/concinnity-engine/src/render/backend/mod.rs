@@ -32,7 +32,7 @@
 //! lends its [`SceneState`](crate::render::scene_state::SceneState) and a
 //! geometry writer, and the bookkeeping is written once.
 
-// Decals and particle emitters, added and removed while the world runs.
+// Particle emitters, added and removed while the world runs.
 mod effects;
 // Rewriting a built world's geometry: the hot-reload rebuilders.
 mod geometry_rebuild;
@@ -73,7 +73,7 @@ pub mod render_mode;
 mod world_shaders;
 
 pub use crate::gfx::render_types::{DrawIndex, SkinnedIndex};
-pub use effects::{DecalPass, EmitterPass};
+pub use effects::EmitterPass;
 pub use geometry_rebuild::{
     DrawGeometryUpdate, GeometryBuffers, GeometryRebuild, SkinnedDrawGeometryUpdate,
     SkinnedGeometryMove, SkinnedSlotLayout,
@@ -209,7 +209,6 @@ pub trait RenderBackend:
     SceneHost
     + BackendProbe
     + CullReadback
-    + DecalPass
     + EmitterPass
     + DrawStreaming
     + FrameCapture
@@ -438,38 +437,30 @@ pub trait RenderBackend:
     /// index the caller hands to [`Self::remove_decal`] later. Lets a
     /// gameplay system stamp bullet holes, footprints, or other ad-hoc
     /// decals after the world has built. The record lands in the scene's
-    /// decal set, reusing a vacated slot before growing it, and the backend
-    /// readies its [`DecalPass`] and binds the slot's albedo.
+    /// decal set, reusing a vacated slot before growing it, and the forward
+    /// pass stamps it from the next frame.
     ///
     /// # Errors
     ///
     /// Returns [`RenderError::Unsupported`] without a scene or on a backend
-    /// without the decal pass, or an error if the pass cannot be readied or
-    /// the set is full.
+    /// whose scene holds no decals, or an error if the set is full.
     fn add_decal(&mut self, record: crate::render::decal::DecalRecord) -> RenderResult<usize> {
-        // Asked first so a backend that builds its pass lazily builds nothing
-        // for a scene-less add that is refused anyway.
-        if self.scene().is_none() {
-            return Err(RenderError::Unsupported { op: "add_decal" });
-        }
-        self.ensure_decal_pass()?;
-        let texture_slot = record.texture_slot;
         let Some(scene) = self.scene_mut() else {
             return Err(RenderError::Unsupported { op: "add_decal" });
         };
         let capacity = scene.decals.capacity();
-        let id = scene.decals.insert(record).map_err(|_| {
+        if capacity == 0 {
+            return Err(RenderError::Unsupported { op: "add_decal" });
+        }
+        scene.decals.insert(record).map_err(|_| {
             RenderError::Other(alloc::format!(
                 "add_decal: the decal set is full ({capacity} decals)"
             ))
-        })?;
-        self.bind_decal_texture(id, texture_slot);
-        Ok(id)
+        })
     }
 
     /// Tombstone a runtime decal slot. The id returned by
-    /// [`Self::add_decal`] becomes invalid; the next add may reuse it. What the
-    /// pass draws with is kept, so a later add does not rebuild it.
+    /// [`Self::add_decal`] becomes invalid; the next add may reuse it.
     ///
     /// # Errors
     ///

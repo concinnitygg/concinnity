@@ -307,11 +307,6 @@ fn shadow_layouts_match_the_shader() {
 }
 
 #[test]
-fn decal_layouts_match_the_shader() {
-    check(&programs::DECAL_VERT, &mirrors::geometry::decal());
-}
-
-#[test]
 fn line_layouts_match_the_shader() {
     check(&programs::LINE_VERT, &mirrors::geometry::line());
 }

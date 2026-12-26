@@ -38,7 +38,7 @@ use concinnity_engine::render::backend::init::{
 use concinnity_engine::render::backend::{RenderBackend, WorldReload};
 use concinnity_engine::render::config::ResolvedGraphics;
 use concinnity_engine::render::config::apply::FeatureRebuild as _;
-use concinnity_engine::render::decal::{DecalRecord, DecalSet};
+use concinnity_engine::render::decal::{DecalRecord, DecalSet, MAX_DECALS};
 use concinnity_engine::render::environment::atmosphere::AtmosphereSettings;
 use concinnity_engine::render::environment::volumetric_fog::SceneFog;
 use concinnity_engine::render::light::state::LightState;
@@ -424,7 +424,6 @@ impl VkContext {
             gbuffer: screen.gbuffer,
             rt_reflections: rt.reflections,
             rt: rt.state,
-            decal: world_fx.decal,
             lines: crate::vulkan::line::LineState::empty(),
             fog: world_fx.fog,
             raymarch: world_fx.raymarch,
@@ -471,7 +470,7 @@ impl VkContext {
                     .with_capacity(light_capacity),
                 material_params,
                 SceneFog::new(fx.fog),
-                DecalSet::new(crate::vulkan::decal::MAX_DECALS, frames),
+                DecalSet::new(MAX_DECALS, frames),
             ),
             graph_scratch: None,
             submit_scratch: Vec::new(),
@@ -481,7 +480,7 @@ impl VkContext {
             world_content_destroyed: false,
             hw,
         };
-        me.finish_init(fx.decals, fx.particles, shadows.cadence, &graphics)?;
+        me.finish_init(&fx.decals, fx.particles, shadows.cadence, &graphics)?;
         Ok(me)
     }
 
@@ -490,15 +489,12 @@ impl VkContext {
     // init-time cache and allocator reports.
     fn finish_init(
         &mut self,
-        decals: Vec<DecalRecord>,
+        decals: &[DecalRecord],
         particles: Vec<ParticleEmitterRecord>,
         cadence: ShadowCadence,
         graphics: &ResolvedGraphics,
     ) -> RenderResult<()> {
-        // Push every world-authored `DecalRecord` through `add_decal` so
-        // its albedo descriptor lands in the reserved slot before the
-        // first frame runs.
-        self.upload_initial_decals(decals)?;
+        self.state.decals.seed(decals);
         // Same pattern for particle emitters: each world-authored record
         // routes through `add_emitter` so its pool, counter, and
         // descriptor sets land before the first frame.

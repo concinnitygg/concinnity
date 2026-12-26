@@ -221,7 +221,7 @@ pub(super) fn add_scene_inputs(
             .write_texture(luts)
     });
 
-    // Clustered binning of local lights and probes; Main's read orders it first.
+    // Clustered binning of local lights, probes and decals; Main's read orders it first.
     let cluster_lists = if inputs.clustering_enabled {
         let lists = b.import_buffer("cluster_lists", cluster_lists_desc());
         Some(

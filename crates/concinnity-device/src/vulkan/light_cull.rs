@@ -1,16 +1,20 @@
 //! Clustered binning compute pass. Once per frame, before the Main pass, bins
 //! the scene's local lights (the `GpuLight` SSBO at global set 0 binding 9) into
-//! per-cluster light lists and the reflection probes' influence boxes into
-//! per-cluster probe masks, over a screen-tiled, exponential-depth froxel grid.
-//! The forward, SSR and transparent passes then shade from only a fragment's
-//! cluster's lights and blend only its cluster's probes. Mirrors
+//! per-cluster light lists, the reflection probes' influence boxes into
+//! per-cluster probe masks and the decals' boxes into per-cluster decal masks,
+//! over a screen-tiled, exponential-depth froxel grid. The forward, SSR and
+//! transparent passes then shade from only a fragment's cluster's lights and
+//! blend only its cluster's probes, and the forward pass stamps only its
+//! cluster's decals. Mirrors
 //! `src/metal/light_cull.rs`.
 
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::render_types::{CLUSTER_COUNT, CLUSTER_LIST_LEN, ClusterParams};
 use concinnity_engine::render::backend::error::RenderResult;
+use concinnity_engine::render::decal::MAX_DECALS;
 use concinnity_engine::render::shader::programs::abi::light_cull::CLUSTER_GROUP;
+use concinnity_engine::render::uniforms::GpuDecal;
 
 use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::context::VkContext;
@@ -24,13 +28,15 @@ use crate::vulkan::record::Recorder;
 use crate::vulkan::set_pool::PooledSet;
 
 // Byte size of the per-cluster list buffer: CLUSTER_LIST_LEN u32, every
-// cluster's light list and then every cluster's probe mask.
+// cluster's light list, then every cluster's probe masks, then every cluster's
+// decal mask.
 pub(in crate::vulkan) fn cluster_list_size() -> vk::DeviceSize {
     vk::DeviceSize::from(CLUSTER_LIST_LEN) * size_of::<u32>() as vk::DeviceSize
 }
 
-// Binding of the probe records in the kernel's set.
+// Bindings of the probe and decal records in the kernel's set.
 const PROBE_RECORDS_BINDING: u32 = 3;
+const DECAL_RECORDS_BINDING: u32 = 4;
 
 // Clustered lighting: the binning pipeline, cluster lists and `ClusterParams`
 // buffers. Always present since the forward shaders bind 10 and 11; the kernel
@@ -40,10 +46,10 @@ pub(in crate::vulkan) struct LightCullState {
     pub pipeline_layout: OwnedPipelineLayout,
     pub set_layout: OwnedSetLayout,
     // One compute set per frame in flight (each pointing at that frame's
-    // `ClusterParams` UBO and probe records).
+    // `ClusterParams` UBO, probe records and decal records).
     pub sets: Vec<PooledSet>,
-    // Per-cluster light lists and probe masks. Device-local; written by the kernel
-    // and read at global set 0 binding 11.
+    // Per-cluster light lists, probe masks and decal masks. Device-local; written
+    // by the kernel and read at global set 0 binding 11.
     pub cluster_buffer: PooledBuffer,
     // Per-frame `ClusterParams` UBOs (host-visible, persistently mapped), bound
     // at global set 0 binding 10 for the main camera.
@@ -52,6 +58,9 @@ pub(in crate::vulkan) struct LightCullState {
     // probe re-renders bind this at binding 10 so they fall back to iterating
     // every local light (their viewpoint differs from the main camera's grid).
     pub unclustered_buffer: PooledBuffer,
+    // Per-frame copies of the decal table (host-visible, persistently mapped),
+    // which the kernel bins and global set 0 binding 25 shades from.
+    pub decal_records: Vec<PooledBuffer>,
 }
 
 impl LightCullState {
@@ -73,13 +82,14 @@ impl LightCullState {
         self.cluster_buffer = PooledBuffer::null();
         self.params_buffers.clear();
         self.unclustered_buffer = PooledBuffer::null();
+        self.decal_records.clear();
     }
 }
 
 // Descriptor set layout for the light-cull kernel: the `ClusterParams` UBO, the
 // per-scene `GpuLight` SSBO, the per-cluster list SSBO and the frame's probe
-// records SSBO.
-pub(in crate::vulkan) fn light_cull_set_bindings() -> [Binding; 4] {
+// and decal record SSBOs.
+pub(in crate::vulkan) fn light_cull_set_bindings() -> [Binding; 5] {
     use vk::DescriptorType as T;
     let compute = vk::ShaderStageFlags::COMPUTE;
     [
@@ -87,17 +97,20 @@ pub(in crate::vulkan) fn light_cull_set_bindings() -> [Binding; 4] {
         (1, T::STORAGE_BUFFER, compute),
         (2, T::STORAGE_BUFFER, compute),
         (PROBE_RECORDS_BINDING, T::STORAGE_BUFFER, compute),
+        (DECAL_RECORDS_BINDING, T::STORAGE_BUFFER, compute),
     ]
 }
 
 // What one binning set reads and writes: the grid's `ClusterParams` UBO, the
-// per-scene `GpuLight` SSBO, the per-cluster lists the kernel fills, and the
-// probe records it bins (written separately when they are not known yet).
+// per-scene `GpuLight` SSBO, the per-cluster lists the kernel fills, the probe
+// records it bins (written separately when they are not known yet) and the
+// decal records.
 pub(in crate::vulkan) struct LightCullInputs {
     pub params: vk::Buffer,
     pub lights: vk::Buffer,
     pub lists: vk::Buffer,
     pub probe_records: Option<vk::Buffer>,
+    pub decal_records: vk::Buffer,
 }
 
 // Point a binning set's probe records at `records`.
@@ -126,7 +139,8 @@ pub(in crate::vulkan) fn write_light_cull_set(
     let mut writes = SetWrites::new(set)
         .uniform_buffer(0, inputs.params, vk::WHOLE_SIZE)
         .storage_buffer(1, inputs.lights, vk::WHOLE_SIZE)
-        .storage_buffer(2, inputs.lists, cluster_list_size());
+        .storage_buffer(2, inputs.lists, cluster_list_size())
+        .storage_buffer(DECAL_RECORDS_BINDING, inputs.decal_records, vk::WHOLE_SIZE);
     if let Some(records) = inputs.probe_records {
         writes = writes.storage_buffer(PROBE_RECORDS_BINDING, records, vk::WHOLE_SIZE);
     }
@@ -170,6 +184,17 @@ pub(in crate::vulkan) fn build_light_cull(
     )?;
     unclustered_buffer.write_val(0, &ClusterParams::ZERO);
 
+    // Per-frame copies of the decal table. A copy is read only up to the
+    // frame's `num_decals`, which stays 0 until the frame uploads the table.
+    let mut decal_records = Vec::with_capacity(frames);
+    for _ in 0..frames {
+        decal_records.push(alloc.create_buffer(
+            (size_of::<GpuDecal>() * MAX_DECALS) as vk::DeviceSize,
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+        )?);
+    }
+
     let set_layout = create_descriptor_set_layout(device, &light_cull_set_bindings())?;
     let set_layouts = [set_layout.handle()];
     let layout_info = vk::PipelineLayoutCreateInfo::default().set_layouts(&set_layouts);
@@ -202,6 +227,7 @@ pub(in crate::vulkan) fn build_light_cull(
                 lights: local_light_buffer,
                 lists: cluster_buffer.buffer(),
                 probe_records: None,
+                decal_records: decal_records[i].buffer(),
             },
         );
     }
@@ -214,6 +240,7 @@ pub(in crate::vulkan) fn build_light_cull(
         cluster_buffer,
         params_buffers,
         unclustered_buffer,
+        decal_records,
     })
 }
 
@@ -222,6 +249,18 @@ impl VkContext {
     // copy the planar / probe passes bind was filled once at init.
     pub(in crate::vulkan) fn write_cluster_params(&self, frame_idx: usize, params: &ClusterParams) {
         self.light_cull.params_buffers[frame_idx].write_val(0, params);
+    }
+
+    // Bring frame `frame_idx`'s copy of the decal table up to date, when a
+    // change has left it behind. The caller has waited on the frame's fence.
+    pub(in crate::vulkan) fn upload_decal_records(&mut self, frame_idx: usize) {
+        let textures = u32::saturating_from(self.scene.textures.len());
+        let Some(buf) = self.light_cull.decal_records.get(frame_idx) else {
+            return;
+        };
+        if let Some(rows) = self.state.decals.take_upload(frame_idx, textures) {
+            buf.write_slice(0, rows);
+        }
     }
 
     // Dispatch the main camera's clustered binning pass, into `cluster_buffer`.
@@ -234,8 +273,8 @@ impl VkContext {
 
     // Dispatch the binning kernel through `set`. One invocation per cluster;
     // the kernel builds the cluster's world-space AABB and tests each local
-    // light's sphere and each probe's influence box against it, writing the
-    // surviving indices into the set's lists.
+    // light's sphere, each probe's influence box and each decal's box against
+    // it, writing the surviving indices and masks into the set's lists.
     pub(in crate::vulkan) fn bin_clusters(&self, rec: &Recorder<'_>, set: &PooledSet) {
         let layout = &self.light_cull.pipeline_layout;
         rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &self.light_cull.pipeline);

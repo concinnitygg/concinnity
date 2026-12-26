@@ -56,7 +56,7 @@ fn flat_modes_drop_the_surface_effect_stack() {
         let out = lit(inputs, mode, ShowFlags::all());
         assert!(!out.ssao_enabled && !out.ssr_enabled && !out.ssgi_enabled);
         assert!(!out.ssgi_resolve_enabled && !out.rt_reflections_enabled);
-        assert!(!out.bloom_enabled && !out.fog_enabled && !out.decals_enabled);
+        assert!(!out.bloom_enabled && !out.fog_enabled);
         assert!(!out.taa_enabled && !out.upscale_enabled && !out.velocity_enabled);
         assert!(!out.ssr_prepass_enabled);
         // Shadows follow their show flag, not the mode.

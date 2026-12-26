@@ -212,7 +212,7 @@ pub(super) fn particle_pool_desc() -> BufferDesc {
 }
 
 pub(super) fn cluster_lists_desc() -> BufferDesc {
-    // Per-cluster light lists and probe masks LightCull writes and Main, the
+    // Per-cluster light lists, probe masks and decal masks LightCull writes and Main, the
     // reflection resolves and Transparent read. An identity stub: the backend
     // owns the real (persistent) buffer, so the graph only tracks the read/write
     // dependency, not the allocation.

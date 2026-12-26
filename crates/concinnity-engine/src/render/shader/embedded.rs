@@ -45,7 +45,6 @@ embed_shaders! {
     CULL_COMPACT => "cull_compact.hlsl",
     DAYLIGHT => "daylight.hlsl",
     DAYLIGHT_TYPES => "daylight_types.hlsl",
-    DECAL => "decal.hlsl",
     DEPTH_CONVENTION => "depth_convention.hlsl",
     DISOCCLUSION => "disocclusion.hlsl",
     ENV_ALONG => "env_along.hlsl",

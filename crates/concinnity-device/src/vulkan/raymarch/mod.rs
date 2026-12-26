@@ -1,5 +1,5 @@
 //! Raymarched SDF volume pass for the Vulkan backend. Runs at `PassId::Raymarch`
-//! between `AutoExposure` and `Decals` on the `hdr_resolve` RMW chain. Each
+//! between `AutoExposure` and `Fog` on the `hdr_resolve` RMW chain. Each
 //! `SdfVolume` rasterizes the back faces of its world-space bounding box and runs
 //! the single-source `raymarch.hlsl` fragment that sphere-traces the SDF inside
 //! the box, with the same depth-compositing rules as the other backends.
@@ -1214,7 +1214,7 @@ impl VkContext {
         }
     }
 
-    // Encode the raymarch pass between `AutoExposure` and `Decals`: snapshot the
+    // Encode the raymarch pass between `AutoExposure` and `Fog`: snapshot the
     // scene for refraction, draw each volume's proxy back faces, and resolve into
     // hdr_resolve, left SHADER_READ_ONLY.
     pub(in crate::vulkan) fn encode_raymarch(

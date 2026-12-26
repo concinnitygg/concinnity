@@ -1,9 +1,11 @@
 //! Clustered binning compute pass. Once per frame, before the Main pass, bins
 //! the scene's local lights (the `GpuLight` buffer bound at fragment buffer(8)) into
-//! per-cluster light lists and the reflection probes' influence boxes into
-//! per-cluster probe masks, over a screen-tiled, exponential-depth froxel grid.
-//! The forward, SSR and transparent passes then shade from only a fragment's
-//! cluster's lights and blend only its cluster's probes.
+//! per-cluster light lists, the reflection probes' influence boxes into
+//! per-cluster probe masks and the decals' boxes into per-cluster decal masks,
+//! over a screen-tiled, exponential-depth froxel grid. The forward, SSR and
+//! transparent passes then shade from only a fragment's cluster's lights and
+//! blend only its cluster's probes, and the forward pass stamps only its
+//! cluster's decals.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use concinnity_engine::gfx::render_types::{CLUSTER_COUNT, CLUSTER_LIST_LEN};
@@ -26,16 +28,17 @@ use super::error::allocation_failed;
 use super::scoped_encoder::ScopedEncoder;
 
 // Clustered-lighting GPU state: the binning compute pipeline and the per-cluster
-// light-list and probe-mask buffer it writes / the forward pass reads. Both always
-// exist (the buffer is bound at fragment buffer(12) even for the brute-force
-// fallback); the pipeline runs only on frames with a light or a probe to bin.
+// light-list, probe-mask and decal-mask buffer it writes / the forward pass
+// reads. Both always exist (the buffer is bound at fragment buffer(12) even for
+// the brute-force fallback); the pipeline runs only on frames with a light, a
+// probe or a decal to bin.
 pub(crate) struct LightCullState {
     pub pipeline: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     pub cluster_buffer: Retained<ProtocolObject<dyn objc2_metal::MTLBuffer>>,
 }
 
 impl MtlContext {
-    // Bin each local light and probe into `grid`'s clusters, one thread per
+    // Bin each local light, probe and decal into `grid`'s clusters, one thread per
     // cluster, before the pass that reads the lists.
     pub(in crate::metal) fn encode_light_cull(
         &self,
@@ -64,6 +67,9 @@ impl MtlContext {
         if let Some(records) = self.probe.records_buf.as_deref() {
             enc.set_buffer(records, 0, light_cull::PROBE_RECORDS.index);
         }
+        if let Some(records) = self.decal.records_buf.as_deref() {
+            enc.set_buffer(records, 0, light_cull::DECAL_RECORDS.index);
+        }
 
         // One thread per cluster; the kernel builds one cluster's list.
         dispatch_threads(&enc, [CLUSTER_COUNT, 1, 1], CLUSTER_GROUP);
@@ -73,7 +79,8 @@ impl MtlContext {
 
 // Build the clustered binning compute pipeline from the single-source
 // `light_cull.hlsl` (params buffer(0), lights buffer(1), list buffer(2), probe
-// records buffer(3) -- the same slots the encode above binds).
+// records buffer(3), decal records buffer(4) -- the same slots the encode above
+// binds).
 pub(super) fn build_light_cull_pipeline(
     device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
     hot_reload: bool,
@@ -82,7 +89,8 @@ pub(super) fn build_light_cull_pipeline(
 }
 
 // Allocate a per-cluster list buffer: CLUSTER_LIST_LEN u32, every cluster's
-// light list and then every cluster's probe mask (see `cluster_types.hlsl`).
+// light list, then every cluster's probe masks, then every cluster's decal
+// mask (see `cluster_types.hlsl`).
 // Private storage: written only by the compute kernel, read only by shaders.
 pub(in crate::metal) fn build_cluster_light_buffer(
     device: &ProtocolObject<dyn objc2_metal::MTLDevice>,

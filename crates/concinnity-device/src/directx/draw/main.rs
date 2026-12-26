@@ -113,6 +113,14 @@ impl DxContext {
         let cluster_list = self.cluster_list_gva();
         // SAFETY: the per-cluster light lists live in a buffer the light cull owns.
         unsafe { cmd.SetGraphicsRootShaderResourceView(14, cluster_list) };
+        let decal_records = self.decal.gpu_va(frame_idx);
+        // SAFETY: the frame's decal records live in a buffer the decal state owns.
+        unsafe {
+            cmd.SetGraphicsRootShaderResourceView(
+                crate::directx::decal::MAIN_DECAL_RECORDS_PARAM,
+                decal_records,
+            );
+        };
         self.bind_local_light_tables(cmd, super::LocalLightParams::BINDLESS);
         // SAFETY: `shadow_ubo_gva` addresses this frame's live shadow constant buffer.
         unsafe { cmd.SetGraphicsRootConstantBufferView(3, gpu.shadow_ubo_gva) };

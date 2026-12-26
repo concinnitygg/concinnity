@@ -19,7 +19,7 @@
 //! (behind or beside the main camera) is captured and geometry that cannot reach
 //! the rectangle is not drawn. The GPU cull kernel re-runs into that plane's own
 //! mirror ICB (`encode_mirror_cull`), which the face render executes. The
-//! frame's local lights and probes are binned again over each rendered plane's
+//! frame's local lights, probes and decals are binned again over each rendered plane's
 //! reflected view, into that plane's own cluster lists, so a mirror fragment
 //! shades only its cluster's lights as a main-camera fragment does.
 
@@ -274,13 +274,14 @@ impl MtlContext {
                 _ => None,
             };
 
-            // Bin the frame's lights and probes over this plane's reflected
+            // Bin the frame's lights, probes and decals over this plane's reflected
             // view, as `LightCull` does for the main camera's.
             let cluster_params = mirror.cluster_params(
                 &frame,
                 &self.cluster_params,
                 self.state.lights.cluster_reach(),
                 self.state.probes.records(),
+                &self.state.decals,
             );
             let clusters = (cluster_params.use_clusters != 0).then(|| ClusterGrid {
                 params: &cluster_params,

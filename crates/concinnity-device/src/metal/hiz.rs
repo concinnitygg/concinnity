@@ -26,7 +26,7 @@
 //! already committed the Main pass's cmd buf, so the depth attachment is
 //! written). Treating it as an end-of-frame action keeps it off the per-pass
 //! worker fan-out and off the graph's RMW chain on the main depth attachment
-//! (decals, fog, water, and the SSAO/SSR pre-passes already share that target).
+//! (fog, water, and the SSAO/SSR pre-passes already share that target).
 //!
 //! Source and destination mips are both bound as single-level texture views.
 //! Reading mip M while writing mip M+1 never aliases the same texels, and

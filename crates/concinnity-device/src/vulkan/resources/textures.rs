@@ -1,4 +1,4 @@
-//! Texture-pool slot management for `VkContext`: bindless-pool, decal and
+//! Texture-pool slot management for `VkContext`: bindless-pool and
 //! particle descriptor rewires when an albedo or normal-map slot is streamed in
 //! or evicted. Vulkan bakes texture *views* into descriptor sets, so a slot swap
 //! must walk every set that samples this slot.
@@ -30,7 +30,7 @@ impl VkContext {
 
     // Re-point every descriptor that samples texture-pool `slot` and may be
     // referenced by in-flight command buffers: the per-frame bindless pool
-    // copies plus the decal / clone / particle sets. Only legal under a device
+    // copies plus the particle sets. Only legal under a device
     // drain (the fallback streaming path and the `cn run -f` hot-reload paths).
     fn rewrite_bound_texture_sets(&self, slot: usize) {
         let view = self.scene.textures[slot].view;
@@ -39,9 +39,6 @@ impl VkContext {
         for set in &self.cull.bindless_sets {
             self.write_pool_image(set, u32::saturating_from(slot), view);
         }
-        // Per-decal albedo descriptors. Walk the decal-side slot tracker;
-        // a world with no decals pays nothing here.
-        self.rewrite_decal_albedo_slot(slot);
         // Particle emitters sample an albedo from the texture pool into their
         // own render set, so re-point any whose source slot is this one.
         self.rewrite_particle_albedo_slot(slot);
@@ -56,7 +53,7 @@ impl VkContext {
     }
 
     // Whether replacing pool `slot` must drain the device first: true when a
-    // single-copy set (decal, particle) that may be pending samples it, or the
+    // single-copy particle set that may be pending samples it, or the
     // world GPU-drives nothing.
     fn streamed_slot_needs_drain(&self, slot: usize) -> bool {
         let bindless_active =
@@ -64,7 +61,7 @@ impl VkContext {
         if !bindless_active {
             return true;
         }
-        self.decal_samples_slot(slot) || self.particle_samples_slot(slot)
+        self.particle_samples_slot(slot)
     }
 
     // After this slot's fence wait: re-point its bindless pool copy at swapped

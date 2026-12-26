@@ -707,12 +707,6 @@ impl MtlContext {
                 )?;
                 self.encode_ssao(cmd_buf, ssao_params)?
             }
-            PassId::Decals => self.encode_decals(
-                cmd_buf,
-                params.plan.camera.vp,
-                params.plan.camera.inv_vp,
-                &params.plan.camera.frustum,
-            )?,
             PassId::Atmosphere => self.encode_atmosphere(cmd_buf)?,
             PassId::WaterSim => {
                 self.encode_water_sim(cmd_buf, params.frame.water_time)?;

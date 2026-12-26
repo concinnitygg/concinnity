@@ -1,5 +1,5 @@
 //! Per-frame encoder for the raymarched SDF volume pass. Runs at
-//! `PassId::Raymarch`, between `AutoExposure` and `Decals` on the
+//! `PassId::Raymarch`, between `AutoExposure` and `Fog` on the
 //! `hdr_resolve` RMW chain. Each `SdfVolume` rasterizes one face set of
 //! its world-space bounding box and runs a user-authored fragment
 //! shader that sphere-traces the SDF inside the box.

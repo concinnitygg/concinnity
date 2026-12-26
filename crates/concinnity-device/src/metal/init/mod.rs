@@ -326,7 +326,7 @@ impl MtlContext {
         let auto_exposure =
             effects::build_auto_exposure(&hw.device, &settings, frames_in_flight, hot_reload)?;
 
-        let (decal, decals) = effects::world::build_decals(&gpu, fx.decals)?;
+        let (decal, decals) = effects::world::build_decals(&gpu, &fx.decals);
         let fog = effects::world::build_fog(&gpu, fx.fog)?;
         let planar = PlanarReflectors::plan(&fx.water_surfaces, &fx.glass_panels, planar);
         let n_water = fx.water_surfaces.len();

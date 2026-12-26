@@ -82,19 +82,19 @@ fn rt_reflections_take_precedence_over_ssr_resolve() {
 }
 
 #[test]
-fn ssgi_reads_the_lit_scene_before_decals_and_writes_none_of_it() {
+fn ssgi_reads_the_lit_scene_before_fog_and_writes_none_of_it() {
     // AutoExposure and SSGI both read hdr_resolve_v1; SSGI keeps what it
-    // gathers in its own targets, so Decals RMWs to v2 after both.
+    // gathers in its own targets, so Fog RMWs to v2 after both.
     let mut i = all_off();
     i.auto_exposure_enabled = true;
     i.ssgi_enabled = true;
-    i.decals_enabled = true;
+    i.fog_enabled = true;
     let g = build_frame_graph(&i).expect("compiles");
     let order: Vec<PassId> = g.passes.iter().map(|p| p.id).collect();
     let pos = |p: PassId| order.iter().position(|x| *x == p).expect("present");
     assert!(pos(PassId::Main) < pos(PassId::Ssgi));
-    assert!(pos(PassId::Ssgi) < pos(PassId::Decals));
-    assert!(pos(PassId::AutoExposure) < pos(PassId::Decals));
+    assert!(pos(PassId::Ssgi) < pos(PassId::Fog));
+    assert!(pos(PassId::AutoExposure) < pos(PassId::Fog));
     let ssgi = &g.passes[pos(PassId::Ssgi)];
     assert!(ssgi.writes.is_empty());
     let main = &g.passes[pos(PassId::Main)];
@@ -105,8 +105,8 @@ fn ssgi_reads_the_lit_scene_before_decals_and_writes_none_of_it() {
             .any(|r| r.resource_index() == main_resolve.resource_index()
                 && r.version() == main_resolve.version())
     );
-    let decals = &g.passes[pos(PassId::Decals)];
-    assert_eq!(decals.writes[0].version(), 2);
+    let fog = &g.passes[pos(PassId::Fog)];
+    assert_eq!(fog.writes[0].version(), 2);
 }
 
 #[test]
@@ -235,14 +235,14 @@ fn raymarch_off_means_no_slot() {
 }
 
 #[test]
-fn raymarch_pinned_between_auto_exposure_and_decals() {
+fn raymarch_pinned_between_auto_exposure_and_fog() {
     // AutoExposure reads hdr_resolve_v1 (WAR); Raymarch RMWs to v2;
-    // Decals RMWs to v3. The toposort orders the three through the
+    // Fog RMWs to v3. The toposort orders the three through the
     // version chain without needing declaration-order tie-breaks.
     let mut i = all_off();
     i.auto_exposure_enabled = true;
     i.raymarch_enabled = true;
-    i.decals_enabled = true;
+    i.fog_enabled = true;
     let g = build_frame_graph(&i).expect("compiles");
     let order: Vec<PassId> = g.passes.iter().map(|p| p.id).collect();
     assert_eq!(
@@ -251,15 +251,16 @@ fn raymarch_pinned_between_auto_exposure_and_decals() {
             PassId::Main,
             PassId::AutoExposure,
             PassId::Raymarch,
-            PassId::Decals,
+            PassId::FogFroxel,
+            PassId::Fog,
             PassId::Composite,
         ]
     );
     // Version chain on hdr_resolve walks 1 → 2 → 3.
     let raymarch = &g.passes[2];
     assert_eq!(raymarch.writes[0].version(), 2);
-    let decals = &g.passes[3];
-    assert_eq!(decals.writes[0].version(), 3);
+    let fog = &g.passes[4];
+    assert_eq!(fog.writes[0].version(), 3);
 }
 
 // The atmosphere's tables are built before Main draws the sky and lights
@@ -268,13 +269,11 @@ fn raymarch_pinned_between_auto_exposure_and_decals() {
 fn the_atmosphere_feeds_main_and_hazes_under_the_fog() {
     let mut i = all_off();
     i.atmosphere_enabled = true;
-    i.decals_enabled = true;
     i.fog_enabled = true;
     let g = build_frame_graph(&i).expect("compiles");
     let order: Vec<PassId> = g.passes.iter().map(|p| p.id).collect();
     let at = |p| order.iter().position(|x| *x == p).expect("pass present");
     assert!(at(PassId::Atmosphere) < at(PassId::Main));
-    assert!(at(PassId::Decals) < at(PassId::AerialPerspective));
     assert!(at(PassId::AerialPerspective) < at(PassId::Fog));
     let off = build_frame_graph(&all_off()).expect("compiles");
     assert!(

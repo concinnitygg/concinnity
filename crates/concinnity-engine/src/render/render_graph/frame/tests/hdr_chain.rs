@@ -5,13 +5,13 @@ use super::*;
 
 #[test]
 fn auto_exposure_war_pinned_before_first_hdr_writer() {
-    // AutoExposure reads hdr_resolve_v1. Decals writes v2 (when
-    // enabled). The WAR edge from AutoExposure to Decals pins
-    // AutoExposure before Decals; without it, the toposort could
+    // AutoExposure reads hdr_resolve_v1. Fog writes v2 (when
+    // enabled). The WAR edge from AutoExposure to Fog pins
+    // AutoExposure before Fog; without it, the toposort could
     // place them in either order.
     let mut i = all_off();
     i.auto_exposure_enabled = true;
-    i.decals_enabled = true;
+    i.fog_enabled = true;
     let g = build_frame_graph(&i).expect("compiles");
     let order: Vec<PassId> = g.passes.iter().map(|p| p.id).collect();
     assert_eq!(
@@ -19,16 +19,16 @@ fn auto_exposure_war_pinned_before_first_hdr_writer() {
         vec![
             PassId::Main,
             PassId::AutoExposure,
-            PassId::Decals,
+            PassId::FogFroxel,
+            PassId::Fog,
             PassId::Composite,
         ]
     );
 }
 
 #[test]
-fn full_hdr_chain_orders_decals_fog_particles_then_ssr() {
+fn full_hdr_chain_orders_fog_particles_then_ssr() {
     let mut i = all_off();
-    i.decals_enabled = true;
     i.fog_enabled = true;
     i.particles_enabled = true;
     i.ssr_enabled = true;
@@ -41,7 +41,6 @@ fn full_hdr_chain_orders_decals_fog_particles_then_ssr() {
             // declaration gave it: ahead of the raster front it can overlap.
             PassId::ParticlesSim,
             PassId::Main,
-            PassId::Decals,
             PassId::FogFroxel,
             PassId::Fog,
             PassId::ParticlesDraw,
@@ -49,15 +48,14 @@ fn full_hdr_chain_orders_decals_fog_particles_then_ssr() {
             PassId::Composite,
         ]
     );
-    // Version chain on hdr_resolve walks 1 → 2 → 3 → 4 with
-    // SsrResolve reading v4. FogFroxel slots between Decals and Fog
+    // Version chain on hdr_resolve walks 1 → 2 → 3 with
+    // SsrResolve reading v3. FogFroxel slots between Main and Fog
     // (writing the froxel volume to v1) but doesn't touch hdr_resolve,
     // so the version walk skips it.
     let at = |id| &g.passes[g.pass_index(id).expect("present")];
-    assert_eq!(at(PassId::Decals).writes[0].version(), 2);
-    assert_eq!(at(PassId::Fog).writes[0].version(), 3);
-    assert_eq!(at(PassId::ParticlesDraw).writes[0].version(), 4);
-    assert_eq!(at(PassId::SsrResolve).reads[0].version(), 4);
+    assert_eq!(at(PassId::Fog).writes[0].version(), 2);
+    assert_eq!(at(PassId::ParticlesDraw).writes[0].version(), 3);
+    assert_eq!(at(PassId::SsrResolve).reads[0].version(), 3);
     // The draw's pool read is the vertex-stage one the sim's transition has
     // to cover; nothing else in the frame reads it.
     let pool_read = at(PassId::ParticlesDraw)
@@ -354,7 +352,7 @@ fn glass_without_a_reflection_resolve_extends_the_hdr_chain() {
     // rather than branch a second resource.
     let mut i = all_off();
     i.transparent_enabled = true;
-    i.decals_enabled = true;
+    i.fog_enabled = true;
     let g = build_frame_graph(&i).expect("compiles");
     let hdr = resource_of(&g, "hdr_resolve");
     let trans = g
@@ -418,14 +416,14 @@ fn lines_close_the_hdr_decoration_chain() {
     // decorated scene and SSR / TAA then consume them like any other
     // scene content.
     let mut i = all_off();
-    i.decals_enabled = true;
+    i.fog_enabled = true;
     i.particles_enabled = true;
     i.ssr_enabled = true;
     i.lines_enabled = true;
     let g = build_frame_graph(&i).expect("compiles");
     let order: Vec<PassId> = g.passes.iter().map(|p| p.id).collect();
     let pos = |p: PassId| order.iter().position(|x| *x == p).expect("present");
-    assert!(pos(PassId::Decals) < pos(PassId::Lines));
+    assert!(pos(PassId::Fog) < pos(PassId::Lines));
     assert!(pos(PassId::ParticlesDraw) < pos(PassId::Lines));
     assert!(pos(PassId::Lines) < pos(PassId::SsrResolve));
 }

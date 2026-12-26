@@ -2,6 +2,7 @@
 //! declare `ClusterParams` and `GpuLight`; they are separate declarations that
 //! can drift apart, so each is checked against the same Rust mirror.
 
+use concinnity_core::platform::Platform;
 use concinnity_engine::gfx::render_types::{
     AreaLightData, CloudShadowLanes, ClusterParams, DirectionalLightData, FarShadowLanes, GpuLight,
     GpuMaterialParams, GpuObjectData, LightUniforms, PointLightData, ShadowUniforms,
@@ -9,9 +10,9 @@ use concinnity_engine::gfx::render_types::{
 };
 use concinnity_engine::render::uniforms::canopy::{CanopyLayerGpu, CanopyParams, ShoreSwashGpu};
 use concinnity_engine::render::uniforms::ground::{GroundCoverGpu, GroundRuleGpu};
-use concinnity_engine::render::uniforms::{DaylightBlock, ViewUniforms};
+use concinnity_engine::render::uniforms::{DaylightBlock, GpuDecal, ViewUniforms};
 
-use crate::shader_layout::mirror::{Case, everywhere, mirror};
+use crate::shader_layout::mirror::{Case, everywhere, mirror, on};
 
 pub(in crate::shader_layout) fn main_bindless() -> Vec<Case> {
     let mut cases = vec![
@@ -221,7 +222,18 @@ pub(in crate::shader_layout) fn light_cull() -> Vec<Case> {
             screen_h,
             use_clusters,
             num_probes,
+            num_decals,
+            [_pad] => ["_pad0", "_pad1", "_pad2"],
         })),
+        on(
+            &[Platform::Metal, Platform::DirectX, Platform::Vulkan],
+            mirror!(GpuDecal => "GpuDecal" {
+                world_to_box,
+                tint,
+                texture_index,
+                [_pad] => ["_pad0", "_pad1", "_pad2"],
+            }),
+        ),
         everywhere(mirror!(GpuLight => "GpuLight" {
             [position, range] => ["position_range"],
             [color, intensity] => ["color_intensity"],

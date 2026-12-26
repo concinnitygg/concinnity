@@ -308,8 +308,8 @@ mod tests {
     }
 
     // Compile the glass vertex + fragment shaders (both MSAA variants) so a
-    // regression fails the suite without a GPU. Mirrors the decal / fog compile
-    // guards.
+    // regression fails the suite without a GPU. Mirrors the fog compile
+    // guard.
     #[test]
     fn glass_shaders_compile() {
         concinnity_shader::require_dxc!();

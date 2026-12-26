@@ -46,8 +46,6 @@ pub struct ResidentFeatures {
     pub particles: bool,
     /// The fog pipelines.
     pub fog: bool,
-    /// The decal pipeline.
-    pub decals: bool,
     /// The line pipeline.
     pub lines: bool,
     /// The atmosphere's tables and passes.
@@ -114,8 +112,6 @@ pub struct FrameContent {
     pub late_emitters: bool,
     /// The live fog settings contribute to the image.
     pub fog: bool,
-    /// A decal exists.
-    pub decals: bool,
     /// A water surface or glass panel is visible.
     pub visible_surfaces: bool,
     /// A see-through mesh is visible and its pipelines are built.
@@ -152,7 +148,7 @@ pub struct PlannedFacts {
     /// The cascades the grass casts into this frame, one bit each: those the
     /// shadow schedule refreshes that start near enough the camera.
     pub grass_mask: u32,
-    /// Local lights or probes are clustered.
+    /// Local lights, probes or decals are clustered.
     pub clustered: bool,
     /// The far shadow redraws this frame.
     pub far_draw: bool,
@@ -196,7 +192,6 @@ impl FrameFacts {
             particles: r.particles && c.emitters,
             late_particles: r.particles && c.late_emitters,
             fog: r.fog && c.fog,
-            decals: r.decals && c.decals,
             visible_surfaces: c.visible_surfaces,
             visible_see_through: c.visible_see_through,
             rt_transparent_ready: r.rt_transparent,
@@ -245,7 +240,6 @@ mod tests {
             }),
             particles: true,
             fog: true,
-            decals: true,
             lines: true,
             atmosphere: true,
             clouds: true,
@@ -264,7 +258,6 @@ mod tests {
             emitters: true,
             late_emitters: true,
             fog: true,
-            decals: true,
             visible_surfaces: true,
             visible_see_through: true,
             planar_targets: true,
@@ -291,7 +284,7 @@ mod tests {
         type Unbuild = fn(&mut ResidentFeatures);
         type Empty = fn(&mut FrameContent);
         type Read = fn(&FrameFacts) -> bool;
-        let cases: [(&str, Unbuild, Empty, Read); 5] = [
+        let cases: [(&str, Unbuild, Empty, Read); 4] = [
             (
                 "particles",
                 |r| r.particles = false,
@@ -299,12 +292,6 @@ mod tests {
                 |f| f.particles,
             ),
             ("fog", |r| r.fog = false, |c| c.fog = false, |f| f.fog),
-            (
-                "decals",
-                |r| r.decals = false,
-                |c| c.decals = false,
-                |f| f.decals,
-            ),
             (
                 "lines",
                 |r| r.lines = false,

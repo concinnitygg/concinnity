@@ -42,7 +42,7 @@ macro_rules! flag_set_ops {
 /// One side of a `PassBuilder::read_*` / `write_*` declaration. The
 /// resource is a small dense index into the graph's resource arena; the
 /// `version` increments on every write so a read-after-write chain
-/// (`main → decals → fog` writing the same `hdr_resolve`) is an unambiguous
+/// (`main → fog → particles` writing the same `hdr_resolve`) is an unambiguous
 /// DAG.
 ///
 /// Each `TextureHandle` / `BufferHandle` pairs the resource id with the

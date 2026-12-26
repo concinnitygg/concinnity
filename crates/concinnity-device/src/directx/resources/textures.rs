@@ -31,7 +31,7 @@ impl DxContext {
 
     // Re-point every SRV that samples texture-pool `slot`: the per-frame
     // flat-pool copies (one per frame, index == its handle, shared by albedo,
-    // normal and RT hit sampling) and the single-copy decal and emitter
+    // normal and RT hit sampling) and the single-copy emitter
     // albedos. Only legal under a device drain.
     fn rewrite_texture_slot(&self, slot: usize) {
         let resource = &self.scene.textures[slot];
@@ -42,7 +42,6 @@ impl DxContext {
                 self.srv_slot_cpu(self.flat_pool_slot(f, slot)),
             );
         }
-        self.rewrite_decal_albedo_slot(slot);
         self.rewrite_particle_albedo_slot(slot);
     }
 
@@ -52,12 +51,12 @@ impl DxContext {
     }
 
     // Whether replacing pool `slot` must drain the device first: when nothing
-    // is GPU-driven, or a single-copy decal or emitter SRV samples it. Only the
+    // is GPU-driven, or a single-copy emitter SRV samples it. Only the
     // flat-pool copies propagate per frame.
     fn streamed_slot_needs_drain(&self, slot: usize) -> bool {
         let bindless_active =
             self.cull.main_bindless_pso.is_some() && self.state.draw.record_count() > 0;
-        !bindless_active || self.decal_samples_slot(slot) || self.particle_samples_slot(slot)
+        !bindless_active || self.particle_samples_slot(slot)
     }
 
     // After this slot's fence wait: re-point its flat-pool copy at swapped slots

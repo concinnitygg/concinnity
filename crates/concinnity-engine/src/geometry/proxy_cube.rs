@@ -1,4 +1,4 @@
-//! The axis-aligned cube a pass rasterizes to cover a volume: a decal's box or a
+//! The axis-aligned cube a pass rasterizes to cover a volume, such as a
 //! raymarched SDF volume's bounds. The vertex shader scales and places it, and
 //! the pass culls one face set so each covered pixel shades once.
 

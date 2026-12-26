@@ -778,7 +778,7 @@ mod tests {
 
     #[test]
     fn read_modify_write_chain_orders_correctly() {
-        // A writes hdr v1; B reads v1 writes v2 (decals); C reads v2 writes v3
+        // A writes hdr v1; B reads v1 writes v2 (raymarch); C reads v2 writes v3
         // (fog); D reads v3 presents. The version-bump-implies-edge rule
         // forces strict serial order.
         let mut b = GraphBuilder::new();
@@ -788,7 +788,7 @@ mod tests {
             .add_pass(PassId::Main, PassKind::Render)
             .write_texture(hdr);
         let v2 = {
-            let mut p = b.add_pass(PassId::Decals, PassKind::Render);
+            let mut p = b.add_pass(PassId::Raymarch, PassKind::Render);
             p.read_texture(v1);
             p.write_texture(v1)
         };
@@ -805,7 +805,12 @@ mod tests {
         let order: Vec<PassId> = g.passes.iter().map(|p| p.id).collect();
         assert_eq!(
             order,
-            vec![PassId::Main, PassId::Decals, PassId::Fog, PassId::Composite,]
+            vec![
+                PassId::Main,
+                PassId::Raymarch,
+                PassId::Fog,
+                PassId::Composite,
+            ]
         );
     }
 
@@ -821,7 +826,7 @@ mod tests {
         let y1 = b.add_pass(PassId::Fog, PassKind::Render).write_texture(y);
 
         let _x2 = {
-            let mut p = b.add_pass(PassId::Decals, PassKind::Render);
+            let mut p = b.add_pass(PassId::Raymarch, PassKind::Render);
             p.read_texture(y1);
             p.write_texture(x1)
         };
@@ -854,7 +859,7 @@ mod tests {
 
         // Each reads the v2 the other writes.
         {
-            let mut p = b.add_pass(PassId::Decals, PassKind::Render);
+            let mut p = b.add_pass(PassId::Raymarch, PassKind::Render);
             // Read of v2 of y; producer is SsaoBlur (pass index 3).
             p.read_texture(super::super::types::TextureHandle {
                 resource: y1.resource,
@@ -880,8 +885,8 @@ mod tests {
 
     #[test]
     fn war_edges_pin_reader_before_writer() {
-        // AutoExposure reads hdr v1 and Decals writes v2, so WAR must put
-        // AutoExposure first. Decals is declared first so only the WAR edge
+        // AutoExposure reads hdr v1 and Raymarch writes v2, so WAR must put
+        // AutoExposure first. Raymarch is declared first so only the WAR edge
         // can order them.
         let mut b = GraphBuilder::new();
         let hdr = b.create_texture("hdr_resolve", tex());
@@ -890,10 +895,10 @@ mod tests {
             .add_pass(PassId::Main, PassKind::Render)
             .write_texture(hdr);
 
-        // Decals declared before AutoExposure on purpose; the WAR edge
-        // from AutoExposure to Decals must override declaration order.
+        // Raymarch declared before AutoExposure on purpose; the WAR edge
+        // from AutoExposure to Raymarch must override declaration order.
         let _hdr_v2 = b
-            .add_pass(PassId::Decals, PassKind::Render)
+            .add_pass(PassId::Raymarch, PassKind::Render)
             .write_texture(hdr_v1);
 
         b.add_pass(PassId::AutoExposure, PassKind::Compute)
@@ -903,14 +908,14 @@ mod tests {
 
         let g = b.compile().expect("compiles");
         let order: Vec<PassId> = g.passes.iter().map(|p| p.id).collect();
-        // Main first, then AutoExposure (WAR-pinned before Decals),
-        // then Decals, then Composite.
+        // Main first, then AutoExposure (WAR-pinned before Raymarch),
+        // then Raymarch, then Composite.
         assert_eq!(
             order,
             vec![
                 PassId::Main,
                 PassId::AutoExposure,
-                PassId::Decals,
+                PassId::Raymarch,
                 PassId::Composite,
             ]
         );
@@ -1083,7 +1088,7 @@ mod tests {
         let mut b = GraphBuilder::new();
         let t = b.create_texture("t", tex());
         let t1 = b.add_pass(PassId::Main, PassKind::Render).write_texture(t);
-        b.add_pass(PassId::Decals, PassKind::Render)
+        b.add_pass(PassId::Raymarch, PassKind::Render)
             .read_texture(t1);
         b.add_pass(PassId::Fog, PassKind::Render).read_texture(t1);
         b.add_pass(PassId::Composite, PassKind::Render)
@@ -1093,7 +1098,7 @@ mod tests {
         let g = b.compile().expect("compiles");
         // pass[0] = Main: 1 barrier (Undefined -> Write)
         assert_eq!(g.passes[0].barriers_before.len(), 1);
-        // pass[1] = Decals: 1 barrier (Write -> Read)
+        // pass[1] = Raymarch: 1 barrier (Write -> Read)
         assert_eq!(g.passes[1].barriers_before.len(), 1);
         // pass[2] = Fog: 0 barriers (already Read)
         assert_eq!(g.passes[2].barriers_before.len(), 0);
@@ -1103,14 +1108,14 @@ mod tests {
 
     #[test]
     fn lifetime_intervals_span_first_write_to_last_read() {
-        // Main(0) writes T; Decals(1) reads T; Fog(2) ignores T; Composite(3) reads T.
+        // Main(0) writes T; Raymarch(1) reads T; Fog(2) ignores T; Composite(3) reads T.
         // T lifetime: [0, 3].
         let mut b = GraphBuilder::new();
         let t = b.create_texture("t", tex());
         let unrelated = b.create_texture("u", tex());
 
         let t1 = b.add_pass(PassId::Main, PassKind::Render).write_texture(t);
-        b.add_pass(PassId::Decals, PassKind::Render)
+        b.add_pass(PassId::Raymarch, PassKind::Render)
             .read_texture(t1);
         b.add_pass(PassId::Fog, PassKind::Render)
             .write_texture(unrelated);

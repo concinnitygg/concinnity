@@ -11,8 +11,8 @@
 //!     `(scattered, 1 - T)` over the resolved HDR target with the standard
 //!     `over` blend (`final = scene * T + scattered`).
 //!
-//! Runs between the projected-decal pass and the SSR resolve so the fog wraps
-//! the decal-stamped scene and SSR reflects through it; TAA history then
+//! Runs between the main pass and the SSR resolve so the fog wraps the lit
+//! scene and SSR reflects through it; TAA history then
 //! reprojects the integrated fog color and transmittance.
 //!
 //! Mirrors src/directx/fog.rs and src/metal/fog.rs.

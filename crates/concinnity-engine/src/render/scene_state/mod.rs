@@ -60,7 +60,7 @@ pub struct SceneState {
     pub material_params: MaterialParamTable,
     /// The live volumetric fog.
     pub fog: SceneFog,
-    /// The projected decals the decal pass draws, by the slot id the caller
+    /// The projected decals the main pass stamps, by the slot id the caller
     /// removes them by.
     pub decals: DecalSet,
     /// The particle emitters the particle passes simulate and draw, by the

@@ -1,221 +1,46 @@
-//! Per-frame encoder for the projected (deferred) decal pass. Runs after the
-//! main HDR pass has resolved into `targets.hdr.hdr_resolve` and before SSR /
-//! TAA pick the resolved scene up: so a decal is reflected by SSR and tracked
-//! by TAA's history just like the rest of the scene.
-//!
-//! Each decal is drawn as a unit cube (positions in `[-0.5, 0.5]^3`) transformed
-//! by its world model matrix and the camera VP; the fragment shader samples the
-//! main pass's MSAA depth attachment to reconstruct the world-space sample
-//! point at each pixel and tests it against the decal's local bounding box,
-//! stamping the texture onto whatever surface fills the box.
-#![deny(unsafe_op_in_unsafe_fn)]
+//! The decal records on Metal: the scene's table ringed over the frames in
+//! flight, each slot's copy rewritten only when it is fresh or behind a change.
+//! The light cull bins the records into the cluster grid and the main pass
+//! reads them while it shades.
 
-use concinnity_engine::gfx::frustum::Frustum;
-use concinnity_engine::render::backend::DecalPass;
-use concinnity_engine::render::backend::error::{RenderError, RenderResult};
-use concinnity_engine::render::shader::programs::abi::decal::metal as decal;
-use concinnity_engine::render::uniforms::DecalView;
+use concinnity_engine::render::backend::error::RenderResult;
+use concinnity_engine::render::decal::DecalSet;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_foundation::ns_string;
-use objc2_metal::{
-    MTLCommandBuffer as _, MTLIndexType, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType,
-    MTLRenderCommandEncoder as _, MTLRenderPassDescriptor, MTLRenderPipelineState, MTLStoreAction,
-    MTLVertexFormat, MTLVertexStepFunction,
-};
+use objc2_metal::{MTLBuffer, MTLDevice};
 
-use super::context::MtlContext;
-use super::descriptors::{VertexAttr, VertexLayout, vertex_descriptor};
-use super::encode::RenderEncode;
-use super::pso::{Blend, RenderPso};
-use super::scoped_encoder::ScopedEncoder;
+use super::context::{bytes_of_slice, write_buffer_region};
+use super::frame_rings::TransientRing;
 
-// The projected-decal pass, built at init with authored decals or on the first
-// runtime `add_decal`.
 pub(crate) struct DecalState {
-    pub pipeline: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
-    pub cube_vertex_buffer: Option<Retained<ProtocolObject<dyn objc2_metal::MTLBuffer>>>,
-    pub cube_index_buffer: Option<Retained<ProtocolObject<dyn objc2_metal::MTLBuffer>>>,
-    pub sampler: Option<Retained<ProtocolObject<dyn objc2_metal::MTLSamplerState>>>,
+    ring: TransientRing,
+    // This frame's copy of the table. `None` before the first frame builds one.
+    pub records_buf: Option<Retained<ProtocolObject<dyn MTLBuffer>>>,
 }
 
-impl MtlContext {
-    // Encode the decal pass: one alpha-blended stamp per decal into
-    // `hdr_resolve`. `vp` is the main pass's jittered view-projection.
-    pub(in crate::metal) fn encode_decals(
-        &self,
-        cmd_buf: &ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
-        vp: [[f32; 4]; 4],
-        // Inverse of `vp`, computed once by the frame plan and shared across the
-        // depth-reconstruction passes; see `FrameCamera::inv_vp`.
-        inv_vp: [[f32; 4]; 4],
-        frustum: &Frustum,
-    ) -> RenderResult<u32> {
-        let Some(pipeline) = &self.decal.pipeline else {
-            return Ok(0);
-        };
-        // Visibility-cull first so a world where every decal lands off-screen
-        // skips the whole pass, including opening the render encoder. Peeking
-        // answers that without testing any decal twice.
-        let mut visible = self.state.decals.visible(frustum).peekable();
-        if visible.peek().is_none() {
-            return Ok(0);
+impl DecalState {
+    pub(super) fn new(frames_in_flight: usize) -> Self {
+        Self {
+            ring: TransientRing::new(frames_in_flight.max(1)),
+            records_buf: None,
         }
-        let vbuf = self
-            .decal
-            .cube_vertex_buffer
-            .as_ref()
-            .ok_or_else(|| RenderError::Other("decal cube vertex buffer missing".into()))?;
-        let ibuf = self
-            .decal
-            .cube_index_buffer
-            .as_ref()
-            .ok_or_else(|| RenderError::Other("decal cube index buffer missing".into()))?;
-        let sampler = self
-            .decal
-            .sampler
-            .as_ref()
-            .ok_or_else(|| RenderError::Other("decal sampler missing".into()))?;
-
-        let viewport = [
-            self.targets.hdr.width as f32,
-            self.targets.hdr.height as f32,
-        ];
-        let view = DecalView {
-            vp,
-            inv_vp,
-            viewport,
-            pre_exposure: self.pre_exposure.value(),
-            _pad: 0.0,
-        };
-
-        let pass_desc = MTLRenderPassDescriptor::new();
-        // SAFETY: plain descriptor property setters; the subscripted slots are ones this descriptor
-        // declares.
-        unsafe {
-            let ca = pass_desc.colorAttachments().objectAtIndexedSubscript(0);
-            ca.setTexture(Some(self.targets.hdr.hdr_resolve.as_ref()));
-            ca.setLoadAction(MTLLoadAction::Load);
-            ca.setStoreAction(MTLStoreAction::Store);
-        }
-
-        if let Some(t) = &self.diagnostics.pass_timing {
-            t.attach_render(&pass_desc, super::pass_timing::PassId::Decals);
-        }
-        let enc = ScopedEncoder::new(
-            cmd_buf
-                .renderCommandEncoderWithDescriptor(&pass_desc)
-                .ok_or_else(|| RenderError::Other("failed to get decal render encoder".into()))?,
-            ns_string!("decals"),
-        );
-        enc.set_pipeline(pipeline);
-
-        // Per-frame view inputs at buffer(0); rebound once.
-        enc.set_vertex_value(&view, decal::VIEW.index);
-        enc.set_fragment_value(&view, decal::VIEW.index);
-        // Unit-cube vertices at vertex buffer(2); the vertex shader declares
-        // a single `[[attribute(0)]] float3` mapped to buffer(2) by the
-        // pipeline's vertex descriptor.
-        enc.set_vertex_buffer(vbuf, 0, 2);
-        // `depth_resolve`, so decals land on raymarched surfaces too.
-        enc.set_fragment_texture(
-            self.targets.hdr.depth_resolve.as_ref(),
-            decal::SCENE_DEPTH.index,
-        );
-        enc.set_fragment_sampler(sampler, decal::DECAL_TEX_SAMPLER.index);
-
-        let last_tex = self.scene.textures.len().saturating_sub(1);
-        let mut draw_calls: u32 = 0;
-        // The params block rides the command buffer inline, so every draw
-        // re-supplies it; the set's copy is prebuilt, not rebuilt here.
-        for decal in visible {
-            let slot = decal.record.texture_slot.min(last_tex);
-            enc.set_vertex_value(decal.params, decal::PARAMS.index);
-            enc.set_fragment_value(decal.params, decal::PARAMS.index);
-            enc.set_fragment_texture(self.scene.textures[slot].as_ref(), decal::DECAL_TEX.index);
-            // SAFETY: the draw's index range is this decal cube's own slice of the bound index
-            // buffer.
-            unsafe {
-                enc.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(
-                    MTLPrimitiveType::Triangle,
-                    36,
-                    MTLIndexType::UInt16,
-                    ibuf,
-                    0,
-                );
-            }
-            draw_calls += 1;
-        }
-
-        Ok(draw_calls)
     }
-}
 
-// The decal pipeline: a unit cube per decal whose fragment reconstructs the
-// world point from depth and stamps the texture, alpha-blended into
-// `hdr_resolve`. Depth is `Always` without write; the shader bounds-tests.
-pub(super) fn build_decal_pipeline(
-    device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
-    hot_reload: bool,
-) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    // Each entry compiles to its own metallib, so the two stages come from
-    // separate libraries and pair by semantic.
-    let vert_fn = super::builtin_shaders::entry_function(
-        device,
-        &super::builtin_shaders::DECAL_VERT,
-        hot_reload,
-    )?;
-    let frag_fn = super::builtin_shaders::entry_function(
-        device,
-        &super::builtin_shaders::DECAL_FRAG,
-        hot_reload,
-    )?;
-
-    // Vertex layout: a single float3 position at buffer(2). The cube buffer
-    // holds 8 unit-cube corners in [-0.5, 0.5]^3.
-    let vert_desc = vertex_descriptor(
-        &[VertexAttr {
-            index: 0,
-            format: MTLVertexFormat::Float3,
-            offset: 0,
-            buffer_index: 2,
-        }],
-        &[VertexLayout {
-            buffer_index: 2,
-            stride: 12,
-            step: MTLVertexStepFunction::PerVertex,
-        }],
-    );
-
-    // The fragment writes the sampled texture x tint with its own alpha as the
-    // blend weight. No depth attachment on this pass; depth testing happens
-    // analytically in the fragment via the unit-box bounds check against
-    // reconstructed world.
-    RenderPso {
-        vertex_layout: Some(&vert_desc),
-        targets: &[(MTLPixelFormat::RGBA16Float, Blend::AlphaOver)],
-        ..RenderPso::new(&vert_fn, Some(&frag_fn), "decal")
-    }
-    .build(device)
-}
-
-impl DecalPass for MtlContext {
-    // Build the decal pipeline + unit-cube buffers on first use, so a world
-    // that never declared a decal pays no pipeline cost until the first add.
-    // Metal samples each decal's albedo through the bindless pool, so a slot
-    // binds nothing of its own.
-    fn ensure_decal_pass(&mut self) -> RenderResult<()> {
-        if self.decal.pipeline.is_none() {
-            let (ps, vbuf, ibuf, samp) =
-                super::init::effects::world::build_decal_resources_for_runtime(
-                    &self.hw.device,
-                    self.hot_reload.enabled,
-                )?;
-            self.decal.pipeline = Some(ps);
-            self.decal.cube_vertex_buffer = Some(vbuf);
-            self.decal.cube_index_buffer = Some(ibuf);
-            self.decal.sampler = Some(samp);
+    // Point `records_buf` at `slot`'s copy of `decals`, written first when it
+    // is new or out of date.
+    pub(super) fn refresh(
+        &mut self,
+        device: &ProtocolObject<dyn MTLDevice>,
+        decals: &mut DecalSet,
+        slot: usize,
+        texture_count: u32,
+    ) -> RenderResult<()> {
+        let (buf, fresh) = self.ring.slot_fresh(device, slot, decals.byte_len())?;
+        let behind = decals.take_upload(slot, texture_count).is_some();
+        if fresh || behind {
+            write_buffer_region(&buf, 0, bytes_of_slice(decals.records()))?;
         }
+        self.records_buf = Some(buf);
         Ok(())
     }
 }

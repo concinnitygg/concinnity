@@ -1,5 +1,5 @@
 //! The G-buffer pre-pass, the shadow pass, and the passes that draw their own
-//! geometry: decals, world-space lines, particles and the text overlay.
+//! geometry: world-space lines, particles and the text overlay.
 //!
 //! The shadow pass is where the hosts still diverge: Vulkan carries the per-draw
 //! constants in one push-constant block, while Metal and DirectX split them
@@ -17,7 +17,7 @@ use concinnity_engine::render::uniforms::grass::{
 use concinnity_engine::render::uniforms::ocean::OceanFftParams;
 use concinnity_engine::render::uniforms::wake::{WaterWakeParams, WaterWakeStirGpu};
 use concinnity_engine::render::uniforms::{
-    DecalParams, DecalView, GBufferView, GpuParticle, LineView, ParticleView, SkinParams,
+    GBufferView, GpuParticle, LineView, ParticleView, SkinParams,
 };
 
 use crate::shader_layout::mirror::{Case, everywhere, mirror, on};
@@ -55,27 +55,6 @@ pub(in crate::shader_layout) fn shadow() -> Vec<Case> {
             [_pad] => ["_pad0", "_pad1", "_pad2"],
             tile_morph,
         })),
-    ]
-}
-
-pub(in crate::shader_layout) fn decal() -> Vec<Case> {
-    vec![
-        on(
-            METAL_AND_DIRECTX,
-            mirror!(DecalView => "DecalView" { vp, inv_vp, viewport, pre_exposure, _pad, }),
-        ),
-        on(
-            METAL_AND_DIRECTX,
-            mirror!(DecalParams => "DecalParams" {
-                model,
-                inv_model,
-                tint,
-                fade_pow,
-                _pad0,
-                _pad1,
-                _pad2,
-            }),
-        ),
     ]
 }
 

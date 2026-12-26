@@ -316,6 +316,7 @@ pub(crate) fn small_plan_inputs(
 ) -> crate::render::frame::plan::PlanInputs<'_> {
     use crate::render::frame::plan::{EffectInputs, PlanInputs, SurfaceInputs};
     use crate::render::render_graph::{FrameContent, ResidentFeatures};
+    static NO_DECALS: crate::render::decal::DecalSet = crate::render::decal::DecalSet::none();
     PlanInputs {
         camera,
         elapsed,
@@ -330,6 +331,7 @@ pub(crate) fn small_plan_inputs(
         upscaler_jitter: None,
         lights,
         probes: &[],
+        decals: &NO_DECALS,
         fog: None,
         pre_exposure: crate::gfx::auto_exposure::PreExposure::UNIT,
         adaptation: None,

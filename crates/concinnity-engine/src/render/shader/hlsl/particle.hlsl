@@ -16,8 +16,7 @@
 // between pixels.
 //
 // The composited color is alpha-blended into the resolved HDR target by the
-// pipeline's blend state (Src.A * Src + (1 - Src.A) * Dst), the same envelope
-// the projected-decal pass uses. A sprite carries no motion of its own, so it
+// pipeline's blend state (Src.A * Src + (1 - Src.A) * Dst). A sprite carries no motion of its own, so it
 // also marks the reactive mask (target 1, max-blended), telling the temporal
 // passes to trust this frame where it draws.
 //

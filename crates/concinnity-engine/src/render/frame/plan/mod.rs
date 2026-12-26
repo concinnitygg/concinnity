@@ -37,6 +37,7 @@ use crate::gfx::view_modes::ViewMode;
 use crate::render::backend::error::{RenderError, RenderResult};
 use crate::render::backend::init::ShadowCadence;
 use crate::render::config::ResolvedGraphics;
+use crate::render::decal::DecalSet;
 use crate::render::environment::atmosphere::AtmosphereView;
 use crate::render::environment::volumetric_fog::FogSettings;
 use crate::render::light::state::LightState;
@@ -127,6 +128,8 @@ pub struct PlanInputs<'a> {
     pub lights: &'a LightState,
     /// The baked reflection probes the clusters bin.
     pub probes: &'a [ProbeUniforms],
+    /// The scene's decals, which the clusters bin too.
+    pub decals: &'a DecalSet,
     /// The live fog settings.
     pub fog: Option<FogSettings>,
     /// The scale the HDR chain is written at this frame, and the one last
@@ -169,7 +172,7 @@ pub struct FramePlan {
     pub view: ViewUniforms,
     /// The main camera's cluster grid.
     pub cluster: ClusterParams,
-    /// Local lights or probes are binned this frame.
+    /// Local lights, probes or decals are binned this frame.
     pub clustered: bool,
     /// The fog's blocks, when fog contributes.
     pub fog: Option<FogBlocks>,
@@ -363,7 +366,9 @@ impl FramePlanner {
         });
 
         let num_local_lights = inputs.lights.uniforms().num_local_lights;
-        let clustered = clustering_active(num_local_lights, inputs.probes.len());
+        let num_decals = inputs.decals.count();
+        let clustered =
+            clustering_active(num_local_lights, inputs.probes.len(), num_decals as usize);
         let facts = FrameFacts::derive(
             r,
             c,
@@ -464,6 +469,7 @@ impl FramePlanner {
                         cam.position,
                         cam.near,
                         inputs.probes,
+                        inputs.decals,
                         cam.view_distance,
                     ),
                     width,
@@ -471,6 +477,7 @@ impl FramePlanner {
                 },
                 num_local_lights,
                 u32::saturating_from(inputs.probes.len()),
+                num_decals,
             ),
             clustered,
             fog: inputs

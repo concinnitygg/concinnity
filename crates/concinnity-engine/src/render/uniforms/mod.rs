@@ -28,9 +28,7 @@ pub mod wake;
 
 pub use bindless::BINDLESS_POOL_SIZE;
 pub use daylight::{DaylightBlock, DaylightBody, DaylightView};
-pub use geometry::{
-    DecalParams, DecalView, GpuParticle, LineView, ModelHistoryParams, ParticleView, SkinParams,
-};
+pub use geometry::{GpuDecal, GpuParticle, LineView, ModelHistoryParams, ParticleView, SkinParams};
 pub use post::{AutoExposureParams, HizParams, HizSpdParams, TaaParams};
 pub use probe::{
     DEFAULT_PROBE_RECORD_CAPACITY, ProbePrefilterParams, ProbeSet, ProbeUniforms,

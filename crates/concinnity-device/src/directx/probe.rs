@@ -57,6 +57,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::com;
 use super::context::{DxContext, align256};
+use super::decal::MAIN_DECAL_RECORDS_PARAM;
 use super::error::map_hresult;
 use super::light_cull::ClusterGrid;
 use super::probe_prefilter::PrefilterGpu;
@@ -810,6 +811,9 @@ impl DxContext {
         unsafe { cmd.SetGraphicsRootConstantBufferView(13, cluster_params_gva) };
         // SAFETY: the list is recording, and the chosen cluster light lists are live.
         unsafe { cmd.SetGraphicsRootShaderResourceView(14, cluster_list_gva) };
+        let decal_records = self.decal.gpu_va(self.current_frame);
+        // SAFETY: the list is recording, and the frame's decal records are live.
+        unsafe { cmd.SetGraphicsRootShaderResourceView(MAIN_DECAL_RECORDS_PARAM, decal_records) };
         // [15]..[18] the spot shadow projections + depth array and the
         // area-light table + LTC lookups. Bound like any other main-pass
         // face: a shadowed spot occludes a probe capture, and an area light

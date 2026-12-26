@@ -433,7 +433,7 @@ impl GrassResources {
         let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let heights_data: &[u8] = bytemuck::cast_slice(field.buffers.bound_heights());
         let masks_data: &[u8] = bytemuck::cast_slice(field.buffers.bound_mask_words());
-        let heights = super::decal::upload_static_buffer(
+        let heights = super::static_buffer::upload_static_buffer(
             alloc,
             device,
             gpu.command_pool,
@@ -441,7 +441,7 @@ impl GrassResources {
             heights_data,
             storage,
         )?;
-        let masks = super::decal::upload_static_buffer(
+        let masks = super::static_buffer::upload_static_buffer(
             alloc,
             device,
             gpu.command_pool,

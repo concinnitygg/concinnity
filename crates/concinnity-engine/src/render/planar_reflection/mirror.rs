@@ -285,6 +285,7 @@ mod tests {
             &m.cluster_camera(0.1, 120.0, 1600, 1000),
             4,
             0,
+            0,
         );
         assert_eq!(params.use_clusters, 1);
 

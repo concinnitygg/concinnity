@@ -1,21 +1,21 @@
 //! Backend-agnostic decal support: the `Decal` a world places, the per-decal
-//! model / inverse-model matrix math the projected-decal pass needs at runtime,
-//! the `DecalRecord` the backends consume, and the `DecalSet` slot table they
-//! drive the pass from.
-//! Decals are stamped onto the scene depth buffer by drawing a unit-box volume
-//! per decal: the fragment shader reconstructs the world-space point of each
-//! rasterized pixel from depth and tests whether it lies inside the box.
+//! model / inverse-model matrix math, the `DecalRecord` the renderer keeps, and
+//! the `DecalSet` table the backends upload.
+//! A decal is a box. The cluster binning kernel marks the clusters each box
+//! reaches, and the forward pass stamps a fragment's decals into its base
+//! color before lighting it, so a decal is lit and shadowed as its surface is.
 
 mod record;
 mod set;
 
-/// Live decals a backend that reserves a descriptor block per decal at init
-/// can hold; adds past it return an error.
-pub const MAX_DECALS: usize = 256;
+/// Live decals a scene can hold, one bit each in a cluster's decal mask. The
+/// cook refuses a world that declares more, and an add to a full scene returns
+/// an error.
+pub const MAX_DECALS: usize = crate::gfx::render_types::MAX_CLUSTERED_DECALS as usize;
 
 use crate::ecs::TextureHandle;
 pub use record::{DecalRecord, build_decal_records, decal_model_matrix, invert_decal_model};
-pub use set::{DecalSet, VisibleDecal};
+pub use set::DecalSet;
 
 /// A projected texture stamped onto whatever scene geometry sits inside the
 /// decal's oriented box.
@@ -31,8 +31,19 @@ pub use set::{DecalSet, VisibleDecal};
 /// local +Y points into the surface (e.g. `rotation_deg:[0,0,90]` for a +X
 /// wall).
 ///
-/// Decals blend over the lit image without affecting depth, so they layer on
-/// top of the surfaces they stamp.
+/// A decal replaces the base color of the opaque surfaces it stamps, so it is
+/// lit and shadowed as they are.
+///
+/// Limits:
+/// - A decal changes base color only. The surface keeps its roughness,
+///   metallic value and normals, so a decal on a metallic surface only tints
+///   its reflections and looks faint.
+/// - Grass blades, [`SdfVolume`](#sdfvolume) surfaces, water and glass take no
+///   decals.
+/// - A world holds at most 256 decals, not counting the ones with `visible`
+///   false or a `size` component of zero or less; `cn check` and the cook
+///   refuse more.
+/// - The WebGPU renderer draws no decals.
 ///
 /// ```rust
 /// # use concinnity_engine::components::Decal;
@@ -66,7 +77,8 @@ pub struct Decal {
     #[asset(default = [1.0, 1.0, 1.0])]
     pub size: [f32; 3],
     /// Linear-space RGBA tint multiplied with the sampled texture. The alpha
-    /// channel scales the final blend, so `[1,1,1,0]` hides the decal.
+    /// channel scales how much of the surface the decal covers, so `[1,1,1,0]`
+    /// hides the decal.
     #[asset(default = [1.0, 1.0, 1.0, 1.0])]
     pub tint: [f32; 4],
     /// When false the decal is skipped each frame.

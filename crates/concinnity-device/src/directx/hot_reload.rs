@@ -27,7 +27,6 @@ use super::auto_exposure::{AutoExposureResources, ExposurePipelines, build_expos
 use super::builtin_shaders::SKY_FRAG;
 use super::context::DxContext;
 use super::cull::{CullKernels, CullPipelines, build_cull_pipelines};
-use super::decal::{DecalResources, build_decal_pso};
 use super::fog::{FogPipelines, FogResources, build_fog_pipelines};
 use super::grass::GrassPipelines;
 use super::hiz::{HiZResources, HizPipelines, build_hiz_pipelines};
@@ -64,7 +63,6 @@ const PIPELINE_SETS: &[&dyn PipelineSet<DxContext>] = &[
     &ATMOSPHERE,
     &GBUFFER_SKY,
     &GRASS,
-    &DECAL,
     &LINES,
     &TRANSPARENT,
     &FOG,
@@ -215,12 +213,6 @@ const GRASS: Pipelines<DxContext, GrassPipelines> = Pipelines {
             grass.pipelines = p;
         }
     },
-};
-
-const DECAL: Feature<DxContext, DecalResources, Pso> = Feature {
-    state: |c| c.decal.state.as_ref(),
-    pipelines: |c| c.decal.state.as_mut().map(|d| &mut d.pso),
-    build: |env, d, hr| build_decal_pso(env, &d.root_sig, hr),
 };
 
 // Built once a frame published lines.

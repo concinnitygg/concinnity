@@ -1,28 +1,30 @@
-//! The per-decal record the backends consume, and the matrix math behind it.
+//! The per-decal record the renderer keeps, and the matrix math behind it.
 //! A record is a unit cube spanning `[-0.5, 0.5]^3` placed by a TRS model
-//! matrix; the fragment shader pulls each reconstructed world-space sample
-//! back through the inverse and tests it against that box.
+//! matrix; the forward pass pulls each shaded point back through the inverse
+//! and tests it against that box.
 
 use crate::components::Decal;
+use crate::gfx::render_types::NO_ALBEDO_SLOT;
 use crate::transform::trs_matrix;
 use alloc::vec::Vec;
 use concinnity_core::math::vec3::length;
 
-/// Per-decal data the renderer consumes each frame. Built once at
-/// graphics init from the world's `Decal` components.
+/// Per-decal data the renderer keeps. Built once at graphics init from the
+/// world's `Decal` components.
 ///
-/// `model` is the local→world transform of a unit cube spanning `[-0.5, 0.5]^3`
-/// in local space. `inv_model` is its inverse; the fragment shader uses it to
-/// pull a reconstructed world-space sample point back into decal-local space
-/// and test it against the unit box. `texture_slot` indexes the renderer's
-/// albedo texture pool; `tint` is RGB×alpha applied to every projected sample.
+/// `model` is the local -> world transform of a unit cube spanning
+/// `[-0.5, 0.5]^3` in local space. `inv_model` is its inverse; the forward pass
+/// uses it to pull a shaded point back into decal-local space and test it
+/// against the unit box. `texture_slot` names the decal's image; `tint` is
+/// RGB x alpha applied to every projected sample.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DecalRecord {
     /// Model matrix, column-major.
     pub model: [[f32; 4]; 4],
     /// Inverse model matrix, column-major.
     pub inv_model: [[f32; 4]; 4],
-    /// Index into the shared texture pool for the decal's image.
+    /// The decal image's texture slot, or
+    /// [`NO_ALBEDO_SLOT`](crate::gfx::render_types::NO_ALBEDO_SLOT) for none.
     pub texture_slot: usize,
     /// Linear RGBA tint multiplied into the sampled image.
     pub tint: [f32; 4],
@@ -30,9 +32,8 @@ pub struct DecalRecord {
 
 impl DecalRecord {
     /// World-space AABB enclosing the decal's unit-cube volume. Cached by
-    /// [`DecalSet`](super::DecalSet) at insert and tested against the camera
-    /// frustum each frame, so a decal fully outside it costs no draw call. The
-    /// AABB is the transform of
+    /// [`DecalSet`](super::DecalSet) at insert, where it bounds how far the
+    /// cluster grid reaches. The AABB is the transform of
     /// `[-0.5, 0.5]^3` by `model`; for a non-rotated decal this exactly
     /// matches the authored `size`, and for a rotated decal it is the
     /// minimum AABB enclosing the rotated box.
@@ -105,10 +106,10 @@ pub fn invert_decal_model(model: [[f32; 4]; 4]) -> Option<[[f32; 4]; 4]> {
 /// and decals whose size is degenerate (any non-positive component).
 ///
 /// A decal's `texture` carries its cook-assigned `TextureHandle`, whose value is
-/// the texture's slot in the backend's albedo texture pool; `texture_count` is
+/// the texture's slot in the backend's texture pool; `texture_count` is
 /// that pool's size and bounds the handle. A decal whose handle is out of range
-/// is logged and dropped. A decal with no `texture` falls back to texture slot 0
-/// (the renderer's white fallback) so the tint color still stamps.
+/// is dropped. A decal with no `texture` reads the pool's white fallback, so
+/// the tint color still stamps.
 pub fn build_decal_records(decals: &[&Decal], texture_count: usize) -> Vec<DecalRecord> {
     let mut out = Vec::new();
     for d in decals {
@@ -119,7 +120,7 @@ pub fn build_decal_records(decals: &[&Decal], texture_count: usize) -> Vec<Decal
             continue;
         }
         let slot = match d.texture {
-            None => 0,
+            None => NO_ALBEDO_SLOT,
             Some(handle) => {
                 let slot = handle.index();
                 if slot >= texture_count {
@@ -202,11 +203,11 @@ mod tests {
     }
 
     #[test]
-    fn decal_without_texture_uses_fallback_slot() {
+    fn decal_without_texture_reads_the_white_fallback() {
         let d = Decal::default();
         let recs = build_decal_records(&[&d], 0);
         assert_eq!(recs.len(), 1);
-        assert_eq!(recs[0].texture_slot, 0);
+        assert_eq!(recs[0].texture_slot, NO_ALBEDO_SLOT);
     }
 
     #[test]

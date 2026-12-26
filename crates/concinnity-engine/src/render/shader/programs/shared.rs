@@ -689,7 +689,7 @@ pub static PARTICLE_SIMULATE: ShaderProgram = ShaderProgram {
     screen_derivatives: true,
 };
 
-// The remaining raster families: particles, decals, lines and the text and
+// The remaining raster families: particles, lines and the text and
 // sprite overlay, each with its own vertex entry. Only the three depth-reading
 // fragments take the sample count.
 /// `particle_vertex` from `particle.hlsl`.
@@ -725,24 +725,6 @@ pub static PARTICLE_LIT_FRAG: ShaderProgram = ShaderProgram {
     entry: "particle_fragment",
     label: "particle_lit_frag.hlsl",
     gates: &["PARTICLE_LIT"],
-    msaa: true,
-    screen_derivatives: true,
-};
-/// `decal_vertex` from `decal.hlsl`.
-pub static DECAL_VERT: ShaderProgram = ShaderProgram {
-    file: "decal.hlsl",
-    entry: "decal_vertex",
-    label: "decal_vert.hlsl",
-    gates: &[],
-    msaa: false,
-    screen_derivatives: true,
-};
-/// `decal_fragment` from `decal.hlsl`.
-pub static DECAL_FRAG: ShaderProgram = ShaderProgram {
-    file: "decal.hlsl",
-    entry: "decal_fragment",
-    label: "decal_frag.hlsl",
-    gates: &[],
     msaa: true,
     screen_derivatives: true,
 };
@@ -1284,8 +1266,6 @@ pub static ALL: &[&ShaderProgram] = &[
     &PARTICLE_FRAG,
     &PARTICLE_LIT_VERT,
     &PARTICLE_LIT_FRAG,
-    &DECAL_VERT,
-    &DECAL_FRAG,
     &LINE_VERT,
     &LINE_FRAG,
     &TEXT_VERT,
@@ -1364,7 +1344,6 @@ mod tests {
                 "cloud_composite_frag.hlsl",
                 "cloud_march.hlsl",
                 "cloud_reconstruct.hlsl",
-                "decal_frag.hlsl",
                 "fog_frag.hlsl",
                 "glass_frag.hlsl",
                 "glass_frag_rt.hlsl",

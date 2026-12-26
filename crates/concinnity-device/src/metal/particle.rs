@@ -314,7 +314,7 @@ impl ParticlePass {
         hot_reload: bool,
         ring_slots: usize,
     ) -> RenderResult<Self> {
-        // Sampler: linear-clamp, same envelope the decal pass uses.
+        // Sampler: linear-clamp.
         let sampler = {
             let sdesc = MTLSamplerDescriptor::new();
             sdesc.setMinFilter(MTLSamplerMinMagFilter::Linear);

@@ -4,113 +4,33 @@
 //! never rebuilds them.
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use concinnity_engine::components::GlassPanel;
-use concinnity_engine::environment::water::WaterBody;
-use concinnity_engine::environment::water::ocean::OceanPlan;
-use concinnity_engine::geometry::proxy_cube::{CUBE_INDICES, cube_corners};
-use concinnity_engine::gfx::render_types::DrawObject;
-use concinnity_engine::render::backend::error::{RenderError, RenderResult};
-use concinnity_engine::render::backend::init::SdfVolumeSource;
-use concinnity_engine::render::decal::{DecalRecord, DecalSet};
-use concinnity_engine::render::environment::volumetric_fog::FogSettings;
-use concinnity_engine::render::planar_reflection::PlanarReflectors;
-use concinnity_engine::render::post::glass_reflection;
-use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
-use objc2_metal::{
-    MTLBuffer, MTLDevice, MTLRenderPipelineState, MTLResourceOptions, MTLSamplerAddressMode,
-    MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerState,
-};
-
 use crate::metal::context::{GlassState, RaymarchState, WaterState};
-use crate::metal::decal::{DecalState, build_decal_pipeline};
-use crate::metal::error::allocation_failed;
+use crate::metal::decal::DecalState;
 use crate::metal::fog::{FogState, build_fog_froxel_volume, build_fog_pipelines};
 use crate::metal::init::{Features, InitGpu};
 use crate::metal::planar::PlanarReflectionSet;
 use crate::metal::post::post_device::MtlPostDevice;
 use crate::metal::{glass, raymarch, raytrace, water};
+use concinnity_engine::components::GlassPanel;
+use concinnity_engine::environment::water::WaterBody;
+use concinnity_engine::environment::water::ocean::OceanPlan;
+use concinnity_engine::gfx::render_types::DrawObject;
+use concinnity_engine::render::backend::error::RenderResult;
+use concinnity_engine::render::backend::init::SdfVolumeSource;
+use concinnity_engine::render::decal::{DecalRecord, DecalSet, MAX_DECALS};
+use concinnity_engine::render::environment::volumetric_fog::FogSettings;
+use concinnity_engine::render::planar_reflection::PlanarReflectors;
+use concinnity_engine::render::post::glass_reflection;
 
-// The projected-decal pass, built only with authored decals; a runtime
-// `add_decal` builds it on demand. Also returns the slot table, seeded by the
-// authored decals and uncapped on Metal.
+// The decal table, seeded by the authored decals, and the ring its GPU copies
+// live in.
 pub(in crate::metal::init) fn build_decals(
     gpu: &InitGpu<'_>,
-    decals: Vec<DecalRecord>,
-) -> RenderResult<(DecalState, DecalSet)> {
-    let (pipeline, cube_vertex_buffer, cube_index_buffer, sampler) = if decals.is_empty() {
-        (None, None, None, None)
-    } else {
-        let (ps, vbuf, ibuf, samp) =
-            build_decal_resources_for_runtime(&gpu.hw.device, gpu.hot_reload)?;
-        (Some(ps), Some(vbuf), Some(ibuf), Some(samp))
-    };
-    let mut set = DecalSet::new(usize::MAX, gpu.frames_in_flight);
-    for record in decals {
-        set.insert(record)
-            .map_err(|_| RenderError::Other("decals: decal slot table is full".to_string()))?;
-    }
-    let state = DecalState {
-        pipeline,
-        cube_vertex_buffer,
-        cube_index_buffer,
-        sampler,
-    };
-    Ok((state, set))
-}
-
-type DecalResources = (
-    Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
-    Retained<ProtocolObject<dyn MTLBuffer>>,
-    Retained<ProtocolObject<dyn MTLBuffer>>,
-    Retained<ProtocolObject<dyn MTLSamplerState>>,
-);
-
-// The decal pipeline, unit cube (`[-0.5, 0.5]^3`, CCW outward) and sampler, at
-// init or on the first runtime `add_decal`.
-pub(in crate::metal) fn build_decal_resources_for_runtime(
-    device: &ProtocolObject<dyn MTLDevice>,
-    hot_reload: bool,
-) -> RenderResult<DecalResources> {
-    let ps = build_decal_pipeline(device, hot_reload)?;
-    const CUBE_VERTS: [[f32; 3]; 8] = cube_corners(0.5);
-    // SAFETY: the pointer and length describe the live `CUBE_VERTS` allocation, and Metal copies
-    // those bytes into the new buffer before the call returns.
-    let vbuf = unsafe {
-        let ptr = std::ptr::NonNull::new(CUBE_VERTS.as_ptr() as *mut _)
-            .ok_or_else(|| RenderError::Other("decal cube vertex slice is null".to_string()))?;
-        device
-            .newBufferWithBytes_length_options(
-                ptr,
-                size_of_val(&CUBE_VERTS),
-                MTLResourceOptions::StorageModeShared,
-            )
-            .ok_or_else(|| allocation_failed("decal cube vertex buffer"))?
-    };
-    // SAFETY: the pointer and length describe the live `CUBE_INDICES` allocation, and Metal copies
-    // those bytes into the new buffer before the call returns.
-    let ibuf = unsafe {
-        let ptr = std::ptr::NonNull::new(CUBE_INDICES.as_ptr() as *mut _)
-            .ok_or_else(|| RenderError::Other("decal cube index slice is null".to_string()))?;
-        device
-            .newBufferWithBytes_length_options(
-                ptr,
-                size_of_val(&CUBE_INDICES),
-                MTLResourceOptions::StorageModeShared,
-            )
-            .ok_or_else(|| allocation_failed("decal cube index buffer"))?
-    };
-    let samp = {
-        let desc = MTLSamplerDescriptor::new();
-        desc.setMinFilter(MTLSamplerMinMagFilter::Linear);
-        desc.setMagFilter(MTLSamplerMinMagFilter::Linear);
-        desc.setSAddressMode(MTLSamplerAddressMode::ClampToEdge);
-        desc.setTAddressMode(MTLSamplerAddressMode::ClampToEdge);
-        device
-            .newSamplerStateWithDescriptor(&desc)
-            .ok_or_else(|| RenderError::Other("failed to create decal sampler state".to_string()))?
-    };
-    Ok((ps, vbuf, ibuf, samp))
+    decals: &[DecalRecord],
+) -> (DecalState, DecalSet) {
+    let mut set = DecalSet::new(MAX_DECALS, gpu.frames_in_flight);
+    set.seed(decals);
+    (DecalState::new(gpu.frames_in_flight), set)
 }
 
 // The volumetric fog, built only when the world declares a `VolumetricFog`;

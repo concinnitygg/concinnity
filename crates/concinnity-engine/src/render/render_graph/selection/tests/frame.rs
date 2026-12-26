@@ -56,11 +56,10 @@ fn the_sizes_pass_through() {
 fn each_fact_moves_only_its_own_passes() {
     type Set = fn(&mut FrameFacts);
     type Check = fn(&FrameGraphInputs) -> bool;
-    let cases: [(&str, Set, Check); 13] = [
+    let cases: [(&str, Set, Check); 12] = [
         ("shadow", |f| f.shadow = true, |i| i.shadow_enabled),
         ("hiz", |f| f.hiz = true, |i| i.hiz_build_enabled),
         ("fog", |f| f.fog = true, |i| i.fog_enabled),
-        ("decals", |f| f.decals = true, |i| i.decals_enabled),
         ("particles", |f| f.particles = true, |i| i.particles_enabled),
         ("lines", |f| f.lines = true, |i| i.lines_enabled),
         (
@@ -101,7 +100,6 @@ fn each_fact_moves_only_its_own_passes() {
         only.shadow_enabled = base.shadow_enabled;
         only.hiz_build_enabled = base.hiz_build_enabled;
         only.fog_enabled = base.fog_enabled;
-        only.decals_enabled = base.decals_enabled;
         only.particles_enabled = base.particles_enabled;
         only.lines_enabled = base.lines_enabled;
         only.raymarch_enabled = base.raymarch_enabled;

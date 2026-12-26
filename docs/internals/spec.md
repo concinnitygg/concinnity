@@ -1484,8 +1484,8 @@ with typed read and write edges on resource handles.
 
 **Handles and versions.** A handle pairs a resource id with a version. A write
 returns a handle to the post-write version; the old handle still names the
-pre-write version. A read-modify-write chain (main writes the HDR target, decals
-rewrite it, fog rewrites it again) is therefore an unambiguous DAG.
+pre-write version. A read-modify-write chain (main writes the HDR target, fog
+rewrites it, particles rewrite it again) is therefore an unambiguous DAG.
 
 **Compilation** derives:
 
@@ -1580,7 +1580,6 @@ flowchart TD
         AE["AutoExposure (compute)"]
         RAY["Raymarch"]
         SSGI["SSGI"]
-        DECAL["Decals"]
         FOGF["FogFroxel (compute)"]
         FOG["Fog"]
         PART["ParticlesDraw"]
@@ -1606,7 +1605,7 @@ flowchart TD
     LC --> MAIN
     PSIM --> PART
     MAIN --> HIZ --> CULLLATE --> MAINLATE
-    MAINLATE --> AE --> RAY --> SSGI --> DECAL --> FOG --> PART --> LINES
+    MAINLATE --> AE --> RAY --> SSGI --> FOG --> PART --> LINES
     FOGF --> FOG
     LINES --> PLANAR
     PLANAR --> SSR
@@ -1622,7 +1621,7 @@ The full catalog is [Appendix A](#appendix-a-render-pass-catalog). Notable
 structural decisions:
 
 **The HDR chain.** A 16-bit float HDR target is written by the main pass and then
-read-modify-written by each decoration pass in turn (raymarch, SSGI, decals, fog,
+read-modify-written by each decoration pass in turn (raymarch, SSGI, fog,
 particles, lines). Auto-exposure is pinned before the first decoration by a
 write-after-read edge, so it always meters the undecorated scene.
 
@@ -1789,9 +1788,10 @@ without it, a small constant, scaled by the world's ambient intensity.
 **Clustered light culling.** A compute pass bins local lights into a 16 x 9 x 24
 froxel grid (screen tiles by exponential depth slices), testing each light's
 bounding sphere against each cluster's box. Each cluster holds up to 63 light
-indices plus two 256-bit reflection-probe masks (influence and nearest). The main,
-reflection, and transparent passes read the clusters; probe-face and mirror
-re-renders iterate all lights instead.
+indices, two 256-bit reflection-probe masks (influence and nearest) and a
+256-bit decal mask. The main, reflection, and transparent passes read the
+clusters; probe-face re-renders iterate all lights instead, and a mirror
+re-render bins a grid of its own.
 
 ### 12.5 Image-based lighting
 
@@ -1888,7 +1888,7 @@ gathers. The result is an 8-bit term at render resolution.
    light.
 3. Accumulate inside the trace pass into ping-pong history reprojected by motion,
    storing the history length in alpha.
-4. Upsample with depth awareness, denoise, and add over the scene before decals.
+4. Upsample with depth awareness, denoise, and add over the scene before fog.
 
 Resolution is configurable. Below the High tier the quality ceiling clamps the
 setting to image-based lighting only.
@@ -1964,9 +1964,21 @@ Every translucent producer writes the reactive mask (12.13).
 
 ### 12.12 Decals, particles, lines, and volumes
 
-**Decals.** Deferred box decals (up to 256): the box is rasterized, world position
-is rebuilt from depth, pixels outside the box are discarded, and edges fade along
-the box's up axis.
+**Decals.** Box decals (up to 256) are shaded in the main pass. The light cull
+bins each decal's box into the cluster grid, and a fragment tests the decals of
+its cluster: inside a box, the decal's image, projected along the box's up axis
+and fading toward its top and bottom faces, replaces the surface's base color
+before lighting. A decal is therefore lit, shadowed and occluded as its surface
+is, and the passes that read the lit scene (SSGI, reflections, TAA) see it as
+part of that surface. Mirror re-renders bin their own grid and show them.
+
+Limits: decals change base color only, not the normal, roughness or metallic
+value, so one on a metallic surface only tints its reflections and looks faint.
+They land on what the main shading model draws: grass blades, raymarched SDF
+volumes, water and glass take none, and neither do reflection-probe captures.
+A world holds at most 256: the cook refuses a world that declares more, and a
+decal added to a full running scene is refused, the ones already there kept,
+and the log says so once. WebGPU draws no decals.
 
 **Particles.** One persistent GPU pool per emitter (up to 256 emitters, up to
 65,536 slots each). A compute pass ages and integrates live particles, then spawns
@@ -3469,7 +3481,6 @@ _Timing-only_ identities time work recorded inside another graph node.
 | 4   | `ssao_blur`            | render      | Depth-aware blur; the graph node for the whole SSAO bundle.                                                 |
 | 5   | `main`                 | render      | Lit forward pass; writes HDR color and depth, then draws the sky.                                           |
 | 6   | `auto_exposure`        | compute     | Luminance histogram and reduction over the undecorated scene.                                               |
-| 8   | `decals`               | render      | Deferred box decals.                                                                                        |
 | 9   | `fog`                  | render      | Fullscreen application of the froxel volume.                                                                |
 | 10  | `particles_sim`        | compute     | Particle aging, integration, and ring spawns. Async-eligible.                                                |
 | 11  | `particles_draw`       | render      | Billboard particles blended into the HDR target.                                                            |
@@ -3488,7 +3499,7 @@ _Timing-only_ identities time work recorded inside another graph node.
 | 24  | `rt_reflections`       | render      | Ray-traced reflections. Takes precedence over SSR.                                                          |
 | 25  | `gbuffer_prepass`      | render      | Normal, linear depth, roughness, and motion MRT plus depth; copies model history.                           |
 | 26  | `reflection_composite` | timing only | Roughness-aware blur and composite at the tail of the reflection pass.                                      |
-| 27  | `light_cull`           | compute     | Clustered light and probe binning.                                                                          |
+| 27  | `light_cull`           | compute     | Clustered light, probe and decal binning.                                                                     |
 | 28  | `spot_shadow`          | render      | GPU-culled depth render of each shadowed spot cone into its array slice.                                    |
 | 29  | `lines`                | render      | Depth-tested world-space line ribbons.                                                                      |
 | 30  | `hiz_final`            | compute     | Terminal Hi-Z build from the frame's final depth, for the next frame's cull.                                |
