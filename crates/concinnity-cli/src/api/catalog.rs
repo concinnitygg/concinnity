@@ -7,9 +7,9 @@ use std::sync::Mutex;
 use super::call::Call;
 use super::state::WorldSnapshot;
 use super::verb::{Reply, Verb};
-use super::verbs::{anim, camera, camera_frame, render, scene, settings, snapshot};
+use super::verbs::{anim, camera, camera_frame, play, render, scene, settings, snapshot};
 
-const GROUPS: [&[Verb]; 7] = [
+const GROUPS: [&[Verb]; 8] = [
     snapshot::VERBS,
     camera::VERBS,
     camera_frame::VERBS,
@@ -17,6 +17,7 @@ const GROUPS: [&[Verb]; 7] = [
     anim::VERBS,
     settings::VERBS,
     scene::VERBS,
+    play::VERBS,
 ];
 
 /// Every verb.

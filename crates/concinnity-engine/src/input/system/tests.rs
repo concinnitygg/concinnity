@@ -23,6 +23,7 @@ fn walking() -> InputPacket {
         viewport: (800.0, 600.0),
         top_inset: 28.0,
         window_minimized: true,
+        sole: false,
     }
 }
 
@@ -118,6 +119,22 @@ fn lent_pads_reach_the_move_axis_through_the_live_deadzone() {
     deposit(&mut world, InputPacket::default());
     system.step(&mut world.context());
     assert_eq!(published(&world).move_axis, [0.0, 0.0]);
+}
+
+#[test]
+fn a_packet_that_is_the_sole_input_leaves_the_pads_out() {
+    let mut world = World::new();
+    let mut system = InputSystem::new().with_pads(Box::new(Stick));
+    started(&mut system, &mut world);
+    for sole in [true, false] {
+        let packet = InputPacket {
+            sole,
+            ..InputPacket::default()
+        };
+        deposit(&mut world, packet);
+        system.step(&mut world.context());
+        assert_eq!(published(&world).move_axis == [0.0, 0.0], sole);
+    }
 }
 
 // Controls sent before the first packet (the stored choices the settings

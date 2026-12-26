@@ -8,6 +8,10 @@
 //! another task's look needs the session; one anybody else opened is never
 //! closed. Tasks running at once look one at a time. Whenever a look opens the
 //! whole application, how it starts is kept as the picture on its card.
+//!
+//!   play  a worker's play of the whole application
+
+mod play;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -23,6 +27,8 @@ use super::sessions::Sessions;
 use super::stage::{self, Stage};
 use crate::api::console::apps;
 use crate::api::picture;
+
+pub(in crate::api) use play::Play;
 
 /// How many looks one task gets.
 pub(super) const LOOKS: u32 = 3;
@@ -48,7 +54,7 @@ const RELOAD_TRIES: u32 = 100;
 // How many names of what is framed are listed.
 const NAMED: usize = 12;
 
-const PLAYING: &str = "the user is playing; carry on without looking";
+const PLAYING: &str = "the user is playing; carry on without it";
 const STOPPED: &str = "the prompt is stopping";
 const OVER: &str = "the task has ended";
 
@@ -112,7 +118,7 @@ pub(in crate::api) struct Look {
     pub(super) pictures: Vec<Vec<u8>>,
 }
 
-/// The looks each running task has taken, and the session one opened.
+/// The looks and plays each running task has taken, and the session one opened.
 #[derive(Clone, Default)]
 pub(super) struct Looks(Arc<Shared>);
 
@@ -126,6 +132,7 @@ struct Shared {
 struct Looking {
     task: String,
     taken: u32,
+    played: u32,
     // The world of the session a look opened, while it is open.
     opened: Option<PathBuf>,
 }
@@ -149,23 +156,24 @@ impl Looks {
         }
     }
 
-    // Start a look of `task`, unless it has had them all.
-    fn begin(&self, task: &str) -> Result<(), String> {
+    // Start a look or a play of `task`, unless `spent` says why it has had them
+    // all.
+    fn begin(
+        &self,
+        task: &str,
+        spent: impl FnOnce(&Looking) -> Option<String>,
+    ) -> Result<(), String> {
         let mut tasks = self.lock();
-        match tasks.iter().find(|l| l.task == task) {
-            Some(looking) if looking.taken >= LOOKS => Err(format!(
-                "a task gets {LOOKS} looks, and this one has had them; finish from what you saw"
-            )),
-            Some(_) => Ok(()),
-            None => {
-                tasks.push(Looking {
-                    task: task.to_string(),
-                    taken: 0,
-                    opened: None,
-                });
-                Ok(())
-            }
+        if let Some(looking) = tasks.iter().find(|l| l.task == task) {
+            return spent(looking).map_or(Ok(()), Err);
         }
+        tasks.push(Looking {
+            task: task.to_string(),
+            taken: 0,
+            played: 0,
+            opened: None,
+        });
+        Ok(())
     }
 
     // Run `change` on `task`'s looks, unless it has ended.
@@ -240,13 +248,19 @@ impl Looker<'_> {
     /// When the task has had its looks, its stage does not open, or someone
     /// plays something else for longer than a look waits.
     pub(super) fn look(&self, claim: &Claim, views: &[View]) -> Result<Look, String> {
-        self.looks.begin(self.task)?;
+        self.looks.begin(self.task, |looking| {
+            (looking.taken >= LOOKS).then(|| {
+                format!(
+                    "a task gets {LOOKS} looks, and this one has had them; finish from what you saw"
+                )
+            })
+        })?;
         let _turn = self.looks.turn();
         let whole = self.whole || views.contains(&View::Opening);
         let usual: &[View] = if whole { &View::WHOLE } else { &View::USUAL };
         let views = if views.is_empty() { usual } else { views };
         let stage = stage::prepare(self.root, self.app, claim, whole)?;
-        let held = self.hold(&stage)?;
+        let held = self.hold(&stage, true)?;
         let look = match held {
             Held::Own => self.draw(&stage, held, views),
             Held::Shared => self.draw_shared(&stage, views),
@@ -276,9 +290,9 @@ impl Looker<'_> {
         look
     }
 
-    // Get hold of a session on `stage`: the one open on it, or a new one once
-    // no other is open.
-    fn hold(&self, stage: &Stage) -> Result<Held, String> {
+    // Get hold of a session on `stage`: when it `shares`, the one someone else
+    // has open on it, or a new one once no other is open.
+    fn hold(&self, stage: &Stage, shares: bool) -> Result<Held, String> {
         let world = self.root.join(&stage.file);
         let deadline = Instant::now() + self.wait;
         loop {
@@ -310,7 +324,7 @@ impl Looker<'_> {
                         }
                     }
                 }
-            } else if on(&status, &world) {
+            } else if shares && on(&status, &world) {
                 return Ok(Held::Shared);
             }
             if Instant::now() >= deadline {
@@ -328,10 +342,12 @@ impl Looker<'_> {
             "width": WIDTH,
             "height": HEIGHT,
             "window_mode": "windowed",
+            // The world steps the same time a frame however fast it draws.
+            "vsync": false,
         });
         self.sessions
             .open_look(asked)
-            .map_err(|e| format!("the stage did not open: {e}"))?;
+            .map_err(|e| format!("it did not open: {e}"))?;
         let noted = self.looks.of(self.task, |looking| {
             looking.opened = Some(world.to_path_buf());
         });

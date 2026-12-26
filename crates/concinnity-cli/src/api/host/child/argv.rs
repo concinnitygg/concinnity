@@ -32,6 +32,9 @@ pub(super) fn argv(spec: &SessionSpec) -> Vec<OsString> {
     if spec.loading {
         argv.push("--loading".into());
     }
+    if spec.fresh {
+        argv.push("--fresh".into());
+    }
     argv
 }
 
@@ -102,6 +105,7 @@ mod tests {
             },
             play: true,
             loading: true,
+            fresh: true,
         };
         assert_eq!(parsed(&spec), spec);
     }

@@ -63,7 +63,7 @@ Opening, stepping and closing the session every other tool acts on.
 
 ### `session-open`
 
-Open a session in a process of its own and draw its first frame: a .jsonl file compiled in memory, each save applied to the running world or restarting it, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` or `bench` is set.
+Open a session in a process of its own and draw its first frame: a .jsonl file compiled in memory, each save applied to the running world or restarting it, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, each frame a sixtieth of a second to the world however long it took, unless `play` or `bench` is set.
 
 - `file`: A string. A .jsonl file to open, relative to the project folder, such as `assets/arena.jsonl`. Defaults to the project's application.
 - `app`: A string. The application to open, by its [`AppConfig`](assets/AppConfig.md) name. Defaults to the project's only one.
@@ -148,6 +148,17 @@ Worker only. Validate every `.jsonl` file in the project without cooking, each i
 Worker only. Draw what your task has made and see it: its areas alone on a stage with a floor and a sky, framed from each view in `views`. With the view `opening`, or when you hold only files outside `areas/`, it is the whole application instead, as far as every task has built it: `opening` is what the user first sees, through the application's own camera, and the other views frame what you hold within it, drawn without its HUD and screens. Answers with a picture for each. A task gets three looks, and one waits up to a minute while the user plays. Read-only.
 
 - `views`: An array of strings. The views to take: `opening`, `front`, `three-quarter` and `top`. Defaults to `front` and `three-quarter`, or to `opening` for a task that looks at the whole application.
+
+### `play`
+
+Worker only. Play the whole application as a player does, as far as every task has built it, to see that what you made works: it starts afresh, as for a new player, presses the keys, clicks and looks around as `inputs` say, and reads the variables and positions you name on the way. Answers with `samples` over the play, the lowest and highest value of each as `ranges`, `errors` when the application logged any, and a picture for each of `pictures`. A sample says `menu` while an open screen keeps the keys from the world, and `dropped` lists each input that would do nothing for a player, such as a click while the mouse steers the camera. A task gets eight plays, and one waits up to a minute while the user plays. Read-only.
+
+- `seconds`: A number. How long to play, in the world's seconds, at most 30. Required.
+- `inputs`: An array of objects with `at`, `for`, `key`, `click`, `turn`. What the player does: each entry one of `key`, `click` or `turn`, at most 200, and several may go on at once. Defaults to nothing, which only watches.
+- `variables`: An array of strings. The world variables to read, by name. Defaults to none.
+- `positions`: An array of strings. The assets whose positions to read, by `$id` or `<Type>#<ordinal>`: what a behavior's `position` reads, so a prop or a camera. Defaults to none.
+- `every`: A number. Seconds between samples, of which there are at most 60. Defaults to 0.5.
+- `pictures`: An array of numbers. The moments to see, in seconds from the start, at most three. Defaults to the end.
 
 ### `ask`
 
@@ -427,6 +438,17 @@ Drive the story system with one control action, the way a stage click or key pre
 
 - `action`: One of `start`, `continue`, `advance`, `choose`, `slot`, `auto`, `skip`, `log`, `save`, `load`, `pause`, `settings`, `settings_back`. Story control action. Required.
 - `option`: A non-negative integer. Index for the choose and slot actions. Defaults to zero.
+
+### `play`
+
+Play the running world for a while: press keys, click and look around as a player does, in place of the window's own keyboard and mouse, and read variables and positions on the way. Replies with `samples` taken as it goes, the lowest and highest value each had in any frame as `ranges`, `menu` in each sample taken while an open screen keeps the keys from the world, and in `dropped` each input a player at the window could not have made, such as a click while the mouse steers the camera.
+
+- `seconds`: A number. How long to play, in the world's seconds, at most 30. Required.
+- `inputs`: An array of objects with `at`, `for`, `key`, `click`, `turn`. What the player does: each entry one of `key`, `click` or `turn`, at most 200, and several may go on at once. Defaults to nothing, which only watches.
+- `variables`: An array of strings. The world variables to read, by name. Defaults to none.
+- `positions`: An array of strings. The assets whose positions to read, by `$id` or `<Type>#<ordinal>`: what a behavior's `position` reads, so a prop or a camera. Defaults to none.
+- `every`: A number. Seconds between samples, of which there are at most 60. Defaults to 0.5.
+- `pictures`: An array of objects with `at`, `path`. Frames to save as pictures, at most 16. Defaults to none.
 
 ## Animation
 

@@ -129,6 +129,16 @@ fn the_new_world_starts_on_the_live_backend_with_the_running_pose() {
 }
 
 #[test]
+fn a_session_that_keeps_no_saves_keeps_none_after_a_restart() {
+    let mut running = scene([4.0, 2.0, -7.0]);
+    running.insert_resource(TransientSaves(true));
+    let mut host = Loop::running(running);
+    let replacement = Replacement::new(scene([0.0, 1.0, 0.0]), tables(), true, None);
+    assert_eq!(replacement.install_on(&mut host), Ok(Installed::Replaced));
+    assert!(host.world.resource::<TransientSaves>().unwrap().0);
+}
+
+#[test]
 fn a_save_that_edited_the_camera_keeps_its_own_pose() {
     let mut host = Loop::running(scene([4.0, 2.0, -7.0]));
     let saved = scene([0.0, 1.0, 0.0]);

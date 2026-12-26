@@ -74,6 +74,9 @@ pub struct InputPacket {
     pub top_inset: f32,
     /// Whether the window is minimized (see `WindowControl::window_minimized`).
     pub window_minimized: bool,
+    /// Whether this is all the input there is, from something that stands in
+    /// for the player: gamepads are left out.
+    pub sole: bool,
 }
 
 impl InputPacket {
@@ -98,6 +101,7 @@ impl InputPacket {
         self.viewport = newer.viewport;
         self.top_inset = newer.top_inset;
         self.window_minimized = newer.window_minimized;
+        self.sole = newer.sole;
     }
 }
 
@@ -138,6 +142,7 @@ mod tests {
             viewport: (100.0, 100.0),
             top_inset: 0.0,
             window_minimized: true,
+            sole: false,
         };
         pending.merge_from(InputPacket {
             raw: InputSnapshot {
@@ -153,6 +158,7 @@ mod tests {
             viewport: (200.0, 150.0),
             top_inset: 28.0,
             window_minimized: false,
+            sole: false,
         });
         assert!(pending.raw.left_click, "the earlier pulse survives");
         assert!(pending.raw.right_click, "the newer pulse is present");

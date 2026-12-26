@@ -6,7 +6,7 @@
 use concinnity_core::platform::CompiledPlatforms;
 use concinnity_engine::budget::ResidentMemory;
 use concinnity_engine::ecs::{Clock, PipelineContext};
-use concinnity_engine::protocol::ScheduleMode;
+use concinnity_engine::protocol::{ScheduleMode, TransientSaves};
 use concinnity_engine::settings::{SettingsRevision, StoredSettings};
 use concinnity_host::store::paths::StateTree;
 
@@ -21,8 +21,13 @@ pub(crate) fn publish(ctx: &mut PipelineContext<'_>) {
     insert_absent(ctx, crate::platform::api_status);
     insert_absent(ctx, crate::platform::key_convention);
     if ctx.resource::<StoredSettings>().is_none() {
-        let place = crate::persist::place::Place::of(ctx.resource::<StateTree>());
-        let stored = crate::persist::settings::load_at(place.as_ref());
+        let transient = ctx.resource::<TransientSaves>().is_some_and(|t| t.0);
+        let stored = if transient {
+            StoredSettings::default()
+        } else {
+            let place = crate::persist::place::Place::of(ctx.resource::<StateTree>());
+            crate::persist::settings::load_at(place.as_ref())
+        };
         ctx.insert_resource(stored);
     }
     insert_absent(ctx, SettingsRevision::default);
@@ -69,6 +74,22 @@ mod tests {
             world.resource::<SettingsRevision>(),
             Some(&SettingsRevision::default())
         );
+    }
+
+    #[test]
+    fn a_world_that_leaves_no_trace_starts_on_default_settings() {
+        let dir = concinnity_testing::TempTree::new();
+        let tree = StateTree::at(dir.path());
+        let mut stored = StoredSettings::default();
+        stored.graphics.fov = Some(60.0);
+        crate::persist::settings::save(&stored, Some(&tree)).unwrap();
+        for (transient, expected) in [(false, stored), (true, StoredSettings::default())] {
+            let mut world = World::new();
+            world.insert_resource(tree.clone());
+            world.insert_resource(TransientSaves(transient));
+            publish(&mut world.context());
+            assert_eq!(world.resource::<StoredSettings>(), Some(&expected));
+        }
     }
 
     // An embedder's own values survive the publish.

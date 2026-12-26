@@ -55,6 +55,15 @@ const TRACED_WORLD: &str = r#"["Window",{"title":"Traced","width":640,"height":3
 ["GlassPanel",{"center":[0.0,1.2,2.0],"half_size":[1.2,1.0],"opacity":0.35}]
 "#;
 
+// Counts the ticks Space is held in, and saves the count at each.
+const SAVES: &str = "assets/saves.jsonl";
+const SAVING_WORLD: &str = r#"["AppConfig",{"name":"Saves"}]
+["Window",{"title":"Saves","width":640,"height":360}]
+["Camera3D",{"position":[0.0,2.0,6.0]}]
+["Variables",{"vars":[{"name":"held","value":{"int":0}}]}]
+["Behavior",{"on":"tick","do":[{"if":{"cond":{"held":"Space"},"then":[{"set":{"var":"held","value":{"int":1},"add":true}},{"save":null}]}}]}]
+"#;
+
 fn main() -> ExitCode {
     suite::harness(run)
 }
@@ -94,6 +103,8 @@ fn run() -> Report {
         ..SessionSpec::new(project.path(), Source::File(TRACED.into()))
     };
     report.check("traces_a_world_that_streams_in", draws_every_frame(traced));
+    project.write(SAVES, SAVING_WORLD.as_bytes());
+    report.check("a_fresh_play_keeps_no_save", keeps_no_save(project.path()));
     report.check("loses_its_device", lose_device(project.path()));
     let next = visit(spec(project.path()));
     report.check("opens_after_a_lost_device", next);
@@ -142,6 +153,41 @@ fn draws_every_frame(spec: SessionSpec) -> Result<(), String> {
     match failed_frames() - before {
         0 => Ok(()),
         failed => Err(format!("{failed} frames failed to draw")),
+    }
+}
+
+// Play a world that saves, first as an agent does and then as a person: only
+// the person's play is there the next time.
+fn keeps_no_save(project: &Path) -> Result<(), String> {
+    for (fresh, saved) in [(true, false), (false, false), (false, true), (true, false)] {
+        let spec = SessionSpec {
+            fresh,
+            ..SessionSpec::new(project, Source::File(SAVES.into()))
+        };
+        let ran = Session::open(spec)
+            .and_then(|session| session.run(hold_space))
+            .map_err(|e| did_not_run(&e))?;
+        let [first, last] = ran.value?;
+        no_errors(&ran.errors)?;
+        if (first > 0.0) != saved || last <= first {
+            return Err(format!(
+                "with fresh {fresh}, the count went from {first} to {last}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+// The lowest and highest count of a short play that holds Space.
+fn hold_space(driver: &Driver) -> Result<[f64; 2], String> {
+    let asked = json!({
+        "seconds": 0.5, "inputs": [{ "key": "Space", "at": 0.1 }], "variables": ["held"],
+    });
+    let played = driver.call("play", asked)?;
+    let range = &played["ranges"]["variables"]["held"];
+    match (range[0].as_f64(), range[1].as_f64()) {
+        (Some(first), Some(last)) => Ok([first, last]),
+        _ => Err(format!("the play read no count: {played}")),
     }
 }
 

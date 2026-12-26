@@ -4,6 +4,7 @@
 pub(super) mod anim;
 pub(super) mod camera;
 pub(super) mod camera_frame;
+pub(super) mod play;
 pub(super) mod render;
 pub(super) mod scene;
 pub(super) mod settings;

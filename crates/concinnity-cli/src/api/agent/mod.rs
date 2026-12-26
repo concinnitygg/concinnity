@@ -85,7 +85,7 @@ use check::Routing;
 use claim::{Ask, Claim, Claims};
 use history::{History, project_dir};
 use journal::Journal;
-use look::{Look, Looker, Looks, View};
+use look::{Look, Looker, Looks, Play, View};
 use past::Past;
 use prompt::{Prompt, RunView};
 use provider::{Choice, Files, Offers, PROVIDERS, Provider};
@@ -1123,6 +1123,29 @@ impl Drop for Exporting {
     }
 }
 
+impl Agents {
+    // Have `see` look at the work of the task of the agent `pass` names.
+    fn looking(
+        &self,
+        pass: &Pass,
+        see: impl FnOnce(&Looker<'_>, &Claim) -> Result<Look, String>,
+    ) -> Result<Look, String> {
+        let (folder, task, stopping) = self.task_of(pass).ok_or("no task is running")?;
+        let app = self.app();
+        let looker = Looker {
+            sessions: &self.0.sessions,
+            looks: &self.0.looks,
+            root: &folder,
+            app: app.as_deref(),
+            task: &task.id,
+            whole: task.polish,
+            stopping: &stopping,
+            wait: look::WAIT,
+        };
+        see(&looker, &task.claim)
+    }
+}
+
 impl Runs for Agents {
     fn folder(&self) -> Option<PathBuf> {
         self.live().as_ref().map(|live| live.assets.clone())
@@ -1148,19 +1171,11 @@ impl Runs for Agents {
     }
 
     fn look(&self, pass: &Pass, views: &[View]) -> Result<Look, String> {
-        let (folder, task, stopping) = self.task_of(pass).ok_or("no task is running")?;
-        let app = self.app();
-        Looker {
-            sessions: &self.0.sessions,
-            looks: &self.0.looks,
-            root: &folder,
-            app: app.as_deref(),
-            task: &task.id,
-            whole: task.polish,
-            stopping: &stopping,
-            wait: look::WAIT,
-        }
-        .look(&task.claim, views)
+        self.looking(pass, |looker, claim| looker.look(claim, views))
+    }
+
+    fn play(&self, pass: &Pass, play: Play) -> Result<Look, String> {
+        self.looking(pass, |looker, claim| looker.play(claim, play))
     }
 
     // The prompt grants it, between its other events, and so hears of it

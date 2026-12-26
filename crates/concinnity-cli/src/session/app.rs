@@ -8,6 +8,7 @@ use concinnity_core::platform::Platform;
 use concinnity_engine::components::Window;
 use concinnity_engine::ecs::World;
 use concinnity_engine::launch::LaunchRequest;
+use concinnity_engine::protocol::TransientSaves;
 use concinnity_host::store::paths::StateTree;
 use concinnity_runtime::Runtime;
 
@@ -76,7 +77,8 @@ pub(super) fn build(
     let asked = spec.launch.graphics_api;
     let size = spec.window_size;
     let loading = spec.loading;
-    crate::run::select_graphics_api(&spec.launch, spec.preferences.graphics_api, tree);
+    let fresh = spec.fresh;
+    crate::run::select_graphics_api(&spec.launch, spec.preferences.graphics_api, tree, fresh);
     check_graphics_api(asked, concinnity_runtime::platform::current())?;
 
     let (file, app) = match spec.source {
@@ -94,6 +96,12 @@ pub(super) fn build(
     let mut built = bare(target, launch, tree, api, Shown { status, loading })?;
     if let Some(size) = size {
         size_window(built.runtime.world_mut(), size);
+    }
+    if fresh {
+        built
+            .runtime
+            .world_mut()
+            .insert_resource(TransientSaves(true));
     }
     Ok(built)
 }

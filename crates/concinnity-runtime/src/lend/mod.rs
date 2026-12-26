@@ -71,14 +71,16 @@ impl SystemHost for Host {
     }
 
     fn settings_store(world: &World) -> Option<Box<dyn SettingsStore>> {
+        if transient(world) {
+            return None;
+        }
         let place = Place::of(world.resource::<StateTree>())?;
         Some(Box::new(crate::persist::settings::ShelfStore::new(&place)))
     }
 
     fn story_store(world: &World) -> Option<Box<dyn StoryStore>> {
         let place = Place::of(world.resource::<StateTree>())?;
-        let transient = world.resource::<TransientSaves>().is_some_and(|t| t.0);
-        Some(crate::persist::story::for_session(&place, transient))
+        Some(crate::persist::story::for_session(&place, transient(world)))
     }
 
     fn report(report: &RunReport, file: Option<&str>) {
@@ -91,6 +93,11 @@ impl SystemHost for Host {
             REPORT_ERROR.get_or_init(|| failed);
         }
     }
+}
+
+// Whether `world` leaves the player's saves and settings as they are.
+fn transient(world: &World) -> bool {
+    world.resource::<TransientSaves>().is_some_and(|t| t.0)
 }
 
 // Why a benchmark's report could not be written.

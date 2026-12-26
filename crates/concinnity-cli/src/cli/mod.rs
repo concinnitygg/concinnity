@@ -227,6 +227,7 @@ impl Cli {
             preferences: control.preferences.unwrap_or_default(),
             play: !control.gated,
             loading: control.loading,
+            fresh: control.fresh,
         })
     }
 }

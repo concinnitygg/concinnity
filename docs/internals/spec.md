@@ -3283,12 +3283,16 @@ named from the project folder, or an application; `session-step` draws frames; `
 logged. Frames are gated: the app draws while a call is
 in flight or when a step asks, and waits in between, unless `session-open` asked
 it to `play`, which draws freely as a run does, or to `bench`, which runs its
-benchmark as `cn bench` does and ends. A session that ends by itself
+benchmark as `cn bench` does and ends. Each gated frame advances the world by
+one fixed step, however long it took and however long the wait before it was,
+unless the launch sets a `--fixed-frame-rate` of its own. A session that ends by itself
 (the window closed, the app shut down, its benchmark finished, rendering kept
 failing, the device was lost) fails the call in flight with the reason and
 leaves the server ready to open another; `session-close` still returns its end and errors. A panic ends the
 server. The graphics API and graphics validation are the process's, set on the
-command line.
+command line. The `play` verb stands in for a player: for as long as it runs it
+puts its own keys, clicks and mouse motion in place of the window's sampled
+input, one packet a frame.
 
 Every other tool is a **verb** the open session answers. The engine snapshots
 state once per frame through a frame hook, and a verb that reads is answered

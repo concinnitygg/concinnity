@@ -35,7 +35,7 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `problem`  | A problem a check found, and how a list of them is shown.                                      |
 | `used`     | Which asset files the applications use, and which none does.                                    |
 | `stage`    | The small world a task is looked at on, and copies of what its areas reference elsewhere.      |
-| `look`     | A worker's pictures of its own work, and the session they are drawn in.                        |
+| `look`     | A worker's pictures of its own work, its plays, and the session both run in.                   |
 | `sessions` | The host's sessions, called as the page calls them.                                            |
 | `journal`  | Undo, by the files' contents.                                                                  |
 | `left`     | Each file a running prompt wrote as it last left it, to see a change something else made.      |
@@ -127,10 +127,10 @@ running at once never reach each other's. The runner also numbers each
 agent it starts, and drops anything a program that is no longer the live one
 still writes.
 
-| Role        | Server tools                                    | File tools, `Files::Own`                | File tools, `Files::Server`               |
-| ----------- | ----------------------------------------------- | --------------------------------------- | ----------------------------------------- |
-| Coordinator | `docs`, `plan`, `ask`                           | `Read`, `Glob`, `Grep`                  | `read`, `find`, `search`                  |
-| Worker      | `docs`, `claim`, `check`, `look`, `ask`, `done` | `Read`, `Write`, `Edit`, `Glob`, `Grep` | `read`, `find`, `search`, `write`, `edit` |
+| Role        | Server tools                                            | File tools, `Files::Own`                | File tools, `Files::Server`               |
+| ----------- | ------------------------------------------------------- | --------------------------------------- | ----------------------------------------- |
+| Coordinator | `docs`, `plan`, `ask`                                   | `Read`, `Glob`, `Grep`                  | `read`, `find`, `search`                  |
+| Worker      | `docs`, `claim`, `check`, `look`, `play`, `ask`, `done` | `Read`, `Write`, `Edit`, `Glob`, `Grep` | `read`, `find`, `search`, `write`, `edit` |
 
 A provider's `files` says which: Claude Code uses its own file tools, each
 write asked of the server (below); Codex has its shell and its own file tools
@@ -389,7 +389,40 @@ session the user has open on the same world is used in place and gets its
 camera back. While any other session is open the look waits up to a minute, then
 is refused. A task gets three; the session its looks opened closes when the task
 ends. Tasks running at once take turns: one look draws at a time, and closes the
-session another task's looks opened, which only a look uses.
+session another task's looks opened, which only a look or a play uses.
+
+## Play
+
+A worker's `play` tool (`look/play.rs`) tries what the task built: it opens the
+whole application, never the stage, and forwards to the `play` verb
+(`api/verbs/play/`), which presses keys, clicks and turns the camera for up to
+30 seconds of the world's time and answers with the variables and positions the
+worker named. A picture is taken at the end, or at up to three moments the
+worker names. The answer carries the errors the application logged.
+
+The verb runs as one world job a frame. Each frame it takes the window's sampled
+input out of `InputMailbox` and puts its own in, so real keys do nothing while
+it plays, and the world reads it as it reads a player's. The lowest and highest
+value of each thing read covers every frame, so a jump between two samples still
+shows its height.
+
+A play can do only what a player at the window can. The mouse is either
+captured, and steers the camera, or free, and clicks (`CursorPolicy`, which the
+graphics load publishes): a click while it is captured, a turn while it is free,
+and an Escape that would only free it are left out and named in `dropped`.
+
+Every play starts the application again, and a gated session steps a sixtieth
+of a second a frame, so the same inputs give nearly the same play. A play shares
+the looks' turn and the session they open, but never a session the user has
+open, whose keys are theirs: it waits up to a minute, then is refused. A task
+gets eight, each counted once its turn comes. One the user's session kept from
+starting, or a save cut short by restarting the application, is given back.
+Both providers are told to wait an hour for a tool (`TOOL_TIME`), as they
+otherwise give up after a minute.
+
+A session an agent opens is `fresh`: the application starts without the user's
+saves and settings and stores neither (`TransientSaves`). It renders with the
+graphics API the user chose, but leaves a choice still on trial as it is.
 
 ## Check and cook, per task
 
