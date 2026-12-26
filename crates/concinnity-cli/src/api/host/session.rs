@@ -2,15 +2,18 @@
 //! open, through the calls forwarded to it and any stop, to its end.
 
 use std::collections::VecDeque;
+use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use concinnity_engine::protocol::SimTiming;
+use serde_json::{Map, Value, json};
 
 use super::child::health::{State, Step, Stop};
 use super::child::{STOPPED, Supervised};
 use super::running::STEP_BATCH;
 use super::tools::Asked;
 use super::{Call, Pace, Past, closed, doing, ended, errors_json};
+use crate::api::verbs::play;
 use crate::session::FRAME_TIMEOUT;
 use crate::status::Reporter;
 
@@ -110,8 +113,8 @@ impl Live {
         format!("a session is already open on {on}; call session-close first")
     }
 
-    /// Hand `call` to the child, once it has opened. A step of `frames` has the
-    /// time of each batch it draws in.
+    /// Hand `call` to the child, once it has opened. A step of `frames`, like
+    /// a play, has the time of each batch it draws in.
     pub(super) fn forward(&mut self, call: Call, frames: Option<u64>, now: Instant) {
         if self.stopping.is_some() {
             return call.answer(Err(STOPPING.to_string()));
@@ -119,8 +122,8 @@ impl Live {
         if self.fields.is_none() {
             return self.held.push_back(call);
         }
-        let batches = frames.map_or(1, |frames| frames.div_ceil(STEP_BATCH));
-        let timeout = FRAME_TIMEOUT.saturating_mul(u32::try_from(batches).unwrap_or(u32::MAX));
+        let rate = self.asked.spec.launch.fixed_frame_rate;
+        let timeout = time_for(&call.name, &call.arguments, frames, rate);
         let deadline = now.checked_add(timeout).unwrap_or(now + FRAME_TIMEOUT);
         let Call {
             name,
@@ -325,4 +328,50 @@ pub(super) enum Ending {
     Past(Past),
     /// Its open failed, and why.
     Failed(String),
+}
+
+// How long the verb `name` has to answer in a session that steps `rate` frames
+// a second: a whole time limit for each batch of the frames it draws, whether
+// it is a step of `frames` or plays for a while.
+fn time_for(
+    name: &str,
+    arguments: &Map<String, Value>,
+    frames: Option<u64>,
+    rate: Option<NonZeroU32>,
+) -> Duration {
+    let rate = rate.unwrap_or(SimTiming::TICK_RATE);
+    let played = || (name == play::PLAY).then(|| play::frames(arguments, rate));
+    let batches = frames
+        .or_else(played)
+        .map_or(1, |frames| frames.div_ceil(STEP_BATCH).max(1));
+    FRAME_TIMEOUT.saturating_mul(u32::try_from(batches).unwrap_or(u32::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_play_has_the_time_of_a_step_of_as_many_frames() {
+        let time = |name, asked: Value, frames, rate| {
+            time_for(
+                name,
+                asked.as_object().unwrap(),
+                frames,
+                NonZeroU32::new(rate),
+            )
+        };
+        let step = |frames| time("session-step", json!({}), Some(frames), 60);
+        let play = |seconds, rate| time("play", json!({ "seconds": seconds }), None, rate);
+        assert_eq!(play(30.0, 60), step(1800));
+        assert_eq!(play(30.0, 120), step(3600));
+        assert!(step(1800) > step(60));
+        assert_eq!(play(0.1, 60), FRAME_TIMEOUT);
+        // What the verb refuses is given no more than its longest play.
+        assert_eq!(play(1e30, 60), step(1800));
+        assert_eq!(
+            time("state", json!({ "seconds": 30.0 }), None, 60),
+            FRAME_TIMEOUT
+        );
+    }
 }

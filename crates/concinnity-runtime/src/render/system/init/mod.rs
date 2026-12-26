@@ -274,6 +274,7 @@ impl GraphicsSystem {
         // In menu mode capture is driven per-frame in `run_step`.
         let cursor = cursor_policy(ctx);
         self.extractor.set_menu_mode(cursor.menu_mode);
+        ctx.insert_resource(cursor);
         let mut device_caps = backend::DeviceCapabilities::ALL;
         if let Some(backend) = crate::render::system::reach(&mut self.backend) {
             // Capability flags drive the settings-menu gating below.

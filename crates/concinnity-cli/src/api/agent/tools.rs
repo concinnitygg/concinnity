@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use super::check::{Judged, Routing, check, route};
 use super::claim::{Ask, Claim};
 use super::files;
-use super::look::{Look, View};
+use super::look::{Look, Play, View};
 use super::plan::{self, Plan};
 use super::problem::{capped, listed};
 use super::provider::Files;
@@ -25,6 +25,7 @@ use crate::api::topic::Topic;
 use crate::api::transport::server::{Executor, Reply};
 use crate::api::transport::tools::{call_result, picture_result};
 use crate::api::verb::{Access, Kind, Param, Tool, optional, required};
+use crate::api::verbs::play;
 
 /// Which agent tool a call is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +35,7 @@ pub(crate) enum AgentCall {
     Claim,
     Check,
     Look,
+    Play,
     Ask,
     Done,
     Read,
@@ -71,7 +73,7 @@ impl Role {
         let (own, reads, writes): (&[&str], &[&str], &[&str]) = match self {
             Self::Coordinator => (&["docs", "plan", "ask"], &FILE_READS, &[]),
             Self::Worker => (
-                &["docs", "claim", "check", "look", "ask", "done"],
+                &["docs", "claim", "check", "look", "play", "ask", "done"],
                 &FILE_READS,
                 &FILE_WRITES,
             ),
@@ -218,6 +220,25 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
             "The views to take: `opening`, `front`, `three-quarter` and `top`. Defaults to `front` and `three-quarter`, or to `opening` for a task that looks at the whole application.",
         )],
         run: AgentCall::Look,
+    },
+    Tool {
+        name: "play",
+        topic: Topic::Agent,
+        description: "Worker only. Play the whole application as a player does, as far as every task has built it, to see that what you made works: it starts afresh, as for a new player, presses the keys, clicks and looks around as `inputs` say, and reads the variables and positions you name on the way. Answers with `samples` over the play, the lowest and highest value of each as `ranges`, `errors` when the application logged any, and a picture for each of `pictures`. A sample says `menu` while an open screen keeps the keys from the world, and `dropped` lists each input that would do nothing for a player, such as a click while the mouse steers the camera. A task gets eight plays, and one waits up to a minute while the user plays.",
+        access: Access::ReadOnly,
+        params: &[
+            play::SECONDS,
+            play::INPUTS,
+            play::VARIABLES,
+            play::POSITIONS,
+            play::EVERY,
+            optional(
+                "pictures",
+                Kind::NumberList,
+                "The moments to see, in seconds from the start, at most three. Defaults to the end.",
+            ),
+        ],
+        run: AgentCall::Play,
     },
     Tool {
         name: "ask",
@@ -394,6 +415,8 @@ pub(in crate::api) trait Runs: Send + Sync {
     /// Draw what the agent's task has made from `views`, the usual ones when
     /// it names none.
     fn look(&self, pass: &Pass, views: &[View]) -> Result<Look, String>;
+    /// Play the application the agent's task is part of.
+    fn play(&self, pass: &Pass, play: Play) -> Result<Look, String>;
     /// May the agent write the file at `full`: the path the project names it
     /// by, now its task's, or why not.
     fn write(&self, pass: &Pass, full: &Path) -> Result<String, String>;
@@ -442,6 +465,9 @@ impl<R: Runs> AgentCalls<R> {
                     .runs
                     .look(&self.pass, &views(&asked.views)?)
                     .map(Answer::Saw);
+            }
+            AgentCall::Play => {
+                return self.runs.play(&self.pass, args.parse()?).map(Answer::Saw);
             }
             AgentCall::Docs => {
                 let asked: DocsArgs = args.parse()?;
@@ -758,6 +784,13 @@ mod tests {
             })
         }
 
+        fn play(&self, _: &Pass, play: Play) -> Result<Look, String> {
+            Ok(Look {
+                text: format!("{play:?}"),
+                pictures: Vec::new(),
+            })
+        }
+
         fn routing(&self, _: &Pass) -> Option<Routing> {
             self.routing.clone()
         }
@@ -1039,7 +1072,7 @@ mod tests {
         let fake = live(&tree);
         let refused = call(&fake, "plan", json!({ "answer": "hi" })).unwrap_err();
         assert_eq!(refused, "unknown tool: plan");
-        for tool in ["claim", "check", "look", "done"] {
+        for tool in ["claim", "check", "look", "play", "done"] {
             let refused = called(&fake, Role::Coordinator, tool, json!({})).unwrap_err();
             assert_eq!(refused, format!("unknown tool: {tool}"));
         }
@@ -1060,6 +1093,7 @@ mod tests {
                 json!("claim"),
                 json!("check"),
                 json!("look"),
+                json!("play"),
                 json!("ask"),
                 json!("done")
             ]
@@ -1069,7 +1103,7 @@ mod tests {
             [json!("docs"), json!("plan"), json!("ask")]
         );
         assert_eq!(
-            list(Role::Worker, Files::Own)[4]["inputSchema"]["required"],
+            list(Role::Worker, Files::Own)[5]["inputSchema"]["required"],
             json!(["question"])
         );
         let tasks = &list(Role::Coordinator, Files::Own)[1]["inputSchema"]["properties"]["tasks"];

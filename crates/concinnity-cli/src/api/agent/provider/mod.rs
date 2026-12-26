@@ -15,6 +15,7 @@ mod offers;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -27,6 +28,11 @@ pub(super) use offers::{Choice, Offers};
 
 /// The name the agent knows the server's tools under.
 pub(super) const SERVER_NAME: &str = "concinnity";
+
+// How long a program waits for one of the server's tools. Each has an end of its
+// own, so this is well past a long one: a play that waits and then draws slowly.
+// Both programs give up after a minute unless told.
+const TOOL_TIME: Duration = Duration::from_hours(1);
 
 /// Every agent program a prompt can run, the default first.
 pub(super) const PROVIDERS: &[Provider] = &[claude::PROVIDER, codex::PROVIDER];
@@ -256,6 +262,7 @@ pub(super) fn step(tool: &str, input: &Value, folder: &Path) -> String {
         "edit" => file_step(FileStep::Editing, path, folder),
         "check" => "Checking the project".to_string(),
         "look" => "Looking at the result".to_string(),
+        "play" => "Playing the app".to_string(),
         "plan" => "Planning the work".to_string(),
         "claim" => "Claiming more".to_string(),
         "ask" => "Asking you".to_string(),

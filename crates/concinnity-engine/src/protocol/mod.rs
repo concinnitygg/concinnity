@@ -7,6 +7,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 pub use concinnity_core::fanout::ScheduleMode;
+use core::num::NonZeroU32;
 
 mod history_reset;
 mod particle_bursts;
@@ -65,8 +66,10 @@ pub struct SimTiming {
 }
 
 impl SimTiming {
-    /// Seconds each fixed simulation step advances (60 Hz).
-    pub const TICK_DT: f32 = 1.0 / 60.0;
+    /// Fixed simulation steps in a second.
+    pub const TICK_RATE: NonZeroU32 = NonZeroU32::new(60).unwrap();
+    /// Seconds each fixed simulation step advances.
+    pub const TICK_DT: f32 = 1.0 / Self::TICK_RATE.get() as f32;
     /// Most fixed steps one frame may run. Time past this is dropped, so a
     /// long hitch degrades to slow motion instead of a catch-up spiral.
     pub const MAX_TICKS_PER_FRAME: u32 = 5;
@@ -193,8 +196,9 @@ pub struct MenuOverride(pub Option<bool>);
 
 /// Keeps a preview session out of the user's real save files: while present and
 /// true, the systems that persist play state (behavior variables / once flags,
-/// story position) neither read nor write their disk saves -- every session
-/// starts fresh and leaves no trace. In-memory state is unaffected, so a `save`
+/// story position) neither read nor write their disk saves, and it starts on
+/// the default settings and stores no change to them -- every session starts fresh and leaves no
+/// trace. In-memory state is unaffected, so a `save`
 /// node still works within the session. Published by an external driver such
 /// as an editor HUD (sampled at each system's init); a shipped runtime never
 /// publishes it.

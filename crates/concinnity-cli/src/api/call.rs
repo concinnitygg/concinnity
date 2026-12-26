@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use super::queue::{BackendJob, RuntimeQueue};
+use super::queue::{BackendJob, RuntimeQueue, WorldJob};
 use super::state::WorldSnapshot;
 use super::verbs::camera::CameraMotion;
 
@@ -20,6 +20,10 @@ pub(super) const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The wait for a job that idles the GPU and copies a resource back.
 pub(super) const READBACK_TIMEOUT: Duration = Duration::from_secs(30);
+
+// How many frames a per-frame world job may run ahead of the caller hearing of
+// them.
+const FRAMES_AHEAD: usize = 64;
 
 /// One call in flight.
 pub(crate) struct Call<'a> {
@@ -60,6 +64,23 @@ impl<'a> Call<'a> {
         wait(self.verb, &answer, REPLY_TIMEOUT)
     }
 
+    /// Run `apply` against the live world at each frame's start until it returns
+    /// a result, and return that. Each frame gets [`REPLY_TIMEOUT`].
+    pub(super) fn on_world_frames<T: Send + 'static>(
+        &self,
+        apply: impl FnMut(&mut World) -> Option<Result<T, String>> + Send + 'static,
+    ) -> Result<T, String> {
+        let (reply, answer) = sync_channel(FRAMES_AHEAD);
+        self.queue
+            .push_world(world_frame(self.queue.clone(), reply, apply));
+        loop {
+            // The outer error is the wait's own.
+            if let Some(result) = wait(self.verb, &answer, REPLY_TIMEOUT)? {
+                return result;
+            }
+        }
+    }
+
     /// Run `apply` against the parked render backend once one exists, waiting
     /// up to `timeout` for its result.
     #[expect(
@@ -97,6 +118,23 @@ impl<'a> Call<'a> {
             .map(|_| wait(self.verb, &answer, timeout))
             .collect()
     }
+}
+
+// One run of a per-frame world job: tell the caller a frame ran, or the result
+// that ends it, then queue the next run for the next frame. A refused send
+// means the caller stopped waiting, so the chain ends.
+fn world_frame<T: Send + 'static>(
+    queue: RuntimeQueue,
+    reply: SyncSender<Result<Option<Result<T, String>>, String>>,
+    mut apply: impl FnMut(&mut World) -> Option<Result<T, String>> + Send + 'static,
+) -> WorldJob {
+    Box::new(move |world, _| {
+        let result = apply(world);
+        let over = result.is_some();
+        if reply.send(Ok(result)).is_ok() && !over {
+            queue.push_world(world_frame(queue.clone(), reply, apply));
+        }
+    })
 }
 
 // One run of a per-frame job: answer, then queue the next run for the next

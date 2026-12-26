@@ -1,4 +1,5 @@
 use std::io::Cursor;
+use std::sync::atomic::AtomicU32;
 
 use concinnity_testing::{TempTree, fixtures};
 use serde_json::Map;
@@ -6,6 +7,7 @@ use serde_json::Map;
 use super::*;
 use crate::api::transport::server::{Executor, Reply};
 use crate::api::transport::tools::call_result;
+use crate::api::verbs::play::RESTARTED;
 
 const TASK: &str = "1.1";
 
@@ -29,6 +31,8 @@ struct Host {
     shots: Vec<bool>,
     // The looks of the task that ends once a picture is drawn.
     ends: Option<Looks>,
+    // Whether a save starts the application again in every play.
+    restarts: bool,
 }
 
 impl FakeHost {
@@ -87,6 +91,14 @@ impl FakeHost {
                 std::fs::write(arguments["path"].as_str().unwrap(), png).unwrap();
                 host.shots.push(arguments["ui"] == true);
                 Ok(json!({}))
+            }
+            "play" if host.restarts => Err(RESTARTED.to_string()),
+            "play" => {
+                for picture in arguments["pictures"].as_array().unwrap() {
+                    let png = fixtures::png::solid(WIDTH * 2, HEIGHT * 2, [40, 80, 120, 255]);
+                    std::fs::write(picture["path"].as_str().unwrap(), png).unwrap();
+                }
+                Ok(json!({ "samples": [{ "at": 0.0 }], "asked": arguments.get("inputs") }))
             }
             _ => Ok(json!({})),
         }
@@ -149,7 +161,16 @@ impl Fixture {
             areas: [area.to_string()].into(),
             ..Claim::default()
         };
-        Looker {
+        self.with(task, wait, |looker| looker.look(&claim, views))
+    }
+
+    fn play(&self, wait: Duration, asked: Value) -> Result<Look, String> {
+        let play = serde_json::from_value(asked).unwrap();
+        self.with(TASK, wait, |looker| looker.play(&Claim::default(), play))
+    }
+
+    fn with<T>(&self, task: &str, wait: Duration, see: impl FnOnce(&Looker<'_>) -> T) -> T {
+        see(&Looker {
             sessions: &self.host.sessions(),
             looks: &self.looks,
             root: self.project.path(),
@@ -158,8 +179,7 @@ impl Fixture {
             whole: self.whole,
             stopping: &self.stopping,
             wait,
-        }
-        .look(&claim, views)
+        })
     }
 
     fn look(&self) -> Result<Look, String> {
@@ -415,4 +435,92 @@ fn a_look_whose_task_ends_as_it_draws_keeps_no_picture() {
     assert_eq!(ended.unwrap_err(), OVER);
     assert!(!fixture.project.join(".concinnity/thumbnails").exists());
     assert!(!fixture.host.is_open());
+}
+
+// A play opens the whole application afresh, even right after a look, and
+// answers with what it read and a picture for each moment.
+#[test]
+fn a_play_starts_the_whole_application_afresh() {
+    let fixture = Fixture::new();
+    fixture.look_for(Duration::ZERO, &[View::Opening]).unwrap();
+    fixture.host.take_calls();
+    let asked = json!({
+        "seconds": 2.0, "inputs": [{ "key": "Space" }], "pictures": [0.5, 2.0],
+    });
+    let played = fixture.play(Duration::ZERO, asked).unwrap();
+    assert_eq!(
+        fixture.host.take_calls(),
+        ["session-close", "session-open", "play"]
+    );
+    let read: Value = serde_json::from_str(&played.text).unwrap();
+    assert_eq!(read["asked"], json!([{ "key": "Space" }]));
+    assert_eq!(read["pictures"], json!([0.5, 2.0]));
+    assert_eq!(played.pictures.len(), 2);
+    let world = fixture.project.path().join("assets/app.jsonl");
+    assert!(on(fixture.host.host().open.as_ref().unwrap(), &world));
+
+    fixture.looks.release(TASK, &fixture.host.sessions());
+    assert!(!fixture.host.is_open());
+}
+
+// A look shares the session the user has open; a play would press its keys.
+#[test]
+fn a_play_never_takes_the_users_session() {
+    let fixture = Fixture::new();
+    fixture
+        .host
+        .playing(&fixture.project.path().join("assets/app.jsonl"));
+    let refused = fixture.play(Duration::ZERO, json!({ "seconds": 1.0 }));
+    assert_eq!(refused, Err(PLAYING.to_string()));
+    assert!(fixture.host.take_calls().is_empty());
+}
+
+#[test]
+fn a_task_has_its_plays_beside_its_looks() {
+    let fixture = Fixture::new();
+    let play = || fixture.play(Duration::ZERO, json!({ "seconds": 1.0 }));
+    let refused = (0..20).find_map(|_| play().err()).unwrap();
+    assert!(refused.starts_with("a task gets 8 plays"), "{refused}");
+    assert!(fixture.look().is_ok());
+}
+
+// Plays asked for at once wait for each other, and none slips past the count.
+#[test]
+fn plays_asked_for_at_once_keep_to_the_count() {
+    let fixture = Fixture::new();
+    let ran = AtomicU32::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..20 {
+            scope.spawn(|| {
+                let played = fixture.play(Duration::ZERO, json!({ "seconds": 1.0 }));
+                ran.fetch_add(u32::from(played.is_ok()), Ordering::Relaxed);
+            });
+        }
+    });
+    assert_eq!(ran.into_inner(), 8);
+}
+
+// Only what others stop is given back: the user's own session, and a save that
+// starts the application again.
+#[test]
+fn a_play_that_others_stop_is_given_back() {
+    let fixture = Fixture::new();
+    let play = || fixture.play(Duration::ZERO, json!({ "seconds": 1.0 }));
+    fixture.host.playing(Path::new("elsewhere.jsonl"));
+    for _ in 0..20 {
+        assert_eq!(play(), Err(PLAYING.to_string()));
+    }
+    fixture.host.host().open = None;
+    fixture.host.host().restarts = true;
+    for _ in 0..20 {
+        assert_eq!(play(), Err(RESTARTED.to_string()));
+    }
+    fixture.host.host().restarts = false;
+    assert!(play().is_ok());
+
+    std::fs::remove_file(fixture.project.path().join("assets/app.jsonl")).unwrap();
+    let refused = (0..20)
+        .map(|_| play().unwrap_err())
+        .find(|e| e.starts_with("a task gets 8 plays"));
+    assert!(refused.is_some(), "one that does not open is counted");
 }

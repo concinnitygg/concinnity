@@ -9,6 +9,7 @@ use concinnity_core::platform::Platform;
 use concinnity_engine::launch::{
     LaunchArgs, LaunchCommand, QUALITY_PRESET_VALUES, WINDOW_MODE_VALUES,
 };
+use concinnity_engine::protocol::SimTiming;
 use serde_json::{Value, json};
 
 use crate::api::catalog;
@@ -47,7 +48,7 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
     Tool {
         name: "session-open",
         topic: Topic::Session,
-        description: "Open a session in a process of its own and draw its first frame: a .jsonl file compiled in memory, each save applied to the running world or restarting it, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` or `bench` is set.",
+        description: "Open a session in a process of its own and draw its first frame: a .jsonl file compiled in memory, each save applied to the running world or restarting it, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, each frame a sixtieth of a second to the world however long it took, unless `play` or `bench` is set.",
         access: Access::Mutating,
         params: &[
             optional(
@@ -278,6 +279,8 @@ pub(super) fn asked(args: Args, defaults: &Defaults, status: &Reporter) -> Resul
         _ => return Err("session-open: 'width' and 'height' go together".to_string()),
     };
     let bench = args.bench.unwrap_or(false);
+    // A benchmark runs at its own pace.
+    let play = bench || args.play.unwrap_or(false);
     // A full path is only ever a known project's own preview; the demo has
     // none.
     if let Some(file) = &args.file
@@ -294,6 +297,10 @@ pub(super) fn asked(args: Args, defaults: &Defaults, status: &Reporter) -> Resul
     }
     launch.vsync = args.vsync.or(launch.vsync);
     launch.hud = args.hud.or(launch.hud);
+    // Between calls the wall clock runs on while no frame draws.
+    if !play && launch.fixed_frame_rate.is_none() {
+        launch.fixed_frame_rate = Some(SimTiming::TICK_RATE);
+    }
     for (flag, value) in [
         ("window-mode", &args.window_mode),
         ("graphics-quality", &args.graphics_quality),
@@ -323,9 +330,9 @@ pub(super) fn asked(args: Args, defaults: &Defaults, status: &Reporter) -> Resul
         project,
         source,
         window_size,
-        // A benchmark runs at its own pace.
-        play: bench || args.play.unwrap_or(false),
+        play,
         loading: false,
+        fresh: false,
     };
     Ok(Asked {
         spec,
@@ -540,6 +547,16 @@ mod tests {
         assert_eq!(spec.window_size, None);
         assert!(!spec.play);
         assert_eq!(spec.launch.graphics_validation, Some(true));
+    }
+
+    // A session left waiting between calls would else see the wait as one long
+    // frame.
+    #[test]
+    fn only_a_gated_session_steps_the_same_time_every_frame() {
+        let rate = |value| open(value).unwrap().launch.fixed_frame_rate;
+        assert_eq!(rate(json!({})), Some(SimTiming::TICK_RATE));
+        assert_eq!(rate(json!({ "play": true })), None);
+        assert_eq!(rate(json!({ "bench": true })), None);
     }
 
     #[test]

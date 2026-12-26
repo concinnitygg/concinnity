@@ -436,6 +436,10 @@ pub(crate) struct ControlArgs {
     /// Show the application's cook in a loading window
     #[arg(long, hide = true, requires = "control")]
     pub(crate) loading: bool,
+
+    /// Start without the player's saves and settings, and store neither
+    #[arg(long, hide = true, requires = "control")]
+    pub(crate) fresh: bool,
 }
 
 fn preferences(value: &str) -> Result<Preferences, String> {

@@ -15,7 +15,8 @@ use crate::protocol::MenuOverride;
 use crate::render::environment::grass::PlanetGrass;
 use crate::resource::ColorLutTable;
 
-/// How a world holds the cursor from its first frame.
+/// How a world holds the cursor from its first frame. The graphics load
+/// publishes it as a resource.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CursorPolicy {
     /// A steered camera with UI the cursor is freed for (a `HitRegion` or a
@@ -26,6 +27,25 @@ pub struct CursorPolicy {
     /// menu or editor driver (a `MenuOverride`) owns capture: an editor reruns
     /// the load on every rebuild, and a grab each time would re-hide its cursor.
     pub capture_at_start: bool,
+}
+
+impl CursorPolicy {
+    /// Whether the cursor of a player at the window is captured, given whether
+    /// a menu is active. A captured mouse only steers the camera: every window
+    /// drops its clicks, and a free one's motion turns nothing.
+    pub const fn captures(self, menu_active: bool) -> bool {
+        if self.menu_mode {
+            !menu_active
+        } else {
+            self.capture_at_start
+        }
+    }
+
+    /// Whether Escape reaches the world, rather than letting go of a cursor
+    /// the world has no menu to free it with.
+    pub const fn hears_escape(self) -> bool {
+        self.menu_mode || !self.capture_at_start
+    }
 }
 
 /// The cursor policy for the world. `KeyBindings` alone need no free cursor,

@@ -26,7 +26,7 @@ mod value;
 pub(crate) mod variables;
 
 pub use compile::compile;
-pub use position::camera_driver;
+pub use position::{camera_driver, position_of};
 pub use program::{CExpr, CNode, COp, Program, VarTable};
 pub use run::{Effect, Spatial, SpawnEffect, View, exec};
 pub use system::{BehaviorState, BehaviorStore, BehaviorSystem, def_hash};

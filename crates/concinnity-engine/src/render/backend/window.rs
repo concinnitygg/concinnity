@@ -37,6 +37,7 @@ pub trait WindowControl {
             viewport: self.logical_size(),
             top_inset: self.top_content_inset(),
             window_minimized: self.window_minimized(),
+            sole: false,
         }
     }
 

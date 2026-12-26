@@ -36,6 +36,9 @@ pub struct SessionSpec {
     /// Whether a window shows an application's cook as it runs, and the world
     /// then opens in it.
     pub loading: bool,
+    /// Whether the world starts without the player's saves and settings, and
+    /// stores neither.
+    pub fresh: bool,
 }
 
 impl SessionSpec {
@@ -49,6 +52,7 @@ impl SessionSpec {
             preferences: Preferences::default(),
             play: false,
             loading: false,
+            fresh: false,
         }
     }
 }

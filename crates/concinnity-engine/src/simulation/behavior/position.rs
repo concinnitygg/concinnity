@@ -2,6 +2,7 @@
 // for a camera its `Camera3D` pose, so behaviors can reach and move the player.
 
 use crate::components::{Camera3D, CameraTrack, Transform};
+use crate::ecs::asset_id::AssetId;
 use crate::ecs::{ComponentStorage, Entity, PipelineContext};
 
 /// The world-space position `entity` answers with, or `None` when nothing on
@@ -13,6 +14,12 @@ pub(crate) fn of(components: &ComponentStorage, entity: Entity) -> Option<[f32; 
     components
         .get::<Camera3D>(entity)
         .map(|camera| camera.position)
+}
+
+/// Where the asset `id` is, as a behavior's `position` reads it. `None` while it
+/// has no entity, or its entity no position.
+pub fn position_of(ctx: &PipelineContext<'_>, id: AssetId) -> Option<[f32; 3]> {
+    of(ctx.components, ctx.entity_of(id)?)
 }
 
 /// The transform a `set_transform` on `entity` starts from: its own, or a

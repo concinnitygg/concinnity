@@ -160,7 +160,9 @@ none of what you write for the workers.
      application's decisions so far, the plan's `direction`, what it holds, the
      titles of the other tasks and what they write, what the finished ones did,
      and what those in its `after` decided. Name the ids it makes or
-     references, and the look the user asked for.
+     references, and the look the user asked for. Say what must work, such as
+     how high the player jumps, but ask for no test and for nothing that plays
+     by itself: a worker plays the application to try what it made.
    - what it writes: `new_areas` to make, each a folder `areas/NAME/` named for
      what it holds, such as `market`; `areas` already there to change; and
      `files` outside `areas/`, such as the application's own, only to change
@@ -190,8 +192,8 @@ the tasks that remain, which replace those not run yet, or with none and an
    area with its name and a dot, such as `market.lamp`. To add another file to
    an area, write it before the `Include` line that names it. A write outside
    what you hold is refused. Call `claim` for more only when your task needs
-   it. Add nothing only to test with, such as a behavior that moves the player:
-   the tasks beside yours get it in their pictures.
+   it. Add nothing only to test with, such as a behavior that moves the player,
+   even when your task asks for it: `play` presses the keys instead.
 3. Call `check` and fix what is yours: its `problems`, each named by file, line
    and asset. One in many assets of a file is one line, `coins.jsonl:21-40: ...
    and 19 more: ...`: fix every line it names. Where the lines end in `...`,
@@ -217,7 +219,20 @@ the tasks that remain, which replace those not run yet, or with none and an
    fault. Never make up for what is missing: brighten no color, add no light
    and build no neighbor for it. Name in `unsolved` what needs a look once all
    is in.
-5. Call `done` with a short summary for the user; the decisions that later
+5. When something you made happens as the application runs, such as a control,
+   a jump, a pickup, a door, a score or a way to win or lose, call `play` once
+   the check passes and see that it does. Say in `inputs` what a player would
+   press and when, name the `variables` and `positions` that show whether it
+   worked, and read `ranges` for how high or how far something got. An
+   application that opens on a menu first needs the click or key that starts
+   it: a sample with `menu` says one is still open. An input in `dropped` does
+   nothing for a player either: build a control that works another way, or try
+   it at another moment, if `why` says so. When a value is not what
+   you meant, fix the behavior and play again. A play starts the whole
+   application afresh, with what the other tasks have built so far: name in
+   `unsolved` what cannot be tried until all is in. You get eight plays, and
+   what only moves the scenery needs none.
+6. Call `done` with a short summary for the user; the decisions that later
    tasks and requests must keep to, such as names, places, styles and choices
    the user made; and in `unsolved` each problem you saw and leave, such as one
    in another task's area. Name the file or the id, as any later tasks of the

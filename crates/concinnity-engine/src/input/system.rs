@@ -20,7 +20,7 @@ use crate::ecs::{Access, EventCursor, PipelineContext, StepResult, System};
 use crate::input::compose::{Bindings, compose_frame_input, nav_dt};
 use crate::input::mailbox::InputMailbox;
 use crate::input::nav::NavRepeat;
-use crate::input::pad::PadState;
+use crate::input::pad::{PadSnapshot, PadState};
 use crate::protocol::{
     CursorState, FlyCam, FrameTime, InputSampledAt, MenuActive, ScreenStack, WindowMinimized,
 };
@@ -146,7 +146,10 @@ impl System for InputSystem {
         if let Some(pads) = &mut self.pads {
             pads.poll(&mut self.pad);
         }
-        let pad = self.pad.snapshot(self.deadzone);
+        let mut pad = self.pad.snapshot(self.deadzone);
+        if packet.sole {
+            pad = PadSnapshot::default();
+        }
 
         // Shape the held d-pad + stick state into this frame's navigation
         // pulse (auto-repeat needs a dt; a hitch clamps).

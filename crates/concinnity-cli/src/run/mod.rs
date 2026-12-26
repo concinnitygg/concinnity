@@ -123,17 +123,23 @@ pub(crate) fn track(world: &mut World, assets: Vec<WorldJsonlAsset>) {
 }
 
 /// Fix the graphics API this process renders with: the launch's, else the
-/// player's settings-menu choice in `tree`, else the `preferred` one. Runs
-/// before anything cooks or probes the device, so an application's shaders are
+/// player's settings-menu choice in `tree`, else the `preferred` one. A `fresh`
+/// session takes that choice too but leaves its trial as it is, since it stores
+/// no setting that could end one. Runs before anything cooks or probes the device, so an application's shaders are
 /// built for the API that draws them.
 pub(crate) fn select_graphics_api(
     args: &LaunchArgs,
     preferred: Option<Platform>,
     tree: &StateTree,
+    fresh: bool,
 ) {
     match args.graphics_api {
         Some(api) => {
             concinnity_runtime::platform::select(Some(api));
+        }
+        None if fresh => {
+            let planned = concinnity_runtime::platform::planned(None, Some(tree), preferred);
+            concinnity_runtime::platform::select(Some(planned));
         }
         None => {
             concinnity_runtime::platform::select_persisted(Some(tree), preferred);
@@ -162,7 +168,7 @@ fn play(
     tree: &StateTree,
 ) -> std::io::Result<()> {
     crate::project::prepare(tree)?;
-    select_graphics_api(&args, preferences.graphics_api, tree);
+    select_graphics_api(&args, preferences.graphics_api, tree, false);
     let source = RunSource::find(target, tree)?;
     let tree = &source.tree(tree);
     if let RunSource::Named(path) = &source {
@@ -300,6 +306,26 @@ mod tests {
             ..LaunchArgs::NONE
         };
         assert!(!dev_launch(bench, Preferences::default()).dev_loop);
+    }
+
+    // A fresh session stores no setting, so a trial it began would never end and
+    // the next launch would drop the player's choice.
+    #[test]
+    fn a_fresh_session_leaves_the_trial_of_a_new_graphics_api_alone() {
+        use concinnity_engine::settings::{GraphicsApiTrial, StoredSettings};
+
+        crate::test_support::own_process();
+        let dir = concinnity_testing::TempTree::new();
+        let tree = StateTree::at(dir.path());
+        let mut settings = StoredSettings::default();
+        settings.graphics.graphics_api = Some(Platform::WebGpu);
+        settings.graphics.graphics_api_trial = Some(GraphicsApiTrial::Untried);
+        concinnity_host::store::cbor::write(&tree.settings_path(), &settings).unwrap();
+        let before = std::fs::read(tree.settings_path()).unwrap();
+
+        select_graphics_api(&LaunchArgs::NONE, None, &tree, true);
+        assert!(concinnity_runtime::platform::chosen().is_some());
+        assert_eq!(std::fs::read(tree.settings_path()).unwrap(), before);
     }
 
     // A named file compiles in memory; an application cooks before it plays,

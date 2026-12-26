@@ -22,7 +22,8 @@ use serde_json::{Map, Value, json};
 
 use super::offers::{Level, Model, Offers};
 use super::{
-    Activity, Adapter, Brief, Done, Files, Launch, Provider, Read, SERVER_NAME, Setup, step,
+    Activity, Adapter, Brief, Done, Files, Launch, Provider, Read, SERVER_NAME, Setup, TOOL_TIME,
+    step,
 };
 use crate::api::agent::locate::{self, Login};
 
@@ -438,6 +439,7 @@ impl Adapter for Codex {
                     // input, so it is in no file, argument or environment.
                     "http_headers": { "Authorization": format!("Bearer {}", brief.token) },
                     "required": true,
+                    "tool_timeout_sec": TOOL_TIME.as_secs(),
                 },
             },
         });
@@ -734,6 +736,7 @@ mod tests {
             servers[SERVER_NAME]["http_headers"]["Authorization"],
             "Bearer t0k"
         );
+        assert_eq!(servers[SERVER_NAME]["tool_timeout_sec"], 3600);
 
         let thread = json!({ "id": 3, "result": { "thread": { "id": "th1" } } });
         let replies = codex.read(&thread.to_string()).replies;

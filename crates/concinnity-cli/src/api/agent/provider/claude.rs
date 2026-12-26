@@ -11,12 +11,13 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use concinnity_core::math::SaturatingFrom;
 use serde_json::{Value, json};
 
 use super::offers::{Level, Model, Offers};
 use super::{
     Activity, Adapter, Brief, Done, FileStep, Files, Launch, Permit, Provider, Read, SEARCHING,
-    SERVER_NAME, Setup, Wants, file_step, step,
+    SERVER_NAME, Setup, TOOL_TIME, Wants, file_step, step,
 };
 use crate::api::agent::locate::{self, Login};
 use crate::api::agent::tools::Role;
@@ -513,6 +514,7 @@ fn mcp_config(url: &str, token: &str) -> String {
                 "type": "http",
                 "url": url,
                 "headers": { "Authorization": format!("Bearer {token}") },
+                "timeout": u64::saturating_from(TOOL_TIME.as_millis()),
             }
         }
     })
@@ -805,6 +807,7 @@ mod tests {
         let server = &config["mcpServers"][SERVER_NAME];
         assert_eq!(server["url"], "http://127.0.0.1:8777/agent");
         assert_eq!(server["headers"]["Authorization"], "Bearer t0k");
+        assert_eq!(server["timeout"], 3_600_000);
     }
 
     #[test]

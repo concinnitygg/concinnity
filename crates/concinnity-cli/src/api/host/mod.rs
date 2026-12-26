@@ -454,6 +454,9 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
         // open in.
         asked.spec.loading = call.caller == Caller::Console && asked.spec.play;
         asked.look = call.caller == Caller::Look;
+        // An agent sees and plays the application as a new player does, and
+        // leaves the person's own saves alone.
+        asked.spec.fresh = asked.look;
         let install = match tools::settings_in(&asked.spec.project, asked.demo, &self.defaults) {
             Ok(settings) => call.caller.installs() && settings.install_tools,
             Err(e) => {

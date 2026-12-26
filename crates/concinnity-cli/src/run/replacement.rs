@@ -8,6 +8,7 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::{Camera3D, Window};
 use concinnity_engine::ecs::World;
 use concinnity_engine::error::WorldError;
+use concinnity_engine::protocol::TransientSaves;
 use concinnity_engine::render::backend::RenderBackend;
 use concinnity_host::thread::asset_id::{self, BuildTables};
 use concinnity_runtime::Runtime;
@@ -161,6 +162,9 @@ fn start(
         let (width, height) = backend.window().logical_size();
         size_window(&mut world, width, height);
         world.insert_resource(PendingBackend::new(backend));
+    }
+    if let Some(&saves) = host.world().resource::<TransientSaves>() {
+        world.insert_resource(saves);
     }
     asset_id::adopt_tables(tables);
     host.restart_with(world)

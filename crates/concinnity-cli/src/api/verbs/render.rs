@@ -454,8 +454,8 @@ fn capture_frames(call: &Call<'_>, paths: Vec<String>) -> Result<Vec<(u64, Strin
         .collect()
 }
 
-// Check that each of `paths` may be written, then remove what is there.
-fn clear_for_capture(call: &Call<'_>, paths: &[String]) -> Result<(), String> {
+/// Check that each of `paths` may be written, then remove what is there.
+pub(super) fn clear_for_capture(call: &Call<'_>, paths: &[String]) -> Result<(), String> {
     // Checked before anything is removed, as each is again before it is saved.
     let folders = call.on_world(|world, _| {
         let project = world
