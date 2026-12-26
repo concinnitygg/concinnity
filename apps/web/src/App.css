@@ -605,6 +605,63 @@ select:disabled {
   }
 }
 
+/* How the prompt about the open application goes, left of its name. */
+
+.app-status {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  /* Close to the name, whose button has room round it. */
+  margin-right: -8px;
+  padding: 0;
+  border-color: transparent;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.app-status.is-open {
+  background: var(--surface-hover);
+}
+
+.app-status-box {
+  flex-shrink: 0;
+}
+
+.app-status-sign {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--warn);
+  border-radius: 50%;
+  color: var(--warn);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.app-status:is(.is-issue, .is-failed) .app-status-sign {
+  background: var(--warn);
+  color: var(--bg);
+}
+
+.folder-menu-list.app-status-menu {
+  gap: 4px;
+  width: 280px;
+  padding: 12px 14px;
+}
+
+.app-status-menu > span {
+  color: var(--text-dim);
+}
+
+.app-status-menu > button {
+  align-self: flex-start;
+  margin-top: 8px;
+}
+
 /* The header's folder and application switchers and their menus. */
 
 .folder-menu {
@@ -2516,6 +2573,21 @@ button.is-danger:hover:not(:disabled) {
   border-color: transparent;
   transform: translateY(-1px);
   box-shadow: 0 8px 22px -6px var(--accent-glow);
+}
+
+.send-button.is-stop {
+  background: var(--text);
+  color: var(--bg);
+  box-shadow: none;
+}
+
+.send-button.is-stop:hover:not(:disabled) {
+  background: var(--text-dim);
+}
+
+.send-button.is-stop:disabled {
+  background: var(--surface-hover);
+  color: var(--text-faint);
 }
 
 .send-button:active:not(:disabled) {

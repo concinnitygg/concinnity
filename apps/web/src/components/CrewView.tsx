@@ -18,7 +18,7 @@ export function CrewView({
   places: number;
 }) {
   const crew = crewOf(run);
-  const { cards, waiting, over, counted } = crew;
+  const { cards, waiting, over } = crew;
   const { says, rest } = headline(run, crew);
   const [had, setSeats] = useState<(string | null)[]>([]);
   const seats = seated(
@@ -33,17 +33,6 @@ export function CrewView({
       <div className="crew-sum">
         <strong role="status">{says}</strong>
         <span>{rest}</span>
-        {counted.length > 0 && (
-          <span
-            className="crew-marks"
-            role="img"
-            aria-label={counted.map((task) => `${task.title}: ${stateLabel(task.state)}`).join(", ")}
-          >
-            {counted.map((task) => (
-              <TaskMark key={task.id} state={task.state} />
-            ))}
-          </span>
-        )}
       </div>
       {run.coordinator && <CoordinatorCard task={run.coordinator} planned={plannedText(crew)} />}
       {cards.length > 0 && (

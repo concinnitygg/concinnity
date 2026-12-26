@@ -22,21 +22,24 @@ import { RunTime } from "./RunTime";
 
 // Each run is shown by one of its own, keyed by the run's id.
 export function RunSection({
-  question,
+  pointed,
   prompt,
   run,
   about,
+  stops,
   earlier = [],
   onRetried,
   onDismissed,
   children,
 }: {
-  // The question an agent asks, for a page that brings it into sight.
-  question?: Ref<HTMLElement>;
+  // The question an agent asks, or how the prompt ended, for what leads to it.
+  pointed?: Ref<HTMLElement>;
   prompt: Prompt;
   run: RunView;
   // The application it is about, or null to name none.
   about?: ReactNode;
+  // Whether it can be stopped here, as the page has no other way to.
+  stops: boolean;
   // The prompts before it that the page lists.
   earlier?: RunView[];
   // Told its prompt was sent again, and the id of the new run.
@@ -77,11 +80,13 @@ export function RunSection({
           ref={heldMessage}
           text={run.prompt}
           time={<RunTime started={run.started} ended={run.ended} live={live} />}
+          held={live}
           busy={agent.busy}
-          onStop={live ? () => void agent.stop(run) : undefined}
+          onStop={live && stops && agent.known ? () => void agent.stop(run) : undefined}
         >
           {!live && (
             <RunEnded
+              ref={pointed}
               run={run}
               open={details}
               onOpen={setDetails}
@@ -99,10 +104,11 @@ export function RunSection({
           )}
         </RunMessage>
         {about && <p className="run-about">About {about}</p>}
-        {live && failed && <p className="strip is-failed">{failed}</p>}
+        {/* Else the bar says it, beside its Stop. */}
+        {live && (stops || !agent.known) && failed && <p className="strip is-failed">{failed}</p>}
         {live && asker?.asked && (
           <AskPanel
-            ref={question}
+            ref={pointed}
             key={`${asker.id} ${asker.asked.question}`}
             run={run}
             asker={asker}

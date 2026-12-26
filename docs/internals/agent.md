@@ -779,14 +779,14 @@ The page folds `agent` feed events in `apps/web/src/state/agent.ts`, keyed by
 prompt and revision, and draws a run in `RunSection.tsx`:
 
 - The prompt's text at the head (`RunMessage.tsx`), with the time since it was
-  sent (`RunTime.tsx`), counted from the run's `started`, and Stop while it
-  runs. Once it has ended the time is how long it took. While it runs the head
-  stays in view as the page scrolls, under the application's row, and a long
-  prompt is cut to two lines until opened.
+  sent (`RunTime.tsx`), counted from the run's `started`. Once it
+  has ended the time is how long it took. While it runs the head stays in view as
+  the page scrolls, under the application's row, and a long prompt is cut to two
+  lines until opened.
 - While it runs, its agents under that (`CrewView.tsx`, from `state/crew.ts`). A
-  line counts the agents, tasks done and tokens used, with a mark for each task.
-  The coordinator has a card under that for as long as the prompt runs: what it
-  does while it plans, and then how many tasks it planned. Each running task has
+  line counts the agents, tasks done and tokens used. The coordinator has a card
+  under that for as long as the prompt runs: what it does while it plans, and
+  then how many tasks it planned. Each running task has
   a card on a branch from it: its title, its state, its latest two steps, the
   areas it writes, the files it changed and the tokens it used. The cards are
   two in a row, on either side of a trunk, or one in a row where the page is
@@ -801,6 +801,18 @@ prompt and revision, and draws a run in `RunSection.tsx`:
   and those that are over have a line each (`TaskLines.tsx`). A card and a line
   open to the task's steps, said text and changed files, and a line to all the
   server said of a failure.
+- How it goes, left of the application's name in the header (`AppStatus.tsx`,
+  from `state/signal.ts`), when the prompt is about the application whose page
+  is open. A ring spins while agents work, and opens what they do and Stop. A
+  "?" stands for a question and a "!" for one with `issue` set, or for a prompt
+  that failed. Clicking either brings the question, or how the prompt ended,
+  into sight, rings it for a moment and moves the focus there
+  (`views/point.ts`). The one for a failure is then gone for the tab. The "!"
+  says how many tasks an issue holds back.
+- Stop, in the place of Send in the application's prompt bar while its prompt
+  runs. For a moment after one takes the other's place neither takes a press,
+  which may have been meant for the other. The home page and the page of another
+  application have it beside the prompt's text instead.
 - A question from any agent is asked over the cards (`AskPanel.tsx`), naming the
   task that asks, with the answers it offers and a field for another;
   `agent/answer` names it by `task`.
@@ -920,9 +932,11 @@ prompt runs that is one slim row, held at the top as the page scrolls, to leave
 the page to the agents: a small picture, the name, how its session goes, the
 same buttons (but for Restart where the page is narrow) and the menu. One still
 being made has no picture or buttons until its prompt ends. Its bar names the application and sends its file as the prompt's `app`.
-Why a Stop or an answer failed is said under the prompt's text, why an Undo or
-a Dismiss did on the ended line, and why a prompt was not sent over the bar. The
-page scrolls a question into sight when one is asked while the page is open. The
+Why a Stop or an answer failed is said over the bar, or under the prompt's text
+where Stop is beside that, why an Undo or a Dismiss did on the ended line, and
+why a prompt was not sent over the bar. A failed answer is also said under the
+prompt's text until `agent/status` has been read for the folder. The page
+scrolls a question into sight when one is asked while the page is open. The
 prompt it shows is the one going on now, whatever it is about, else the latest
 about that application (`shownRunOf` in `state/agent.ts`). Those before that,
 closed ones too, are folded in one line over it (`EarlierRuns.tsx`), which opens

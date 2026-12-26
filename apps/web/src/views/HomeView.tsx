@@ -98,6 +98,7 @@ export function HomeView({
                 run={run}
                 // One started for the prompt and gone with it had no name of its own.
                 about={run.app && !run.new_app && baseName(run.app)}
+                stops
                 onRetried={onRetried}
               />
             )}

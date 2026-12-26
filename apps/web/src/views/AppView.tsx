@@ -6,7 +6,7 @@
 // prompt that changes it is at the bottom of the page.
 // A session on another application is shown over these, to be stopped.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { AppMenu } from "../components/AppMenu";
 import { CappedChip } from "../components/CappedChip";
 import { EarlierRuns } from "../components/EarlierRuns";
@@ -34,6 +34,7 @@ export function AppView({
   on,
   control,
   prompt,
+  pointed,
   onRetried,
   onLeft,
   onChanged,
@@ -54,6 +55,9 @@ export function AppView({
   on: string | null;
   control: SessionControl;
   prompt: Prompt;
+  // Holds the question an agent asks, or how the prompt ended, for what leads to
+  // it.
+  pointed: RefObject<HTMLElement | null>;
   // Told the prompt was sent again, and the id of its new run.
   onRetried: (run: string) => void;
   // Told the prompt is being closed where it is all there is.
@@ -65,7 +69,6 @@ export function AppView({
   const other = app && run?.app && run.app !== app.file ? run.app : null;
   // A question asked while the page is open is brought into sight. What the
   // page opened with, once the runs are read, is left where it is.
-  const question = useRef<HTMLElement>(null);
   const asker = run && askingAgent(run);
   const asking = run && asker?.asked ? `${run.id}\n${asker.id}\n${asker.asked.question}` : null;
   const { known } = prompt.agent;
@@ -74,8 +77,8 @@ export function AppView({
     if (!known) return;
     const had = seen.current;
     seen.current = asking;
-    if (had !== undefined && asking !== null && asking !== had) question.current?.scrollIntoView({ block: "nearest" });
-  }, [known, asking]);
+    if (had !== undefined && asking !== null && asking !== had) pointed.current?.scrollIntoView({ block: "nearest" });
+  }, [known, asking, pointed]);
 
   // One still being made has nothing to show or play yet.
   const making = run !== null && isLive(run.state) && run.new_app !== undefined && !other;
@@ -99,12 +102,14 @@ export function AppView({
       {run ? (
         <RunSection
           key={run.id}
-          question={question}
+          pointed={pointed}
           prompt={prompt}
           run={run}
           about={
             other && <a href={appPath(folder.id, other)}>{apps.find((a) => a.file === other)?.name ?? baseName(other)}</a>
           }
+          // One about this application is stopped from the header and the bar.
+          stops={app !== null && run.app !== app.file}
           earlier={earlier}
           onRetried={onRetried}
           onDismissed={app ? undefined : onLeft}
