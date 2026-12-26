@@ -247,6 +247,8 @@ impl DxContext {
         self.diagnostics
             .draw_calls_accum
             .store(0, std::sync::atomic::Ordering::Relaxed);
+        // Drop what a frame abandoned before `finish_frame_stats` counted.
+        self.diagnostics.content.take();
         self.diagnostics.frame_stats.set(profile::RenderStats {
             draw_calls: 0,
             objects: counts.objects,
@@ -281,6 +283,7 @@ impl DxContext {
                 ],
                 upscaler: self.upscale.backend.as_ref().map(|u| u.vendor().label()),
             },
+            content: Some(profile::ContentCounts::default()),
             ..profile::RenderStats::default()
         });
     }
@@ -295,6 +298,7 @@ impl DxContext {
             .diagnostics
             .draw_calls_accum
             .load(std::sync::atomic::Ordering::Relaxed);
+        s.content = Some(self.diagnostics.content.take());
         self.diagnostics.frame_stats.set(s);
     }
 

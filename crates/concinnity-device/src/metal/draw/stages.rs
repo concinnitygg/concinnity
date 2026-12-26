@@ -80,6 +80,8 @@ impl MtlContext {
             self.instanced.clusters.iter().map(|c| c.instances.len()),
             self.state.skinned.draw_objects.iter().map(|o| o.visible),
         );
+        // Drop what a frame abandoned before its graph counted it.
+        self.diagnostics.content.take();
         self.diagnostics.frame_stats = profile::RenderStats {
             objects: counts.objects,
             skinned_visible: counts.skinned_visible,
@@ -87,6 +89,7 @@ impl MtlContext {
             // allocation within system RAM.
             vram_bytes: self.hw.device.currentAllocatedSize() as u64,
             transient_pool_bytes: self.targets.transient_pool.heap_bytes(),
+            content: Some(profile::ContentCounts::default()),
             ..profile::RenderStats::default()
         };
 
@@ -450,6 +453,7 @@ impl MtlContext {
             let (object_buffer, draw_args) = match records {
                 Some(records) => {
                     self.diagnostics.frame_stats.packing_fan_out = records.packing;
+                    self.diagnostics.content.add_counts(&records.counts);
                     (Some(records.objects), Some(records.draw_args))
                 }
                 None => (None, None),

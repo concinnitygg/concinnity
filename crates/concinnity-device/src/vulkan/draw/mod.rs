@@ -8,8 +8,8 @@ mod shadow;
 pub(in crate::vulkan) mod spot_shadow;
 mod stages;
 
+use crate::record_pack::Packed;
 use ash::vk;
-use concinnity_core::fanout::FanOutTiming;
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use concinnity_engine::environment::planet::Rebase;
 use concinnity_engine::gfx::jitter;
@@ -71,13 +71,14 @@ impl VkContext {
     // Pack this frame's bindless cull records into frame `frame_idx`'s
     // `GpuObjectData` and `GpuDrawArgs` storage buffers, indexed by object id,
     // and bring its material parameter table up to date. Returns the static
-    // draws' packing time for the frame report; a no-op when bindless is off.
+    // draws' packing time and what the records hand to the culls, for the frame
+    // report; a no-op when bindless is off.
     fn build_record_buffers(
         &mut self,
         frame_idx: usize,
         cam_pos: [f32; 3],
         history: HistoryMode,
-    ) -> FanOutTiming {
+    ) -> Packed {
         if let Some(params) = self.cull.material_params.as_ref() {
             params.upload(&mut self.state.material_params, frame_idx);
         }
@@ -85,19 +86,21 @@ impl VkContext {
             self.cull.object_buffers.get(frame_idx),
             self.cull.draw_args_buffers.get(frame_idx),
         ) else {
-            return FanOutTiming::default();
+            return Packed::default();
         };
         let lod_clusters = self.instanced.lod_clusters();
-        let packing = self.build_records_into(objects, args, cam_pos, history, lod_clusters);
+        let mut packed = self.build_records_into(objects, args, cam_pos, history, lod_clusters);
+        packed.counts.add_fixed_instances(&self.instanced.clusters);
         self.write_cull_variants(frame_idx);
-        packing
+        packed
     }
 
     // Write the bindless object and cull draw-arg records into `objects` and
     // `args`, each draw's LOD picked by distance from `cam_pos`, and the
     // instances' LOD slices for `lod_clusters` where given. Shared with the
     // probe bake, which zeroes its buffers first so the untouched instance tail
-    // stays disabled. Returns the static draws' packing time.
+    // stays disabled. Returns the static draws' packing time and what the
+    // records written hand to the culls.
     pub(in crate::vulkan) fn build_records_into(
         &self,
         objects: &super::allocator::PooledBuffer,
@@ -105,7 +108,7 @@ impl VkContext {
         cam_pos: [f32; 3],
         history: HistoryMode,
         lod_clusters: Option<&[InstancedCluster]>,
-    ) -> FanOutTiming {
+    ) -> Packed {
         use concinnity_engine::gfx::render_types::{GpuDrawArgs, GpuObjectData};
         let n_records = self.state.draw.record_count();
         // SAFETY: `objects` is this frame's copy (its fence has signaled) or a bake
@@ -117,7 +120,7 @@ impl VkContext {
         let draw_args = unsafe { args.records_mut::<GpuDrawArgs>(0, n_records) };
         let (Some(records), Some(draw_args)) = (records, draw_args) else {
             tracing::error!("vulkan: cull record buffers cannot hold {n_records} records");
-            return FanOutTiming::default();
+            return Packed::default();
         };
         let source = crate::record_pack::RecordSource {
             state: &self.state,
@@ -126,7 +129,7 @@ impl VkContext {
             texture_count: u32::saturating_from(self.scene.textures.len()),
             mesh_glass_active: self.mesh_glass_active(),
         };
-        let packing = crate::record_pack::pack_scene_records(
+        let packed = crate::record_pack::pack_scene_records(
             &source,
             records,
             draw_args,
@@ -141,7 +144,7 @@ impl VkContext {
         {
             mh.prime.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        packing
+        packed
     }
 
     // Record the frame's leading "start" command buffer: the timestamp block
@@ -576,14 +579,15 @@ impl FrameDevice for VkContext {
         // graph executor records below sees fresh data.
         if let Some(history) = plan.records {
             let packed = std::time::Instant::now();
-            let packing = self.build_record_buffers(frame_idx, cam_pos, history);
+            let records = self.build_record_buffers(frame_idx, cam_pos, history);
             self.state.spans.set(FrameSpans {
                 record_pack_us: concinnity_host::clock::micros_since(packed),
                 ..self.state.spans.get()
             });
             let mut stats = self.frame_stats.get();
-            stats.packing_fan_out = packing;
+            stats.packing_fan_out = records.timing;
             self.frame_stats.set(stats);
+            self.content.add_counts(&records.counts);
         }
 
         let params = GraphFrameParams {

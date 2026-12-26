@@ -17,8 +17,9 @@ use super::Minter;
 // offsets so the two HUD types share one filling pass.
 type Slot<H> = fn(&mut H) -> &mut Option<Ref<TextLabel>>;
 
-const DEBUG_SLOTS: [Slot<DebugHud>; 4] = [
+const DEBUG_SLOTS: [Slot<DebugHud>; 5] = [
     |h| &mut h.passes_label,
+    |h| &mut h.content_label,
     |h| &mut h.mouse_label,
     |h| &mut h.camera_label,
     |h| &mut h.sys_label,
@@ -55,13 +56,14 @@ pub(super) fn inject_debug_hud(
     let Some(hud) = ctx.query::<DebugHud>().next().cloned() else {
         return Ok(());
     };
-    // Stacked down the top-right corner, each chip flush right; passes last,
-    // since its height follows the frame's step count.
+    // Stacked down the top-right corner, each chip flush right; passes and
+    // content last, since their heights follow the frame.
     let chips = [
         hud.mouse_label,
         hud.camera_label,
         hud.sys_label,
         hud.passes_label,
+        hud.content_label,
     ];
     if laid_out(ctx, &chips) {
         return Ok(());

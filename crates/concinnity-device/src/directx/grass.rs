@@ -19,6 +19,7 @@ use concinnity_core::math::SaturatingFrom;
 use std::cell::RefCell;
 
 use concinnity_engine::environment::planet::Rebase;
+use concinnity_engine::profile::ContentView;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::environment::grass::bend::GRASS_BEND_WORDS;
 use concinnity_engine::render::environment::grass::frame::{
@@ -586,6 +587,9 @@ impl DxContext {
             unsafe { cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) };
         });
         self.inc_draw_calls(draws);
+        self.diagnostics
+            .content
+            .grass_draws(ContentView::Shadow, draws);
     }
 
     // Encode the `Grass` node: place, cull and append this frame's blades. Both
@@ -722,6 +726,9 @@ impl DxContext {
             unsafe { cmd.SetGraphicsRootShaderResourceView(MAIN_GRASS_BLADES_PARAM, blades_gva) };
             self.draw_grass(cmd, grass, &grass.pipelines.main, frame);
         });
+        self.diagnostics
+            .content
+            .grass_draws(ContentView::Main, u32::saturating_from(GRASS_REGION_COUNT));
     }
 
     // One strip draw per visible blade per region; the first vertex rides the
