@@ -123,6 +123,7 @@ pub(super) fn create_main_bindless_root_signature(
         .srv(main::MESH_VERTICES, Vertex)
         .srv_table(main::CLOUD_SHADOW, 1, Pixel) // [26]
         .srv_table(main::FAR_SHADOW_MAP, 1, Pixel) // [27]
+        .srv(main::DECAL_RECORDS, Pixel) // [28]
         .input_layout()
         .build(device, "main bindless root sig")
 }

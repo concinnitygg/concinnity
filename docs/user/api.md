@@ -372,7 +372,7 @@ What the running world holds, and its story.
 
 Place a decal in the running world and return the slot id that removes it.
 
-- `texture`: A string or null. Texture asset name; omit for the built-in decal texture.
+- `texture`: A string or null. Texture asset name; omit for a decal of the tint alone.
 - `position`: An array of 3 numbers. World-space position. Defaults to the origin.
 - `rotation_deg`: An array of 3 numbers. Euler rotation in degrees. Defaults to no rotation.
 - `size`: An array of 3 numbers. Projection box extents. Defaults to one unit on each axis.

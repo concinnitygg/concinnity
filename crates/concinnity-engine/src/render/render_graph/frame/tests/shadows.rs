@@ -17,7 +17,6 @@ fn full_graph_orders_all_passes_correctly() {
     i.ssr_enabled = true;
     i.particles_enabled = true;
     i.fog_enabled = true;
-    i.decals_enabled = true;
     i.ssr_prepass_enabled = true;
     i.ssao_enabled = true;
     i.gbuffer_prepass_enabled = true;
@@ -43,11 +42,10 @@ fn full_graph_orders_all_passes_correctly() {
     // AutoExposure post-Main, pre-Raymarch (WAR-pinned on hdr_resolve_v1).
     assert!(idx(&order, PassId::Main) < idx(&order, PassId::AutoExposure));
     assert!(idx(&order, PassId::AutoExposure) < idx(&order, PassId::Raymarch));
-    // Raymarch leads the hdr_resolve RMW chain so Decals / Fog /
-    // ParticlesDraw blend on top of the raymarched color.
-    assert!(idx(&order, PassId::Raymarch) < idx(&order, PassId::Decals));
+    // Raymarch leads the hdr_resolve RMW chain so Fog / ParticlesDraw blend
+    // on top of the raymarched color.
+    assert!(idx(&order, PassId::Raymarch) < idx(&order, PassId::Fog));
     // hdr_resolve chain.
-    assert!(idx(&order, PassId::Decals) < idx(&order, PassId::Fog));
     assert!(idx(&order, PassId::Fog) < idx(&order, PassId::ParticlesDraw));
     assert!(idx(&order, PassId::ParticlesDraw) < idx(&order, PassId::SsrResolve));
     // FogFroxel populates the volume Fog samples, so it must precede Fog.

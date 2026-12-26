@@ -1,506 +1,75 @@
-//! Projected (deferred) decals for the D3D12 backend. Each decal is drawn as a
-//! unit cube (positions in `[-0.5, 0.5]^3`) transformed by its world model
-//! matrix and the camera VP; the fragment shader samples the main pass's depth
-//! attachment to reconstruct the world-space sample point at each pixel and
-//! tests it against the decal's local bounding box, stamping the texture onto
-//! whatever fills the box.
-//!
-//! Runs after the main HDR resolve and before SSR resolve / TAA, so decals
-//! are reflected and tracked by the temporal history just like the rest of
-//! the scene. Mirrors src/metal/decal.rs.
+//! The decal table on DirectX: the scene's table ringed over one persistently
+//! mapped upload buffer per frame in flight. The light cull bins it into the
+//! cluster grid and the bindless main pass reads it as a root SRV at t26.
 
-use concinnity_core::math::SaturatingFrom;
-use concinnity_engine::geometry::proxy_cube::{CUBE_INDICES, cube_corners};
-use concinnity_engine::gfx::frustum::Frustum;
-use concinnity_engine::render::backend::DecalPass;
-use concinnity_engine::render::backend::error::{RenderError, RenderResult};
-use concinnity_engine::transform::mat4_inverse;
-use windows::Win32::Foundation::RECT;
+use concinnity_engine::render::backend::error::RenderResult;
+use concinnity_engine::render::decal::{DecalSet, MAX_DECALS};
+use concinnity_engine::render::uniforms::GpuDecal;
 use windows::Win32::Graphics::Direct3D12::*;
-use windows::Win32::Graphics::Dxgi::Common::*;
 
 use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::com;
-use crate::directx::builtin_shaders;
-use crate::directx::builtin_shaders::CompileProgram;
-use crate::directx::context::{DxContext, align256};
-use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
-use crate::directx::error::map_hresult;
-use crate::directx::pipeline_env::DxPipelineEnv;
-use crate::directx::pso::{Blend, Cull, GraphicsPso, Raster};
-use crate::directx::root_sig::{RootSig, SamplerState, Visibility};
-use crate::directx::srv::{Srv, SrvShape};
-use crate::directx::texture::{HDR_FORMAT, upload_buffer, write_texture_srv};
+use super::error::map_hresult;
 
-// Projected decals, always built so a runtime `add_decal` works on a world that
-// started without any.
+// The bindless main root signature's parameter the table binds at.
+pub(in crate::directx) const MAIN_DECAL_RECORDS_PARAM: u32 = 28;
+
+// One mapped copy of the table.
+struct MappedCopy {
+    buffer: PooledBuffer,
+    ptr: *mut u8,
+}
+
 pub(in crate::directx) struct DecalState {
-    pub state: Option<DecalResources>,
+    copies: Vec<MappedCopy>,
 }
 
-// The decal PSO over `root_sig`, from the sources `hot_reload` selects; the
-// MSAA variant keeps the fragment shader's depth SRV declaration in sync with
-// the resource's sample count. Init and a shader reload both build through it.
-pub(in crate::directx) fn build_decal_pso(
-    env: &DxPipelineEnv,
-    root_sig: &ID3D12RootSignature,
-    hot_reload: bool,
-) -> RenderResult<ID3D12PipelineState> {
-    let vs = builtin_shaders::DECAL_VERT.compile(hot_reload)?;
-    let ps = builtin_shaders::DECAL_FRAG
-        .at(env.msaa())
-        .compile(hot_reload)?;
-    env.checked(create_decal_pso(&env.device, root_sig, &vs, &ps))
-}
-
-// The SRV heap reserves a fixed block of `MAX_DECALS` per-decal albedo
-// descriptors at init.
-pub(in crate::directx) const MAX_DECALS: usize = concinnity_engine::render::decal::MAX_DECALS;
-
-// The unit cube in `[-0.5, 0.5]^3`, the local space a decal's `inv_model` maps into.
-const CUBE_VERTS: [[f32; 3]; 8] = cube_corners(0.5);
-
-// `DecalView` (per-frame) and `DecalParams` (per-decal) are GPU-free layout
-// structs that live in `core::render`; re-export them so
-// `crate::directx::decal::{DecalView,DecalParams}` are unchanged.
-pub(in crate::directx) use concinnity_engine::render::uniforms::{DecalParams, DecalView};
-
-// Root-signature layout (binds 1:1 with the `decal.hlsl` declarations, whose
-// `register()` annotations the `DXIL_ENTRY_ABI` tests pin):
-//   [0] root CBV   DecalView    (per-frame)
-//   [1] root CBV   DecalParams  (per-decal)
-//   [2] table   scene depth SRV (Texture2D[MS]<float>)
-//   [3] table   decal albedo SRV
-//   static sampler : linear clamp
-fn create_decal_root_signature(device: &ID3D12Device) -> RenderResult<ID3D12RootSignature> {
-    use concinnity_engine::render::shader::programs::abi::decal::dx as decal;
-    RootSig::new()
-        .cbv(decal::VIEW, Visibility::All)
-        .cbv(decal::PARAMS, Visibility::All)
-        .srv_table(decal::SCENE_DEPTH, 1, Visibility::Pixel)
-        .srv_table(decal::DECAL_TEX, 1, Visibility::Pixel)
-        .static_sampler(
-            SamplerState::LinearClamp,
-            decal::DECAL_TEX_SAMPLER,
-            Visibility::Pixel,
-        )
-        .input_layout()
-        .build(device, "decal root sig")
-}
-
-fn decal_input_layout() -> [D3D12_INPUT_ELEMENT_DESC; 1] {
-    [D3D12_INPUT_ELEMENT_DESC {
-        SemanticName: windows::core::s!("POSITION"),
-        SemanticIndex: 0,
-        Format: DXGI_FORMAT_R32G32B32_FLOAT,
-        InputSlot: 0,
-        AlignedByteOffset: 0,
-        InputSlotClass: D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
-        InstanceDataStepRate: 0,
-    }]
-}
-
-// The decal PSO: alpha-blended into the resolved scene; the fragment clips to
-// the unit cube, so no depth attachment.
-fn create_decal_pso(
-    device: &ID3D12Device,
-    root_sig: &ID3D12RootSignature,
-    vs: &[u8],
-    ps: &[u8],
-) -> RenderResult<ID3D12PipelineState> {
-    let layout = decal_input_layout();
-    GraphicsPso::new(root_sig, vs, ps)
-        .target(HDR_FORMAT, Blend::AlphaOver)
-        .input_layout(&layout)
-        .raster(Raster {
-            // Cull front faces: the camera may be inside a decal box. With
-            // back-face culling on, entering the volume would make the unit
-            // cube disappear; culling the front face keeps the back faces
-            // rasterized in both cases.
-            cull: Cull::Front,
-            depth_clip: false,
-            ..Raster::default()
-        })
-        .build(device, "decal")
-}
-
-// Owned by `DxContext` exactly once: the decal pipeline, the unit-cube
-// vertex / index buffers, and the per-frame uniform ring (one big upload
-// buffer per frame split into per-decal regions). The decal slot table lives on
-// `DxContext` itself (mirroring the Metal context layout).
-pub(in crate::directx) struct DecalResources {
-    pub(in crate::directx) root_sig: ID3D12RootSignature,
-    pub(in crate::directx) pso: ID3D12PipelineState,
-
-    // Resources held to keep the GPU memory alive while the views below
-    // reference them; the encoder binds through the views.
-    #[expect(
-        dead_code,
-        reason = "held to keep the GPU memory alive; the encoder binds through vertex_buffer_view"
-    )]
-    pub(in crate::directx) vertex_buffer: PooledBuffer,
-    pub(in crate::directx) vertex_buffer_view: D3D12_VERTEX_BUFFER_VIEW,
-    #[expect(
-        dead_code,
-        reason = "held to keep the GPU memory alive; the encoder binds through index_buffer_view"
-    )]
-    pub(in crate::directx) index_buffer: PooledBuffer,
-    pub(in crate::directx) index_buffer_view: D3D12_INDEX_BUFFER_VIEW,
-
-    // Per-frame view UBO (single 144-byte block), persistently mapped.
-    pub(in crate::directx) view_ubo_resources: Vec<PooledBuffer>,
-    pub(in crate::directx) view_ubo_ptrs: Vec<*mut u8>,
-    // Per-frame `MAX_DECALS`-slot params ring. Each slot is `align256(160)`
-    // = 256 bytes wide so the per-decal CBV GPU address is naturally aligned.
-    pub(in crate::directx) params_ubo_resources: Vec<PooledBuffer>,
-    pub(in crate::directx) params_ubo_ptrs: Vec<*mut u8>,
-    pub(in crate::directx) params_stride: u64,
-
-    // Heap slot of the first per-decal albedo SRV; slot `i` is the SRV for
-    // decal id `i`. Written by `add_decal` / refreshed by `update_texture_slot`
-    // when a streamed texture lands.
-    pub(in crate::directx) decal_srv_base_slot: usize,
-    // Heap slot of the main-depth SRV. Bound at decal pass t0; the resource
-    // is transitioned to PIXEL_SHADER_RESOURCE around the pass.
-    pub(in crate::directx) depth_srv_gpu: SrvSlot,
-}
-
-impl DecalResources {
-    // Build the decal pipeline + unit-cube buffers + per-frame uniform
-    // rings. Called from `DxContext::new` when the world declares any
-    // `Decal` OR unconditionally so runtime `add_decal` works from a world
-    // that started empty; the cost is one PSO + a few small buffers.
-    pub(in crate::directx) fn new(
-        alloc: &DeviceAllocator,
-        env: &DxPipelineEnv,
-        decal_srv_base_slot: usize,
-        depth_srv_gpu: SrvSlot,
-        hot_reload: bool,
-    ) -> RenderResult<Self> {
-        let root_sig = env.checked(create_decal_root_signature(&env.device))?;
-        let pso = build_decal_pso(env, &root_sig, hot_reload)?;
-
-        // Unit-cube vertex + index buffers.
-        let vbytes = bytemuck::cast_slice(CUBE_VERTS.as_slice());
-        let ibytes = bytemuck::cast_slice(CUBE_INDICES.as_slice());
-        let vertex_buffer = upload_buffer(
-            alloc,
-            vbytes,
-            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
-        )?;
-        let index_buffer = upload_buffer(alloc, ibytes, D3D12_RESOURCE_STATE_INDEX_BUFFER)?;
-        let vertex_buffer_view = D3D12_VERTEX_BUFFER_VIEW {
-            BufferLocation: com::gpu_va(&vertex_buffer),
-            SizeInBytes: u32::saturating_from(vbytes.len()),
-            StrideInBytes: 12,
-        };
-        let index_buffer_view = D3D12_INDEX_BUFFER_VIEW {
-            BufferLocation: com::gpu_va(&index_buffer),
-            SizeInBytes: u32::saturating_from(ibytes.len()),
-            Format: DXGI_FORMAT_R16_UINT,
-        };
-
-        // Per-frame view UBO.
-        let view_size = align256(size_of::<DecalView>() as u64);
-        let frames = alloc.frames_in_flight();
-        let mut view_ubo_resources: Vec<PooledBuffer> = Vec::with_capacity(frames);
-        let mut view_ubo_ptrs: Vec<*mut u8> = Vec::with_capacity(frames);
-        for _ in 0..frames {
-            let buf = alloc.alloc_buffer(
-                view_size,
-                D3D12_HEAP_TYPE_UPLOAD,
-                D3D12_RESOURCE_STATE_GENERIC_READ,
-            )?;
-            let mut ptr = std::ptr::null_mut::<std::ffi::c_void>();
-            // SAFETY: the resource is a live CPU-visible buffer, and the out-parameter is a live
-            // local that receives the mapping.
-            unsafe { buf.Map(0, None, Some(&raw mut ptr)) }
-                .map_err(|e| map_hresult(e.code(), "map decal view ubo"))?;
-            view_ubo_ptrs.push(ptr.cast::<u8>());
-            view_ubo_resources.push(buf);
-        }
-
-        // Per-frame per-decal params ring. One CBV is 256-aligned, so size
-        // each slot to align256(sizeof(DecalParams)).
-        let params_stride = align256(size_of::<DecalParams>() as u64);
-        let params_total = params_stride * MAX_DECALS as u64;
-        let mut params_ubo_resources: Vec<PooledBuffer> = Vec::with_capacity(frames);
-        let mut params_ubo_ptrs: Vec<*mut u8> = Vec::with_capacity(frames);
-        for _ in 0..frames {
-            let buf = alloc.alloc_buffer(
-                params_total,
-                D3D12_HEAP_TYPE_UPLOAD,
-                D3D12_RESOURCE_STATE_GENERIC_READ,
-            )?;
-            let mut ptr = std::ptr::null_mut::<std::ffi::c_void>();
-            // SAFETY: the resource is a live CPU-visible buffer, and the out-parameter is a live
-            // local that receives the mapping.
-            unsafe { buf.Map(0, None, Some(&raw mut ptr)) }
-                .map_err(|e| map_hresult(e.code(), "map decal params ubo"))?;
-            params_ubo_ptrs.push(ptr.cast::<u8>());
-            params_ubo_resources.push(buf);
-        }
-
-        Ok(Self {
-            root_sig,
-            pso,
-            vertex_buffer,
-            vertex_buffer_view,
-            index_buffer,
-            index_buffer_view,
-            view_ubo_resources,
-            view_ubo_ptrs,
-            params_ubo_resources,
-            params_ubo_ptrs,
-            params_stride,
-            decal_srv_base_slot,
-            depth_srv_gpu,
-        })
+impl DecalState {
+    // One mapped copy of the table per frame in flight. A copy is read only up
+    // to the frame's `num_decals`, which stays 0 until the frame uploads the
+    // table.
+    pub(in crate::directx) fn new(alloc: &DeviceAllocator, frames: usize) -> RenderResult<Self> {
+        let bytes = size_of::<GpuDecal>() * MAX_DECALS;
+        let copies = (0..frames)
+            .map(|_| {
+                let buffer = alloc.alloc_buffer(
+                    bytes as u64,
+                    D3D12_HEAP_TYPE_UPLOAD,
+                    D3D12_RESOURCE_STATE_GENERIC_READ,
+                )?;
+                let mut ptr = std::ptr::null_mut::<std::ffi::c_void>();
+                // SAFETY: the resource is a live CPU-visible buffer, and the out-parameter is a
+                // live local that receives the mapping.
+                unsafe { buffer.Map(0, None, Some(&raw mut ptr)) }
+                    .map_err(|e| map_hresult(e.code(), "map decal records"))?;
+                Ok(MappedCopy {
+                    buffer,
+                    ptr: ptr.cast(),
+                })
+            })
+            .collect::<RenderResult<Vec<_>>>()?;
+        Ok(Self { copies })
     }
-}
 
-// Helpers for writing the main-depth SRV (so the runtime can rebuild it on
-// resize if a future change adds that path) and the per-decal albedo SRVs.
-
-// Write the main depth resource's SRV. MSAA: `Texture2DMS<float>`;
-// otherwise plain `Texture2D<float>`. Format is the typed view of
-// `R32_TYPELESS` (the depth resource's underlying format): `R32_FLOAT`.
-pub(in crate::directx) fn write_main_depth_srv(
-    device: &ID3D12Device,
-    depth: &ID3D12Resource,
-    srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-    sample_count: u32,
-) {
-    let shape = if sample_count > 1 {
-        SrvShape::Multisampled
-    } else {
-        SrvShape::FLAT
-    };
-    Srv {
-        format: DXGI_FORMAT_R32_FLOAT,
-        shape,
-    }
-    .write(device, Some(depth), srv_cpu);
-}
-
-// Encoder
-
-impl DxContext {
-    // Encode the projected-decal pass between the main resolve and SSR, so decals
-    // are reflected and accumulated like the scene. `vp` is the main pass's
-    // jittered view-projection.
-    pub(in crate::directx) fn encode_decals(
-        &self,
-        cmd: &ID3D12GraphicsCommandList,
-        frame_idx: usize,
-        vp: [[f32; 4]; 4],
-        frustum: &Frustum,
-    ) {
-        let Some(decals) = &self.decal.state else {
+    // Bring `frame`'s copy of `decals` up to date, when a change has left it
+    // behind. The caller has waited on the frame's fence, so the GPU no longer
+    // reads it.
+    pub(in crate::directx) fn upload(&self, decals: &mut DecalSet, frame: usize, textures: u32) {
+        let Some(copy) = self.copies.get(frame) else {
             return;
         };
-        // Frustum-cull first so a frame where every live decal lands
-        // off-screen skips the pass, including the depth-transition
-        // barriers. Peeking answers that without testing any decal twice.
-        let mut visible = self.state.decals.visible(frustum).peekable();
-        if visible.peek().is_none() {
-            return;
-        }
-
-        // Upload this frame's view UBO.
-        let inv_vp = mat4_inverse(vp);
-        let viewport = [
-            self.targets.extent.render_width as f32,
-            self.targets.extent.render_height as f32,
-        ];
-        let view_uni = DecalView {
-            vp,
-            inv_vp,
-            viewport,
-            pre_exposure: self.pre_exposure.value(),
-            _pad: 0.0,
-        };
-        // SAFETY: the destination is the persistent mapping of an UPLOAD-heap constant buffer that
-        // init sized for this payload, and the source is a separate live value, so the ranges
-        // cannot overlap.
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                (&raw const view_uni).cast::<u8>(),
-                decals.view_ubo_ptrs[frame_idx],
-                size_of::<DecalView>(),
-            );
-        }
-        let view_gva = com::gpu_va(&decals.view_ubo_resources[frame_idx]);
-        let params_base_gva = com::gpu_va(&decals.params_ubo_resources[frame_idx]);
-
-        // Main depth is already in a shader-resource state for the fragment's
-        // sample: the graph declares this pass's depth read and the executor emits
-        // the transition ahead of this command list.
-
-        // The scene spine is a graph resource: this pass declares its
-        // read-modify-write, so the executor has already put it in RENDER_TARGET
-        // and the next consumer's barrier takes it back out.
-        let scene_rtv = self.hdr_scene_rtv();
-
-        let w = self.targets.extent.render_width;
-        let h = self.targets.extent.render_height;
-        let vp = D3D12_VIEWPORT {
-            TopLeftX: 0.0,
-            TopLeftY: 0.0,
-            Width: w as f32,
-            Height: h as f32,
-            MinDepth: 0.0,
-            MaxDepth: 1.0,
-        };
-        let scissor = RECT {
-            left: 0,
-            top: 0,
-            right: i32::saturating_from(w),
-            bottom: i32::saturating_from(h),
-        };
-        // SAFETY: the command list is recording, and the executor has put the scene behind
-        // `scene_rtv` in RENDER_TARGET for this pass.
-        unsafe { cmd.OMSetRenderTargets(1, Some(&raw const scene_rtv), false, None) };
-        // SAFETY: the viewport slice is a local that outlives the call.
-        unsafe { cmd.RSSetViewports(&[vp]) };
-        // SAFETY: the scissor slice is a local that outlives the call.
-        unsafe { cmd.RSSetScissorRects(&[scissor]) };
-        // SAFETY: setting the topology only needs a recording command list.
-        unsafe {
-            cmd.IASetPrimitiveTopology(
-                windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
-            );
-        }
-        // SAFETY: the cube vertex buffer is owned by `decals` and outlives the frame.
-        unsafe { cmd.IASetVertexBuffers(0, Some(&[decals.vertex_buffer_view])) };
-        // SAFETY: the cube index buffer is owned by `decals`; the view is read during the call.
-        unsafe { cmd.IASetIndexBuffer(Some(&raw const decals.index_buffer_view)) };
-
-        // SAFETY: the decal PSO is owned by `decals` and outlives the recording.
-        unsafe { cmd.SetPipelineState(&decals.pso) };
-        // SAFETY: the decal root signature is owned by `decals` and matches the PSO above.
-        unsafe { cmd.SetGraphicsRootSignature(&decals.root_sig) };
-        // SAFETY: the descriptor heap is owned by `self.descriptors` and outlives the frame.
-        unsafe { cmd.SetDescriptorHeaps(&[Some(self.descriptors.srv_heap.clone())]) };
-        // SAFETY: `view_gva` addresses this frame's live view constant buffer.
-        unsafe { cmd.SetGraphicsRootConstantBufferView(0, view_gva) };
-        // SAFETY: the depth SRV slot lives in the heap set above, and the depth is already in a
-        // shader-resource state.
-        unsafe { cmd.set_graphics_srv_table(2, decals.depth_srv_gpu) };
-
-        // Base of this pass's per-decal albedo SRVs, written into the heap at
-        // `decal_srv_base_slot + id` by `add_decal`. The heap start is fixed
-        // for the heap's lifetime, so it is resolved out of the draw loop and
-        // each decal's slot is a stride from here.
-        let albedo_base = SrvSlot::at(
-            &self.descriptors.srv_heap,
-            self.descriptors.srv_descriptor_size,
-            decals.decal_srv_base_slot,
-        );
-
-        for decal in visible {
-            // This frame's ring slot keeps what an earlier frame wrote, so a
-            // decal whose record has not changed since is already uploaded.
-            if decal.take_upload(frame_idx) {
-                // SAFETY: each ring slot is `params_stride * MAX_DECALS` bytes, and the scene's
-                // decal set (`DecalSet::new(MAX_DECALS, ..)` in `init::effects::build_decals`)
-                // never hands out an id at or past `MAX_DECALS`, so `id * params_stride` stays
-                // inside this frame's mapping.
-                let dst = unsafe {
-                    decals.params_ubo_ptrs[frame_idx].add(usize::saturating_from(
-                        decal.id as u64 * decals.params_stride,
-                    ))
-                };
-                // SAFETY: the mapping covers an UPLOAD-heap buffer created to hold this payload,
-                // and the source is a separate allocation, so the ranges cannot overlap.
-                unsafe {
-                    std::ptr::copy_nonoverlapping(
-                        std::ptr::from_ref::<DecalParams>(decal.params).cast::<u8>(),
-                        dst,
-                        size_of::<DecalParams>(),
-                    );
-                }
-            }
-            let params_gva = params_base_gva + decal.id as u64 * decals.params_stride;
-            let albedo_srv_gpu = albedo_base.offset(decal.id, self.descriptors.srv_descriptor_size);
-            // SAFETY: `params_gva` stays inside this frame's params ring, since the scene's
-            // decal set, built with `MAX_DECALS` slots, caps ids below `MAX_DECALS`.
-            unsafe { cmd.SetGraphicsRootConstantBufferView(1, params_gva) };
-            // SAFETY: `bind_decal_texture` (or `build_decals`, for an authored decal) wrote
-            // this decal's albedo SRV at its slot in the bound heap.
-            unsafe { cmd.set_graphics_srv_table(3, albedo_srv_gpu) };
-            // SAFETY: the cube buffers, pipeline and every root argument the draw reads are bound.
-            unsafe { cmd.DrawIndexedInstanced(36, 1, 0, 0, 0) };
-            self.inc_draw_calls(1);
-        }
-    }
-}
-
-// The runtime decals' pass (`RenderBackend::add_decal` / `remove_decal`).
-impl DecalPass for DxContext {
-    fn ensure_decal_pass(&mut self) -> RenderResult<()> {
-        if self.decal.state.is_none() {
-            return Err(RenderError::Other(
-                "add_decal: decal pipeline unavailable".to_string(),
-            ));
-        }
-        Ok(())
-    }
-
-    // Write the SRV for the chosen texture into slot `id`'s heap slot; the
-    // encoder reads it next frame. A slot reused from a prior tombstone just
-    // has its old descriptor overwritten.
-    fn bind_decal_texture(&mut self, id: usize, texture_slot: usize) {
-        debug_assert!(
-            id < MAX_DECALS,
-            "decal id {id} is past the {MAX_DECALS} reserved albedo SRVs"
-        );
-        let tex_idx = texture_slot.min(self.scene.textures.len().saturating_sub(1));
-        if let Some(srv_cpu) = self.decal_albedo_srv(id) {
-            write_texture_srv(&self.hw.device, &self.scene.textures[tex_idx], srv_cpu);
-        }
-    }
-}
-
-impl DxContext {
-    // CPU handle of decal slot `id`'s albedo SRV, when the pass exists.
-    fn decal_albedo_srv(&self, id: usize) -> Option<D3D12_CPU_DESCRIPTOR_HANDLE> {
-        let state = self.decal.state.as_ref()?;
-        // SAFETY: a property query on a live descriptor heap; it only reads.
-        let base = unsafe {
-            self.descriptors
-                .srv_heap
-                .GetCPUDescriptorHandleForHeapStart()
-        };
-        Some(D3D12_CPU_DESCRIPTOR_HANDLE {
-            ptr: base.ptr + (state.decal_srv_base_slot + id) * self.descriptors.srv_descriptor_size,
-        })
-    }
-
-    // Whether any live decal samples texture-pool `slot`. Decal SRVs are
-    // single-copy, so a swap of such a slot must drain first.
-    pub(in crate::directx) fn decal_samples_slot(&self, slot: usize) -> bool {
-        self.decal.state.is_some()
-            && self
-                .state
-                .decals
-                .ids_sampling(slot, self.scene.textures.len())
-                .next()
-                .is_some()
-    }
-
-    // Re-point every decal albedo SRV that samples pool `slot` at its
-    // swapped-in texture. Only legal under a device drain.
-    pub(in crate::directx) fn rewrite_decal_albedo_slot(&self, slot: usize) {
-        let resource = &self.scene.textures[slot];
-        for id in self
-            .state
-            .decals
-            .ids_sampling(slot, self.scene.textures.len())
-        {
-            if let Some(srv_cpu) = self.decal_albedo_srv(id) {
-                write_texture_srv(&self.hw.device, resource, srv_cpu);
+        if let Some(rows) = decals.take_upload(frame, textures) {
+            let bytes = size_of_val(rows).min(size_of::<GpuDecal>() * MAX_DECALS);
+            // SAFETY: the copy holds `MAX_DECALS` records and stays mapped for the
+            // buffer's lifetime, and `bytes` is clamped to that length.
+            unsafe {
+                std::ptr::copy_nonoverlapping(rows.as_ptr().cast::<u8>(), copy.ptr, bytes);
             }
         }
+    }
+
+    // The GPU address of `frame`'s copy, for a root SRV.
+    pub(in crate::directx) fn gpu_va(&self, frame: usize) -> u64 {
+        com::gpu_va(&self.copies[frame].buffer)
     }
 }

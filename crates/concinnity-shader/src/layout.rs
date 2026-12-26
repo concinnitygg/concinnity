@@ -135,7 +135,7 @@ fn collect(
 }
 
 // dxc names a SPIR-V struct after the HLSL type it wraps: a
-// `ConstantBuffer<DecalView>` becomes `type.ConstantBuffer.DecalView` and a
+// `ConstantBuffer<FogParams>` becomes `type.ConstantBuffer.FogParams` and a
 // `StructuredBuffer<Particle>` a `type.StructuredBuffer.Particle` whose one
 // member is the record. A caller comparing a `#[repr(C)]` mirror names the
 // struct the shader declares, so the wrapper spelling is peeled off.
@@ -156,8 +156,8 @@ mod tests {
     #[test]
     fn a_wrapper_spelling_reduces_to_the_declared_struct() {
         assert_eq!(
-            shader_name(Some("type.ConstantBuffer.DecalView".into())),
-            "DecalView"
+            shader_name(Some("type.ConstantBuffer.FogParams".into())),
+            "FogParams"
         );
         assert_eq!(
             shader_name(Some("type.StructuredBuffer.Particle".into())),

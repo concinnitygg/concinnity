@@ -1,6 +1,6 @@
 //! Post and world effects: the temporal upscaler, the fixed descriptor slots of
 //! the live-toggleable passes, TAA and the screen-space passes sharing the
-//! unified G-buffer, and the decal, fog, particle, auto-exposure, raymarch,
+//! unified G-buffer, and the decal table, fog, particle, auto-exposure, raymarch,
 //! planar reflection and transparent resources.
 
 use concinnity_engine::components::GlassPanel;
@@ -11,7 +11,7 @@ use concinnity_engine::gfx::render_types::DrawObject;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::backend::init::SdfVolumeSource;
 use concinnity_engine::render::config::ResolvedGraphics;
-use concinnity_engine::render::decal::{DecalRecord, DecalSet};
+use concinnity_engine::render::decal::{DecalRecord, DecalSet, MAX_DECALS};
 use concinnity_engine::render::environment::volumetric_fog::FogSettings;
 use concinnity_engine::render::planar_reflection::PlanarReflectors;
 use concinnity_engine::render::post::device::PostExtent;
@@ -291,9 +291,6 @@ pub(super) fn build_gbuffer(
     Ok(gbuffer)
 }
 
-// Projected decals: pipeline + unit-cube buffers + per-frame uniform rings.
-// Always built so runtime `add_decal` works from a world that started with
-// none; pre-authored decals get their albedo SRV written here.
 // The simulated oceans, whose arrays every water draw binds.
 pub(super) fn build_water_sim(
     gpu: &InitGpu<'_>,
@@ -318,61 +315,20 @@ pub(super) fn build_water_sim(
     .map(Some)
 }
 
+// The decal table, seeded by the authored decals, and its per-frame GPU copies.
 pub(super) fn build_decals(
     gpu: &InitGpu<'_>,
-    descriptors: &Descriptors,
-    targets: &Targets,
-    scene: &SceneAssets,
-    decals: Vec<DecalRecord>,
+    decals: &[DecalRecord],
 ) -> RenderResult<(DecalState, DecalSet)> {
     let hw = gpu.hw;
-    let decal_srv_base_slot = descriptors.layout.decal_srv_base_slot;
-    let decals_state = Some(crate::directx::decal::DecalResources::new(
-        &hw.alloc,
-        &gpu.pipeline_env(targets.hdr.msaa_samples),
-        decal_srv_base_slot,
-        targets.main_depth_srv_gpu,
-        gpu.hot_reload,
-    )?);
-    // Pre-authored decals: write each one's albedo SRV into its reserved
-    // heap slot. Runtime adds via `DxContext::add_decal` follow the same
-    // pattern.
-    if decals.len() > crate::directx::decal::MAX_DECALS {
-        return Err(RenderError::Other(format!(
-            "decals: {} authored decals exceed MAX_DECALS ({})",
-            decals.len(),
-            crate::directx::decal::MAX_DECALS
-        )));
-    }
-    let last_tex = scene.textures.len().saturating_sub(1);
-    for (i, rec) in decals.iter().enumerate() {
-        let tex_idx = rec.texture_slot.min(last_tex);
-        write_texture_srv(
-            &hw.device,
-            &scene.textures[tex_idx],
-            descriptors.slot_cpu(decal_srv_base_slot + i),
-        );
-    }
-    // The slot table the decal pass draws from. Each authored decal takes
-    // the slot whose albedo SRV was just written above, in the same order.
-    let mut decal_set = DecalSet::new(crate::directx::decal::MAX_DECALS, hw.frames());
-    for record in decals {
-        decal_set.insert(record).map_err(|_| {
-            RenderError::Other("decals: authored decals exceed MAX_DECALS".to_string())
-        })?;
-    }
-    Ok((
-        DecalState {
-            state: decals_state,
-        },
-        decal_set,
-    ))
+    let mut decal_set = DecalSet::new(MAX_DECALS, hw.frames());
+    decal_set.seed(decals);
+    Ok((DecalState::new(&hw.alloc, hw.frames())?, decal_set))
 }
 
 // Volumetric fog: pipeline + per-frame uniform ring. Built only when the world
 // declared a `VolumetricFog`; the encoder simply skips the pass when
-// `settings` is `None`. The fog pass shares the main-depth SRV the decal pass
-// binds.
+// `settings` is `None`. The fog pass binds the shared main-depth SRV.
 pub(super) fn build_fog(
     gpu: &InitGpu<'_>,
     descriptors: &Descriptors,
@@ -472,7 +428,7 @@ pub(super) fn build_atmosphere(
         }),
         uav_gpu: core::array::from_fn(|i| descriptors.slot_gpu(uav(i))),
         irradiance_srv_cpu: scene.env_map.irradiance.srv_cpu,
-        depth_srv_gpu: descriptors.slot_gpu(layout.decal_depth_srv_slot),
+        depth_srv_gpu: descriptors.slot_gpu(layout.main_depth_srv_slot),
     };
     let sky_cube = SkyCube::new(
         &gpu.hw.device,

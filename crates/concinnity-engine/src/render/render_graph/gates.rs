@@ -155,8 +155,6 @@ pub struct FrameFacts {
     pub late_particles: bool,
     /// Fog is built and contributes.
     pub fog: bool,
-    /// Decals exist and the decal pipeline is built.
-    pub decals: bool,
     /// A water surface or glass panel is visible.
     pub visible_surfaces: bool,
     /// A see-through mesh is visible and its pipelines are built.
@@ -181,7 +179,7 @@ pub struct FrameFacts {
     pub grass: bool,
     /// Grass casts into the cascades this frame.
     pub grass_casts: bool,
-    /// Local lights or probes are clustered.
+    /// Local lights, probes or decals are clustered.
     pub clustered: bool,
     /// A prop reflection probe rides this frame and its capture is built.
     pub prop_probe: bool,

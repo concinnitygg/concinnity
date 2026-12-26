@@ -1,6 +1,7 @@
 use super::light::{
-    CLUSTER_GRID_X, CLUSTER_GRID_Y, CLUSTER_GRID_Z, CLUSTER_LIGHT_LIST_STRIDE,
-    CLUSTER_PROBE_MASK_WORDS, MAX_CLUSTERED_PROBES, MAX_LIGHTS_PER_CLUSTER,
+    CLUSTER_DECAL_MASK_WORDS, CLUSTER_GRID_X, CLUSTER_GRID_Y, CLUSTER_GRID_Z,
+    CLUSTER_LIGHT_LIST_STRIDE, CLUSTER_PROBE_MASK_WORDS, MAX_CLUSTERED_PROBES,
+    MAX_LIGHTS_PER_CLUSTER,
 };
 use super::post::DEPTH_VIEW_UNLIMITED_SPAN;
 use super::*;
@@ -223,7 +224,7 @@ fn plain_composite_params_show_the_scene_as_it_is() {
 // spelling does.
 #[test]
 fn cluster_params_layout_matches_shaders() {
-    assert_eq!(size_of::<ClusterParams>(), 128);
+    assert_eq!(size_of::<ClusterParams>(), 144);
     assert_eq!(offset_of!(ClusterParams, inv_view_proj), 0);
     assert_eq!(offset_of!(ClusterParams, cam_pos), 64);
     assert_eq!(offset_of!(ClusterParams, z_near), 76);
@@ -237,6 +238,7 @@ fn cluster_params_layout_matches_shaders() {
     assert_eq!(offset_of!(ClusterParams, screen_h), 116);
     assert_eq!(offset_of!(ClusterParams, use_clusters), 120);
     assert_eq!(offset_of!(ClusterParams, num_probes), 124);
+    assert_eq!(offset_of!(ClusterParams, num_decals), 128);
 }
 
 #[test]
@@ -254,7 +256,7 @@ fn cluster_params_for_camera_fills_every_field() {
         width: 1920,
         height: 1080,
     };
-    let p = ClusterParams::for_camera(&camera, 7, 3);
+    let p = ClusterParams::for_camera(&camera, 7, 3, 5);
     assert_eq!(
         p.inv_view_proj,
         crate::transform::mat4_inverse(crate::transform::mat4_mul(
@@ -271,12 +273,15 @@ fn cluster_params_for_camera_fills_every_field() {
         (CLUSTER_GRID_X, CLUSTER_GRID_Y, CLUSTER_GRID_Z)
     );
     assert_eq!((p.num_lights, p.num_probes, p.use_clusters), (7, 3, 1));
+    assert_eq!(p.num_decals, 5);
     assert_eq!((p.screen_w, p.screen_h), (1920.0, 1080.0));
 
-    let off = ClusterParams::for_camera(&camera, -1, 0);
+    let off = ClusterParams::for_camera(&camera, -1, 0, 0);
     assert_eq!((off.num_lights, off.use_clusters), (0, 0));
-    let probes_only = ClusterParams::for_camera(&camera, 0, 1);
+    let probes_only = ClusterParams::for_camera(&camera, 0, 1, 0);
     assert_eq!((probes_only.num_lights, probes_only.use_clusters), (0, 1));
+    let decals_only = ClusterParams::for_camera(&camera, 0, 0, 2);
+    assert_eq!((decals_only.num_decals, decals_only.use_clusters), (2, 1));
 }
 
 #[test]
@@ -302,9 +307,9 @@ fn cluster_params_with_camera_keeps_the_counts_and_moves_the_grid() {
         height: 540,
         ..main
     };
-    let base = ClusterParams::for_camera(&main, 9, 2);
+    let base = ClusterParams::for_camera(&main, 9, 2, 0);
     let moved = base.with_camera(&other);
-    let direct = ClusterParams::for_camera(&other, 9, 2);
+    let direct = ClusterParams::for_camera(&other, 9, 2, 0);
     assert_eq!(bytemuck::bytes_of(&moved), bytemuck::bytes_of(&direct));
     assert_eq!(
         (moved.num_lights, moved.num_probes, moved.use_clusters),
@@ -323,6 +328,7 @@ fn cluster_list_constants_match_shaders() {
         ("MAX_LIGHTS_PER_CLUSTER", MAX_LIGHTS_PER_CLUSTER),
         ("CLUSTER_PROBE_MASK_WORDS", CLUSTER_PROBE_MASK_WORDS),
         ("MAX_CLUSTERED_PROBES", MAX_CLUSTERED_PROBES),
+        ("CLUSTER_DECAL_MASK_WORDS", CLUSTER_DECAL_MASK_WORDS),
     ] {
         assert_eq!(
             consts::uint(src, name),

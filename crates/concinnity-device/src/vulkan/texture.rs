@@ -875,7 +875,7 @@ pub(super) fn create_depth_image(
             height,
             format: vk::Format::D32_SFLOAT,
             tiling: vk::ImageTiling::OPTIMAL,
-            // SAMPLED so the decal pass can read depth in a fragment shader.
+            // SAMPLED so the passes over the scene can read depth in a fragment shader.
             usage: vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
             mem_props: vk::MemoryPropertyFlags::DEVICE_LOCAL,
             samples,

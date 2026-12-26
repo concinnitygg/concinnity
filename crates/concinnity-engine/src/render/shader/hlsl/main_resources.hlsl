@@ -94,7 +94,7 @@ SamplerState tex_sampler : register(s0, space2);
 [[vk::binding(4, 0)]] StructuredBuffer<GpuLight> local_lights_sb : register(t8);
 [[vk::binding(5, 0)]] StructuredBuffer<GpuObjectData> objects_sb : register(t9);
 [[vk::binding(6, 0)]] ConstantBuffer<ClusterParams> cluster_cb : register(b11);
-// Per-cluster light lists and probe masks the LightCull compute pass writes.
+// Per-cluster light lists, probe masks and decal masks the LightCull compute pass writes.
 [[vk::binding(7, 0)]] StructuredBuffer<uint> cluster_list_sb : register(t12);
 // Spot shadow slice projections, indexed by GpuLight.shadow_index.
 [[vk::binding(8, 0)]] StructuredBuffer<SpotShadowData> spot_shadows_sb : register(t13);
@@ -110,6 +110,9 @@ SamplerState tex_sampler : register(s0, space2);
 // neighbors.
 [[vk::binding(17, 0)]] StructuredBuffer<float> mesh_vertices : register(t23);
 float mesh_float(uint i) { return mesh_vertices[i]; }
+// One record per decal slot, which a cluster's decal mask indexes.
+[[vk::binding(18, 0)]] StructuredBuffer<GpuDecal> decal_records_sb : register(t24);
+#define DECAL_RECORDS decal_records_sb
 
 // The pool's sampler, under the name the other hosts declare it by.
 #define linear_sampler tex_sampler
@@ -132,7 +135,7 @@ ConstantBuffer<ClusterParams> cluster_cb : register(b5);
 Texture2DArray<float> shadow_map : register(t0);
 // Per-scene local lights (point + spot + area) for the forward pass.
 StructuredBuffer<GpuLight> local_lights_sb : register(t1);
-// Per-cluster light lists and probe masks the LightCull compute pass writes.
+// Per-cluster light lists, probe masks and decal masks the LightCull compute pass writes.
 StructuredBuffer<uint> cluster_list_sb : register(t2);
 StructuredBuffer<GpuObjectData> objects_sb : register(t3);
 // The screen-space indirect light (see `screen_indirect_at`).
@@ -163,6 +166,9 @@ StructuredBuffer<float4> canopy_tables_sb : register(t24);
 // its neighbors.
 ByteAddressBuffer mesh_vertices : register(t9);
 float mesh_float(uint i) { return asfloat(mesh_vertices.Load(i * 4u)); }
+// One record per decal slot, which a cluster's decal mask indexes.
+StructuredBuffer<GpuDecal> decal_records_sb : register(t26);
+#define DECAL_RECORDS decal_records_sb
 // Bindless texture pool: [albedo textures..] ++ [normal maps..]. Unbounded so
 // the shader never over-declares the host's per-frame descriptor region.
 Texture2D<float4> tex_pool[] : register(t0, space1);
@@ -191,7 +197,7 @@ SamplerState cube_sampler : register(s2);
 // Per-scene local lights (point + spot + area) for the forward pass.
 [[vk::binding(9, 0)]] StructuredBuffer<GpuLight> local_lights_sb : register(t9);
 [[vk::binding(10, 0)]] ConstantBuffer<ClusterParams> cluster_cb : register(b10);
-// Per-cluster light lists and probe masks the LightCull compute pass writes.
+// Per-cluster light lists, probe masks and decal masks the LightCull compute pass writes.
 [[vk::binding(11, 0)]] StructuredBuffer<uint> cluster_list_sb : register(t11);
 // Spot shadow depth array: one layer per shadow-casting spot.
 [[vk::binding(12, 0)]] Texture2DArray<float> spot_shadow_map : register(t12);
@@ -243,6 +249,12 @@ float mesh_float(uint i) { return mesh_vertices[i]; }
 [[vk::binding(23, 0)]] Texture2D<float4> cloud_shadow : register(t23);
 // The far shadow map past the cascades (see `far_shadow`).
 [[vk::binding(24, 0)]] Texture2D<float> far_shadow_map : register(t24);
+#ifndef CN_BACKEND_WEBGPU
+// One record per decal slot, which a cluster's decal mask indexes. The web
+// renderer stamps no decals.
+[[vk::binding(25, 0)]] StructuredBuffer<GpuDecal> decal_records_sb : register(t25);
+#define DECAL_RECORDS decal_records_sb
+#endif
 
 
 #endif // binding model

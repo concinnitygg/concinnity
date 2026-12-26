@@ -55,9 +55,8 @@ pub(super) fn build_targets(gpu: &InitGpu<'_>, inputs: TargetInputs<'_>) -> Rend
     let dsv_descriptor_size = heaps::descriptor_size(&hw.device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
     let main_dsv_cpu = heaps::cpu_handle(&dsv_heap, dsv_descriptor_size, DSV_MAIN_DEPTH_SLOT);
 
-    // Main depth buffer. Allowed as SRV so the projected-decal pass can
-    // sample it to reconstruct world positions; runtime `add_decal`
-    // needs this even when no decals were declared at init.
+    // Main depth buffer. Allowed as SRV so the passes that draw over the
+    // scene can sample it.
     let depth_resource = create_main_depth_texture(
         &hw.device,
         render_w,
@@ -88,12 +87,12 @@ pub(super) fn build_targets(gpu: &InitGpu<'_>, inputs: TargetInputs<'_>) -> Rend
     } else {
         None
     };
-    // RTV for `hdr_resolve`: the projected-decal pass renders into the
-    // resolved scene target, so it needs a render-target view. Sits in
+    // RTV for `hdr_resolve`: the passes that draw over the resolved scene
+    // render into it, so it needs a render-target view. Sits in
     // the RTV heap right after the SSAO RTVs. Only created when MSAA is
     // on (MSAA off uses the existing `hdr_color_rtv`).
     let hdr_resolve_rtv = if let Some(resolve) = &hdr_resolve {
-        let rtv_handle = swapchain.rtv(rtv.decal_resolve_slot);
+        let rtv_handle = swapchain.rtv(rtv.hdr_resolve_slot);
         // SAFETY: the view descriptor and the resource it names are live for the call, and the
         // destination handle addresses a slot this context reserved for the view in a heap it
         // owns.
@@ -119,13 +118,13 @@ pub(super) fn build_targets(gpu: &InitGpu<'_>, inputs: TargetInputs<'_>) -> Rend
         HDR_FORMAT,
     );
 
-    // Main-depth SRV, shared by every depth-sampling decoration pass (decal,
-    // glass, lines) at their own t0. The DSV-only flag was dropped above so
+    // Main-depth SRV, shared by every depth-sampling decoration pass (glass,
+    // lines, fog) at their own t0. The DSV-only flag was dropped above so
     // this is valid.
-    crate::directx::decal::write_main_depth_srv(
+    crate::directx::texture::write_main_depth_srv(
         &hw.device,
         &depth_resource,
-        descriptors.slot_cpu(layout.decal_depth_srv_slot),
+        descriptors.slot_cpu(layout.main_depth_srv_slot),
         msaa_samples,
     );
 
@@ -162,7 +161,7 @@ pub(super) fn build_targets(gpu: &InitGpu<'_>, inputs: TargetInputs<'_>) -> Rend
             resource: depth_resource,
             heap: dsv_heap,
         },
-        main_depth_srv_gpu: descriptors.slot_gpu(layout.decal_depth_srv_slot),
+        main_depth_srv_gpu: descriptors.slot_gpu(layout.main_depth_srv_slot),
         extent: Extents {
             render_width: render_w,
             render_height: render_h,

@@ -186,7 +186,6 @@ fn depth_readers_all_sample_the_post_raymarch_version() {
     // write-after-read against Raymarch and pin the readers ahead of it.
     let mut i = all_off();
     i.raymarch_enabled = true;
-    i.decals_enabled = true;
     i.fog_enabled = true;
     i.lines_enabled = true;
     i.transparent_enabled = true;
@@ -194,12 +193,7 @@ fn depth_readers_all_sample_the_post_raymarch_version() {
     let order: Vec<PassId> = g.passes.iter().map(|p| p.id).collect();
     let pos = |p: PassId| order.iter().position(|x| *x == p).expect("present");
     let depth = resource_of(&g, "hdr_depth");
-    for pass in [
-        PassId::Decals,
-        PassId::Fog,
-        PassId::Lines,
-        PassId::Transparent,
-    ] {
+    for pass in [PassId::Fog, PassId::Lines, PassId::Transparent] {
         let read = g.passes[pos(pass)]
             .reads
             .iter()
@@ -207,7 +201,7 @@ fn depth_readers_all_sample_the_post_raymarch_version() {
             .unwrap_or_else(|| panic!("{pass:?} reads depth"));
         assert_eq!(read.version(), 2, "{pass:?}");
     }
-    assert!(pos(PassId::Raymarch) < pos(PassId::Decals));
+    assert!(pos(PassId::Raymarch) < pos(PassId::Fog));
 }
 
 #[test]
@@ -357,23 +351,23 @@ fn two_pass_shifts_post_chain_head_to_main_late() {
     // AutoExposure + the RMW chain must read MainLate's hdr_resolve (v2),
     // not Main's (v1), so the post stack sees the combined two-pass
     // scene. Main writes v1, MainLate writes v2, AutoExposure reads v2,
-    // Decals bumps to v3.
+    // Fog bumps to v3.
     let mut i = all_off();
     i.bindless_cull_enabled = true;
     i.two_pass_occlusion_enabled = true;
     i.auto_exposure_enabled = true;
-    i.decals_enabled = true;
+    i.fog_enabled = true;
     let g = build_frame_graph(&i).expect("compiles");
     let order: Vec<PassId> = g.passes.iter().map(|p| p.id).collect();
     let pos = |p: PassId| order.iter().position(|x| *x == p).expect("present");
     assert!(pos(PassId::MainLate) < pos(PassId::AutoExposure));
-    assert!(pos(PassId::AutoExposure) < pos(PassId::Decals));
-    // Version walk: MainLate RMWs hdr_resolve to v2, Decals to v3.
+    assert!(pos(PassId::AutoExposure) < pos(PassId::Fog));
+    // Version walk: MainLate RMWs hdr_resolve to v2, Fog to v3.
     let main_late = &g.passes[pos(PassId::MainLate)];
     // hdr_resolve is the last write MainLate declares (depth, color, resolve).
     assert_eq!(main_late.writes.last().unwrap().version(), 2);
-    let decals = &g.passes[pos(PassId::Decals)];
-    assert_eq!(decals.writes[0].version(), 3);
+    let fog = &g.passes[pos(PassId::Fog)];
+    assert_eq!(fog.writes[0].version(), 3);
 }
 
 // The view samples read the pyramid `HizFinal` builds, so they run after it

@@ -919,7 +919,6 @@ impl backend::SdfVolumeShaders for RecordingBackend {}
 impl SettingsTarget for RecordingBackend {}
 impl backend::LightTables for RecordingBackend {}
 impl backend::PlanetReshape for RecordingBackend {}
-impl backend::DecalPass for RecordingBackend {}
 impl backend::EmitterPass for RecordingBackend {}
 impl backend::WorldReload for RecordingBackend {}
 

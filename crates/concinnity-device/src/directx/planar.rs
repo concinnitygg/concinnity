@@ -123,7 +123,7 @@ pub(in crate::directx) struct PlanarReflectionSet {
     planar_group_counts: Vec<ID3D12Resource>,
     n_cull: usize,
 
-    // Per-plane cluster light lists and probe masks, binned over the plane's
+    // Per-plane cluster light lists, probe masks and decal masks, binned over the plane's
     // reflected view right before its face render reads them. Rest in
     // `PIXEL_SHADER_RESOURCE` like the main camera's.
     cluster_lists: Vec<ID3D12Resource>,
@@ -549,19 +549,20 @@ impl DxContext {
                     size_of::<ViewUniforms>(),
                 );
             }
-            // Bin the frame's lights and probes over this plane's reflected
+            // Bin the frame's lights, probes and decals over this plane's reflected
             // view, as `LightCull` does for the main camera's.
             let cluster_params = mirror.cluster_params(
                 &frame,
                 &params.plan.cluster,
                 self.state.lights.cluster_reach(),
                 self.state.probes.records(),
+                &self.state.decals,
             );
             clustered[slot] = cluster_params.use_clusters != 0;
             // SAFETY: the ring entry is `MIRROR_CBV_SIZE` bytes, so `MIRROR_CLUSTER_OFFSET`
             // stays inside it.
             let cluster_dst = unsafe { set.view_ptrs[ring].add(MIRROR_CLUSTER_OFFSET) };
-            // SAFETY: `ClusterParams` (128) fits past `MIRROR_CLUSTER_OFFSET`; the entry is this
+            // SAFETY: `ClusterParams` (144) fits past `MIRROR_CLUSTER_OFFSET`; the entry is this
             // frame's own, as for the view above.
             unsafe {
                 std::ptr::copy_nonoverlapping(

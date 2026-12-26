@@ -480,7 +480,7 @@ pub(in crate::directx) struct GraphFrameParams<'a> {
     // stable for the graph since `taa.frame` ticks only after Composite.
     pub scene_srv: SrvSlot,
     // Off-screen scene render resolution. Every scene pass (Shadow, Main,
-    // SSAO, SSR, Velocity, Fog, Raymarch, Decals, Particles) rasterizes at
+    // SSAO, SSR, Velocity, Fog, Raymarch, Particles) rasterizes at
     // this size, and the sub-pixel jitter is converted to NDC against it.
     // Equals `output_*` when temporal upscaling is off.
     pub width: u32,
@@ -753,8 +753,8 @@ impl DxContext {
                 frame_idx,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
             ),
-            // Per-cluster light lists and probe masks: the dispatch flips them to UAV and
-            // back, so they rest sampled. One buffer, not per-frame.
+            // Per-cluster light lists, probe masks and decal masks: the dispatch flips
+            // them to UAV and back, so they rest sampled. One buffer, not per-frame.
             "cluster_lists" => Some((&self.light_cull.cluster_buffer, SAMPLED)),
             "ao_output" => self
                 .targets
@@ -940,7 +940,7 @@ impl DxContext {
                 }
             }
             PassId::LightCull => {
-                // Bins lights and probes per cluster; emitted only while either is live, and
+                // Bins lights, probes and decals per cluster; emitted only while one is live, and
                 // ordered before Main by `cluster_lists`.
                 self.encode_light_cull(
                     cmd,
@@ -994,14 +994,6 @@ impl DxContext {
                     },
                     params.frame.world_hidden,
                     grass_frame,
-                );
-            }
-            PassId::Decals => {
-                self.encode_decals(
-                    cmd,
-                    params.frame_idx,
-                    params.plan.camera.vp,
-                    &params.plan.camera.frustum,
                 );
             }
             PassId::Lines => {

@@ -75,7 +75,8 @@ impl LightBins {
         }
     }
 
-    /// Every cluster's light list, then every cluster's probe mask.
+    /// Every cluster's light list, then every cluster's probe mask. The decal
+    /// masks after them are never written here.
     pub(super) fn lists(&self) -> &wgpu::Buffer {
         &self.lists
     }
@@ -133,7 +134,7 @@ mod tests {
             height: 16,
         };
         let count = i32::try_from(at.len()).expect("a few lights");
-        let params = ClusterParams::for_camera(&camera, count, 0);
+        let params = ClusterParams::for_camera(&camera, count, 0, 0);
         assert_eq!(params.use_clusters, 1);
         let init = wgpu::util::DeviceExt::create_buffer_init;
         let params = init(

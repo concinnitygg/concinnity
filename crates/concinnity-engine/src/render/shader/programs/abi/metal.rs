@@ -6,7 +6,6 @@ use super::atmosphere::metal as atmosphere;
 use super::clouds::metal as clouds;
 use super::composite::metal as composite;
 use super::cull::metal as cull;
-use super::decal::metal as decal;
 use super::exposure::metal as exposure;
 use super::fog::metal as fog;
 use super::gbuffer_sky::metal as gbuffer_sky;
@@ -47,6 +46,7 @@ const MAIN_BINDLESS_SLOTS: &[MetalBinding] = &[
     main::CLUSTER_LIST.binding(),
     main::SPOT_SHADOWS.binding(),
     main::AREA_LIGHTS.binding(),
+    main::DECAL_RECORDS.binding(),
 ];
 
 // The far-field canopy's block and view tables, read by the canopy variant.
@@ -796,7 +796,7 @@ pub const METAL_ENTRY_ABI: &[MetalAbi] = &[
     // The HLSL families. Their Metal indices come from the `register()`
     // annotations in the source rather than from declaration order, so these
     // rows check the generated binding table against the slots the bloom, text,
-    // decal and particle encoders write.
+    // and particle encoders write.
     MetalAbi {
         program: &shared::BLOOM_PREFILTER,
         slots: &[&[
@@ -824,22 +824,6 @@ pub const METAL_ENTRY_ABI: &[MetalAbi] = &[
     MetalAbi {
         program: &shared::TEXT_FRAG,
         slots: &[&[text::ATLAS.binding(), text::ATLAS_SAMPLER.binding()]],
-        argument_ids: &[],
-    },
-    MetalAbi {
-        program: &shared::DECAL_VERT,
-        slots: &[&[decal::VIEW.binding(), decal::PARAMS.binding()]],
-        argument_ids: &[],
-    },
-    MetalAbi {
-        program: &shared::DECAL_FRAG,
-        slots: &[&[
-            decal::VIEW.binding(),
-            decal::PARAMS.binding(),
-            decal::SCENE_DEPTH.binding(),
-            decal::DECAL_TEX.binding(),
-            decal::DECAL_TEX_SAMPLER.binding(),
-        ]],
         argument_ids: &[],
     },
     MetalAbi {
@@ -1195,6 +1179,7 @@ pub const METAL_ENTRY_ABI: &[MetalAbi] = &[
             light_cull::LIGHTS.binding(),
             light_cull::CLUSTER_LIST.binding(),
             light_cull::PROBE_RECORDS.binding(),
+            light_cull::DECAL_RECORDS.binding(),
         ]],
         argument_ids: &[],
     },

@@ -132,7 +132,7 @@ pub(super) fn add_late_gbuffer(
     }
 }
 
-// The post-Main `hdr_resolve` chain, Raymarch, Decals, Fog, ParticlesDraw,
+// The post-Main `hdr_resolve` chain, Raymarch, Fog, ParticlesDraw,
 // each writing a new version. AutoExposure's WAR read pins it before Raymarch.
 // Raymarch also bumps the depth version, which later decorations sample.
 pub(super) fn add_decorations(
@@ -157,7 +157,7 @@ pub(super) fn add_decorations(
     // SSGI reads the lit scene (its bounce-radiance source) into its own
     // accumulation, which the next frame's resolve hands Main. Slots right
     // after Raymarch so it can bounce raymarched surfaces too, and before
-    // Decals / Fog / Particles, which are not light a surface reflects.
+    // Fog / Particles, which are not light a surface reflects.
     if inputs.ssgi_enabled {
         let mut ssgi = b.add_pass(PassId::Ssgi, PassKind::Render);
         ssgi.read_texture(h);
@@ -172,13 +172,6 @@ pub(super) fn add_decorations(
             ssgi.read_texture(g.roughness);
             ssgi.read_texture(g.velocity);
         }
-    }
-    if inputs.decals_enabled {
-        // Projected decals reconstruct each pixel's world position from the
-        // scene depth, so the pass samples depth while blend-writing color.
-        let mut decals = b.add_pass(PassId::Decals, PassKind::Render);
-        decals.read_texture(depth_cur);
-        h = decals.write_texture(h);
     }
     if let Some(luts) = front.scene_inputs.atmosphere_luts {
         // The air in front of each surface, under the fog: a volumetric fog is
@@ -402,7 +395,7 @@ pub(super) fn add_reflections_and_transparent(
     let mut trans = b.add_pass(PassId::Transparent, PassKind::Render);
     if resolves {
         // Pin Transparent after the whole post-decoration hdr_resolve chain
-        // (Main → Decals → Fog → ParticlesDraw), which the scene_pre_taa edge
+        // (Main → Fog → ParticlesDraw), which the scene_pre_taa edge
         // below does not imply.
         trans.read_texture(hdr_resolve_cur);
     }

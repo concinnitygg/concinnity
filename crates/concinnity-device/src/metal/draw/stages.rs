@@ -186,7 +186,6 @@ impl MtlContext {
             }),
             particles: self.particle.pass.is_some(),
             fog: self.fog.is_some(),
-            decals: self.decal.pipeline.is_some(),
             lines: self.lines.pipeline.is_some(),
             atmosphere: self.atmosphere.is_some(),
             clouds: self.atmosphere.as_ref().is_some_and(|a| a.clouds.is_some()),
@@ -209,7 +208,6 @@ impl MtlContext {
             emitters: !self.state.particles.is_empty(),
             late_emitters: self.state.particles.draws_after_transparent(),
             fog: self.state.fog.settings().is_some_and(|s| s.contributes()),
-            decals: !self.state.decals.is_empty(),
             visible_surfaces: (self.water.pipelines.is_some()
                 && self.water.surfaces.iter().any(|s| s.visible))
                 || (self.glass.pipelines.is_some() && self.glass.panels.iter().any(|p| p.visible)),
@@ -269,6 +267,7 @@ impl MtlContext {
             upscaler_jitter,
             lights: &self.state.lights,
             probes: self.state.probes.records(),
+            decals: &self.state.decals,
             fog: self.state.fog.settings(),
             pre_exposure: self.pre_exposure,
             adaptation: self.auto_exposure.adaptation.as_ref(),
@@ -412,6 +411,14 @@ impl MtlContext {
         // Probe records for every pass that samples the set, built outside the
         // world-hidden gate since transparent and post passes read them too.
         self.probe.records_buf = Some(self.build_probe_records(ring_slot)?);
+        // The decal table rides the same gate: the light cull and every
+        // clustered pass read it.
+        self.decal.refresh(
+            &self.hw.device,
+            &mut self.state.decals,
+            ring_slot,
+            u32::saturating_from(self.scene.textures.len()),
+        )?;
         // The residency the bindless block's contents need. Refreshed before
         // any pass encodes, and a no-op on a frame whose textures are
         // unchanged, which is every frame between a stream-in or a bake.

@@ -67,7 +67,7 @@ pub(crate) use inputs::GATED_FLAGS;
 //
 // ```text
 // Cull → GBufferPrepass → SsaoBlur → Shadow → ParticlesSim → Main
-//   → AutoExposure → Raymarch → Decals → Fog → ParticlesDraw → SsrResolve
+//   → AutoExposure → Raymarch → Fog → ParticlesDraw → SsrResolve
 //   → Transparent → TaaResolve → Bloom → HizFinal → Composite
 // ```
 //

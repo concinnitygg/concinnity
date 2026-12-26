@@ -48,7 +48,7 @@ pub struct FrameGraphInputs {
     /// appends an `AutoExposure` compute pass that reads the Main pass's
     /// `hdr_resolve_v1` (pre-decoration) and writes the histogram +
     /// readback buffer. The compile pass's WAR step pins `AutoExposure`
-    /// before the first `hdr_resolve` post-Main writer (Decals or Fog or
+    /// before the first `hdr_resolve` post-Main writer (Fog or
     /// `ParticlesDraw`) so `AutoExposure` samples the un-decorated scene.
     pub auto_exposure_enabled: bool,
     /// `true` when `Bloom.intensity > 0.0`. The graph
@@ -86,13 +86,9 @@ pub struct FrameGraphInputs {
     /// draws those emitters from the same pools over the pre-TAA scene.
     pub late_particles_enabled: bool,
     /// `true` when a `VolumetricFog` is in the world. The graph adds a
-    /// `Fog` render pass between Decals and `ParticlesDraw` on the
+    /// `Fog` render pass ahead of `ParticlesDraw` on the
     /// `hdr_resolve` RMW chain.
     pub fog_enabled: bool,
-    /// `true` when at least one `Decal` is in the world AND the decal
-    /// pipeline is built. The graph adds a `Decals` render pass at the
-    /// head of the `hdr_resolve` post-Main RMW chain.
-    pub decals_enabled: bool,
     /// `true` when SSR needs the geometry pre-pass; matches
     /// `self.ssr_settings.is_some()`. One of the three consumer gates that make
     /// the graph emit `GBufferPrepass`; SSR then marches against its
@@ -145,10 +141,10 @@ pub struct FrameGraphInputs {
     pub lines_enabled: bool,
     /// `true` when at least one visible `SdfVolume` is in the world AND
     /// the backend's raymarch pipeline is live. The graph adds a
-    /// `Raymarch` render pass between `AutoExposure` and `Decals` on the
+    /// `Raymarch` render pass after `AutoExposure` on the
     /// `hdr_resolve` RMW chain: it reads the head of the chain (so
     /// `AutoExposure` samples the pre-raymarch scene) and writes the next
-    /// version that Decals then bumps further. The pass also RMWs the
+    /// version that the later writers bump further. The pass also RMWs the
     /// main depth attachment so subsequent passes see raymarched
     /// surfaces' depth, and that read-modify-write is declared, which is
     /// what makes the post-Raymarch depth version the one every later
@@ -164,14 +160,14 @@ pub struct FrameGraphInputs {
     /// rebuilds the Hi-Z pyramid from early depth, `CullLate` re-tests the
     /// objects early cull marked occluded, and `MainLate` redraws the
     /// disoccluded survivors. `MainLate`'s `hdr_resolve` write becomes the head
-    /// of the post chain so `AutoExposure` / Decals / Fog / SSR see the
+    /// of the post chain so `AutoExposure` / Fog / SSR see the
     /// combined two-pass result.
     pub two_pass_occlusion_enabled: bool,
     /// `true` when screen-space global illumination is on
     /// (`IndirectLighting.technique == "ssgi"`); matches
     /// `self.ssgi_settings.is_some()`. The graph inserts an `Ssgi` render
     /// pass reading the lit scene right after `Raymarch` (its bounce-radiance
-    /// source) and before `Decals`. SSGI reuses the SSR pre-pass G-buffer for
+    /// source) and before `Fog`. SSGI reuses the SSR pre-pass G-buffer for
     /// normals + depth, so `ssr_prepass_enabled` is forced on whenever this is
     /// set.
     pub ssgi_enabled: bool,
@@ -208,8 +204,8 @@ pub struct FrameGraphInputs {
     /// an empty visible set so the surviving Main pass is a bare clear; the
     /// opaque overlay then covers it.
     pub world_hidden: bool,
-    /// `true` when the scene has local lights or reflection probes to cluster.
-    /// The graph adds a `LightCull` compute pass before Main that bins both into
+    /// `true` when the scene has local lights, reflection probes or decals to
+    /// cluster. The graph adds a `LightCull` compute pass before Main that bins them into
     /// per-cluster lists, which Main, `SsrResolve`, `RtReflections` and Transparent
     /// read (RAW edges). While false, every reader iterates the whole light and
     /// probe set.
@@ -365,7 +361,6 @@ impl FrameGraphInputs {
             particles_enabled: false,
             late_particles_enabled: false,
             fog_enabled: false,
-            decals_enabled: false,
             ssr_prepass_enabled: false,
             ssao_enabled: false,
             upscale_enabled: false,
@@ -422,7 +417,6 @@ pub(crate) const GATED_FLAGS: &[(&str, FlagSetter)] = &[
         i.late_particles_enabled = true;
     }),
     ("fog", |i| i.fog_enabled = true),
-    ("decals", |i| i.decals_enabled = true),
     ("ssr_prepass", |i| i.ssr_prepass_enabled = true),
     ("ssao", |i| i.ssao_enabled = true),
     ("upscale", |i| i.upscale_enabled = true),

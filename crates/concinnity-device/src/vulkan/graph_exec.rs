@@ -627,7 +627,7 @@ impl VkContext {
                     VkResting::Carried,
                 ))
             }
-            // Per-cluster light lists and probe masks: `LightCull` writes them, the
+            // Per-cluster light lists, probe masks and decal masks: `LightCull` writes them, the
             // main, reflection and transparent fragment shaders read them. One
             // buffer, not per-frame, so it rests rewritten.
             "cluster_lists" => Some((
@@ -723,7 +723,7 @@ impl VkContext {
                 self.encode_skin(rec, params.frame_idx);
             }
             PassId::LightCull => {
-                // Bins lights and probes per cluster; emitted only while either is live, and
+                // Bins lights, probes and decals per cluster; emitted only while one is live, and
                 // ordered before Main by `cluster_lists`.
                 self.encode_light_cull(rec, params.frame_idx);
             }
@@ -813,14 +813,6 @@ impl VkContext {
                     params.frame.text_calls,
                     params.plan.reactive.readable,
                 )?;
-            }
-            PassId::Decals => {
-                self.encode_decals(
-                    rec,
-                    params.frame_idx,
-                    params.plan.camera.vp,
-                    &params.plan.camera.frustum,
-                );
             }
             PassId::Lines => {
                 self.encode_lines(

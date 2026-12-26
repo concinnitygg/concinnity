@@ -11,8 +11,8 @@
 //!     `(scattered, 1 - T)` over the resolved HDR target with the standard
 //!     `over` blend (`final = scene * T + scattered`).
 //!
-//! Runs between the projected-decal pass and the SSR resolve so the fog wraps
-//! the decal-stamped scene and SSR reflects through it; TAA history then
+//! Runs between the main pass and the SSR resolve so the fog wraps the lit
+//! scene and SSR reflects through it; TAA history then
 //! reprojects the integrated fog color and transmittance.
 //!
 //! Mirrors src/metal/fog.rs.
@@ -191,7 +191,7 @@ fn create_fog_froxel_volume(
 // Owned by `DxContext` exactly when the world declared a `VolumetricFog`:
 // the fog pipeline + per-frame uniform rings + the froxel volume + the
 // kernel that populates it. The depth SRV the fog pass reads through t0
-// is shared with the projected-decal pass.
+// is the shared main-depth SRV.
 pub(in crate::directx) struct FogResources {
     pub(in crate::directx) root_sig: ID3D12RootSignature,
     pub(in crate::directx) froxel_root_sig: ID3D12RootSignature,
@@ -246,8 +246,8 @@ pub(in crate::directx) struct FogShaderResourceHandles {
 
 impl FogResources {
     // Build the fog pipelines, uniform rings, froxel volume and kernel when the
-    // world declares `VolumetricFog`. Reuses the main-depth SRV the decal init
-    // always writes.
+    // world declares `VolumetricFog`. Reuses the main-depth SRV the targets
+    // always write.
     pub(in crate::directx) fn new(
         alloc: &DeviceAllocator,
         volume: FogVolumeDescriptors,

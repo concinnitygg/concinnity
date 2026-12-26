@@ -624,10 +624,7 @@ pub(crate) struct MtlContext {
     // the pipeline, built on the first frame that publishes lines. See
     // [`LineState`].
     pub(super) lines: LineState,
-    // Projected-decal feature state: the decal slot table, the pipeline, the
-    // shared unit-cube geometry, and the sampler. See [`DecalState`]. The pipeline / cube buffers / sampler are
-    // built lazily at init (≥1 declared decal) or on the first runtime
-    // `RenderBackend::add_decal`.
+    // The GPU copies of the decal table. See [`DecalState`].
     pub(super) decal: DecalState,
     // The volumetric fog's froxel volume and its pipelines, `None` without a
     // `VolumetricFog`. See [`FogState`].

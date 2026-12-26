@@ -41,7 +41,7 @@ pub(crate) struct SlotTable<T> {
 
 impl<T> SlotTable<T> {
     /// An empty table holding at most `capacity` slots.
-    pub(crate) fn new(capacity: usize) -> Self {
+    pub(crate) const fn new(capacity: usize) -> Self {
         Self {
             slots: Vec::new(),
             free_slots: Vec::new(),

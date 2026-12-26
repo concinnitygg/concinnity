@@ -23,10 +23,10 @@ use crate::input::snapshot::InputSnapshot;
 use crate::render::backend::error::{RenderError, RenderResult};
 use crate::render::backend::init::{BackendInit, ShadowCadence, ShadowParams, SwapchainConfig};
 use crate::render::backend::{
-    BackendProbe, ChunkMesh, CullReadback, DecalPass, DeviceCapabilities, DrawStreaming,
-    EmitterPass, FrameCapture, FrameParams, GeometryBuffers, GeometryRebuild, LightTables,
-    LiveMesh, MeshDraw, PlacedMesh, PlanetReshape, RenderBackend, SdfVolumeShaders, SkinnedDraws,
-    SkinnedFrame, TextureUploads, WindowControl, WorldReload, WorldShaders,
+    BackendProbe, ChunkMesh, CullReadback, DeviceCapabilities, DrawStreaming, EmitterPass,
+    FrameCapture, FrameParams, GeometryBuffers, GeometryRebuild, LightTables, LiveMesh, MeshDraw,
+    PlacedMesh, PlanetReshape, RenderBackend, SdfVolumeShaders, SkinnedDraws, SkinnedFrame,
+    TextureUploads, WindowControl, WorldReload, WorldShaders,
 };
 use crate::render::config::ResolvedGraphics;
 use crate::render::config::apply::{RebuildSet, SettingsTarget};
@@ -888,7 +888,6 @@ impl GeometryBuffers for RecordingBackend {
     }
 }
 impl GeometryRebuild for RecordingBackend {}
-impl DecalPass for RecordingBackend {}
 impl EmitterPass for RecordingBackend {}
 impl SdfVolumeShaders for RecordingBackend {}
 

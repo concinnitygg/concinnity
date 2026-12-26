@@ -51,7 +51,6 @@ use std::sync::Mutex;
 
 use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::context::{HDR_FORMAT, VkContext};
-use super::decal::upload_static_buffer;
 use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::{Blend, Depth, GraphicsPipelineDesc};
 use super::pipeline_env::VkPipelineEnv;
@@ -62,6 +61,7 @@ use super::rendering::{
 };
 use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
+use super::static_buffer::upload_static_buffer;
 use super::texture::{
     GpuImage, GpuUploadContext, ImageSpec, create_hdr_snapshot, create_image, create_image_view,
     upload_color_lut, upload_texture,

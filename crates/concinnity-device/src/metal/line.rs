@@ -6,7 +6,7 @@
 //!
 //! The ribbons arrive already expanded (`gfx::lines::build_vertices`):
 //! world-space quads whose width was sized off each corner's depth, so a line
-//! holds its pixel thickness at any distance. Like the decal pass this one
+//! holds its pixel thickness at any distance. This pass
 //! attaches no depth buffer and instead samples the resolved depth, so an
 //! occluded line fades to `OCCLUDED_ALPHA` rather than being clipped by
 //! hardware.

@@ -43,10 +43,10 @@ mod tests {
     };
     use crate::input::snapshot::InputSnapshot;
     use crate::render::backend::{
-        BackendProbe, CullReadback, DecalPass, DeviceCapabilities, DrawStreaming, EmitterPass,
-        FrameCapture, FrameParams, GeometryBuffers, GeometryRebuild, LightTables, PlanetReshape,
-        RenderBackend, SdfVolumeShaders, SkinnedDraws, SkinnedFrame, TextureUploads, WindowControl,
-        WorldReload, WorldShaders,
+        BackendProbe, CullReadback, DeviceCapabilities, DrawStreaming, EmitterPass, FrameCapture,
+        FrameParams, GeometryBuffers, GeometryRebuild, LightTables, PlanetReshape, RenderBackend,
+        SdfVolumeShaders, SkinnedDraws, SkinnedFrame, TextureUploads, WindowControl, WorldReload,
+        WorldShaders,
     };
     use crate::render::config::apply::SettingsTarget;
     use crate::render::scene_state::{DrawList, GeometryBuffer};
@@ -77,8 +77,6 @@ mod tests {
     struct Hosted {
         scene: SceneState,
         writes: Writes,
-        // Each decal bound to a texture slot, as `(id, texture_slot)`.
-        decal_bindings: Vec<(usize, usize)>,
         // Emitter pools, `(id, true)` created and `(id, false)` destroyed;
         // the next create fails when `fail_emitter` is set.
         emitter_pools: Vec<(usize, bool)>,
@@ -123,7 +121,6 @@ mod tests {
             Self {
                 scene,
                 writes: Writes::default(),
-                decal_bindings: Vec::new(),
                 emitter_pools: Vec::new(),
                 fail_emitter: false,
                 geometry: Vec::new(),
@@ -245,14 +242,6 @@ mod tests {
     impl GeometryRebuild for Hosted {}
     impl PlanetReshape for Hosted {}
     impl SettingsTarget for Hosted {}
-    impl DecalPass for Hosted {
-        fn ensure_decal_pass(&mut self) -> RenderResult<()> {
-            Ok(())
-        }
-        fn bind_decal_texture(&mut self, id: usize, texture_slot: usize) {
-            self.decal_bindings.push((id, texture_slot));
-        }
-    }
     impl EmitterPass for Hosted {
         fn ensure_emitter_pass(&mut self) -> RenderResult<()> {
             Ok(())
@@ -398,18 +387,22 @@ mod tests {
         assert!(b.scene.material_params.take_upload(0).is_some());
     }
 
-    // A runtime decal lands in the scene's set and the backend binds its
-    // albedo; removing it frees the slot.
+    // A runtime decal lands in the scene's set, removing it frees the slot,
+    // and a scene that holds no decals refuses one.
     #[test]
     fn a_runtime_decal_lives_in_the_scenes_set() {
         let mut b = Hosted::new();
-        b.scene.decals = crate::render::decal::DecalSet::new(1, 1);
         let record = crate::render::decal::DecalRecord {
             model: MOVED,
             inv_model: MOVED,
             texture_slot: 4,
             tint: [1.0; 4],
         };
+        assert!(matches!(
+            b.add_decal(record),
+            Err(crate::render::backend::error::RenderError::Unsupported { op: "add_decal" })
+        ));
+        b.scene.decals = crate::render::decal::DecalSet::new(1, 1);
         let id = b.add_decal(record).unwrap();
         assert!(!b.scene.decals.is_empty());
         let full = b.add_decal(record).unwrap_err();
@@ -417,7 +410,6 @@ mod tests {
         b.remove_decal(id).unwrap();
         assert!(b.scene.decals.is_empty());
         assert!(b.remove_decal(id).is_err());
-        assert_eq!(b.decal_bindings, [(id, 4)]);
     }
 
     // A runtime emitter lands in the scene's particle system and the backend

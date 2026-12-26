@@ -356,7 +356,6 @@ mod tests {
     // history: the scene's decals here, and what the device holds itself.
     #[test]
     fn a_rebased_frame_carries_the_content_across_a_history_reset() {
-        use crate::gfx::frustum::{Frustum, Plane};
         use crate::render::decal::{DecalRecord, DecalSet, decal_model_matrix, invert_decal_model};
 
         let mut device = Recorder::new(false);
@@ -382,19 +381,10 @@ mod tests {
             device.steps,
             [Step::Prepare, Step::Rebase, Step::Reset, Step::Begin]
         );
-        let plane = |normal| Plane { normal, d: 1.0e6 };
-        let everywhere = Frustum {
-            planes: [
-                plane([1.0, 0.0, 0.0]),
-                plane([-1.0, 0.0, 0.0]),
-                plane([0.0, 1.0, 0.0]),
-                plane([0.0, -1.0, 0.0]),
-                plane([0.0, 0.0, 1.0]),
-                plane([0.0, 0.0, -1.0]),
-            ],
-        };
-        let moved = device.scene.decals.visible(&everywhere).next().unwrap();
-        assert_eq!(moved.record.model[3][0], 15.0);
+        // The box's far corner sat 10.5 along X and now sits 15.5.
+        let reach = device.scene.decals.reach_from([0.0; 3]);
+        let expected = (15.5f32 * 15.5 + 0.5).sqrt();
+        assert!((reach - expected).abs() < 1e-3, "{reach}");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Per-frame encoder for the raymarched SDF volume pass on D3D12. Runs at
-//! `PassId::Raymarch`, between `AutoExposure` and `Decals` on the
+//! `PassId::Raymarch`, between `AutoExposure` and `Fog` on the
 //! `hdr_resolve` RMW chain. Each `SdfVolume` rasterizes one face set of
 //! its world-space bounding box and runs the single-source `raymarch.hlsl`
 //! fragment that sphere-traces the SDF inside the box, with the same
@@ -21,7 +21,7 @@
 //!   * Color attachment = `hdr_resolve` (LOAD, opaque write). Depth
 //!     attachment = the main depth buffer in `DEPTH_WRITE`: the fragment
 //!     writes hit depth as conservative depth so downstream passes
-//!     (decals, fog, SSR, TAA, ...) see the raymarched surface.
+//!     (fog, SSR, TAA, ...) see the raymarched surface.
 //!
 //! Every `SdfVolume` builds here from its one distance-field payload, the same
 //! payload the other backends consume. `try_new` returns `Ok(None)` only when the
@@ -256,7 +256,7 @@ fn create_raymarch_pso(
 ) -> RenderResult<ID3D12PipelineState> {
     let input_layout = main_input_layout();
     // Depth-tested against the main depth, writing hit depth as conservative depth
-    // for decals, fog and SSR, into the MSAA `hdr_color`.
+    // for fog and SSR, into the MSAA `hdr_color`.
     GraphicsPso::new(root_sig, vs, ps)
         .input_layout(&input_layout)
         .target(HDR_FORMAT, Blend::Opaque)
@@ -340,7 +340,7 @@ fn create_raymarch_volumetric_pso(
     };
 
     // Early-z against the bbox far face, but no depth write: the
-    // medium doesn't occlude itself or update SSR/decal depth.
+    // medium doesn't occlude itself or update the depth SSR reads.
     let depth_stencil = Depth::read_only().raw();
 
     let mut rtv_formats = [DXGI_FORMAT_UNKNOWN; 8];

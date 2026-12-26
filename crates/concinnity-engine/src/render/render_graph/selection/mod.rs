@@ -222,7 +222,6 @@ impl PassDecisions {
             particles_enabled: asked(PassId::ParticlesSim),
             late_particles_enabled: asked(PassId::ParticlesLateDraw),
             fog_enabled: asked(PassId::Fog),
-            decals_enabled: asked(PassId::Decals),
             ssr_prepass_enabled: inputs.screen_space_read(),
             ssao_enabled: asked(PassId::SsaoBlur),
             upscale_enabled: asked(PassId::Upscale),

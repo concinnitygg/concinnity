@@ -353,7 +353,7 @@ pub(in crate::directx) struct TransparentResources {
     scene_copy: ID3D12Resource,
     scene_copy_srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
     scene_copy_srv_gpu: SrvSlot,
-    // Main-depth SRV (shared with the decal pass); bound at t1 for the manual
+    // The shared main-depth SRV; bound at t1 for the manual
     // occlusion test.
     depth_srv_gpu: SrvSlot,
 
@@ -448,7 +448,7 @@ unsafe impl Sync for TransparentResources {}
 //   [7] table   planar reflection resolve SRV (per record)
 //   [8] root SRV   reflection-probe records
 //   [9] root CBV   ClusterParams (the main camera's cluster grid)
-//   [10] root SRV   per-cluster light lists and probe masks
+//   [10] root SRV   per-cluster light lists, probe masks and decal masks
 //   [11] table   the cascaded shadow map and the sky irradiance cube
 //   [12] root CBV   ShadowUniforms
 //   [13] table   the simulated oceans' displacement and slope arrays,
@@ -621,7 +621,7 @@ fn transparent_pso(
 //                      `GlassReflectionWindows` per pass)
 //   [17] root SRV   reflection-probe records
 //   [18] root CBV   ClusterParams (the main camera's cluster grid)
-//   [19] root SRV   per-cluster light lists and probe masks
+//   [19] root SRV   per-cluster light lists, probe masks and decal masks
 //   [20] table   the cascaded shadow map and the sky irradiance cube
 //   [21] root CBV   ShadowUniforms
 //   [22] table   the simulated oceans' displacement and slope arrays,

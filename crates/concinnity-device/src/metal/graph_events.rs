@@ -186,7 +186,6 @@ mod tests {
         i.auto_exposure_enabled = true;
         i.particles_enabled = true;
         i.fog_enabled = true;
-        i.decals_enabled = true;
         i.taa_enabled = true;
         i.velocity_enabled = true;
         build_frame_graph(&i).expect("the loaded graph compiles")

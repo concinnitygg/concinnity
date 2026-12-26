@@ -1,11 +1,11 @@
 // One row per render graph pass: what it needs and what it reads.
 
 use super::need::Fact::{
-    Atmosphere, AutoExposure, Bloom, Clouds, Clustered, Cull, Decals, Disocclusion,
-    FarShadowRedraw, Fog, GBuffer, Grass, GrassCasts, Hiz, LateParticles, Lines, Particles,
-    PlanarMirrors, PrepassRead, PropProbe, ReactiveTarget, RtNode, RtTrace, Shadow,
-    ShadowReceivers, SpotShadows, Ssao, Ssgi, SsgiResolve, SsrResolve, Taa, Transparent, TwoPass,
-    Upscaler, UpscalerReadsReactive, ViewSamples, Volumes, WaterSim,
+    Atmosphere, AutoExposure, Bloom, Clouds, Clustered, Cull, Disocclusion, FarShadowRedraw, Fog,
+    GBuffer, Grass, GrassCasts, Hiz, LateParticles, Lines, Particles, PlanarMirrors, PrepassRead,
+    PropProbe, ReactiveTarget, RtNode, RtTrace, Shadow, ShadowReceivers, SpotShadows, Ssao, Ssgi,
+    SsgiResolve, SsrResolve, Taa, Transparent, TwoPass, Upscaler, UpscalerReadsReactive,
+    ViewSamples, Volumes, WaterSim,
 };
 use super::need::Need::{self, Has, Lacks, Relevant, SceneView, ShadedView, Show};
 use crate::gfx::view_modes::ShowFlags;
@@ -140,7 +140,6 @@ pub(super) const PASS_TABLE: [PassRow; PASS_COUNT] = [
         ],
         &[],
     ),
-    world(PassId::Decals, &[Has(Decals), ShadedView], &[]),
     world(PassId::FogFroxel, &[Has(Fog), FOG, ShadedView], &[]),
     world(PassId::Fog, &[Has(Fog), FOG, ShadedView], &[]),
     world(PassId::Lines, &[Has(Lines), LINES], &[]),

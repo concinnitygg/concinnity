@@ -36,7 +36,6 @@ pub(super) fn frame_graph_inputs(gates: &FeatureGates, facts: &FrameFacts) -> Fr
         particles_enabled: facts.particles,
         late_particles_enabled: facts.late_particles,
         fog_enabled: facts.fog,
-        decals_enabled: facts.decals,
         ssr_prepass_enabled: gates.ssr || gates.ssgi || gates.ssgi_resolve || gates.rt_pass,
         ssao_enabled: gates.ssao,
         upscale_enabled: facts.upscaler,
@@ -124,7 +123,6 @@ pub(super) fn apply_view(
         out.ssgi_resolve_enabled = false;
         out.bloom_enabled = false;
         out.fog_enabled = false;
-        out.decals_enabled = false;
         out.taa_enabled = false;
         out.upscale_enabled = false;
         out.velocity_enabled = false;

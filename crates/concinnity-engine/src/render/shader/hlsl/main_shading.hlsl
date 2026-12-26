@@ -24,6 +24,8 @@
 //   cluster_at / probe_cluster_mask /
 //   probe_mask_all                            the cluster grid's lookups
 //                                             (probe_common.hlsl)
+//   DECAL_RECORDS                             the decal records, where the
+//                                             binding stamps decals
 //   ltc_matrix_sample / ltc_magnitude_sample  the area-light lookup tables
 
 {DEPTH_CONVENTION}
@@ -372,6 +374,55 @@ static const float CAPTURE_DETAIL_FOOTPRINT = 2.0;
 
 {GROUND_SURFACE}
 
+// ---- Decals ----
+
+#ifdef DECAL_RECORDS
+
+// What the decals binned into cluster `cid` stamp onto a surface at
+// `world_pos`, whose screen-space derivatives are `pos_dx` / `pos_dy`: in rgb
+// their colors, blended in slot order and weighted by their coverage, and in a
+// the share of the surface's own color they leave. A decal covers the points
+// inside its box, fading toward the box's top and bottom faces, and projects
+// its image along the box's Y axis.
+float4 decals_at(uint cid, float3 world_pos, float3 pos_dx, float3 pos_dy)
+{
+    float4 stamp = float4(0.0, 0.0, 0.0, 1.0);
+    uint base = cluster_decal_mask_base(CLUSTER.grid_x * CLUSTER.grid_y * CLUSTER.grid_z, cid);
+    uint words = cluster_decal_mask_words(CLUSTER.num_decals);
+    for (uint w = 0u; w < words; w++)
+    {
+        uint bits = CLUSTER_LIST[base + w];
+        while (bits != 0u)
+        {
+            uint i = w * 32u + firstbitlow(bits);
+            bits &= bits - 1u;
+            GpuDecal decal = DECAL_RECORDS[i];
+            float3 local = decal_box_point(decal, world_pos);
+            float3 ab = abs(local);
+            if (any(ab > 0.5))
+            {
+                continue;
+            }
+            float fade = saturate(1.0 - ab.y * 2.0);
+            // UV on the box's X-Z plane, V = 0 at the top. The gradients come
+            // from the surface position, which is continuous where the box
+            // test is not.
+            float2 uv = float2(local.x + 0.5, 0.5 - local.z);
+            float2 uv_dx = float2(dot(decal.world_to_box[0].xyz, pos_dx),
+                                  -dot(decal.world_to_box[2].xyz, pos_dx));
+            float2 uv_dy = float2(dot(decal.world_to_box[0].xyz, pos_dy),
+                                  -dot(decal.world_to_box[2].xyz, pos_dy));
+            float4 tex = pool_sample_grad(decal.texture_index, uv, uv_dx, uv_dy);
+            float cover = saturate(tex.a * decal.tint.a * fade * fade);
+            stamp.rgb = lerp(stamp.rgb, tex.rgb * decal.tint.rgb, cover);
+            stamp.a *= 1.0 - cover;
+        }
+    }
+    return stamp;
+}
+
+#endif
+
 // ---- The shading model ----
 
 // The forward shading model. `od` is the object record the GPU-driven pass
@@ -405,7 +456,9 @@ float4 shade_surface(VertexOut v, GpuObjectData od)
     // program the band is a constant 0 and the grass code folds away.
     float3 V_far = cam_pos - v.world_pos;
     float far_dist = length(V_far);
-    float footprint = max(length(ddx(v.world_pos)), length(ddy(v.world_pos)));
+    float3 pos_dx = ddx(v.world_pos);
+    float3 pos_dy = ddy(v.world_pos);
+    float footprint = max(length(pos_dx), length(pos_dy));
     CanopyShade canopy = (CanopyShade)0;
     float3 ground_normal = v.normal;
     // A planet's ground takes its covers' look where their rules hold: how
@@ -479,6 +532,26 @@ float4 shade_surface(VertexOut v, GpuObjectData od)
 #else
     const float far_w = 0.0;
     canopy.ground_sky = 1.0;
+#endif
+
+    // The fragment's froxel cluster on the main camera's grid, which its
+    // decals, local lights and probes are binned into. Planar / probe
+    // re-renders without a grid of their own bind use_clusters = 0.
+    uint cid = 0u;
+    if (CLUSTER.use_clusters != 0u)
+    {
+        cid = cluster_at(v.position.xy / float2(CLUSTER.screen_w, CLUSTER.screen_h), v.view_depth);
+    }
+
+#ifdef DECAL_RECORDS
+    // Decals replace the surface's base color, and cover what it emits, ahead
+    // of the lighting: a decal is lit and shadowed as its surface is.
+    if (CLUSTER.use_clusters != 0u && CLUSTER.num_decals != 0u)
+    {
+        float4 stamp = decals_at(cid, v.world_pos, pos_dx, pos_dy);
+        albedo = albedo * stamp.a + stamp.rgb;
+        emissive *= stamp.a;
+    }
 #endif
 
     // Unlit view mode: the surface's base color, no lighting.
@@ -601,17 +674,14 @@ float4 shade_surface(VertexOut v, GpuObjectData od)
         }
     }
 
-    // Clustered light and probe lookup: when clustering is active (the main
-    // camera), map this fragment to its froxel cluster and shade only that
-    // cluster's binned lights and probes. Planar / probe re-renders bind
-    // use_clusters = 0 (their viewpoint differs from the grid the main camera
-    // binned) and fall back to iterating every local light and probe.
+    // Clustered light and probe lookup: when clustering is active, shade only
+    // the fragment's cluster's binned lights and probes; otherwise fall back
+    // to iterating every local light and probe.
     uint cluster_base = 0u;
     int  local_count;
     ProbeMask probes;
     if (CLUSTER.use_clusters != 0u)
     {
-        uint cid = cluster_at(screen_xy / float2(CLUSTER.screen_w, CLUSTER.screen_h), v.view_depth);
         cluster_base = cid * CLUSTER_LIGHT_LIST_STRIDE;
         local_count = int(CLUSTER_LIST[cluster_base]);
         probes = probe_cluster_mask(cid);

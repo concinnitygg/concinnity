@@ -41,7 +41,7 @@ pub(in crate::vulkan) const SCREEN_INDIRECT_BINDING: u32 = 6;
 pub(in crate::vulkan) const PROBE_SET_UBO_BINDING: u32 = 7;
 pub(in crate::vulkan) const PROBE_CUBES_BINDING: u32 = 8;
 pub(in crate::vulkan) const LOCAL_LIGHT_SSBO_BINDING: u32 = 9;
-// The clustered-lighting grid params and the per-cluster light and probe lists
+// The clustered-lighting grid params and the per-cluster light, probe and decal lists
 // the `LightCull` pass writes.
 pub(in crate::vulkan) const CLUSTER_PARAMS_UBO_BINDING: u32 = 10;
 pub(in crate::vulkan) const CLUSTER_LIST_SSBO_BINDING: u32 = 11;
@@ -68,10 +68,12 @@ pub(in crate::vulkan) const CANOPY_TABLES_SSBO_BINDING: u32 = 22;
 pub(in crate::vulkan) const CLOUD_SHADOW_BINDING: u32 = 23;
 // The far shadow map past the cascades.
 pub(in crate::vulkan) const FAR_SHADOW_MAP_BINDING: u32 = 24;
+// The decal table the clustered passes stamp from.
+pub(in crate::vulkan) const DECAL_RECORDS_SSBO_BINDING: u32 = 25;
 
 // Every binding of global set 0, each count 1. The layout, the per-stage budget
 // and every pool that allocates the set are built from this table.
-pub(in crate::vulkan) fn global_set() -> [Binding; 25] {
+pub(in crate::vulkan) fn global_set() -> [Binding; 26] {
     use vk::DescriptorType as T;
     let fs = vk::ShaderStageFlags::FRAGMENT;
     let vs_fs = vk::ShaderStageFlags::VERTEX | fs;
@@ -104,6 +106,7 @@ pub(in crate::vulkan) fn global_set() -> [Binding; 25] {
         (CANOPY_TABLES_SSBO_BINDING, T::STORAGE_BUFFER, cs_fs),
         (CLOUD_SHADOW_BINDING, T::SAMPLED_IMAGE, fs),
         (FAR_SHADOW_MAP_BINDING, T::SAMPLED_IMAGE, fs),
+        (DECAL_RECORDS_SSBO_BINDING, T::STORAGE_BUFFER, fs),
     ]
 }
 
@@ -337,6 +340,7 @@ mod tests {
                 (22, T::STORAGE_BUFFER, cs_fs),
                 (23, T::SAMPLED_IMAGE, fs),
                 (24, T::SAMPLED_IMAGE, fs),
+                (25, T::STORAGE_BUFFER, fs),
             ]
         );
     }
@@ -349,14 +353,14 @@ mod tests {
             .sum()
     }
 
-    // One global set needs six uniform buffers, six storage buffers, ten
+    // One global set needs six uniform buffers, seven storage buffers, ten
     // images and three samplers; `n` sets need `n` times that.
     #[test]
     fn pool_sizes_scale_the_table_by_the_set_count() {
         use vk::DescriptorType as T;
         let sizes = PoolSizes::default().sets(&global_set(), 3).build();
         assert_eq!(count_of(&sizes, T::UNIFORM_BUFFER), 18);
-        assert_eq!(count_of(&sizes, T::STORAGE_BUFFER), 18);
+        assert_eq!(count_of(&sizes, T::STORAGE_BUFFER), 21);
         assert_eq!(count_of(&sizes, T::SAMPLED_IMAGE), 30);
         assert_eq!(count_of(&sizes, T::SAMPLER), 9);
         assert_eq!(sizes.len(), 4, "one entry per type");

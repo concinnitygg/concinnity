@@ -1,6 +1,6 @@
 //! Post and world effects: the temporal upscaler, the screen-space passes
 //! sharing the unified G-buffer, TAA and the scene-input rewiring, and the
-//! decal, fog, raymarch, planar reflection, transparent and auto-exposure
+//! fog, raymarch, planar reflection, transparent and auto-exposure
 //! resources.
 
 use ash::vk;
@@ -13,8 +13,8 @@ use concinnity_engine::render::planar_reflection::PlanarReflectors;
 use super::ray_tracing::RtResources;
 use super::{Features, InitGpu};
 use crate::vulkan::context::{
-    AutoExposureState, CompositeState, CullState, DecalState, Descriptors, FogState, Geometry,
-    SceneAssets, Targets,
+    AutoExposureState, CompositeState, CullState, Descriptors, FogState, Geometry, SceneAssets,
+    Targets,
 };
 use crate::vulkan::global_set::GlobalBindings;
 use crate::vulkan::pipeline_env::VkPipelineEnv;
@@ -320,7 +320,6 @@ pub(super) struct WorldEffectInputs<'a> {
 }
 
 pub(super) struct WorldEffects {
-    pub(super) decal: DecalState,
     pub(super) fog: FogState,
     pub(super) raymarch: Option<RaymarchResources>,
     pub(super) planar_reflection: Option<PlanarReflectionSet>,
@@ -363,32 +362,12 @@ pub(super) fn build_world_effects(
     } = *bindings;
     let (render_extent, msaa_samples) = (targets.render_extent, targets.msaa_samples);
     let pipeline_env = VkPipelineEnv::new(device, msaa_samples);
-    // Pipeline + per-frame uniforms + per-decal albedo sets are always
-    // built so runtime `add_decal` works from a world that started
-    // with none. The encoder simply skips when every slot is `None`
-    // or every live decal culls.
     let depth_views: Vec<vk::ImageView> = targets.depth_images.iter().map(|img| img.view).collect();
     let hdr_resolve_views: Vec<vk::ImageView> = targets
         .hdr_resolve_images
         .iter()
         .map(|img| img.view)
         .collect();
-    let decals_state = Some(crate::vulkan::decal::DecalResources::new(
-        crate::vulkan::decal::DecalDeviceContext {
-            alloc,
-            device,
-            command_pool,
-            queue: graphics_queue,
-        },
-        crate::vulkan::decal::DecalPassTargets {
-            depth_views: &depth_views,
-            sampler: scene.linear_sampler.handle(),
-        },
-        frames,
-        &pipeline_env,
-        hot_reload,
-    )?);
-
     // Volumetric fog: pipeline + per-frame uniform ring. Built only
     // when the world declared a `VolumetricFog`; the encoder skips the
     // pass when the scene's fog settings are `None`.
@@ -618,9 +597,6 @@ pub(super) fn build_world_effects(
         (None, None)
     };
     Ok(WorldEffects {
-        decal: DecalState {
-            resources: decals_state,
-        },
         fog: FogState {
             resources: fog_resources,
         },

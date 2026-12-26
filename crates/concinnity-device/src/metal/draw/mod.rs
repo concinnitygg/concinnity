@@ -5,9 +5,9 @@
 //!   main.rs      main HDR pass, GPU-driven bindless geometry
 //!   composite.rs ACES tonemap + FXAA composite + text overlay
 //!
-//! Other passes (SSAO, SSR pre + resolve, decals, fog, velocity, TAA, bloom,
+//! Other passes (SSAO, SSR pre + resolve, fog, velocity, TAA, bloom,
 //! auto-exposure) live in their own files at the `metal/` level alongside
-//! `decal.rs`, `fog.rs`, `post.rs`, etc., and are invoked through the
+//! `fog.rs`, `post.rs`, etc., and are invoked through the
 //! `self.encode_*` methods defined there.
 #![deny(unsafe_op_in_unsafe_fn)]
 

@@ -6,7 +6,6 @@ use super::atmosphere::dx as atmosphere;
 use super::clouds::dx as clouds;
 use super::composite::dx as composite;
 use super::cull::dx as cull;
-use super::decal::dx as decal;
 use super::exposure::dx as exposure;
 use super::fog::dx as fog;
 use super::gbuffer_sky::dx as gbuffer_sky;
@@ -54,6 +53,7 @@ const MAIN_BINDLESS_REGISTERS: &[DxBinding] = &[
     main::LTC_MATRIX.binding(),
     main::LTC_MAGNITUDE.binding(),
     main::MATERIAL_PARAMS.binding(),
+    main::DECAL_RECORDS.binding(),
     main::CLOUD_SHADOW.binding(),
     main::FAR_SHADOW_MAP.binding(),
     main::CANOPY.binding(),
@@ -935,6 +935,7 @@ pub const DXIL_ENTRY_ABI: &[DxilAbi] = &[
             light_cull::LIGHTS.binding(),
             light_cull::CLUSTER_LIST.binding(),
             light_cull::PROBE_RECORDS.binding(),
+            light_cull::DECAL_RECORDS.binding(),
         ],
     },
     DxilAbi {
@@ -985,7 +986,7 @@ pub const DXIL_ENTRY_ABI: &[DxilAbi] = &[
             particle::simulate::FRAME_ROWS.binding(),
         ],
     },
-    // Particles, decals, lines and text, listed so an edit cannot move a
+    // Particles, lines and text, listed so an edit cannot move a
     // register the root signature binds without failing the build.
     DxilAbi {
         program: &shared::PARTICLE_VERT,
@@ -1017,20 +1018,6 @@ pub const DXIL_ENTRY_ABI: &[DxilAbi] = &[
             particle::draw::ALBEDO.binding(),
             particle::draw::ALBEDO_SAMPLER.binding(),
             particle::draw::SCENE_DEPTH.binding(),
-        ],
-    },
-    DxilAbi {
-        program: &shared::DECAL_VERT,
-        registers: &[decal::VIEW.binding(), decal::PARAMS.binding()],
-    },
-    DxilAbi {
-        program: &shared::DECAL_FRAG,
-        registers: &[
-            decal::VIEW.binding(),
-            decal::PARAMS.binding(),
-            decal::SCENE_DEPTH.binding(),
-            decal::DECAL_TEX.binding(),
-            decal::DECAL_TEX_SAMPLER.binding(),
         ],
     },
     DxilAbi {

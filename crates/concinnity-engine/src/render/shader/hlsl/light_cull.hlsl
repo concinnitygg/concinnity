@@ -1,19 +1,19 @@
 // Clustered binning compute kernel. One thread per froxel cluster: builds the
 // cluster's world-space AABB from its screen tile + exponential depth slice,
-// tests every local light's bounding sphere and every reflection probe's
-// influence box and capture point against it, and writes the surviving
-// lights' indices and the probes' masks into the per-cluster lists the forward,
-// SSR and transparent passes read.
+// tests every local light's bounding sphere, every reflection probe's
+// influence box and capture point and every decal's box against it, and writes
+// the surviving lights' indices and the probes' and decals' masks into the
+// per-cluster lists the forward, SSR and transparent passes read.
 //
-// Single source for every backend. Vulkan binds set 0 bindings 0-3; Metal puts
-// the four on buffer(0..3) and DirectX on b0 / t0 / u0 / t1, which is why the
+// Single source for every backend. Vulkan binds set 0 bindings 0-4; Metal puts
+// the five on buffer(0..4) and DirectX on b0 / t0 / u0 / t1 / t2, which is why the
 // registers take a `CN_BACKEND_DIRECTX` branch: Metal has one buffer index
 // space where D3D has three, so a `t0` and a `u0` that never collide on DXIL
 // would both land on buffer(0). Everywhere else the register number is the Metal index
 // (see concinnity-shader's `metal_bindings`).
 //
-// Layouts must match render_types.rs: ClusterParams (128 B), GpuLight (64 B)
-// and ProbeUniforms (64 B).
+// Layouts must match render_types.rs: ClusterParams (144 B), GpuLight (64 B),
+// ProbeUniforms (64 B) and GpuDecal (80 B).
 
 {CLUSTER_TYPES}
 
@@ -26,18 +26,24 @@
 #define LIGHTS_REGISTER t0
 #define CLUSTER_LIST_REGISTER u0
 #define PROBE_RECORDS_REGISTER t1
+#define DECAL_RECORDS_REGISTER t2
 #else
-// Metal has one buffer namespace, so the three structured buffers have to clear
+// Metal has one buffer namespace, so the four structured buffers have to clear
 // the params at buffer(0) and each other.
 #define LIGHTS_REGISTER t1
 #define CLUSTER_LIST_REGISTER u2
 #define PROBE_RECORDS_REGISTER t3
+#define DECAL_RECORDS_REGISTER t4
 #endif
 
 [[vk::binding(0, 0)]] ConstantBuffer<ClusterParams> cluster : register(b0);
 [[vk::binding(1, 0)]] StructuredBuffer<GpuLight> lights : register(LIGHTS_REGISTER);
 [[vk::binding(2, 0)]] RWStructuredBuffer<uint> cluster_list : register(CLUSTER_LIST_REGISTER);
 [[vk::binding(3, 0)]] StructuredBuffer<ProbeUniforms> probe_records : register(PROBE_RECORDS_REGISTER);
+// WebGPU draws no decals, so its kernel bins none.
+#ifndef CN_BACKEND_WEBGPU
+[[vk::binding(4, 0)]] StructuredBuffer<GpuDecal> decal_records : register(DECAL_RECORDS_REGISTER);
+#endif
 
 // Direction of the camera ray through a screen-NDC point.
 float3 cluster_corner_ray(float2 ndc)
@@ -161,4 +167,33 @@ void light_cull_kernel(uint3 tid : SV_DispatchThreadID)
         cluster_list[pbase + w] = influence;
         cluster_list[pbase + CLUSTER_PROBE_MASK_WORDS + w] = nearest;
     }
+
+#ifndef CN_BACKEND_WEBGPU
+    // Decal boxes against the same widened AABB, in each decal's box space: the
+    // AABB's center there, grown by its half-extents along the box's axes.
+    float3 center = 0.5 * (probe_min + probe_max);
+    float3 half_size = 0.5 * (probe_max - probe_min);
+    uint decals = min(cluster.num_decals, CLUSTER_DECAL_MASK_WORDS * 32u);
+    uint dbase = cluster_decal_mask_base(cluster_count, cid);
+    uint decal_words = cluster_decal_mask_words(decals);
+    for (uint dw = 0u; dw < decal_words; ++dw)
+    {
+        uint reached = 0u;
+        uint first = dw * 32u;
+        uint last = min(first + 32u, decals);
+        for (uint dj = first; dj < last; ++dj)
+        {
+            GpuDecal decal = decal_records[dj];
+            float3 at = abs(decal_box_point(decal, center));
+            float3 grow = float3(dot(abs(decal.world_to_box[0].xyz), half_size),
+                                 dot(abs(decal.world_to_box[1].xyz), half_size),
+                                 dot(abs(decal.world_to_box[2].xyz), half_size));
+            if (all(at <= 0.5 + grow))
+            {
+                reached |= 1u << (dj - first);
+            }
+        }
+        cluster_list[dbase + dw] = reached;
+    }
+#endif
 }

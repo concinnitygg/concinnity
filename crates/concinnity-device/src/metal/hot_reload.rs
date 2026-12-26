@@ -27,7 +27,6 @@ use super::auto_exposure::{AutoExposurePipelines, build_auto_exposure_pipelines}
 use super::clouds::CloudPipelines;
 use super::context::MtlContext;
 use super::cull::{CullPipeline, ShadowViewIcb, build_cull_pipeline, build_shadow_cull_pipeline};
-use super::decal::build_decal_pipeline;
 use super::fog::{FogPipelines, FogState, build_fog_pipelines};
 use super::glass::{
     GlassMeshPipelines, GlassPipelines, build_glass_mesh_pipelines, build_glass_pipelines,
@@ -64,7 +63,6 @@ const PIPELINE_SETS: &[&dyn PipelineSet<MtlContext>] = &[
     &SHADOW_RECEIVERS,
     &VIEW_SAMPLES,
     &AUTO_EXPOSURE,
-    &DECAL,
     &FOG,
     &LINES,
     &PARTICLES,
@@ -209,12 +207,6 @@ const AUTO_EXPOSURE: Feature<MtlContext, AutoExposurePipelines, AutoExposurePipe
     state: |c| c.auto_exposure.pipelines.as_ref(),
     pipelines: |c| c.auto_exposure.pipelines.as_mut(),
     build: |env, _, hr| build_auto_exposure_pipelines(&env.device, hr),
-};
-
-const DECAL: Feature<MtlContext, RenderState, RenderState> = Feature {
-    state: |c| c.decal.pipeline.as_ref(),
-    pipelines: |c| c.decal.pipeline.as_mut(),
-    build: |env, _, hr| build_decal_pipeline(&env.device, hr),
 };
 
 const FOG: Feature<MtlContext, FogState, FogPipelines> = Feature {

@@ -345,18 +345,6 @@ impl VkContext {
     // Rebuild the render-resolution targets of the passes that draw into the
     // scene against the rebuilt attachments.
     fn rebuild_scene_pass_targets(&mut self, render_ext: vk::Extent2D) -> RenderResult<()> {
-        // Re-point the decal pass's per-frame depth binding.
-        if let Some(decals) = self.decal.resources.take() {
-            let depth_views: Vec<vk::ImageView> = self
-                .targets
-                .depth_images
-                .iter()
-                .map(|img| img.view)
-                .collect();
-            decals.repoint_depth(&self.hw.device, &depth_views);
-            self.decal.resources = Some(decals);
-        }
-
         // Re-point the line pass's per-frame depth descriptor; only present once
         // a frame published lines and the lazy build ran.
         if let Some(lines) = self.lines.resources.take() {
@@ -371,8 +359,7 @@ impl VkContext {
         }
 
         // Re-point the fog's per-frame depth descriptor at the rebuilt depth
-        // view. Mirrors the decal rebuild; the pipeline, layouts, UBOs, and
-        // sampler all survive.
+        // view; the pipeline, layouts, UBOs, and sampler all survive.
         if let Some(fog) = self.fog.resources.take() {
             let depth_views: Vec<vk::ImageView> = self
                 .targets

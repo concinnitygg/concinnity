@@ -511,7 +511,7 @@ pub(super) fn create_fallback_shadow_array(
 }
 
 // Create the main depth buffer. `shader_readable` keeps it bindable as an SRV
-// for the decal pass's world reconstruction, at a Hi-Z cost.
+// for the passes that rebuild world position from it, at a Hi-Z cost.
 pub(super) fn create_main_depth_texture(
     device: &ID3D12Device,
     width: u32,
@@ -727,9 +727,9 @@ pub(super) fn create_hdr_sampled_target(
     height: u32,
     clear_color: [f32; 4],
 ) -> RenderResult<ID3D12Resource> {
-    // Every such target is a render target too, so the projected-decal pass can
-    // stamp decals onto the resolved scene and a single-sampled planar mirror can
-    // render straight into it.
+    // Every such target is a render target too, so the passes over the resolved
+    // scene can draw into it and a single-sampled planar mirror can render
+    // straight into it.
     create_rt_target_with_clear(device, width, height, HDR_FORMAT, clear_color)
 }
 
@@ -1243,6 +1243,27 @@ pub(super) fn create_fallback_color_lut(
     srv_gpu: SrvSlot,
 ) -> RenderResult<GpuResource> {
     upload_color_lut(alloc, IDENTITY_LUT_SIZE, &IDENTITY_LUT, srv_cpu, srv_gpu)
+}
+
+// Write the main depth resource's SRV. MSAA: `Texture2DMS<float>`;
+// otherwise plain `Texture2D<float>`. Format is the typed view of
+// `R32_TYPELESS` (the depth resource's underlying format): `R32_FLOAT`.
+pub(in crate::directx) fn write_main_depth_srv(
+    device: &ID3D12Device,
+    depth: &ID3D12Resource,
+    srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
+    sample_count: u32,
+) {
+    let shape = if sample_count > 1 {
+        SrvShape::Multisampled
+    } else {
+        SrvShape::FLAT
+    };
+    Srv {
+        format: DXGI_FORMAT_R32_FLOAT,
+        shape,
+    }
+    .write(device, Some(depth), srv_cpu);
 }
 
 #[cfg(test)]

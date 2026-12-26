@@ -17,6 +17,8 @@ pub mod dx {
     pub const CLUSTER_LIST: Register<Uav> = Register::new("cluster_list", 0);
     /// The reflection-probe records it bins.
     pub const PROBE_RECORDS: Register<Srv> = Register::new("probe_records", 1);
+    /// The decal records it bins.
+    pub const DECAL_RECORDS: Register<Srv> = Register::new("decal_records", 2);
 }
 
 /// The Metal slots.
@@ -31,4 +33,6 @@ pub mod metal {
     pub const CLUSTER_LIST: Slot<Buffer> = Slot::new("cluster_list", 2);
     /// The reflection-probe records it bins.
     pub const PROBE_RECORDS: Slot<Buffer> = Slot::new("probe_records", 3);
+    /// The decal records it bins.
+    pub const DECAL_RECORDS: Slot<Buffer> = Slot::new("decal_records", 4);
 }

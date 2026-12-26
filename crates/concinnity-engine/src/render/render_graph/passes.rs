@@ -82,8 +82,6 @@ pass_ids! {
     Main => "main",
     /// Luminance reduction driving auto-exposure.
     AutoExposure => "auto_exposure",
-    /// Projected decals.
-    Decals => "decals",
     /// Volumetric fog composite.
     Fog => "fog",
     /// Particle simulation compute.
@@ -131,9 +129,9 @@ pass_ids! {
     /// `SdfVolume`'s world-space bounding box and runs the user-authored
     /// fragment shader, which sphere-traces a signed distance field
     /// inside the box. Hit fragments write opaque color into
-    /// `hdr_resolve` (RMW between `AutoExposure` and `Decals`) and
+    /// `hdr_resolve` (RMW after `AutoExposure`) and
     /// update the main depth attachment so the raymarched surface
-    /// composites with rasterized geometry naturally: decals, fog,
+    /// composites with rasterized geometry naturally: fog,
     /// SSR-resolve, and TAA all consume the post-Raymarch depth and
     /// color. Gated on `FrameGraphInputs::raymarch_enabled`; when no
     /// `SdfVolume` is in the world the slot is omitted entirely.
@@ -161,7 +159,7 @@ pass_ids! {
     /// disoccluded geometry with the early pass. Instanced + skinned geometry is not
     /// Hi-Z-culled, so it is fully drawn in the early pass and not repeated here.
     /// Becomes the new head of the `hdr_resolve` post-decoration chain (so
-    /// `AutoExposure` / Decals / Fog / SSR see the combined result). Gated on
+    /// `AutoExposure` / Fog / SSR see the combined result). Gated on
     /// `FrameGraphInputs::two_pass_occlusion_enabled`.
     MainLate => "main_late",
     /// Late G-buffer pass for two-pass occlusion. Loads the pre-pass's

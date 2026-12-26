@@ -248,7 +248,7 @@ impl OceanKernels {
             })
             .collect();
         let spectrum_bytes: &[u8] = bytemuck::cast_slice(&texels);
-        let spectrum = super::decal::upload_static_buffer(
+        let spectrum = super::static_buffer::upload_static_buffer(
             gpu.alloc,
             device,
             gpu.command_pool,

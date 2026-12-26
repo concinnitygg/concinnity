@@ -321,8 +321,7 @@ impl DxContext {
         let gbuffer =
             effects::build_gbuffer(&gpu, &targets, &quality_slots, features.gbuffer_enabled)?;
 
-        let (decal, decals) =
-            effects::build_decals(&gpu, &descriptors, &targets, &scene, fx.decals)?;
+        let (decal, decals) = effects::build_decals(&gpu, &fx.decals)?;
         let fog = effects::build_fog(&gpu, &descriptors, &targets, &shadow, fx.fog)?;
         let commands = commands::build_commands(&gpu)?;
         let frame_sync = commands::build_frame_sync(&gpu)?;

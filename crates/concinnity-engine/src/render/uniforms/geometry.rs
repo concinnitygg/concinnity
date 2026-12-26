@@ -1,48 +1,49 @@
-//! The passes that draw their own geometry into the main target: projected
-//! decals, world-space lines, and the GPU particle system.
+//! The decal record the forward pass reads, and the passes that draw their own
+//! geometry into the main target: world-space lines and the GPU particle
+//! system.
 
 use super::daylight::DaylightBlock;
-use crate::gfx::render_types::LightUniforms;
+use crate::gfx::render_types::{LightUniforms, albedo_pool_index};
+use crate::render::decal::DecalRecord;
 use crate::render::light::lights::glint_sun;
 
-/// Per-frame view inputs to the projected-decal pass. Matches `DecalView` in
-/// `shaders/decal.hlsl`. 144 bytes.
-#[derive(Copy, Clone, bytemuck::NoUninit)]
+/// One decal as the binning kernel and the forward pass read it. Matches
+/// `GpuDecal` in `shaders/cluster_types.hlsl`. 80 bytes.
+#[derive(Copy, Clone, Debug, PartialEq, bytemuck::NoUninit)]
 #[repr(C)]
-pub struct DecalView {
-    /// View-projection matrix used by the main pass (jittered when TAA is on).
-    pub vp: [[f32; 4]; 4],
-    /// Inverse of `vp`. The fragment shader uses it to reconstruct world space
-    /// from the depth attachment at each pixel.
-    pub inv_vp: [[f32; 4]; 4],
-    /// HDR target dimensions in pixels: drives the screen->NDC conversion.
-    pub viewport: [f32; 2],
-    /// The scale the HDR chain is written at; the stamped color is multiplied
-    /// by it.
-    pub pre_exposure: f32,
-    /// Padding so the field layout matches the shader-side struct.
-    pub _pad: f32,
-}
-
-/// Per-decal uniforms uploaded before each draw. Matches `DecalParams` in
-/// `shaders/decal.hlsl`. 160 bytes (two float4x4s, a float4 tint, four scalars).
-#[derive(Copy, Clone, bytemuck::NoUninit)]
-#[repr(C)]
-pub struct DecalParams {
-    /// Model matrix, column-major.
-    pub model: [[f32; 4]; 4],
-    /// Inverse model matrix, column-major.
-    pub inv_model: [[f32; 4]; 4],
+pub struct GpuDecal {
+    /// World -> box: the three rows of the decal's affine inverse model, each
+    /// a `float4` the shader dots with the homogeneous world position.
+    pub world_to_box: [[f32; 4]; 3],
     /// Linear RGBA tint multiplied into the sampled image.
     pub tint: [f32; 4],
-    /// Exponent of the edge fade curve.
-    pub fade_pow: f32,
-    /// Padding so the field layout matches the shader-side struct.
-    pub _pad0: f32,
-    /// Padding so the field layout matches the shader-side struct.
-    pub _pad1: f32,
-    /// Padding so the field layout matches the shader-side struct.
-    pub _pad2: f32,
+    /// The decal image's index in the texture pool.
+    pub texture_index: u32,
+    /// Pads the record to a 16-byte multiple.
+    pub _pad: [u32; 3],
+}
+
+impl GpuDecal {
+    /// The record of a slot with no live decal: it maps every point outside
+    /// the unit box, so it is binned into no cluster and stamps nothing.
+    pub const NONE: Self = Self {
+        world_to_box: [[0.0, 0.0, 0.0, 2.0]; 3],
+        tint: [0.0; 4],
+        texture_index: 0,
+        _pad: [0; 3],
+    };
+
+    /// `record`'s GPU form, its image resolved against a pool of
+    /// `texture_count` textures.
+    pub fn new(record: &DecalRecord, texture_count: u32) -> Self {
+        let m = record.inv_model;
+        Self {
+            world_to_box: core::array::from_fn(|row| [m[0][row], m[1][row], m[2][row], m[3][row]]),
+            tint: record.tint,
+            texture_index: albedo_pool_index(record.texture_slot, texture_count),
+            _pad: [0; 3],
+        }
+    }
 }
 
 /// Per-frame view inputs to the line pass. Matches `LineView` in
@@ -194,15 +195,45 @@ mod view_layout_tests {
     use super::*;
     use core::mem::{offset_of, size_of};
 
-    // Two float4x4s, then the viewport and the pre-exposure in one lane.
+    // Three float4 rows, the tint, then the texture index in a padded lane.
     #[test]
-    fn decal_view_layout_matches_the_shader() {
-        assert_eq!(size_of::<DecalView>(), 144);
-        assert_eq!(offset_of!(DecalView, vp), 0);
-        assert_eq!(offset_of!(DecalView, inv_vp), 64);
-        assert_eq!(offset_of!(DecalView, viewport), 128);
-        assert_eq!(offset_of!(DecalView, pre_exposure), 136);
-        assert_eq!(offset_of!(DecalView, _pad), 140);
+    fn gpu_decal_layout_matches_the_shader() {
+        assert_eq!(size_of::<GpuDecal>(), 80);
+        assert_eq!(offset_of!(GpuDecal, world_to_box), 0);
+        assert_eq!(offset_of!(GpuDecal, tint), 48);
+        assert_eq!(offset_of!(GpuDecal, texture_index), 64);
+    }
+
+    // The rows are the inverse model's, so a point of the box lands on its
+    // local coordinates, and the empty record maps every point outside it.
+    #[test]
+    fn gpu_decal_rows_map_world_points_into_the_box() {
+        use crate::render::decal::{decal_model_matrix, invert_decal_model};
+        let model = decal_model_matrix([4.0, 1.0, -2.0], [20.0, 50.0, -10.0], [2.0, 1.0, 3.0]);
+        let record = DecalRecord {
+            model,
+            inv_model: invert_decal_model(model).unwrap(),
+            texture_slot: 1,
+            tint: [1.0; 4],
+        };
+        let local = [0.25, -0.5, 0.4];
+        let world: [f32; 3] = core::array::from_fn(|i| {
+            model[0][i] * local[0] + model[1][i] * local[1] + model[2][i] * local[2] + model[3][i]
+        });
+        let apply = |d: &GpuDecal| -> [f32; 3] {
+            core::array::from_fn(|r| {
+                let row = d.world_to_box[r];
+                row[0] * world[0] + row[1] * world[1] + row[2] * world[2] + row[3]
+            })
+        };
+        let decal = GpuDecal::new(&record, 4);
+        let back = apply(&decal);
+        assert!(
+            (0..3).all(|i| (back[i] - local[i]).abs() < 1e-4),
+            "{back:?}"
+        );
+        assert_eq!(decal.texture_index, 1);
+        assert!(apply(&GpuDecal::NONE).iter().all(|c| c.abs() > 0.5));
     }
 
     #[test]

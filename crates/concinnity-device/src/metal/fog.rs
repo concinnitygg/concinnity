@@ -1,6 +1,5 @@
 //! Per-frame encoder for the volumetric-fog pass. Runs after the main HDR
-//! pass (and after the decal pass, so fog sits on top of decals just like it
-//! does for any other resolved scene color) and before SSR / TAA, so the
+//! pass and before SSR / TAA, so the
 //! reflections and history reproject through the integrated fog color and
 //! transmittance.
 //!

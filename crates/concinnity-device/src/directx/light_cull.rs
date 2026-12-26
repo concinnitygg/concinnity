@@ -1,9 +1,11 @@
 //! Clustered binning compute pass. Once per frame, before the Main pass, bins
 //! the scene's local lights (the `GpuLight` buffer the forward pass reads) into
-//! per-cluster light lists and the reflection probes' influence boxes into
-//! per-cluster probe masks, over a screen-tiled, exponential-depth froxel grid.
-//! The forward, SSR and transparent passes then shade from only a fragment's
-//! cluster's lights and blend only its cluster's probes. Mirrors
+//! per-cluster light lists, the reflection probes' influence boxes into
+//! per-cluster probe masks and the decals' boxes into per-cluster decal masks,
+//! over a screen-tiled, exponential-depth froxel grid. The forward, SSR and
+//! transparent passes then shade from only a fragment's cluster's lights and
+//! blend only its cluster's probes, and the forward pass stamps only its
+//! cluster's decals. Mirrors
 //! `src/metal/light_cull.rs`.
 
 use concinnity_core::math::SaturatingFrom;
@@ -30,7 +32,8 @@ const CLUSTER_SLOT_CLUSTERED: u64 = 0;
 const CLUSTER_SLOT_UNCLUSTERED: u64 = 1;
 
 // A light-cluster grid: the `ClusterParams` CBV a fragment places itself in the
-// grid with and the per-cluster light lists and probe masks binned for it.
+// grid with and the per-cluster light lists, probe masks and decal masks binned
+// for it.
 #[derive(Clone, Copy)]
 pub(in crate::directx) struct ClusterGrid<'a> {
     pub params_gva: u64,
@@ -39,12 +42,14 @@ pub(in crate::directx) struct ClusterGrid<'a> {
 
 // Clustered lighting: the binning pipeline, the per-cluster lists, and the
 // per-frame `ClusterParams`. Always built, since the forward shaders bind the
-// buffers unconditionally; the kernel runs only with a light or probe to bin.
+// buffers unconditionally; the kernel runs only with a light, probe or decal to
+// bin.
 pub(in crate::directx) struct LightCullState {
     pub root_sig: ID3D12RootSignature,
     pub pso: ID3D12PipelineState,
-    // Per-cluster light lists and probe masks: CLUSTER_LIST_LEN u32, every cluster's
-    // light list and then every cluster's probe mask (see `cluster_types.hlsl`).
+    // Per-cluster light lists, probe masks and decal masks: CLUSTER_LIST_LEN u32,
+    // every cluster's light list, then every cluster's probe masks, then every
+    // cluster's decal mask (see `cluster_types.hlsl`).
     // Rests in `PIXEL_SHADER_RESOURCE`; the dispatch flips it to UAV and back.
     pub cluster_buffer: ID3D12Resource,
     // Per-frame `ClusterParams` upload buffers, two 256-byte slots each.
@@ -65,7 +70,7 @@ impl LightCullState {
 
 // Root signature for the light-cull kernel: the `ClusterParams` CBV, the
 // per-scene `GpuLight` SRV, the per-cluster list UAV and the frame's probe
-// records SRV.
+// and decal record SRVs.
 pub(in crate::directx) fn create_light_cull_root_signature(
     device: &ID3D12Device,
 ) -> RenderResult<ID3D12RootSignature> {
@@ -75,6 +80,7 @@ pub(in crate::directx) fn create_light_cull_root_signature(
         .srv(light_cull::LIGHTS, Visibility::All) // [1]
         .uav(light_cull::CLUSTER_LIST, Visibility::All) // [2]
         .srv(light_cull::PROBE_RECORDS, Visibility::All) // [3]
+        .srv(light_cull::DECAL_RECORDS, Visibility::All) // [4]
         .build(device, "light cull root sig")
 }
 
@@ -197,7 +203,7 @@ impl DxContext {
         }
     }
 
-    // Bin each local light and probe into `grid`'s clusters, one thread per
+    // Bin each local light, probe and decal into `grid`'s clusters, one thread per
     // cluster. The caller holds `grid.lists` in UNORDERED_ACCESS across the
     // dispatch.
     pub(in crate::directx) fn encode_light_cull(
@@ -225,6 +231,8 @@ impl DxContext {
         unsafe { cmd.SetComputeRootUnorderedAccessView(2, lists_gva) };
         // SAFETY: `records_gva` addresses this frame's live probe records.
         unsafe { cmd.SetComputeRootShaderResourceView(3, records_gva) };
+        // SAFETY: the decal state owns this frame's live decal records.
+        unsafe { cmd.SetComputeRootShaderResourceView(4, self.decal.gpu_va(frame_idx)) };
         // One thread per cluster.
         let [x, y, z] = CLUSTER_GROUP.groups_1d(CLUSTER_COUNT);
         // SAFETY: the light-cull pipeline and every root argument it reads are bound above.

@@ -100,8 +100,6 @@ pub enum Fact {
     LateParticles,
     /// Fog is built and contributes.
     Fog,
-    /// A decal exists.
-    Decals,
     /// A water surface or glass panel is visible, or a see-through mesh whose
     /// trace runs.
     Transparent,
@@ -163,7 +161,6 @@ impl Fact {
             Self::Particles => f.particles,
             Self::LateParticles => f.late_particles,
             Self::Fog => f.fog,
-            Self::Decals => f.decals,
             Self::Transparent => {
                 f.visible_surfaces || (f.visible_see_through && inputs.rt_transparent())
             }
@@ -240,7 +237,6 @@ impl Fact {
             Self::Particles => "particles",
             Self::LateParticles => "late_particles",
             Self::Fog => "fog",
-            Self::Decals => "decals",
             Self::Transparent => "transparent_surfaces",
             Self::PlanarMirrors => "planar_mirrors",
             Self::Lines => "lines",

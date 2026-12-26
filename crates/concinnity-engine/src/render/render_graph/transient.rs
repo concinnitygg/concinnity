@@ -134,7 +134,6 @@ pub(crate) fn planning_inputs(build: &FrameGraphInputs) -> FrameGraphInputs {
         ssr_enabled: true,
         particles_enabled: true,
         fog_enabled: true,
-        decals_enabled: true,
         ssr_prepass_enabled: true,
         transparent_enabled: true,
         lines_enabled: true,

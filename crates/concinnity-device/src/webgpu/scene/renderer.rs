@@ -429,6 +429,7 @@ impl SceneRenderer {
             upscaler_jitter: None,
             lights: &state.lights,
             probes: &[],
+            decals: &state.decals,
             fog: None,
             pre_exposure: PreExposure::default(),
             adaptation: None,

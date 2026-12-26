@@ -56,10 +56,16 @@ pub(super) const CLUSTER_PROBE_MASK_WORDS: u32 = 8;
 /// out, so a larger set costs its readers time but never drops a reflection.
 #[cfg(test)]
 pub(super) const MAX_CLUSTERED_PROBES: u32 = CLUSTER_PROBE_MASK_WORDS * 32;
+/// `u32` words of a cluster's decal mask, which follows every cluster's probe
+/// masks in the same buffer: bit `i` is set when decal `i`'s box reaches the
+/// cluster. A frame writes and reads only the words its decal count needs.
+pub(super) const CLUSTER_DECAL_MASK_WORDS: u32 = 8;
+/// Decals a cluster mask can hold, which caps the decal table.
+pub const MAX_CLUSTERED_DECALS: u32 = CLUSTER_DECAL_MASK_WORDS * 32;
 /// `u32` slots in the whole per-cluster list buffer: every cluster's light list,
-/// then every cluster's two probe masks.
-pub const CLUSTER_LIST_LEN: u32 =
-    CLUSTER_COUNT * (CLUSTER_LIGHT_LIST_STRIDE + 2 * CLUSTER_PROBE_MASK_WORDS);
+/// then every cluster's two probe masks, then every cluster's decal mask.
+pub const CLUSTER_LIST_LEN: u32 = CLUSTER_COUNT
+    * (CLUSTER_LIGHT_LIST_STRIDE + 2 * CLUSTER_PROBE_MASK_WORDS + CLUSTER_DECAL_MASK_WORDS);
 
 /// One directional light entry in `LightUniforms`.
 /// Layout (32 bytes) mirrors `DirLight` in `main_types.hlsl`, which spells each
@@ -228,7 +234,8 @@ impl LightUniforms {
 /// froxel kernel), then tests each `GpuLight` sphere against it. The forward pass
 /// reads the grid dims + depth range + screen size to map a fragment to its
 /// cluster. The same pass bins the reflection probes' influence boxes into
-/// per-cluster probe masks. 128 bytes; `cam_pos` / `view_forward` each share a
+/// per-cluster probe masks, and the decals' boxes into per-cluster decal masks.
+/// 144 bytes; `cam_pos` / `view_forward` each share a
 /// 16-byte lane with the scalar after them, which the shader spells as one
 /// float4. Must match the `ClusterParams` struct in `shaders/cluster_types.hlsl`.
 #[derive(Copy, Clone, Debug, bytemuck::NoUninit)]
@@ -266,6 +273,11 @@ pub struct ClusterParams {
     /// Number of reflection-probe records the kernel bins: the frame's
     /// `ProbeSet::count`.
     pub num_probes: u32,
+    /// Number of decal records the kernel bins: the decal table's
+    /// `DecalSet::count`.
+    pub num_decals: u32,
+    /// Pads the block to a 16-byte multiple.
+    pub _pad: [u32; 3],
 }
 
 impl ClusterParams {
@@ -286,16 +298,28 @@ impl ClusterParams {
         screen_h: 0.0,
         use_clusters: 0,
         num_probes: 0,
+        num_decals: 0,
+        _pad: [0; 3],
     };
 
     /// The main camera's params for this frame. `use_clusters` is set while
     /// [`clustering_active`] holds for the counts; a negative
     /// `num_local_lights` bins none.
-    pub fn for_camera(camera: &ClusterCamera, num_local_lights: i32, num_probes: u32) -> Self {
+    pub fn for_camera(
+        camera: &ClusterCamera,
+        num_local_lights: i32,
+        num_probes: u32,
+        num_decals: u32,
+    ) -> Self {
         Self {
             num_lights: u32::saturating_from(num_local_lights),
-            use_clusters: u32::from(clustering_active(num_local_lights, num_probes as usize)),
+            use_clusters: u32::from(clustering_active(
+                num_local_lights,
+                num_probes as usize,
+                num_decals as usize,
+            )),
             num_probes,
+            num_decals,
             ..Self::ZERO
         }
         .with_camera(camera)
@@ -374,20 +398,21 @@ impl AreaLightData {
 
 /// Whether the clustered forward path should bin this frame.
 ///
-/// The binning kernel bins both the local lights and the reflection probes'
-/// influence boxes, so it runs whenever either is live: `local_light_count` is
-/// the live light count the forward pass would iterate, `probe_count` the live
-/// probe records. It dispatches one thread per cluster over the whole grid
-/// regardless of what it finds, so a world with neither skips it.
+/// The binning kernel bins the local lights, the reflection probes' influence
+/// boxes and the decals' boxes, so it runs whenever any is live:
+/// `local_light_count` is the live light count the forward pass would iterate,
+/// `probe_count` the live probe records, `decal_count` the decal table's
+/// records. It dispatches one thread per cluster over the whole grid regardless
+/// of what it finds, so a world with none skips it.
 ///
 /// This single-sources two things that must agree: `ClusterParams::use_clusters`
 /// and `FrameGraphInputs::clustering_enabled`. When it is false the
-/// forward pass iterates `num_local_lights` directly (zero iterations) and every
-/// probe reader walks the whole (empty) probe set, instead of reading a cluster
-/// list the dropped pass never wrote, so a stale list from an earlier frame is
-/// never sampled.
-pub fn clustering_active(local_light_count: i32, probe_count: usize) -> bool {
-    local_light_count > 0 || probe_count > 0
+/// forward pass iterates `num_local_lights` directly (zero iterations), every
+/// probe reader walks the whole (empty) probe set and no decal is read, instead
+/// of reading a cluster list the dropped pass never wrote, so a stale list from
+/// an earlier frame is never sampled.
+pub fn clustering_active(local_light_count: i32, probe_count: usize, decal_count: usize) -> bool {
+    local_light_count > 0 || probe_count > 0 || decal_count > 0
 }
 
 #[cfg(test)]
@@ -395,18 +420,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clustered_binning_needs_a_light_or_a_probe() {
-        assert!(clustering_active(1, 0));
-        assert!(clustering_active(0, 1));
-        assert!(clustering_active(4, 12));
-        // Every local light despawned and no probe baked: nothing to bin.
-        assert!(!clustering_active(0, 0));
+    fn clustered_binning_needs_a_light_a_probe_or_a_decal() {
+        assert!(clustering_active(1, 0, 0));
+        assert!(clustering_active(0, 1, 0));
+        assert!(clustering_active(0, 0, 1));
+        assert!(clustering_active(4, 12, 3));
+        // Every local light despawned, no probe baked, no decal: nothing to bin.
+        assert!(!clustering_active(0, 0, 0));
     }
 
     #[test]
     fn clustered_binning_ignores_a_negative_count() {
         // `num_local_lights` is a signed i32 in the uniform block.
-        assert!(!clustering_active(-1, 0));
-        assert!(clustering_active(-1, 2));
+        assert!(!clustering_active(-1, 0, 0));
+        assert!(clustering_active(-1, 2, 0));
     }
 }
