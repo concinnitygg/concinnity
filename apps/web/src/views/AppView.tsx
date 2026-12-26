@@ -192,10 +192,10 @@ function AppHead({
 }
 
 // What a prompt that ended left of the application, or null when it left it as
-// it was.
+// it was or its reply says so.
 function outcome(run: RunView): string | null {
   if (run.files.length === 0) return null;
   if (run.state === "stopped") return "Stopped before it was finished. What was done so far is kept.";
   if (run.state !== "done") return null;
-  return run.new_app === undefined ? "Your change is in." : "Your app is ready to play.";
+  return run.new_app === undefined ? null : "Your app is ready to play.";
 }

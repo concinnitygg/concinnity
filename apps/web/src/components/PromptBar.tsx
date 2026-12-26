@@ -127,7 +127,7 @@ export function PromptBar({
     take(e.dataTransfer.files);
   };
 
-  const placeholder = about ? "Describe what to change" : "Describe what to make";
+  const placeholder = about ? "Ask something, or describe a change" : "Describe what to make";
   const lines = (
     <>
       {children}

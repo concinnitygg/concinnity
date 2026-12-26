@@ -19,7 +19,7 @@ import { SearchModal } from "./components/SearchModal";
 import { SetupDialog } from "./components/SetupDialog";
 import { SIDEBAR_BUTTON_ID, SIDEBAR_ID, Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
-import { earlierRuns, isLive } from "./state/agent";
+import { earlierRuns, earlierUnmade, isLive } from "./state/agent";
 import { onOf, phaseOf, placesKey } from "./state/apps";
 import type { Asset } from "./state/assets";
 import { useFeed } from "./state/context";
@@ -266,6 +266,7 @@ function Shell() {
                 bar={bar}
                 prompt={prompt}
                 run={folder && run}
+                earlier={earlierUnmade(prompt.agent.runs, run)}
                 pointed={pointed}
                 onRetried={retried}
                 draft={starting}

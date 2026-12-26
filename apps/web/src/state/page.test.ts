@@ -96,8 +96,10 @@ describe("a prompt for a new application", () => {
   it("is on the home page too while it goes on, and on an empty folder's in either form", () => {
     expect(page({ runs: [asked] })).toMatchObject({ making: false, latest: asked });
     expect(page({ ...NONE, runs: [asked] })).toMatchObject({ making: false, latest: asked });
-    const stopped = { ...asked, state: "stopped" } as RunView;
-    expect(page({ ...NONE, runs: [stopped] })).toMatchObject({ making: true, run: stopped });
+    for (const state of ["done", "failed", "stopped"] as const) {
+      const ended = { ...asked, state };
+      expect(page({ ...NONE, runs: [ended] })).toMatchObject({ making: true, run: ended });
+    }
   });
 });
 

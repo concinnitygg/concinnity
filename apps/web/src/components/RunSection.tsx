@@ -6,7 +6,7 @@
 // prompt.
 
 import { useRef, useState, type ReactNode, type Ref } from "react";
-import { askingAgent, isLive, type RunView } from "../state/agent";
+import { askingAgent, isLive, onlyAnswered, type RunView } from "../state/agent";
 import { crewOf } from "../state/crew";
 import { waitFor } from "../state/upload";
 import type { PromptOn } from "../views/useAgent";
@@ -67,6 +67,12 @@ export function RunSection({
     if (id !== null) onRetried?.(id);
   };
   const failed = agent.failedOn(run);
+  const dismiss = () => {
+    onDismissed?.();
+    void agent.dismiss(run);
+  };
+  // An answer has no line under it, unless there is something to say there.
+  const bare = onlyAnswered(run) && failed === null;
   return (
     <section className="run" aria-label="Prompt">
       <div ref={box} className="run-box">
@@ -79,15 +85,17 @@ export function RunSection({
         <RunMessage
           ref={heldMessage}
           text={run.prompt}
-          time={<RunTime started={run.started} ended={run.ended} live={live} />}
+          time={live && <RunTime started={run.started} />}
           held={live}
           busy={agent.busy}
           onStop={live && stops && agent.known ? () => void agent.stop(run) : undefined}
+          onDismiss={bare ? dismiss : undefined}
         >
           {!live && (
             <RunEnded
               ref={pointed}
               run={run}
+              bare={bare}
               open={details}
               onOpen={setDetails}
               busy={agent.busy}
@@ -96,10 +104,7 @@ export function RunSection({
               failed={failed}
               onUndo={() => void agent.undo(run)}
               onRetry={() => void retry()}
-              onDismiss={() => {
-                onDismissed?.();
-                void agent.dismiss(run);
-              }}
+              onDismiss={dismiss}
             />
           )}
         </RunMessage>

@@ -3,7 +3,7 @@
 // judged by what has been read so far, so nothing shows a moment that is not to
 // stay.
 
-import { goneRunOf, ownRunOf, shownRun, shownRunOf, unmadeRunOf, type RunView } from "./agent";
+import { goneRunOf, isLive, ownRunOf, shownRun, shownRunOf, unmadeRunOf, type RunView } from "./agent";
 import type { App } from "./apps";
 import { appRoute, folderOf, folderRoute, type AppRoute } from "./routes";
 
@@ -73,10 +73,13 @@ export function pageOf(read: PageRead): Page {
   // Shown once the folder's applications and runs were both asked for.
   const latest = read.tried && read.runsTried ? shownRun(runs, known ? had : null, read.runsCurrent) : null;
   // A folder with no application, there or archived, and no run to show has,
-  // for its home page, the one a new application is asked for on.
-  const empty = known && had.length === 0 && !latest && !read.homeless;
+  // for its home page, the one a new application is asked for on. That one shows
+  // a run that ended with none itself.
+  const unmade = unmadeRunOf(runs);
+  const aside = latest === null || (latest === unmade && !isLive(latest.state));
+  const empty = known && had.length === 0 && aside && !read.homeless;
   const making = (!elsewhere && folderRoute(read.at)?.asksNew === true) || (!route && !missing && folder !== null && empty);
-  const run = making ? unmadeRunOf(runs) : shown;
+  const run = making ? unmade : shown;
   const own = read.runsKnown && (making || run?.app === route?.file) ? run : null;
   return { route, app, run, own, inApp, missing, making, latest };
 }
