@@ -431,6 +431,9 @@ impl Adapter for Codex {
             "history": { "persistence": "none" },
             "project_doc_max_bytes": 0,
             "features": features,
+            // Some models are given agents of their own whatever the features
+            // say; this takes the tools that start them away.
+            "agents": { "enabled": false },
             "skills": { "bundled": { "enabled": false }, "include_instructions": false },
             "mcp_servers": {
                 SERVER_NAME: {
@@ -440,6 +443,9 @@ impl Adapter for Codex {
                     "http_headers": { "Authorization": format!("Bearer {}", brief.token) },
                     "required": true,
                     "tool_timeout_sec": TOOL_TIME.as_secs(),
+                    // It asks for no approval, and without this refuses
+                    // every call to a tool that would need one.
+                    "default_tools_approval_mode": "approve",
                 },
             },
         });
@@ -728,6 +734,7 @@ mod tests {
         let config = &params["config"];
         assert_eq!(config["model_reasoning_effort"], "high");
         assert_eq!(config["features"]["shell_tool"], false);
+        assert_eq!(config["agents"]["enabled"], false);
         assert_eq!(config["web_search"], "disabled");
         let servers = &config["mcp_servers"];
         assert_eq!(servers["docs"]["enabled"], false);
@@ -737,6 +744,10 @@ mod tests {
             "Bearer t0k"
         );
         assert_eq!(servers[SERVER_NAME]["tool_timeout_sec"], 3600);
+        assert_eq!(
+            servers[SERVER_NAME]["default_tools_approval_mode"],
+            "approve"
+        );
 
         let thread = json!({ "id": 3, "result": { "thread": { "id": "th1" } } });
         let replies = codex.read(&thread.to_string()).replies;
