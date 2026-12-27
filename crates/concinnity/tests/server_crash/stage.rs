@@ -30,6 +30,8 @@ const TOLD: &str = "told";
 // The name of the scenario, which the agents read.
 const NAME: &str = "scenario";
 const SERVER_LOG: &str = "server.log";
+// The process id of the command an agent left running.
+const SPAWNED: &str = "spawned";
 
 /// The end of the name of a file not in place yet, beside the one it will be.
 pub(crate) const PARTIAL: &str = ".cn-partial";
@@ -67,6 +69,9 @@ impl Stage {
                 "codex": { "path": root.join("no-such-program") },
             },
         });
+        if !scenario.sandboxed {
+            settings["agent_sandbox"] = json!(false);
+        }
         if let Some(limit) = scenario.token_limit {
             settings["agent_token_limit"] = json!(limit);
         }
@@ -99,6 +104,11 @@ impl Stage {
             .expect("the scenario")
     }
 
+    /// The stage's own folder, beside the project.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub(crate) fn project(&self) -> &Path {
         &self.project
     }
@@ -118,6 +128,19 @@ impl Stage {
     /// What its servers wrote to stderr.
     pub(crate) fn logged(&self) -> String {
         fs::read_to_string(self.root.join(SERVER_LOG)).unwrap_or_default()
+    }
+
+    /// Say that an agent left the command `pid` running.
+    pub(crate) fn spawned(&self, pid: u32) {
+        write_into(&self.root, SPAWNED, pid.to_string());
+    }
+
+    /// The process id of the command an agent left running, once it said it.
+    pub(crate) fn spawned_pid(&self) -> Option<u32> {
+        fs::read_to_string(self.root.join(SPAWNED))
+            .ok()?
+            .parse()
+            .ok()
     }
 
     /// Say that `event` happened.

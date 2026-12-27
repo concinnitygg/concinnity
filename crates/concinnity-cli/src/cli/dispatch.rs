@@ -144,6 +144,8 @@ pub(super) fn dispatch(
             status: args.status,
         }),
         Commands::Update => crate::update::update(),
+        // Only Unix has watchers, and they never reach here.
+        Commands::AgentWatch { .. } => Ok(()),
         Commands::Version => {
             command::version();
             Ok(())

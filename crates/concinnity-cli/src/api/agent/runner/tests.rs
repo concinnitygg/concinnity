@@ -566,6 +566,8 @@ impl Fixture {
         let context = Context {
             program: self.store.join("work/agent.sh"),
             provider: provider::provider(self.provider).unwrap(),
+            commands: None,
+            watcher: None,
             app: self.app.clone(),
             make: (self.new || !area::has_app(&folder)).then(|| -> Make {
                 Box::new(move |title, writes, prompt| {

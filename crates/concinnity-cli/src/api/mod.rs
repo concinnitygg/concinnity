@@ -67,6 +67,8 @@ mod upload;
 pub(crate) mod verb;
 mod verbs;
 
+#[cfg(unix)]
+pub(crate) use agent::watch::watch;
 pub(crate) use export::control as control_export;
 pub(crate) use hook::ApiHook;
 pub(crate) use host::control::control;

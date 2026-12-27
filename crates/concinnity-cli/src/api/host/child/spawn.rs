@@ -111,14 +111,26 @@ impl Process for Real {
         self.guard.kill();
         #[cfg(not(windows))]
         {
-            let state = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-            if !state.reaped {
-                #[cfg(unix)]
-                // SAFETY: the pid is the child's, which is not yet reaped and so
-                // names no other process.
-                unsafe {
-                    libc::kill(self.pid.cast_signed(), libc::SIGKILL);
-                }
+            self.signal(libc::SIGKILL);
+        }
+    }
+
+    #[cfg(unix)]
+    fn end(&self) {
+        self.signal(libc::SIGTERM);
+    }
+}
+
+#[cfg(unix)]
+impl Real {
+    // Send the child `signal` unless it is reaped.
+    fn signal(&self, signal: i32) {
+        let state = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        if !state.reaped {
+            // SAFETY: the pid is the child's, which is not yet reaped and so
+            // names no other process.
+            unsafe {
+                libc::kill(self.pid.cast_signed(), signal);
             }
         }
     }

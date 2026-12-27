@@ -290,8 +290,9 @@ tests or configuration is ordinary coding work, as in any repository:
 - Make the files the change needs, such as a new source file and its test,
   with `write`; change what is there with `edit`, and rename or take away a
   file with `move` and `delete`.
-- You cannot run commands, builds or tests, so read your change over once
-  more before you call `done`, and say in its summary how the user can try it.
+- Where you can run commands, as Commands below says, try your change with
+  the project's own tests or build. Say in the summary `done` takes how the
+  user can try it.
 - `check`, `look` and `play` are for applications. A task that changes no
   `.jsonl` file and nothing in `assets/` needs none of them, and the server
   checks and cooks nothing of it.

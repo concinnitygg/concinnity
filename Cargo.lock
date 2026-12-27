@@ -435,6 +435,7 @@ dependencies = [
  "concinnity-runtime",
  "concinnity-testing",
  "concinnity-toolchain",
+ "libc",
  "serde_json",
  "tempfile",
 ]

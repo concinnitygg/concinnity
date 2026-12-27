@@ -6,11 +6,14 @@
 //! as a cache, which a Cargo `target` is.
 
 use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
+use super::area;
 use super::journal::{PARTIAL, hash_file, hash_of};
 use super::scope::{Scope, same};
 use crate::api::transport::tools::picture_type;
@@ -294,6 +297,54 @@ fn not_text() -> io::Error {
     io::Error::other("not a text file")
 }
 
+/// How a file was when it was looked at: its size, and when it last changed.
+pub(super) type Stamp = (u64, Option<SystemTime>);
+
+/// The stamp of each file of the project of `scope` that may change what an
+/// application builds: each asset and `.jsonl` file, and those in `named`.
+/// Only the files' details are read, so it is cheap however large they are.
+pub(super) fn stamps(scope: &Scope, named: &BTreeSet<String>) -> BTreeMap<String, Stamp> {
+    let at = scope.layout();
+    let mut stamps = BTreeMap::new();
+    each_file(scope, &mut |file, full| {
+        if (area::builds(at, file) || named.contains(file))
+            && let Some(stamp) = stamp(full)
+        {
+            stamps.insert(file.to_string(), stamp);
+        }
+        true
+    });
+    for file in named {
+        if !stamps.contains_key(file)
+            && let Some(stamp) = stamp(&at.root().join(file))
+        {
+            stamps.insert(file.clone(), stamp);
+        }
+    }
+    stamps
+}
+
+/// The files whose stamps differ between `before` and `after`: changed, made
+/// or taken away.
+pub(super) fn restamped(
+    before: &BTreeMap<String, Stamp>,
+    after: &BTreeMap<String, Stamp>,
+) -> BTreeSet<String> {
+    let differs = |file: &String| before.get(file) != after.get(file);
+    before
+        .keys()
+        .chain(after.keys())
+        .filter(|file| differs(file))
+        .cloned()
+        .collect()
+}
+
+// The stamp of the file at `path`, none when it is not one.
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
+    Some((meta.len(), meta.modified().ok()))
+}
+
 // Hand each file of the project of `scope` to `each`, by its path in the
 // project and in full, until it answers false.
 fn each_file(scope: &Scope, each: &mut dyn FnMut(&str, &Path) -> bool) {
@@ -416,6 +467,38 @@ mod tests {
         );
         tree.write(".git/config", "PointLight\n");
         tree
+    }
+
+    // What a command changes among the files an application may build from, or
+    // that one names, is told by their stamps; any other file is not stamped.
+    #[test]
+    fn a_change_past_the_tools_is_told_by_the_stamps() {
+        let tree = tree();
+        tree.write("art/story.md", "**guide:** Hi.\n");
+        tree.write("README.md", "# Arena\n");
+        let scope = scope(tree.path());
+        let named = BTreeSet::from(["art/story.md".to_string()]);
+        let before = stamps(&scope, &named);
+        let files: Vec<&str> = before.keys().map(String::as_str).collect();
+        assert_eq!(
+            files,
+            [
+                "app.jsonl",
+                "art/story.md",
+                "assets/areas/market/market.jsonl"
+            ]
+        );
+        tree.write("art/story.md", "**guide:** Hello.\n");
+        tree.write("assets/areas/market/kit.jsonl", "");
+        tree.write("README.md", "# Arena, now\n");
+        fs::remove_file(tree.join("app.jsonl")).unwrap();
+        let after = stamps(&scope, &named);
+        let changed: Vec<String> = restamped(&before, &after).into_iter().collect();
+        assert_eq!(
+            changed,
+            ["app.jsonl", "art/story.md", "assets/areas/market/kit.jsonl"]
+        );
+        assert!(restamped(&after, &stamps(&scope, &named)).is_empty());
     }
 
     #[cfg(unix)]

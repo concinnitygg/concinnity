@@ -127,6 +127,11 @@ settings! {
         kind: FieldKind::Count { most: MOST_AGENT_WORKERS },
         tab: Tab::Agent,
     }
+    agent_sandbox: bool = true,
+    "Run the commands agents start, such as a project's tests and builds, in their agent program's own sandbox: they write in the project alone, never in its `.git` folder, and reach no network. Where the sandbox cannot run, as on Windows, agents run no commands. Off, commands run on every machine, reach the network and can write anywhere your account can, and agents can search and read the web. The Undo never takes back what a command changed." {
+        label: "Sandbox agent commands",
+        tab: Tab::Agent,
+    }
     undo_keep_days: u16 = super::DEFAULT_UNDO_KEEP_DAYS,
     "How many days after a prompt ends its changes can still be undone. Older ones are cleared when a prompt ends and when the storage is shown; the prompts themselves are kept. 0 keeps them for as long as the last 20 prompts are." {
         label: "Keep Undo for",

@@ -105,6 +105,19 @@ impl Scope {
         }
         Ok(path)
     }
+
+    /// The folders of the project no agent writes, as the project names them:
+    /// its history and what cn keeps for itself, which a command's sandbox
+    /// keeps from it too.
+    pub(super) fn kept(&self) -> Vec<String> {
+        let tools = TOOLS_OWN
+            .iter()
+            .map(|folder| format!("{LIBRARY_MARKER}/{folder}"));
+        std::iter::once(GIT.to_string())
+            .chain(tools)
+            .chain(self.own.clone())
+            .collect()
+    }
 }
 
 // The folders in the project's tools' folder that cn alone writes.
@@ -236,6 +249,17 @@ pub(super) mod tests {
             let refused = scope.writable(&full(path)).unwrap_err();
             assert!(refused.contains("cn keeps files"), "{path}: {refused}");
         }
+        // A command's sandbox keeps the same folders.
+        assert_eq!(
+            scope.kept(),
+            [
+                ".git",
+                ".concinnity/archive",
+                ".concinnity/trashing",
+                ".concinnity/thumbnails",
+                "tools/.concinnity"
+            ]
+        );
     }
 
     #[cfg(unix)]

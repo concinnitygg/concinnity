@@ -1,6 +1,11 @@
 //! Claude Code, driven with `-p` and JSON lines both ways: user messages in, its
-//! events out. It runs with the server's tools alone: none of its own, and none
-//! of the user's settings, plugins or MCP servers.
+//! events out. It runs with the server's tools, and none of the user's
+//! settings, plugins or MCP servers. Of its own tools a worker and a fixer have
+//! its shell alone, in its sandbox, where the sandbox runs: on macOS, and on
+//! Linux with `bubblewrap` and `socat`, never on Windows. The sandbox writes in
+//! the project, which is added as a folder it works in, and the system's
+//! temporary folders; it reaches no network, and a command it cannot run
+//! inside is refused, never run outside. Any other agent has none of its tools.
 //!
 //! It is started in an empty folder, not in the project, and attaches no files
 //! to a message. It would otherwise add to its first request the file an `@`
@@ -25,6 +30,7 @@ use super::{
     Activity, Adapter, Brief, Done, Launch, Provider, Read, SERVER_NAME, Setup, TOOL_TIME, step,
 };
 use crate::api::agent::locate::{self, Login};
+use crate::api::agent::sandbox::{self, Commands};
 
 // What installs it on this machine.
 #[cfg(windows)]
@@ -63,8 +69,30 @@ pub(super) const PROVIDER: Provider = Provider {
     ],
     offers,
     efforts: &["low", "medium", "high", "xhigh", "max"],
+    sandboxed,
     adapter: |folder| Box::new(Claude::new(folder)),
 };
+
+// Whether its sandbox starts here: not on Windows, where it has none, and on
+// Linux only where the two tools it runs on do, `bwrap` with no network.
+fn sandboxed(_program: &Path) -> bool {
+    if cfg!(windows) {
+        false
+    } else if cfg!(target_os = "linux") {
+        let bwrap = [
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--unshare-net",
+            "true",
+        ];
+        sandbox::runs(Path::new("bwrap"), &bwrap) && sandbox::runs(Path::new("socat"), &["-V"])
+    } else {
+        true
+    }
+}
 
 // Whether the `claude` at `path` is signed in, and how.
 fn login(path: &Path) -> Login {
@@ -197,6 +225,18 @@ const EMPTY: &str = "empty";
 // Keeps it from adding the files a message names with `@` to its request.
 const NO_ATTACHMENTS: (&str, &str) = ("CLAUDE_CODE_DISABLE_ATTACHMENTS", "1");
 
+// Keeps its commands from running on after the call that ran them.
+const NO_BACKGROUND: (&str, &str) = ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1");
+
+// Its shell, the one tool of its own an agent that runs commands has, and on
+// Windows, where its sandbox never runs, the other.
+const BASH: &str = "Bash";
+const POWERSHELL: &str = "PowerShell";
+
+// What it reads the web with, which an agent whose commands are not sandboxed
+// has too.
+const WEB: [&str; 2] = ["WebSearch", "WebFetch"];
+
 /// Claude Code's adapter, for a run in `folder`.
 pub(in crate::api::agent) struct Claude {
     folder: PathBuf,
@@ -240,7 +280,11 @@ impl Claude {
                 }
                 Some("tool_use") => {
                     let name = block["name"].as_str().unwrap_or_default();
-                    let name = server_tool(name).unwrap_or(name);
+                    let name = if name == BASH {
+                        "command"
+                    } else {
+                        server_tool(name).unwrap_or(name)
+                    };
                     read.push(Activity::Step(step(name, &block["input"], &self.folder)));
                 }
                 _ => {}
@@ -322,12 +366,18 @@ impl Adapter for Claude {
             "--disable-slash-commands",
             "--no-session-persistence",
             "--strict-mcp-config",
-            // None of its own.
+            // None of its own but those of an agent that runs commands.
             "--tools",
-            "",
         ]
         .map(OsString::from)
         .into();
+        args.push(own_tools(brief.commands.as_ref()).join(",").into());
+        // Where its commands write, as one of its own folders, though it
+        // starts in another.
+        if let Some(commands) = &brief.commands {
+            args.push("--add-dir".into());
+            args.push(commands.root.clone().into());
+        }
         // `--restricted` ignores the user's settings, not these.
         for (flag, file) in [
             ("--mcp-config", mcp),
@@ -347,7 +397,11 @@ impl Adapter for Claude {
         }
         Ok(Launch {
             args,
-            env: &[NO_ATTACHMENTS],
+            env: if brief.commands.is_some() {
+                &[NO_ATTACHMENTS, NO_BACKGROUND]
+            } else {
+                &[NO_ATTACHMENTS]
+            },
             folder: Some(empty),
             ..Launch::default()
         })
@@ -455,11 +509,60 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
     crate::per_user::write_private(path, text.as_bytes())
 }
 
-// The settings that hold what it may run.
+// Its own tools an agent has, as `commands` say: none for one that runs none,
+// its shell, and the web when they are not sandboxed.
+fn own_tools(commands: Option<&Commands>) -> Vec<&'static str> {
+    let Some(commands) = commands else {
+        return Vec::new();
+    };
+    let mut tools = vec![BASH];
+    if !commands.sandboxed {
+        if cfg!(windows) {
+            tools.push(POWERSHELL);
+        }
+        tools.extend(WEB);
+    }
+    tools
+}
+
+// The settings that hold what it may run, and its sandbox.
 fn settings_file(brief: &Brief) -> String {
-    let mut settings = json!({
-        "permissions": { "allow": allowed(brief.role.tools()) },
-    });
+    let mut allow = allowed(brief.role.tools());
+    allow.extend(
+        own_tools(brief.commands.as_ref())
+            .iter()
+            .map(ToString::to_string),
+    );
+    let mut settings = json!({});
+    if brief.commands.as_ref().is_some_and(|c| !c.sandboxed) {
+        // Nothing is asked of anyone: its tools are allowed, the rest refused.
+        settings["permissions"] = json!({ "defaultMode": "dontAsk" });
+        settings["sandbox"] = json!({ "enabled": false });
+    }
+    if let Some(commands) = brief.commands.as_ref().filter(|c| c.sandboxed) {
+        let root = &commands.root;
+        let kept: Vec<PathBuf> = commands
+            .kept
+            .iter()
+            .map(|folder| root.join(folder))
+            .collect();
+        // Nothing is asked of anyone: what is not allowed is refused, a host
+        // off the list among it.
+        settings["permissions"] = json!({ "defaultMode": "dontAsk" });
+        settings["sandbox"] = json!({
+            "enabled": true,
+            // It ends at its start when the sandbox cannot run, rather than
+            // run commands outside it, and never retries one outside.
+            "failIfUnavailable": true,
+            "allowUnsandboxedCommands": false,
+            "autoAllowBashIfSandboxed": true,
+            // The project is where it works already; it is named here too,
+            // so its writes do not hang on that.
+            "filesystem": { "allowWrite": [root], "denyWrite": kept },
+            "network": { "allowedDomains": [] },
+        });
+    }
+    settings["permissions"]["allow"] = json!(allow);
     if let Some(speed) = &brief.choice.speed {
         settings["fastMode"] = json!(speed == FAST);
     }
@@ -547,6 +650,15 @@ mod tests {
                 ..Choice::default()
             },
             folder: PathBuf::from("/p"),
+            commands: None,
+        }
+    }
+
+    fn commands() -> Commands {
+        Commands {
+            root: PathBuf::from("/work/p"),
+            kept: vec![".git".into(), ".concinnity/archive".into()],
+            sandboxed: true,
         }
     }
 
@@ -665,6 +777,8 @@ mod tests {
             allowed.iter().all(|rule| rule.starts_with("mcp__")),
             "{allowed:?}"
         );
+        // A worker that runs no commands has no sandbox, as it needs none.
+        assert!(settings["sandbox"].is_null() && !args.iter().any(|a| a == "--add-dir"));
         let system = after(&args, "--append-system-prompt-file")[0];
         assert_eq!(fs::read_to_string(system).unwrap(), "be brief");
         let config = json_at(after(&args, "--mcp-config")[0]);
@@ -718,6 +832,79 @@ mod tests {
                 "search"
             ])
         );
+    }
+
+    // Its shell, in a sandbox that writes in the project and refuses all else
+    // without asking: no host, no write outside, no command outside it.
+    #[test]
+    fn a_worker_that_runs_commands_has_its_shell_in_its_sandbox() {
+        let dir = TempTree::new();
+        let mut brief = brief();
+        brief.commands = Some(commands());
+        let launch = claude().start(&brief, dir.path()).unwrap();
+        assert_eq!(launch.env, [NO_ATTACHMENTS, NO_BACKGROUND]);
+        let args = args(&brief, &dir);
+        assert_eq!(after(&args, "--tools"), ["Bash"]);
+        assert_eq!(after(&args, "--add-dir"), ["/work/p"]);
+        let settings = json_at(after(&args, "--settings")[0]);
+        assert_eq!(settings["permissions"]["defaultMode"], "dontAsk");
+        let allowed = settings["permissions"]["allow"].as_array().unwrap();
+        assert!(
+            allowed.contains(&json!("Bash")) && allowed.contains(&json!("mcp__concinnity__write"))
+        );
+        assert_eq!(
+            settings["sandbox"],
+            json!({
+                "enabled": true,
+                "failIfUnavailable": true,
+                "allowUnsandboxedCommands": false,
+                "autoAllowBashIfSandboxed": true,
+                "filesystem": {
+                    "allowWrite": ["/work/p"],
+                    "denyWrite": [
+                        Path::new("/work/p").join(".git"),
+                        Path::new("/work/p").join(".concinnity/archive"),
+                    ],
+                },
+                "network": { "allowedDomains": [] },
+            })
+        );
+    }
+
+    // With the sandbox turned off: its shell, on Windows its other, and the
+    // web, none asked about, and its sandbox off whatever else would say.
+    #[test]
+    fn a_worker_whose_commands_are_not_sandboxed_has_the_web_and_no_sandbox() {
+        let dir = TempTree::new();
+        let mut brief = brief();
+        brief.commands = Some(Commands {
+            sandboxed: false,
+            ..commands()
+        });
+        let args = args(&brief, &dir);
+        let tools: &[&str] = if cfg!(windows) {
+            &["Bash,PowerShell,WebSearch,WebFetch"]
+        } else {
+            &["Bash,WebSearch,WebFetch"]
+        };
+        assert_eq!(after(&args, "--tools"), tools);
+        let settings = json_at(after(&args, "--settings")[0]);
+        assert_eq!(settings["permissions"]["defaultMode"], "dontAsk");
+        assert_eq!(settings["sandbox"], json!({ "enabled": false }));
+        let allowed = settings["permissions"]["allow"].as_array().unwrap();
+        for tool in tools[0].split(',').chain(["mcp__concinnity__write"]) {
+            assert!(allowed.contains(&json!(tool)), "{tool}: {allowed:?}");
+        }
+    }
+
+    #[test]
+    fn its_sandbox_is_never_looked_for_on_windows() {
+        if cfg!(windows) {
+            assert!(!sandboxed(Path::new("claude")));
+        }
+        if cfg!(target_os = "macos") {
+            assert!(sandboxed(Path::new("claude")));
+        }
     }
 
     #[test]

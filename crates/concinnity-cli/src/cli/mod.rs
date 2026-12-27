@@ -67,6 +67,11 @@ impl Invocation {
             .unwrap_or_else(|e| e.exit());
         let mut cli = Cli::from_arg_matches_mut(&mut matches)
             .unwrap_or_else(|e| e.format(&mut command).exit());
+        // A server's watcher of an agent touches nothing else.
+        #[cfg(unix)]
+        if let Commands::AgentWatch { command } = &cli.command {
+            crate::api::watch(command);
+        }
         // An update replaces the release it runs, so it holds none.
         if !matches!(cli.command, Commands::Update) {
             crate::installed::hold();

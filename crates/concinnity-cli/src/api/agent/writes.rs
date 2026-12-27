@@ -220,6 +220,16 @@ impl Writes {
             .map_or_else(BTreeSet::new, |task| task.files.clone())
     }
 
+    /// Whether the file at `path` holds what one of its tasks last wrote there,
+    /// so no one else has changed it since.
+    pub(super) fn holds_own(&self, path: &str) -> bool {
+        let state = self.state();
+        state
+            .record
+            .of(path)
+            .is_some_and(|touched| touched.holds_last(&self.root))
+    }
+
     /// The files its tasks wrote, changed or not.
     pub(super) fn files(&self) -> BTreeSet<String> {
         let state = self.state();

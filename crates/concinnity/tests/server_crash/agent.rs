@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::scenario::{End, Event, Scenario, Step, Task, raced};
+use super::scenario::{End, Event, Left, Scenario, Step, Task, raced};
 use super::server_support::post;
 use super::stage::Stage;
 
@@ -37,6 +37,9 @@ struct Agent {
     plans: bool,
     // Its instructions.
     system: String,
+    // Whether it was given its shell, and the settings it was started with.
+    shell: bool,
+    settings: Value,
     // Where the server's tools are, and the header that admits it to them.
     address: String,
     path: String,
@@ -52,6 +55,7 @@ impl Agent {
         // Its files are kept in the stage's home folder.
         let stage = Stage::around(Path::new(value("--mcp-config")));
         let settings = fs::read_to_string(value("--settings")).expect("its settings");
+        let tools = value("--tools").to_string();
         let system =
             fs::read_to_string(value("--append-system-prompt-file")).expect("its instructions");
         let config = fs::read(value("--mcp-config")).expect("the tools' configuration");
@@ -66,13 +70,33 @@ impl Agent {
         let bearer = server["headers"]["Authorization"]
             .as_str()
             .expect("a token");
+        let coordinates = settings.contains("__to_planner");
+        let plans = settings.contains("__plan");
+        let given = [
+            "",
+            "Bash",
+            "Bash,WebSearch,WebFetch",
+            "Bash,PowerShell,WebSearch,WebFetch",
+        ];
+        assert!(
+            given.contains(&tools.as_str()),
+            "it was given the tools {tools}"
+        );
+        let shell = !tools.is_empty();
+        // Only a worker runs commands.
+        assert!(
+            !shell || !(coordinates || plans),
+            "a lead was given a shell"
+        );
         Self {
             scenario: stage.scenario(),
             stage,
             lines: io::stdin().lines(),
-            coordinates: settings.contains("__to_planner"),
-            plans: settings.contains("__plan"),
+            coordinates,
+            plans,
             system,
+            shell,
+            settings: serde_json::from_str(&settings).expect("its settings are JSON"),
             address: address.to_string(),
             path: format!("/{path}"),
             admits: format!("Authorization: {bearer}\r\nContent-Type: application/json\r\n"),
@@ -273,6 +297,35 @@ impl Agent {
                     self.change(path, |text| text + &raced(title, n));
                 }
             }
+            Step::Shell(path, text) => {
+                assert!(self.shell, "it was given no shell");
+                let file = self.file(path);
+                fs::create_dir_all(file.parent().expect("a folder")).expect("its folder");
+                fs::write(file, text).expect("the command writes");
+            }
+            Step::Spawns(left) => {
+                assert!(self.shell, "it was given no shell");
+                self.stage.spawned(spawn(*left));
+                // As a command that has run a moment: its watcher looks for
+                // what an agent started every 100 ms.
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            Step::Runs(shell) => assert_eq!(self.shell, *shell, "whether it runs commands"),
+            Step::Sandboxed(sandboxed) => {
+                assert_eq!(
+                    self.settings["sandbox"]["enabled"], *sandboxed,
+                    "its sandbox"
+                );
+                let tools = &self.settings["permissions"]["allow"];
+                let web = tools
+                    .as_array()
+                    .is_some_and(|t| t.contains(&json!("WebFetch")));
+                assert_eq!(web, !sandboxed, "whether it has the web: {tools}");
+            }
+            Step::ShellOutside(name, text) => {
+                assert!(self.shell, "it was given no shell");
+                fs::write(self.stage.root().join(name), text).expect("the command writes");
+            }
             Step::Mark(event) => self.stage.mark(*event),
             Step::Await(event) => self.stage.wait_for(*event),
         }
@@ -365,6 +418,52 @@ fn ends_turn() {
         "is_error": false,
         "modelUsage": { "stand-in": { "inputTokens": 1, "outputTokens": 1 } },
     }));
+}
+
+// Start a command that leaves a process running as `left` says, and return the
+// process's id. Its output goes nowhere, as the agent's own is the server's.
+fn spawn(left: Left) -> u32 {
+    use std::process::{Command, Stdio};
+    let script = match left {
+        Left::Grouped => None,
+        Left::Forked => Some("(sleep 600 >/dev/null 2>&1 & echo $!)"),
+        Left::Backgrounded => Some("sleep 600 >/dev/null 2>&1 & echo $!"),
+    };
+    let shell = script.is_some();
+    let mut command = Command::new(if shell { "sh" } else { "sleep" });
+    match script {
+        Some(script) => command.args(["-c", script]),
+        None => command.arg("600"),
+    };
+    command.stdin(Stdio::null()).stderr(Stdio::null());
+    command.stdout(if shell { Stdio::piped() } else { Stdio::null() });
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        if left == Left::Backgrounded {
+            let setsid = || {
+                // SAFETY: `setsid` takes nothing, and the child leads no group
+                // yet.
+                unsafe { libc::setsid() };
+                Ok(())
+            };
+            // SAFETY: the closure runs in the child between fork and exec and
+            // calls only `setsid`, which is async-signal-safe.
+            unsafe {
+                command.pre_exec(setsid);
+            }
+        } else {
+            command.process_group(0);
+        }
+    }
+    if !shell {
+        return command.spawn().expect("the command starts").id();
+    }
+    let ran = command.output().expect("the shell runs");
+    let said = String::from_utf8_lossy(&ran.stdout);
+    said.trim()
+        .parse()
+        .expect("the shell says its command's id")
 }
 
 // Make a link at `at` to `target`, a folder or a file, and say whether it was

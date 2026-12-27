@@ -71,6 +71,10 @@ pub(super) struct About<'a> {
     pub(super) bare: bool,
     /// The project's own instructions for agents, as [`notes`] gives them.
     pub(super) notes: &'a str,
+    /// How its workers run commands, when they run any here.
+    pub(super) commands: Option<Commanded<'a>>,
+    /// Whether it is for a worker, which is told whether it runs commands.
+    pub(super) worker: bool,
 }
 
 /// The project of `scope`'s own instructions for agents, from the first of
@@ -110,6 +114,68 @@ pub(super) fn notes(scope: &Scope) -> String {
     )
 }
 
+// What the coordinator and the planner are told of a worker's commands.
+const WORKERS_RUN: &str = "A worker can run the project's own commands, such as its tests and \
+                           builds, in a sandbox with no network.\n";
+
+// The same, where their commands are not sandboxed.
+const WORKERS_RUN_OPEN: &str = "A worker can run the project's own commands, such as its tests \
+                                and builds, with no sandbox, and search and read the web.\n";
+
+// What a worker is told of the commands it runs in a sandbox, with the
+// project's folder.
+const COMMANDS: &str = "\
+You can run commands with your shell, such as the project's tests, builds and linters, to try \
+your change. Run each in the project's folder, `{root}`: `cd` there first. They run in a \
+sandbox, which lets them write in the project and the system's temporary folders alone, never \
+in a `.git` folder or the folders cn keeps for itself, and reach no network, so nothing is \
+downloaded or installed. A command the sandbox refuses fails; it is never run outside.
+";
+
+// The same, for commands the user lets run with no sandbox.
+const COMMANDS_OPEN: &str = "\
+You can run commands with your shell, such as the project's tests, builds and linters, to try \
+your change, and search and read the web, such as for a reference or an asset to download. Run \
+each in the project's folder, `{root}`: `cd` there first. The user has turned the sandbox off, \
+so commands run as their own account, reach the network and can write anywhere: keep to the \
+project and the system's temporary folders, never change a `.git` folder or the folders cn \
+keeps for itself, and install nothing outside the project unless the request asks for it.
+";
+
+// What a worker that runs commands is told in either mode.
+const COMMAND_RULES: &str = "
+- Change files with `write`, `edit`, `delete` and `move`, never with a command: what a command \
+  changes is not in the user's undo. What the project's own commands make, such as a build's \
+  output, is fine.
+- A file a command may have changed is read again before you write it; a write to one that \
+  changed since you read it is refused.
+- A command that changes what an application uses, such as a generator, gets your task the \
+  server's check and cook. The server cannot tell who changed those files, so it tells you \
+  once of what goes wrong in them, as problems in lines you have not written: fix the ones \
+  your change caused, and leave the rest.\n";
+
+// What a worker that runs no commands is told.
+const NO_COMMANDS: &str = "\
+You cannot run commands, builds or tests here, so read your change over once more before you \
+call `done`, and say in its summary how the user can try it.\n";
+
+/// Where a prompt's workers run commands, and whether in a sandbox.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Commanded<'a> {
+    /// The project's folder.
+    pub(super) root: &'a str,
+    pub(super) sandboxed: bool,
+}
+
+// What a lead is told of its workers' commands.
+fn workers_run(commands: Commanded<'_>) -> &'static str {
+    if commands.sandboxed {
+        WORKERS_RUN
+    } else {
+        WORKERS_RUN_OPEN
+    }
+}
+
 // The coordinator's own instructions, whole.
 const COORDINATOR: &str = include_str!("coordinator.md");
 
@@ -141,6 +207,10 @@ pub(super) fn coordinator(earlier: &str, about: About<'_>, parts: &str) -> Strin
         ),
         (false, None) => writeln!(text, "The message names no application."),
     };
+    if let Some(commands) = about.commands {
+        text.push('\n');
+        text.push_str(workers_run(commands));
+    }
     text.push('\n');
     text.push_str(parts.trim_end());
     text.push('\n');
@@ -158,6 +228,10 @@ pub(super) fn planner(
     outline: &str,
 ) -> String {
     let mut text = system(skill, decisions, earlier, about);
+    if let Some(commands) = about.commands {
+        text.push('\n');
+        text.push_str(workers_run(commands));
+    }
     text.push('\n');
     text.push_str(outline.trim_end());
     text.push('\n');
@@ -562,6 +636,22 @@ pub(super) fn system(skill: &str, decisions: &[String], earlier: &str, about: Ab
              write no `.jsonl` file with an `AppConfig`."
         );
     }
+    if about.worker {
+        text.truncate(text.trim_end().len());
+        text.push_str("\n\n## Commands\n\n");
+        match about.commands {
+            Some(commands) => {
+                let told = if commands.sandboxed {
+                    COMMANDS
+                } else {
+                    COMMANDS_OPEN
+                };
+                text.push_str(&told.replace("{root}", commands.root));
+                text.push_str(COMMAND_RULES);
+            }
+            None => text.push_str(NO_COMMANDS),
+        }
+    }
     if !about.notes.is_empty() {
         text.truncate(text.trim_end().len());
         text.push_str("\n\n");
@@ -632,6 +722,55 @@ mod tests {
         // One that is not text is not told.
         tree.write("AGENTS.md", "a\0b");
         assert_eq!(notes(&scope()), "");
+    }
+
+    #[test]
+    fn a_worker_is_told_whether_it_runs_commands_where_and_how() {
+        let worker = |root: Option<&'static str>, sandboxed| About {
+            commands: root.map(|root| Commanded { root, sandboxed }),
+            worker: true,
+            ..About::default()
+        };
+        for (sandboxed, told) in [
+            (true, "They run in a sandbox"),
+            (false, "turned the sandbox off"),
+        ] {
+            let text = system("# Skill", &[], "", worker(Some("/work/arena"), sandboxed));
+            let (_, commands) = text.split_once("\n\n## Commands\n\n").unwrap();
+            assert!(commands.starts_with("You can run commands"), "{commands}");
+            assert!(
+                commands.contains("`/work/arena`: `cd` there first"),
+                "{commands}"
+            );
+            assert!(commands.contains(told), "{commands}");
+            assert_eq!(commands.contains("read the web"), !sandboxed, "{commands}");
+            assert!(commands.ends_with(COMMAND_RULES), "{commands}");
+        }
+        for sandboxed in [true, false] {
+            let not = system("# Skill", &[], "", worker(None, sandboxed));
+            assert!(not.ends_with(NO_COMMANDS), "{not}");
+        }
+        // A lead runs none, and is told only what its workers can.
+        for (sandboxed, told) in [(true, WORKERS_RUN), (false, WORKERS_RUN_OPEN)] {
+            let lead = About {
+                commands: Some(Commanded {
+                    root: "/work/arena",
+                    sandboxed,
+                }),
+                ..About::default()
+            };
+            for text in [
+                planner("# Skill", &[], "", lead, ""),
+                coordinator("", lead, ""),
+            ] {
+                assert!(
+                    !text.contains("## Commands") && text.contains(told),
+                    "{text}"
+                );
+            }
+        }
+        let alone = planner("# Skill", &[], "", About::default(), "");
+        assert!(!alone.contains(WORKERS_RUN) && !alone.contains(WORKERS_RUN_OPEN));
     }
 
     #[test]

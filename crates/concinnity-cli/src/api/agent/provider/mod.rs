@@ -21,6 +21,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::locate::Login;
+use super::sandbox::Commands;
 use super::tools::Role;
 use crate::authoring::slashed;
 
@@ -67,6 +68,9 @@ pub(super) struct Provider {
     pub(super) offers: fn(&Path) -> io::Result<Offers>,
     /// The efforts a model it does not list may take, least first.
     pub(super) efforts: &'static [&'static str],
+    /// Whether its sandbox for commands, run by the program at a path, starts
+    /// on this machine: where it cannot, its agents run none in one.
+    pub(super) sandboxed: fn(&Path) -> bool,
     /// The adapter for one agent working in a folder.
     pub(super) adapter: fn(&Path) -> Box<dyn Adapter>,
 }
@@ -117,6 +121,9 @@ pub(super) struct Brief {
     pub(super) choice: Choice,
     /// The project it works in.
     pub(super) folder: PathBuf,
+    /// What the commands it runs in its program's sandbox may reach; none for
+    /// an agent that runs none.
+    pub(super) commands: Option<Commands>,
 }
 
 /// How to start an agent: its arguments and the lines to write to it before
@@ -201,6 +208,7 @@ pub(super) fn step(tool: &str, input: &Value, folder: &Path) -> String {
         "read" => file("Reading"),
         "write" => file("Writing"),
         "edit" => file("Editing"),
+        "command" => "Running a command".to_string(),
         "check" => "Checking the project".to_string(),
         "look" => "Looking at the result".to_string(),
         "play" => "Playing the app".to_string(),

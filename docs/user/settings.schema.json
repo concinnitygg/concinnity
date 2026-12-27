@@ -122,6 +122,11 @@
       "default": 4,
       "description": "How many of a prompt's tasks may run at the same time, each with an agent of its own. Ignored in a project's file."
     },
+    "agent_sandbox": {
+      "type": "boolean",
+      "default": true,
+      "description": "Run the commands agents start, such as a project's tests and builds, in their agent program's own sandbox: they write in the project alone, never in its `.git` folder, and reach no network. Where the sandbox cannot run, as on Windows, agents run no commands. Off, commands run on every machine, reach the network and can write anywhere your account can, and agents can search and read the web. The Undo never takes back what a command changed. Ignored in a project's file."
+    },
     "undo_keep_days": {
       "type": "integer",
       "minimum": 0,
