@@ -54,7 +54,7 @@ export interface TaskView {
   // Whether it is the look at the whole that the server adds after the plan's
   // tasks; absent when not.
   polish?: boolean;
-  // Whether it is a small fix the coordinator sent straight to a worker, and
+  // Whether it is the change the coordinator sent straight to one worker, and
   // whether that worker handed it to the planner; absent when not.
   fix?: "sent" | "handed";
   // How long its agent worked, in milliseconds; absent while it has not.
@@ -418,8 +418,8 @@ export function tallyText({ files, spend }: Pick<TaskView, "files" | "spend">): 
   return [filesText(files), spendText(spend)].filter(Boolean).join(" \u00b7 ");
 }
 
-// How a task stands, to who sees it: a small fix handed to the planner did not
-// fail as such, so it shows as set aside, as a skipped task does.
+// How a task stands, to who sees it: the coordinator's change handed to the
+// planner did not fail as such, so it shows as set aside, as a skipped task does.
 export function shownState(task: Pick<TaskView, "state" | "fix">): RunState {
   return task.fix === "handed" ? "skipped" : task.state;
 }
@@ -459,8 +459,8 @@ export function failureText(error: string | null): string {
 }
 
 // Why a task that failed did, in a few plain words: what the server says of it,
-// which may list every problem found, is kept for the detail. A small fix
-// handed to the planner did not fail as such.
+// which may list every problem found, is kept for the detail. The
+// coordinator's change handed to the planner did not fail as such.
 export function taskFailureText({ error, fix }: Pick<TaskView, "error" | "fix">): string {
   if (fix === "handed") return "Passed to the planner, as it needed more";
   if (error?.startsWith("the check still fails")) return "It couldn't get past the project check";

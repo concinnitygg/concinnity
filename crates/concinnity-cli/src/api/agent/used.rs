@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use concinnity_cook::authoring::world::parse_world_lines;
+use concinnity_host::store::source::joined;
 
 use super::area;
 use crate::authoring::{includes, named, sourced_and_broken, top_files};
@@ -50,7 +51,7 @@ impl Used {
     /// resolve, what is used is unknown, so every file counts as used.
     pub(super) fn of(files: &[PathBuf], at: &Layout) -> Self {
         let root = at.root();
-        let held = &at.held(at.seen());
+        let held = &at.held();
         let canonical = |file: &Path| std::fs::canonicalize(file).ok();
         let apps: Vec<PathBuf> = apps_under(root).into_iter().map(|app| app.path).collect();
         let mut reach: HashSet<PathBuf> = apps.iter().filter_map(|app| canonical(app)).collect();
@@ -123,6 +124,57 @@ impl Used {
     }
 }
 
+// How deep into an entry's arguments a path is looked for.
+const DEPTH: usize = 16;
+
+/// The project's files that the applications' entries name, such as a story,
+/// a shader or a picture, as the project names them: every text in an entry's
+/// arguments that is the path of a file there, as the entry's own paths are
+/// read. An entry that cannot be read names none.
+pub(super) fn sources(at: &Layout) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let Ok(root) = std::fs::canonicalize(at.root()) else {
+        return found;
+    };
+    let held = &at.held();
+    for app in apps_under(at.root()) {
+        let Ok((entries, _)) = sourced_and_broken(&app.path, Some(held)) else {
+            continue;
+        };
+        for sourced in entries {
+            let mut note = |text: &str| {
+                let file = joined(text, sourced.root.as_deref());
+                if let Ok(file) = std::fs::canonicalize(file)
+                    && file.is_file()
+                    && file.starts_with(&root)
+                {
+                    found.insert(named(&root, &file));
+                }
+            };
+            texts(&sourced.entry, DEPTH, &mut note);
+        }
+    }
+    found
+}
+
+// Hand each text in `value`, down to `depth` levels, to `each`.
+fn texts(value: &serde_json::Value, depth: usize, each: &mut impl FnMut(&str)) {
+    match value {
+        serde_json::Value::String(text) if !text.is_empty() && text.len() < 4096 => each(text),
+        serde_json::Value::Array(items) if depth > 0 => {
+            for item in items {
+                texts(item, depth - 1, each);
+            }
+        }
+        serde_json::Value::Object(fields) if depth > 0 => {
+            for item in fields.values() {
+                texts(item, depth - 1, each);
+            }
+        }
+        _ => {}
+    }
+}
+
 // Whether every line of `file` can be read.
 fn parses(file: &Path) -> bool {
     std::fs::read_to_string(file).is_ok_and(|text| parse_world_lines(&text).is_ok())
@@ -145,6 +197,39 @@ mod tests {
             .into_iter()
             .map(|unused| (unused.name, unused.files))
             .collect()
+    }
+
+    #[test]
+    fn the_sources_are_the_files_an_applications_entries_name() {
+        let tree = TempTree::new();
+        let app = "[\"AppConfig\",{\"name\":\"arena\"}]\n";
+        let story = "[\"StoryImport\",{\"$id\":\"intro\",\"source\":\"story/intro.md\"}]\n";
+        tree.write(
+            "app.jsonl",
+            format!("{app}{story}{}", include("assets/kit.jsonl")),
+        );
+        tree.write(
+            "assets/kit.jsonl",
+            "[\"Shader\",{\"$id\":\"w\",\"fragment\":\"shaders/water.hlsl\",\"params\":[\"art/a.png\"]}]\n\
+             [\"Texture\",{\"$id\":\"gone\",\"source\":\"art/missing.png\"}]\n",
+        );
+        for file in [
+            "story/intro.md",
+            "shaders/water.hlsl",
+            "art/a.png",
+            "notes.md",
+        ] {
+            tree.write(file, "");
+        }
+        let at = Layout::of(tree.path()).unwrap();
+        let found: Vec<String> = sources(&at).into_iter().collect();
+        let named = [
+            "art/a.png",
+            "assets/kit.jsonl",
+            "shaders/water.hlsl",
+            "story/intro.md",
+        ];
+        assert_eq!(found, named);
     }
 
     #[test]

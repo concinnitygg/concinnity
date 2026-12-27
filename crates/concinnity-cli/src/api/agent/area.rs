@@ -7,14 +7,12 @@
 
 use std::path::Path;
 
-use concinnity_cook::Diagnostic;
-use concinnity_cook::authoring::world::{entry_id, entry_type_name, parse_world_lines};
 use serde::{Deserialize, Serialize};
 
-use super::scope::FOLDS_CASE;
+use super::scope::{FOLDS_CASE, same};
 use super::writes::Writes;
 use crate::authoring::named;
-use crate::command::{App, app_at, app_config_line, apps_under, first_app, free_names};
+use crate::command::{App, app_at, app_config_line, apps_under, free_names};
 use crate::project::{Layout, archive_dir};
 
 // The folder, at the top of the assets folder, that holds a project's areas.
@@ -58,13 +56,29 @@ fn in_areas<'a>(at: &Layout, path: &'a str) -> Option<&'a str> {
     named.then_some(rest)
 }
 
+/// Whether a change to the project's file at `path` may change what an
+/// application builds: it is in the assets folder, or a `.jsonl` file, which
+/// an application may include from anywhere. A change to no such file needs no
+/// check and no cook.
+pub(super) fn builds(at: &Layout, path: &str) -> bool {
+    let assets = at.assets();
+    let jsonl = Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"));
+    let in_assets = path
+        .get(..assets.len())
+        .is_some_and(|top| same(top, assets))
+        && path[assets.len()..].starts_with('/');
+    jsonl || in_assets
+}
+
 /// The index file of area `name` in the project at `at`, which the application
 /// includes.
 pub(super) fn index_of(at: &Layout, name: &str) -> String {
     format!("{}/{name}.jsonl", folder_of(at, name))
 }
 
-/// What every `$id` declared in area `name` starts with.
+/// What every `$id` declared in area `name` should start with.
 pub(super) fn id_prefix(name: &str) -> String {
     format!("{name}.")
 }
@@ -111,21 +125,6 @@ fn app_of(root: &Path, chosen: Option<&str>) -> Result<Option<App>, String> {
             ))
         }
     }
-}
-
-/// Start the application of the new project at `root` in a file of its own, both
-/// named after the project's folder, for `task`.
-///
-/// # Errors
-///
-/// When it can have no name or its file cannot be made.
-pub(super) fn start(root: &Path, writes: &Writes, task: &str) -> Result<NewApp, String> {
-    let (_, name) = first_app(root).map_err(|e| e.to_string())?;
-    let new = NewApp::of(&name.file, &name.title);
-    writes
-        .make(task, &new.file, &new.text)
-        .map_err(|e| not_started(&e))?;
-    Ok(new)
 }
 
 /// An application started for a prompt that asks for a new one.
@@ -198,42 +197,6 @@ fn not_started(e: &std::io::Error) -> String {
     format!("the new application could not be started: {e}")
 }
 
-/// Each `$id` declared in the project at `at`'s area files that does not
-/// start with its area's prefix: its file, its line and what is wrong, in the
-/// same words for each, so a list can show many as one.
-pub(super) fn unprefixed_ids<'a>(
-    at: &Layout,
-    files: impl IntoIterator<Item = &'a str>,
-) -> Vec<(String, usize, Diagnostic)> {
-    let mut problems = Vec::new();
-    for path in files {
-        let Some(name) = area_of(at, path) else {
-            continue;
-        };
-        let prefix = id_prefix(&name);
-        let Ok(text) = std::fs::read_to_string(at.root().join(path)) else {
-            continue;
-        };
-        let Ok(entries) = parse_world_lines(&text) else {
-            continue;
-        };
-        for (line, entry) in entries {
-            if let Some(id) = entry_id(&entry).filter(|id| !id.starts_with(&prefix)) {
-                problems.push((
-                    path.to_string(),
-                    line,
-                    Diagnostic::asset(
-                        entry_type_name(&entry).unwrap_or("asset"),
-                        id,
-                        format!("its `$id` is in area {name}, so it must start with '{prefix}'"),
-                    ),
-                ));
-            }
-        }
-    }
-    problems
-}
-
 #[cfg(test)]
 mod tests {
     use concinnity_testing::TempTree;
@@ -292,23 +255,6 @@ mod tests {
     }
 
     #[test]
-    fn a_new_projects_application_is_named_after_its_folder() {
-        let tree = TempTree::new();
-        let light = "[\"PointLight\",{\"$id\":\"sun\"}]\n";
-        tree.write("garden/garden.jsonl", light);
-        let root = tree.join("garden");
-        // The file there is no application, and is left as it is.
-        let app = root.join("garden-2.jsonl");
-        assert!(!has_app(&root) && !app.exists());
-        let started = start(&root, &writes(&root), "1").unwrap();
-        assert_eq!(app_at(&root, "garden-2.jsonl").unwrap().name, "garden");
-        started.take_away(&root).unwrap();
-        assert!(!app.exists());
-        let text = std::fs::read_to_string(root.join("garden.jsonl")).unwrap();
-        assert_eq!(text, light);
-    }
-
-    #[test]
     fn a_new_application_takes_a_file_and_a_name_no_other_has() {
         let tree = TempTree::new();
         tree.write("garden/notes.txt", "");
@@ -345,6 +291,29 @@ mod tests {
         assert!(!started.take_away(root).unwrap());
     }
 
+    #[test]
+    fn only_assets_and_jsonl_files_change_what_an_application_builds() {
+        let tree = TempTree::new();
+        let at = layout(tree.path());
+        for built in [
+            "app.jsonl",
+            "levels/one.JSONL",
+            "assets/a.png",
+            "assets/x/y.hlsl",
+        ] {
+            assert!(builds(&at, built), "{built}");
+        }
+        for apart in [
+            "src/main.rs",
+            "README.md",
+            "assetsx/a.png",
+            "assets",
+            ".env",
+        ] {
+            assert!(!builds(&at, apart), "{apart}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_new_application_is_never_written_through_a_link() {
@@ -354,31 +323,5 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("pong.jsonl"), link).unwrap();
         assert_eq!(started(tree.path(), "Pong", &[]).file, "pong-2.jsonl");
         assert!(!outside.join("pong.jsonl").exists());
-    }
-
-    #[test]
-    fn an_id_in_an_area_starts_with_its_name() {
-        let tree = TempTree::new();
-        tree.write(
-            "assets/areas/market/market.jsonl",
-            "[\"PointLight\",{\"$id\":\"market.lamp\"}]\n\n[\"PointLight\",{\"$id\":\"lamp\"}]\n[\"PointLight\",{}]\n",
-        );
-        tree.write("app.jsonl", "[\"PointLight\",{\"$id\":\"sun\"}]\n");
-        let problems = unprefixed_ids(
-            &layout(tree.path()),
-            ["assets/areas/market/market.jsonl", "app.jsonl"],
-        );
-        assert_eq!(
-            problems,
-            [(
-                "assets/areas/market/market.jsonl".to_string(),
-                3,
-                Diagnostic::asset(
-                    "PointLight",
-                    "lamp",
-                    "its `$id` is in area market, so it must start with 'market.'"
-                )
-            )]
-        );
     }
 }

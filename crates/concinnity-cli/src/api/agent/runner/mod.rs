@@ -1,5 +1,5 @@
 //! One prompt on a thread of its own: start the coordinator with the prompt,
-//! which answers it, sends a small fix to one worker, or passes it to the
+//! which answers it, sends a change to one worker, or passes it to the
 //! planner; run each task once the tasks it waits for are done, several at once,
 //! each with a worker of its own, check and cook each task's work one task at
 //! a time on a thread of its own, start the planner to plan again once a task
@@ -20,7 +20,7 @@ mod settle;
 #[cfg(test)]
 mod tests;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -91,11 +91,9 @@ pub(super) struct Context {
     pub(super) provider: &'static Provider,
     /// The file of the application the prompt is about, when it names one.
     pub(super) app: Option<String>,
-    /// Starts the new application the prompt asks for, when it does and until
-    /// its first plan names it.
+    /// Starts the new application the prompt asks for, or the one a plan
+    /// names in a project that has none, until one is started.
     pub(super) make: Option<Make>,
-    /// Starts the application of a project that has none, for its first task.
-    pub(super) first: First,
     /// That application once it is started, which goes when the prompt ends
     /// with nothing kept.
     pub(super) started: Option<area::NewApp>,
@@ -153,10 +151,6 @@ pub(super) type System = Box<dyn Fn(Option<&str>) -> String + Send>;
 
 /// Starts an application by the title given, for the task or prompt numbered.
 pub(super) type Make = Box<dyn Fn(&str, &Writes, &str) -> Result<area::NewApp, String> + Send>;
-
-/// Starts the application of a project that has none, for the task numbered:
-/// it, or none when the project has one.
-pub(super) type First = Box<dyn Fn(&Writes, &str) -> Result<Option<area::NewApp>, String> + Send>;
 
 /// Cooks the project at a folder until the flag is set: nothing, or why it
 /// failed. Shared with the thread a check runs on.
@@ -231,6 +225,9 @@ struct Checks {
     // last check did, if it passed its task or was the last look at the project.
     began: usize,
     looked: Option<usize>,
+    // Every file an application used or named when one of the prompt's tasks
+    // began, so a change to one is checked though it is gone now.
+    named: BTreeSet<String>,
 }
 
 struct Drive<'a> {

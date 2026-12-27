@@ -241,7 +241,7 @@ fn not_included(file: &str, apps: &str) -> Problem {
 /// Validate every asset file of the project at `at`: each application, and each
 /// file neither one nor another file includes, as a whole, which checks the
 /// files it includes within it. Each problem once, prefixed with the file and
-/// line it is in, and each `$id` in an area that lacks its area's prefix.
+/// line it is in.
 pub(super) fn check(at: &Layout) -> Checked {
     let root = at.root();
     let found = at.files();
@@ -252,7 +252,7 @@ pub(super) fn check(at: &Layout) -> Checked {
         .map(|(dir, e)| Problem::unplaced(format!("{}: {e}", name(dir))))
         .collect();
     let used = Used::of(&found.files, at);
-    let root = &at.held(at.seen());
+    let root = &at.held();
     let unread: Vec<Unread> = found
         .files
         .iter()
@@ -278,19 +278,6 @@ pub(super) fn check(at: &Layout) -> Checked {
             files: tree.files,
             problems: own,
         });
-    }
-    let paths: Vec<String> = found.files.iter().map(|file| name(file)).collect();
-    for (file, line, diagnostic) in area::unprefixed_ids(at, paths.iter().map(String::as_str)) {
-        let list = unused
-            .iter_mut()
-            .find(|unused| unused.files.contains(&file))
-            .map_or(&mut problems, |unused| &mut unused.problems);
-        let problem = Problem {
-            file: Some(file),
-            line: Some(line),
-            diagnostic,
-        };
-        add(list, [problem]);
     }
     Checked {
         files: found.files.len(),
@@ -710,7 +697,7 @@ pub(super) fn cook(
     for app in apps_under(project) {
         let mut command = Command::new(cn);
         command
-            .args(["cook", "--seen", "-f"])
+            .args(["cook", "-f"])
             .arg(&app.path)
             .current_dir(project);
         let Spawned {
@@ -992,47 +979,26 @@ mod tests {
         assert!(routed.appeared.is_empty() && routed.mine.is_empty());
     }
 
-    // A check for an agent reads the applications' own files and the assets
-    // folder alone: what an application names elsewhere in the project is a
-    // problem, and nothing of it is told.
+    // A check reads what an application names anywhere in the project, hidden
+    // folders too, and says where its problems are.
     #[test]
-    fn a_check_tells_nothing_of_a_file_an_agent_may_not_see() {
+    fn a_check_reads_what_an_application_names_anywhere_in_the_project() {
         let tree = TempTree::new();
-        for (line, file) in [
-            (
-                "[\"Include\",{\"path\":\"src/data.jsonl\"}]",
-                "src/data.jsonl",
-            ),
-            (
-                "[\"Include\",{\"path\":\"assets/.kept/data.jsonl\"}]",
-                "assets/.kept/data.jsonl",
-            ),
-            ("[\"StoryImport\",{\"source\":\"notes.md\"}]", "notes.md"),
-        ] {
-            let app = format!("[\"AppConfig\",{{\"name\":\"arena\"}}]\n{line}\n");
+        for file in ["src/data.jsonl", "assets/.kept/data.jsonl"] {
+            let app = format!(
+                "[\"AppConfig\",{{\"name\":\"arena\"}}]\n[\"Include\",{{\"path\":\"{file}\"}}]\n"
+            );
             tree.write("app.jsonl", &app);
-            tree.write(file, "[\"SECRET_MARK\",{}]\n");
+            tree.write(file, "[\"NotARealAssetType\",{}]\n");
             let checked = check(&layout(tree.path()));
-            let said: Vec<String> = checked
-                .problems
-                .iter()
-                .map(|p| p.diagnostic.to_string())
-                .collect();
+            assert!(!checked.problems.is_empty(), "{file}");
             assert!(
-                said.iter().any(|p| p.contains("may be used here")),
-                "{file}: {said:?}"
-            );
-            assert!(
-                said.iter().all(|p| !p.contains("SECRET_MARK")),
-                "{file}: {said:?}"
-            );
-            // The same file is read where a person's own check reads it.
-            let root = crate::project::root_of(tree.path());
-            let own = validate(&tree.path().join("app.jsonl"), Some(&root)).unwrap();
-            let own = format!("{:?}", own.unwrap_err());
-            assert!(
-                own.contains("SECRET_MARK") || file == "notes.md",
-                "{file}: {own}"
+                checked
+                    .problems
+                    .iter()
+                    .all(|p| p.file.as_deref() == Some(file)),
+                "{file}: {:?}",
+                checked.problems
             );
         }
     }
@@ -1189,7 +1155,7 @@ mod tests {
     }
 
     #[test]
-    fn the_check_names_each_problem_by_its_file_and_area_ids_by_their_prefix() {
+    fn the_check_names_each_problem_by_its_file_and_takes_any_id() {
         let tree = TempTree::new();
         tree.write("app.jsonl", APP);
         tree.write(
@@ -1202,9 +1168,15 @@ mod tests {
             checked.used,
             BTreeSet::from(["app.jsonl".to_string(), INDEX.to_string()])
         );
+        // An id that does not start with its area's name is only unadvised.
         tree.write(
             "assets/areas/market/market.jsonl",
-            "[\"Prop\",{\"$id\":\"stall\",\"mesh\":\"cone\",\"material\":\"warm\"}]\n",
+            "[\"Prop\",{\"$id\":\"stall\",\"mesh\":\"cube\",\"material\":\"warm\"}]\n",
+        );
+        assert_eq!(check(&layout(tree.path())).problems, Vec::new());
+        tree.write(
+            "assets/areas/market/market.jsonl",
+            "[\"NotARealAssetType\",{}]\n",
         );
         let checked = check(&layout(tree.path()));
         assert!(!checked.problems.is_empty());
@@ -1216,12 +1188,6 @@ mod tests {
             );
             assert_eq!(p.line, Some(1), "{p:?}");
         }
-        assert!(
-            checked
-                .problems
-                .iter()
-                .any(|p| p.diagnostic.message().contains("must start with 'market.'"))
-        );
     }
 
     // A shader's error says where it is under its first line, and what the

@@ -10,6 +10,7 @@ use crate::api::agent::plan::{Plan, Route, Task};
 use crate::api::agent::prompt::Who;
 use crate::api::agent::run::{State, TurnEnd};
 use crate::api::agent::tools::Role;
+use crate::api::agent::used;
 use crate::command::title_from;
 
 // Why a prompt failed whose planner planned nothing and said nothing.
@@ -87,7 +88,7 @@ impl Drive<'_> {
         }
     }
 
-    // End the prompt with the coordinator's reply, run its small fix, or
+    // End the prompt with the coordinator's reply, run its change for one worker, or
     // start the planner.
     fn send_on(&mut self, route: Route) {
         self.prompt.coordinator.idle();
@@ -170,10 +171,11 @@ impl Drive<'_> {
     }
 
     // Start the new application the prompt asks for, if it does and has none
-    // yet, called `title` or by the request's own words. The prompt is kept
-    // before that file is made, so a server that stops from there on finds it.
+    // yet, called `title` or by the request's own words, or the one a plan
+    // names `title` in a project that has none. The prompt is kept before that
+    // file is made, so a server that stops from there on finds it.
     fn start_app(&mut self, title: Option<&str>) -> Result<(), String> {
-        if self.prompt.is_over() {
+        if self.prompt.is_over() || (title.is_none() && !self.prompt.asks_new()) {
             return Ok(());
         }
         let Some(make) = self.context.make.take() else {
@@ -185,7 +187,6 @@ impl Drive<'_> {
         let started = make(&title, &self.context.writes, &id)?;
         self.prompt
             .named(started.file.clone(), started.text.clone());
-        self.context.writes.add_app(&started.file);
         self.context.app = Some(started.file.clone());
         self.context.started = Some(started);
         self.keep_so_far();
@@ -254,6 +255,8 @@ impl Drive<'_> {
         // Checked afresh for each task, as others may be writing.
         let before = check(&at).known();
         self.outset.get_or_insert_with(|| before.problems.clone());
+        self.checks.named.extend(before.used.iter().cloned());
+        self.checks.named.extend(used::sources(&at));
         self.context.writes.begin(id);
         self.workers.push(Worker {
             id: id.to_string(),
@@ -264,7 +267,6 @@ impl Drive<'_> {
         // Kept with the task begun and before anything is written for it, so a
         // server that stops from here on finds it so.
         self.keep_so_far();
-        self.start_first_app(id)?;
         let message = brief::task(&brief::Work {
             request: self.prompt.text(),
             heard: self.prompt.answers(),
@@ -288,18 +290,6 @@ impl Drive<'_> {
         }
         if let Some(run) = self.prompt.worker(id) {
             run.sent();
-        }
-        Ok(())
-    }
-
-    // Start the application of a project that has none, for task `id`.
-    fn start_first_app(&mut self, id: &str) -> Result<(), String> {
-        let context = &self.context;
-        if context.app.is_none()
-            && let Some(started) = (context.first)(&context.writes, id)?
-        {
-            context.writes.add_app(&started.file);
-            self.context.app = Some(started.file);
         }
         Ok(())
     }

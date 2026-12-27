@@ -1,11 +1,10 @@
 //! Every way a build reads a file an application names, tried on real files
 //! that the application may not use: outside its project by a full path, by
-//! `..` and through a link, and for an agent's build, in the project but
-//! outside its assets folder or hidden in it.
+//! `..` and through a link.
 
 use std::path::{Path, PathBuf};
 
-use concinnity_host::store::source::{Root, Seen};
+use concinnity_host::store::source::Root;
 use serde_json::{Value, json};
 
 use crate::authoring::registry::RegisteredType;
@@ -50,65 +49,44 @@ impl Project {
         Self { _dir: dir, folder }
     }
 
-    // The project as a terminal's build reads it, or as an agent's does.
-    fn root(&self, for_an_agent: bool) -> Root {
-        let root = Root::at(&self.folder).with_presets(self.folder.join("assets"));
-        if for_an_agent {
-            root.only(Seen {
-                assets: "assets".to_string(),
-                files: ["app.jsonl".to_string()].into(),
-            })
-        } else {
-            root
-        }
+    // The project as a build reads it.
+    fn root(&self) -> Root {
+        Root::at(&self.folder).with_presets(self.folder.join("assets"))
     }
 
     // The folders a build may not read `name` from, each as an application
     // would name it.
-    fn refused(&self, for_an_agent: bool) -> Vec<String> {
+    fn refused(&self) -> Vec<String> {
         let outer = self.folder.with_file_name("outer");
         let mut places = vec![outer.to_string_lossy().into_owned(), "../outer".to_string()];
         if cfg!(unix) {
             places.push("assets/link".to_string());
         }
-        if for_an_agent {
-            places.extend(["src", "assets/.hid", "assets/../src"].map(str::to_string));
-        }
         places
     }
 }
 
-// What says a path was refused for where it is, in either wording.
+// What says a path was refused for where it is, in any wording.
 fn is_refusal(error: &str) -> bool {
-    ["content root", "may be used here", "leads out of"]
+    ["content root", "leads out of"]
         .iter()
         .any(|said| error.contains(said))
 }
 
-// Try `read` on `name` in every place of `project`, for a terminal's build and
-// for an agent's: a place a build may not read from is refused, and the open
-// one is not.
+// Try `read` on `name` in every place of `project`: a place a build may not
+// read from is refused, and one in the project is not, hidden or not.
 fn each_place(name: &str, read: impl Fn(&str, &Root) -> Result<(), String>) {
     let project = Project::new();
-    for for_an_agent in [false, true] {
-        let root = project.root(for_an_agent);
-        for place in project.refused(for_an_agent) {
-            let path = format!("{place}/{name}");
-            let error = read(&path, &root).expect_err(&path);
-            assert!(
-                is_refusal(&error),
-                "{path} (agent: {for_an_agent}): {error}"
-            );
-        }
-        let open = format!("assets/open/{name}");
-        if let Err(error) = read(&open, &root) {
-            assert!(!is_refusal(&error), "{open}: {error}");
-        }
-        if !for_an_agent {
-            let inside = format!("src/{name}");
-            if let Err(error) = read(&inside, &root) {
-                assert!(!is_refusal(&error), "{inside}: {error}");
-            }
+    let root = project.root();
+    for place in project.refused() {
+        let path = format!("{place}/{name}");
+        let error = read(&path, &root).expect_err(&path);
+        assert!(is_refusal(&error), "{path}: {error}");
+    }
+    for place in ["assets/open", "src", "assets/.hid"] {
+        let inside = format!("{place}/{name}");
+        if let Err(error) = read(&inside, &root) {
+            assert!(!is_refusal(&error), "{inside}: {error}");
         }
     }
 }
@@ -206,36 +184,32 @@ fn a_scene_file_and_its_siblings_are_read_only_where_the_build_may() {
     // A file that a `.gltf` the build may read names beside it. It names nothing
     // above its own folder, so only what is in the assets folder is tried.
     let project = Project::new();
-    for for_an_agent in [false, true] {
-        let root = project.root(for_an_agent);
-        let read = |sibling: &str| {
-            let gltf = json!({
-                "asset": { "version": "2.0" },
-                "buffers": [{ "byteLength": 1, "uri": sibling }]
-            });
-            std::fs::write(project.folder.join("assets/scene.gltf"), gltf.to_string()).unwrap();
-            let named =
-                crate::import::gltf_source::referenced_files("assets/scene.gltf", Some(&root));
-            (
-                named.len(),
-                crate::import::glb::parse_glb("assets/scene.gltf", Some(&root)).map(drop),
-            )
-        };
-        let mut refused = vec!["../src/x.bin"];
-        if cfg!(unix) {
-            refused.push("link/x.bin");
-        }
-        if for_an_agent {
-            refused.push(".hid/x.bin");
-        }
-        for sibling in refused {
-            let (named, parsed) = read(sibling);
-            assert!(parsed.is_err(), "{sibling} (agent: {for_an_agent})");
-            assert_eq!(named, 0, "{sibling} is hashed (agent: {for_an_agent})");
-        }
-        let (named, parsed) = read("open/x.bin");
-        assert_eq!(named, 1);
-        assert!(!parsed.is_err_and(|e| is_refusal(&e)));
+    let root = project.root();
+    let read = |sibling: &str| {
+        let gltf = json!({
+            "asset": { "version": "2.0" },
+            "buffers": [{ "byteLength": 1, "uri": sibling }]
+        });
+        std::fs::write(project.folder.join("assets/scene.gltf"), gltf.to_string()).unwrap();
+        let named = crate::import::gltf_source::referenced_files("assets/scene.gltf", Some(&root));
+        (
+            named.len(),
+            crate::import::glb::parse_glb("assets/scene.gltf", Some(&root)).map(drop),
+        )
+    };
+    let mut refused = vec!["../src/x.bin"];
+    if cfg!(unix) {
+        refused.push("link/x.bin");
+    }
+    for sibling in refused {
+        let (named, parsed) = read(sibling);
+        assert!(parsed.is_err(), "{sibling}");
+        assert_eq!(named, 0, "{sibling} is hashed");
+    }
+    for sibling in ["open/x.bin", ".hid/x.bin"] {
+        let (named, parsed) = read(sibling);
+        assert_eq!(named, 1, "{sibling}");
+        assert!(!parsed.is_err_and(|e| is_refusal(&e)), "{sibling}");
     }
 }
 
@@ -245,49 +219,26 @@ fn a_preset_is_found_only_where_the_build_may_read() {
     let load = |name: &str, root: &Root| {
         !crate::build_only::preset::load_preset_obj(name, "palettes", Some(root)).is_null()
     };
-    for for_an_agent in [false, true] {
-        let root = project.root(for_an_agent);
-        let mut refused = vec!["../../../outer/palettes/x", "../../../outer/x"];
-        if cfg!(unix) {
-            refused.push("link/x");
-        }
-        if for_an_agent {
-            refused.extend([".hid/x", "../../src/x"]);
-        }
-        for name in refused {
-            assert!(!load(name, &root), "{name} (agent: {for_an_agent})");
-        }
-        assert!(load("x", &root));
+    let root = project.root();
+    let mut refused = vec!["../../../outer/palettes/x", "../../../outer/x"];
+    if cfg!(unix) {
+        refused.push("link/x");
     }
-}
-
-// The memo of what a `.gltf` names is shared by every build of a process, so a
-// build that may read less is not told of what another found.
-#[test]
-fn what_one_build_found_is_not_handed_to_one_that_may_read_less() {
-    let project = Project::new();
-    let gltf = json!({
-        "asset": { "version": "2.0" },
-        "buffers": [{ "byteLength": 1, "uri": ".hid/x.png" }]
-    });
-    std::fs::write(project.folder.join("assets/memo.gltf"), gltf.to_string()).unwrap();
-    let named = |root: &Root| {
-        crate::import::gltf_source::referenced_files("assets/memo.gltf", Some(root)).len()
-    };
-    assert_eq!(named(&project.root(false)), 1);
-    assert_eq!(named(&project.root(true)), 0);
-    assert_eq!(named(&project.root(false)), 1);
+    for name in refused {
+        assert!(!load(name, &root), "{name}");
+    }
+    assert!(load("x", &root));
 }
 
 #[test]
 fn a_path_is_checked_where_it_really_is() {
     let project = Project::new();
-    let root = project.root(true);
+    let root = project.root();
     assert!(root.check(Path::new("assets/open/x.png")).is_ok());
     assert!(
         root.check(&project.folder.join("assets/open/x.png"))
             .is_ok()
     );
     assert!(root.check(Path::new("app.jsonl")).is_ok());
-    assert!(root.check(Path::new("src/x.png")).is_err());
+    assert!(root.check(Path::new("../outer/x.png")).is_err());
 }

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use concinnity_testing::write_into;
 use serde_json::json;
 
-use super::scenario::{Edit, Event, Files, Scenario, Sight};
+use super::scenario::{Edit, Event, Files, PICTURE, PNG, Scenario, Sight};
 use super::scenarios;
 
 /// How long anything a scenario waits for may take. It is only ever reached
@@ -50,6 +50,10 @@ impl Stage {
     pub(crate) fn set(root: &Path, scenario: &Scenario, agent: &Path) -> Self {
         let project = root.join(PROJECT);
         for (path, text) in &scenario.start {
+            if text == PICTURE {
+                write_into(&project, path, PNG);
+                continue;
+            }
             write_into(&project, path, text);
         }
         write_into(root, NAME, scenario.name);
@@ -169,7 +173,13 @@ impl Stage {
                 continue;
             }
             if !is_dir {
-                tree.insert(name, fs::read_to_string(&path).expect("the file reads"));
+                let bytes = fs::read(&path).expect("the file reads");
+                let text = if bytes == PNG {
+                    PICTURE.to_string()
+                } else {
+                    String::from_utf8(bytes).expect("the file is text")
+                };
+                tree.insert(name, text);
             } else if fs::read_dir(&path).is_ok_and(|mut held| held.next().is_none()) {
                 tree.insert(name + "/", String::new());
             }
@@ -193,6 +203,7 @@ impl Stage {
                 let name = file.file_name().expect("a name").to_string_lossy();
                 file.with_file_name(format!(".{name}{PARTIAL}")).exists()
             }
+            Sight::Gone(file) => !self.project.join(file).exists(),
             Sight::Written(file) => {
                 let had = start.iter().find(|(path, _)| path == file);
                 let had = had.map(|(_, text)| text.len() as u64);

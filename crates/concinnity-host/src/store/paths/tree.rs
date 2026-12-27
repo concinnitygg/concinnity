@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::store::links::stay_in;
-use crate::store::source::{Root, Seen};
+use crate::store::source::Root;
 
 // The tree's layout, spelled once. Private: a caller asks the tree for a path
 // rather than for a segment's name, so nothing outside this module has to know
@@ -101,13 +101,6 @@ impl StateTree {
     #[must_use]
     pub fn with_assets<P: Into<PathBuf>>(mut self, dir: P) -> Self {
         self.root = self.root.with_presets(dir);
-        self
-    }
-
-    /// Build from what is `seen` of the content alone, as for an agent.
-    #[must_use]
-    pub fn only(mut self, seen: Seen) -> Self {
-        self.root = self.root.only(seen);
         self
     }
 

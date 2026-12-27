@@ -13,10 +13,8 @@
 //! The root is the caller's: nothing here picks one, so two builds may resolve
 //! against different trees in one process.
 
-use std::collections::BTreeSet;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
 
 use super::links::{reach, refused};
 
@@ -41,38 +39,11 @@ pub const TOOL_ARCHIVE_DIR: &str = "archive";
 /// an application's files in, to go to the system's trash together.
 pub const TOOL_TRASHING_DIR: &str = "trashing";
 
-/// What an agent sees of a project: the `files` directly in its folder that are
-/// its applications', and what is in its `assets` folder but for hidden entries.
-/// Each is named from the project's folder, with `/` separators.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Seen {
-    /// The assets folder.
-    pub assets: String,
-    /// The applications' files.
-    pub files: BTreeSet<String>,
-}
-
-impl Seen {
-    /// Whether the file at `path`, where it really is, is among them.
-    pub fn has(&self, path: &str) -> bool {
-        self.files.contains(path) || self.has_asset(path)
-    }
-
-    /// Whether the file at `path`, where it really is, is in the assets folder
-    /// and not hidden.
-    pub fn has_asset(&self, path: &str) -> bool {
-        path.strip_prefix(self.assets.as_str())
-            .and_then(|inside| inside.strip_prefix('/'))
-            .is_some_and(|inside| !inside.split('/').any(|part| part.starts_with('.')))
-    }
-}
-
 /// What a build reads its files from: a folder that holds every one of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Root {
     dir: PathBuf,
     presets: Option<PathBuf>,
-    seen: Option<Arc<Seen>>,
 }
 
 impl Root {
@@ -81,7 +52,6 @@ impl Root {
         Self {
             dir: dir.into(),
             presets: None,
-            seen: None,
         }
     }
 
@@ -90,13 +60,6 @@ impl Root {
     #[must_use]
     pub fn with_presets(mut self, dir: impl Into<PathBuf>) -> Self {
         self.presets = Some(dir.into());
-        self
-    }
-
-    /// Read only what is `seen`.
-    #[must_use]
-    pub fn only(mut self, seen: Seen) -> Self {
-        self.seen = Some(Arc::new(seen));
         self
     }
 
@@ -117,10 +80,9 @@ impl Root {
     ///
     /// # Errors
     ///
-    /// When it is not in the folder or a link leads it out or to nothing, and
-    /// when it is not among what may be read.
+    /// When it is not in the folder or a link leads it out or to nothing.
     pub fn check(&self, path: &Path) -> io::Result<()> {
-        self.shows(&self.real(path)?)
+        self.real(path).map(drop)
     }
 
     // Where the file at `path` really is in the folder, with `/` separators.
@@ -128,19 +90,6 @@ impl Root {
         let real = reach(&self.dir, path.strip_prefix(&self.dir).unwrap_or(path))?;
         let parts: Vec<_> = real.iter().map(|part| part.to_string_lossy()).collect();
         Ok(parts.join("/"))
-    }
-
-    // Check that the file really at `real` is among what may be read. The error
-    // goes on from the file's name.
-    fn shows(&self, real: &str) -> io::Result<()> {
-        match &self.seen {
-            Some(seen) if !seen.has(real) => Err(refused(format!(
-                "is not one of the applications' own files or a visible file in {}/, which are \
-                 all that may be used here",
-                seen.assets
-            ))),
-            _ => Ok(()),
-        }
     }
 
     /// The file `path` names in the folder, which an error calls what its line
@@ -158,11 +107,8 @@ impl Root {
         }
         let file = self.dir.join(path);
         let said = |why: String, e: io::Error| io::Error::new(e.kind(), why);
-        let real = self
-            .real(&file)
+        self.real(&file)
             .map_err(|e| said(format!("'{written}' is outside the content root: {e}"), e))?;
-        self.shows(&real)
-            .map_err(|e| said(format!("'{written}' {e}"), e))?;
         Ok(file)
     }
 
@@ -328,52 +274,6 @@ mod tests {
         assert_eq!(find_existing("assets/rig.json", Some(&root)), None);
         assert_eq!(root.preset("rig.json"), None);
         assert!(resolve("assets/linked.json", Some(&root)).is_ok());
-        // A link in the assets folder shows no more than what it leads to.
-        let seen = root.only(seen());
-        assert!(resolve("assets/linked.json", Some(&seen)).is_err());
-        assert_eq!(seen.preset("linked.json"), None);
-    }
-
-    fn seen() -> Seen {
-        Seen {
-            assets: "assets".to_string(),
-            files: BTreeSet::from(["pong.jsonl".to_string()]),
-        }
-    }
-
-    #[test]
-    fn a_root_may_read_only_what_is_seen() {
-        let dir = tempfile::tempdir().unwrap();
-        for file in [
-            "src/noon.json",
-            "assets/.git/noon.json",
-            "assets/rigs/noon.json",
-            "assets/.git/dusk.json",
-        ] {
-            let path = dir.path().join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, "").unwrap();
-        }
-        let root = Root::at(dir.path()).only(seen());
-        for path in ["pong.jsonl", "assets/a.png", "assets/x/../a.png"] {
-            assert!(resolve(path, Some(&root)).is_ok(), "{path}");
-        }
-        for path in [
-            "data.jsonl",
-            "src/noon.json",
-            "assets/../src/noon.json",
-            "assets/.git/noon.json",
-            "assets",
-            "assetsx/a.png",
-        ] {
-            assert!(resolve(path, Some(&root)).is_err(), "{path}");
-        }
-        assert_eq!(
-            root.preset("noon.json"),
-            Some(dir.path().join("assets/rigs/noon.json"))
-        );
-        assert_eq!(root.preset("dusk.json"), None);
-        assert_eq!(root.preset("absent.json"), None);
     }
 
     #[test]

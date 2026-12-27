@@ -105,6 +105,121 @@ pub fn create_afresh(path: &Path, options: &mut OpenOptions) -> io::Result<File>
     options.create_new(true).open(path)
 }
 
+/// Move the file at `from` to `to` in one step, unless something is at `to`
+/// already, a link included, which is then left as it is. Both are in one
+/// file system.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::AlreadyExists`] when something is at `to`, and any error of
+/// the move.
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    no_replace::rename(from, to)
+}
+
+#[cfg(target_vendor = "apple")]
+mod no_replace {
+    use std::ffi::CString;
+    use std::io;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    pub(super) fn rename(from: &Path, to: &Path) -> io::Result<()> {
+        let (from, to) = (c_path(from)?, c_path(to)?);
+        // SAFETY: both are NUL-terminated paths that live through the call.
+        let done = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+        if done == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+
+    fn c_path(path: &Path) -> io::Result<CString> {
+        CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod no_replace {
+    use std::ffi::CString;
+    use std::io;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    pub(super) fn rename(from: &Path, to: &Path) -> io::Result<()> {
+        let (from_c, to_c) = (c_path(from)?, c_path(to)?);
+        // SAFETY: both are NUL-terminated paths that live through the call, each
+        // taken from the working folder as `AT_FDCWD` says.
+        let done = unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                from_c.as_ptr(),
+                libc::AT_FDCWD,
+                to_c.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if done == 0 {
+            return Ok(());
+        }
+        let e = io::Error::last_os_error();
+        // A file system or a kernel that cannot move without replacing.
+        match e.raw_os_error() {
+            Some(libc::EINVAL | libc::ENOSYS) => super::linked(from, to),
+            _ => Err(e),
+        }
+    }
+
+    fn c_path(path: &Path) -> io::Result<CString> {
+        CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other)
+    }
+}
+
+#[cfg(windows)]
+mod no_replace {
+    use std::io;
+    use std::path::Path;
+
+    use windows::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+    use windows::core::HSTRING;
+
+    pub(super) fn rename(from: &Path, to: &Path) -> io::Result<()> {
+        let (from, to) = (
+            HSTRING::from(from.as_os_str()),
+            HSTRING::from(to.as_os_str()),
+        );
+        // Without `MOVEFILE_REPLACE_EXISTING`, a file at `to` stops the move.
+        // SAFETY: both are NUL-terminated wide strings that live through the
+        // call.
+        unsafe { MoveFileExW(&from, &to, MOVEFILE_WRITE_THROUGH) }
+            .map_err(|e| io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
+    }
+}
+
+#[cfg(not(any(
+    target_vendor = "apple",
+    target_os = "linux",
+    target_os = "android",
+    windows
+)))]
+mod no_replace {
+    use std::io;
+    use std::path::Path;
+
+    pub(super) fn rename(from: &Path, to: &Path) -> io::Result<()> {
+        super::linked(from, to)
+    }
+}
+
+// Move `from` to `to` by a link that only a free name takes, then remove
+// `from`: where no move refuses to replace. A stop between leaves both.
+#[cfg(not(any(target_vendor = "apple", windows)))]
+fn linked(from: &Path, to: &Path) -> io::Result<()> {
+    fs::hard_link(from, to)?;
+    fs::remove_file(from)
+}
+
 // The temp file's whole life: created, written through a buffer, flushed, and
 // closed before the rename can publish it.
 fn emit(
@@ -194,6 +309,21 @@ mod tests {
         replace_durable(&path, b"old").unwrap();
         replace_durable(&path, b"new").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"new");
+    }
+
+    #[test]
+    fn a_move_never_replaces_what_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        fs::write(&from, b"moved").unwrap();
+        fs::write(&to, b"there").unwrap();
+        let refused = rename_new(&from, &to).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&to).unwrap(), b"there");
+        fs::remove_file(&to).unwrap();
+        rename_new(&from, &to).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), b"moved");
+        assert!(!from.exists());
     }
 
     // Siblings that differ only by extension, written at once, each land whole.

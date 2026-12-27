@@ -6,11 +6,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use concinnity_host::store::links::stay_in;
-use concinnity_host::store::source::{Root, Seen};
+use concinnity_host::store::source::Root;
 
 use super::assets_name;
 use crate::authoring::named;
-use crate::command::{DataFiles, app_files, project_files};
+use crate::command::{DataFiles, project_files};
 
 /// A project's folder and the assets folder in it, both where they really are.
 /// Every file of the project is named from the project's folder, as an
@@ -67,31 +67,18 @@ impl Layout {
         path.strip_prefix(self.assets.as_str())?.strip_prefix('/')
     }
 
-    /// What an agent sees of the project: its applications' own files as they
-    /// are now, and the files in its assets folder that are not hidden.
-    pub(crate) fn seen(&self) -> Seen {
-        Seen {
-            assets: self.assets.clone(),
-            files: app_files(&self.root)
-                .iter()
-                .map(|path| named(&self.root, path))
-                .collect(),
-        }
+    /// What a build of the project reads it from: the whole of its folder,
+    /// with presets found by name in its assets folder.
+    pub(crate) fn held(&self) -> Root {
+        Root::at(&self.root).with_presets(self.assets_dir())
     }
 
-    /// What a build for an agent reads the project from: `seen` of it alone.
-    pub(crate) fn held(&self, seen: Seen) -> Root {
-        Root::at(&self.root)
-            .with_presets(self.assets_dir())
-            .only(seen)
-    }
-
-    /// The project's `.jsonl` files that an agent sees, by [`project_files`]:
-    /// one that a link leads to from the assets folder is left out unless it is
-    /// among what an agent sees where it really is.
+    /// The project's `.jsonl` files, by [`project_files`]: one that a link
+    /// leads to from the assets folder is left out unless it is in the project
+    /// where it really is.
     pub(crate) fn files(&self) -> DataFiles {
         let mut found = project_files(&self.root, &self.assets_dir());
-        let held = self.held(self.seen());
+        let held = self.held();
         found.files.retain(|file| held.check(file).is_ok());
         found
     }
@@ -103,8 +90,8 @@ mod tests {
 
     use super::*;
 
-    // What the outline and the check are made from is what an agent sees: a
-    // link in the assets folder brings in no file from elsewhere.
+    // What the outline and the check are made from stays in the project: a link
+    // in the assets folder brings in no file from outside it.
     #[cfg(unix)]
     #[test]
     fn a_link_in_the_assets_folder_brings_in_no_file_from_elsewhere() {
@@ -124,7 +111,10 @@ mod tests {
             .iter()
             .map(|f| named(at.root(), f))
             .collect();
-        assert_eq!(files, ["app.jsonl", "assets/areas/a.jsonl"]);
+        assert_eq!(
+            files,
+            ["app.jsonl", "assets/areas/a.jsonl", "assets/up/b.jsonl"]
+        );
     }
 
     #[test]

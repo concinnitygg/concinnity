@@ -82,7 +82,7 @@ pub(super) fn prepare(
         .iter()
         .map(|a| root.join(area::index_of(at, a)))
         .collect();
-    let held = &at.held(at.seen());
+    let held = &at.held();
     let own = sources(held, &indexes);
     let names = names(held, &file, |path| own.contains(path));
     Ok(Stage {
@@ -119,7 +119,7 @@ fn write(at: &Layout, app: Option<&str>, stage: &Path, areas: &BTreeSet<String>)
         .iter()
         .map(|a| root.join(area::index_of(at, a)))
         .collect();
-    let held = &at.held(at.seen());
+    let held = &at.held();
     let own: Vec<SourcedEntry> = indexes
         .iter()
         .map(|index| entries(held, index))
@@ -218,7 +218,7 @@ fn application(
         .iter()
         .map(|a| root.join(area::index_of(at, a)))
         .collect();
-    let held = &at.held(at.seen());
+    let held = &at.held();
     let mut own = sources(held, &indexes);
     own.extend(files.iter().map(|f| real(&root.join(f))));
     let names = names(held, &app, |path| own.contains(path));

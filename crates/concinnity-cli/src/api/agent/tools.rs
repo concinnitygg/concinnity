@@ -1,10 +1,11 @@
 //! The tools a prompt's agents are offered, and only they, by role: the
-//! coordinator answers, sends a small fix to one worker or passes the request
+//! coordinator answers, sends a change to one worker or passes the request
 //! to the planner; the planner plans; a task's worker reads the reference,
-//! checks, looks at its work, asks and says it is done, and a small fix's worker
-//! can hand its task to the planner. Each also reads the project's files with
-//! them, and a worker writes them. None waits on a person: `ask` ends the
-//! agent's turn, and the answer comes as its next message.
+//! checks, looks at its work, asks and says it is done, and the worker of the
+//! coordinator's change can hand its task to the planner. Each also reads the
+//! project's files with them, and a worker writes, deletes and moves them.
+//! None waits on a person: `ask` ends the agent's turn, and the answer comes
+//! as its next message.
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -14,6 +15,7 @@ use serde_json::{Map, Value, json};
 
 use super::check::{Routing, settled};
 use super::files;
+use super::journal::hash_of;
 use super::look::{Look, Play, View};
 use super::plan::{self, Plan, Route, Task};
 use super::problem::{capped, listed};
@@ -47,6 +49,8 @@ pub(crate) enum AgentCall {
     Search,
     Write,
     Edit,
+    Delete,
+    Move,
 }
 
 /// A tool the page's agents are offered.
@@ -55,14 +59,15 @@ pub(crate) type AgentTool = Tool<AgentCall>;
 /// Which of a prompt's agents calls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::api) enum Role {
-    /// Reads each message first: answers it, sends a small fix to one worker,
-    /// or passes it to the planner. Writes nothing.
+    /// Reads each message first: answers it, sends a change to one worker, or
+    /// passes it to the planner. Writes nothing.
     Coordinator,
     /// Plans the prompt's tasks, and writes nothing.
     Planner,
     /// Carries out one task of a plan.
     Worker,
-    /// Carries out a small fix, which it may hand to the planner.
+    /// Carries out the change the coordinator sent, which it may hand to the
+    /// planner.
     Fixer,
 }
 
@@ -96,7 +101,7 @@ impl Role {
             Self::Planner => &["docs", "plan", "ask", "read", "find", "search"],
             Self::Worker => &[
                 "docs", "check", "look", "play", "ask", "done", "read", "find", "search", "write",
-                "edit",
+                "edit", "delete", "move",
             ],
             Self::Fixer => &[
                 "docs",
@@ -111,17 +116,19 @@ impl Role {
                 "search",
                 "write",
                 "edit",
+                "delete",
+                "move",
             ],
         }
     }
 }
 
-// A small fix, as the `fix` tool takes it.
+// A change for one worker, as the `fix` tool takes it.
 const FIX_FIELDS: &[Param] = &[
     required(
         "title",
         Kind::Name,
-        "What the user sees of the fix: a few words, at most 60 characters.",
+        "What the user sees of the change: a few words, at most 60 characters.",
     ),
     required(
         "brief",
@@ -131,7 +138,7 @@ const FIX_FIELDS: &[Param] = &[
     required(
         "files",
         Kind::TextList,
-        "The files the fix changes, which are there already, named from the project's folder, such as `arena.jsonl`; or the folder they are in, such as `assets/areas/market`.",
+        "The files you expect it to change or make, named from the project's folder, such as `arena.jsonl` or `src/parse.rs`; or the folders they are in, such as `assets/areas/market`.",
     ),
     optional(
         "docs",
@@ -199,7 +206,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "fix",
         topic: Topic::Agent,
-        description: "Coordinator only. Send a small fix straight to one worker: a change to something the application already has, which needs no new part and leaves its overall look alone, such as a jump that is too low or a lamp's color. Name the files it changes, which must be there already. A worker that finds it needs more hands it to the planner.",
+        description: "Coordinator only. Send the request straight to one worker: a change to the project's code, docs or configuration, of any size, or a small change to something an application already has, which leaves its overall look alone, such as a jump that is too low or a lamp's color. Name the files you expect it to change or make. A worker that finds it needs more hands it to the planner.",
         access: Access::Mutating,
         params: FIX_FIELDS,
         run: AgentCall::Fix,
@@ -207,7 +214,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "to_planner",
         topic: Topic::Agent,
-        description: "Coordinator only. Pass the request to the planner, which splits it into tasks: a new application, a new part, a change to several parts or to the look, or anything you are unsure of.",
+        description: "Coordinator only. Pass the request to the planner, which splits it into tasks: a new application, a new part of one, a change to several of its parts or to its look, or anything you are unsure of.",
         access: Access::Mutating,
         params: &[optional(
             "note",
@@ -253,19 +260,19 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "hand_back",
         topic: Topic::Agent,
-        description: "Small fix only. Hand the fix to the planner, when it needs more than a small change to what is there: a new part, a change to several parts, or to the look. What you changed stays, and the planner plans the request with `why`.",
+        description: "Coordinator's change only. Hand the request to the planner, when it needs more than one worker: a new application, a new part of one, a change to several of its parts or to its look. What you changed stays, and the planner plans the request with `why`.",
         access: Access::Mutating,
         params: &[required(
             "why",
             Kind::Name,
-            "What the fix needs that a small change cannot give, in a sentence or two.",
+            "What the request needs that one worker cannot give, in a sentence or two.",
         )],
         run: AgentCall::HandBack,
     },
     Tool {
         name: "check",
         topic: Topic::Agent,
-        description: "Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line, one found in many assets of a file as one line with all their lines: `problems` are in lines you wrote, or a file you made that no application includes, and yours to fix, `appeared_elsewhere` are new in lines you have not written, `other_tasks` are in lines another running task of the request wrote, `not_yours` were there before the request began, in lines you have not written, or were left by a task that failed, and `unused` names the areas and files no application includes, whose problems are left out unless this request wrote there. `no_longer_included` lists files an application included when your task began or since, and none does now.",
+        description: "Worker only. Validate every `.jsonl` file of the applications without cooking, each included file within the files that include it, and list each problem by its file and line, one found in many assets of a file as one line with all their lines: `problems` are in lines you wrote, or a file you made that no application includes, and yours to fix, `appeared_elsewhere` are new in lines you have not written, `other_tasks` are in lines another running task of the request wrote, `not_yours` were there before the request began, in lines you have not written, or were left by a task that failed, and `unused` names the areas and files no application includes, whose problems are left out unless this request wrote there. `no_longer_included` lists files an application included when your task began or since, and none does now.",
         access: Access::ReadOnly,
         params: &[],
         run: AgentCall::Check,
@@ -352,7 +359,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "read",
         topic: Topic::Agent,
-        description: "Read a file of the project, each line numbered: from line `offset`, `limit` lines, at most 2000. A PNG, JPEG, GIF or WebP picture is shown. Paths are named from the project's folder, such as `assets/areas/market/market.jsonl`. Only the files in `assets/` and the applications' own can be read.",
+        description: "Read a file of the project, each line numbered: from line `offset`, `limit` lines, at most 2000. A PNG, JPEG, GIF or WebP picture is shown. Paths are named from the project's folder, such as `assets/areas/market/market.jsonl` or `src/main.rs`. Any file in the project's folder can be read, hidden ones too, and none outside it.",
         access: Access::ReadOnly,
         params: &[
             required(
@@ -372,7 +379,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "find",
         topic: Topic::Agent,
-        description: "Name the project's files whose path matches `pattern`: `*` and `?` within a name, `**` across folders, such as `assets/areas/**/*.jsonl`. A pattern with no `/` matches a file's name in any folder. Hidden entries are passed by.",
+        description: "Name the project's files whose path matches `pattern`: `*` and `?` within a name, `**` across folders, such as `assets/areas/**/*.jsonl`. A pattern with no `/` matches a file's name in any folder. `.git`, `node_modules`, `target` and folders tagged as caches are passed by, and so are links.",
         access: Access::ReadOnly,
         params: &[required(
             "pattern",
@@ -384,7 +391,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "search",
         topic: Topic::Agent,
-        description: "List each line of the project's files that holds `text`, as `path:line: line`, at most 200. Case is ignored unless `text` has a capital. `files` keeps it to the files a pattern matches, as `find` takes it.",
+        description: "List each line of the project's files that holds `text`, as `path:line: line`, at most 200. Case is ignored unless `text` has a capital. `files` keeps it to the files a pattern matches, as `find` takes it, and it passes by what `find` does.",
         access: Access::ReadOnly,
         params: &[
             required(
@@ -399,7 +406,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "write",
         topic: Topic::Agent,
-        description: "Worker only. Write a whole file, making it and its folders if need be. Only `.jsonl` files, `.hlsl` shaders and the story files an application names may be written, in `assets/`, and the applications' own files. Read a file that is there already first: a write over one you have not read, or that has changed since, by the user or by another task, is refused. Then read it again and make your change to what it holds now.",
+        description: "Worker only. Write a whole file, making it and its folders if need be. Any file in the project's folder may be written, but none in a `.git` folder. Read a file that is there already first: a write over one you have not read, or that has changed since, by the user or by another task, is refused. Then read it again and make your change to what it holds now.",
         access: Access::Mutating,
         params: &[
             required(
@@ -427,6 +434,37 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
             optional("all", Kind::Flag, "Replace every place `old` is."),
         ],
         run: AgentCall::Edit,
+    },
+    Tool {
+        name: "delete",
+        topic: Topic::Agent,
+        description: "Worker only. Delete a file of the project, not a folder or a link, and none in a `.git` folder. Read it first, even a picture or a file that is not text: deleting one you have not read, or that has changed since, by the user or by another task, is refused. The user's Undo brings it back.",
+        access: Access::Mutating,
+        params: &[required(
+            "path",
+            Kind::Name,
+            "The file, named from the project's folder.",
+        )],
+        run: AgentCall::Delete,
+    },
+    Tool {
+        name: "move",
+        topic: Topic::Agent,
+        description: "Worker only. Move or rename a file of the project, not a link, making the folders it goes in. Read it first, even a picture or a file that is not text: moving one you have not read, or that has changed since, is refused, and so is moving it onto a file that is there. Nothing in a `.git` folder is moved, nor anything into one.",
+        access: Access::Mutating,
+        params: &[
+            required(
+                "path",
+                Kind::Name,
+                "The file, named from the project's folder.",
+            ),
+            required(
+                "to",
+                Kind::Name,
+                "Where it goes, named from the project's folder, where no file is.",
+            ),
+        ],
+        run: AgentCall::Move,
     },
 ];
 
@@ -461,7 +499,7 @@ fn entries(role: Role) -> Arc<[Value]> {
 pub(in crate::api) enum Told {
     Asked(Question),
     Done(Report),
-    /// A small fix's worker handed its task to the planner, for this.
+    /// The worker of the coordinator's change handed its task to the planner, for this.
     HandedBack(String),
     /// A worker's own check found these problems of its task's.
     CheckFailed(String),
@@ -494,8 +532,9 @@ pub(in crate::api) trait Runs: Send + Sync {
     /// Play the application the agent's task is part of.
     fn play(&self, pass: &Pass, play: Play) -> Result<Look, String>;
     /// The agent read the file the project names `path`, which held what hashes
-    /// to `hash`.
-    fn saw(&self, pass: &Pass, path: String, hash: String);
+    /// to `hash`: `shown` it as text, or not, as a picture or a file that is no
+    /// text is not.
+    fn saw(&self, pass: &Pass, path: String, hash: String, shown: bool);
     /// Make `change` to the file at `full` for the agent, now one of its
     /// task's, or say why not.
     fn write(&self, pass: &Pass, full: &Path, change: Change) -> Result<Written, String>;
@@ -533,8 +572,7 @@ impl<R: Runs> AgentCalls<R> {
             .ok_or_else(|| format!("unknown tool: {name}"))?;
         let args = tool.arguments(arguments)?;
         let at = self.runs.layout().ok_or("no run is live")?;
-        // What the agent may see now, where a read or a search needs it.
-        let seen = || Scope::seen(at.clone()).with_apps(self.runs.app());
+        let scope = Scope::of(at.clone());
         let fields: Result<Value, String> = match tool.run {
             AgentCall::Look => {
                 let asked: LookArgs = args.parse()?;
@@ -563,7 +601,7 @@ impl<R: Runs> AgentCalls<R> {
                 if self.runs.unnamed() {
                     return Err("the application is not made yet: call `to_planner`".to_string());
                 }
-                plan::check_fix(&task, &seen(), |page: &str| {
+                plan::check_fix(&task, &scope, |page: &str| {
                     crate::docs::topic_page(page).is_ok()
                 })?;
                 self.runs.route(&self.pass, Route::Fix(task))?;
@@ -618,29 +656,47 @@ impl<R: Runs> AgentCalls<R> {
             }
             AgentCall::Read => {
                 let asked: ReadArgs = args.parse()?;
-                if let Some(picture) = files::picture(&seen(), &asked.path)? {
-                    return Ok(Answer::Saw(Look {
-                        text: asked.path,
-                        pictures: vec![picture],
-                    }));
+                let read = files::picture(&scope, &asked.path).and_then(|picture| match picture {
+                    Some(picture) => Ok(Read::Picture(picture)),
+                    None => {
+                        files::read(&scope, &asked.path, asked.offset, asked.limit).map(Read::Text)
+                    }
+                });
+                match read {
+                    Ok(Read::Picture(picture)) => {
+                        let named = scope.find(&asked.path)?;
+                        self.runs.saw(&self.pass, named, hash_of(&picture), false);
+                        return Ok(Answer::Saw(Look {
+                            text: asked.path,
+                            pictures: vec![picture],
+                        }));
+                    }
+                    Ok(Read::Text(shown)) => {
+                        self.runs.saw(&self.pass, shown.path, shown.hash, true);
+                        Ok(json!({ "text": shown.text }))
+                    }
+                    // A file that is no text, or too large to be, is still one
+                    // the agent may delete or move once it has asked for it.
+                    Err(why) => {
+                        if let Some((named, hash)) = files::glimpse(&scope, &asked.path) {
+                            self.runs.saw(&self.pass, named, hash, false);
+                        }
+                        Err(why)
+                    }
                 }
-                files::read(&seen(), &asked.path, asked.offset, asked.limit).map(|shown| {
-                    self.runs.saw(&self.pass, shown.path, shown.hash);
-                    json!({ "text": shown.text })
-                })
             }
             AgentCall::Find => {
                 let asked: FindArgs = args.parse()?;
-                Ok(json!({ "files": files::find(&seen(), &asked.pattern) }))
+                Ok(json!({ "files": files::find(&scope, &asked.pattern) }))
             }
             AgentCall::Search => {
                 let asked: SearchArgs = args.parse()?;
-                let found = files::search(&seen(), &asked.text, asked.files.as_deref());
+                let found = files::search(&scope, &asked.text, asked.files.as_deref());
                 Ok(json!({ "found": found }))
             }
             AgentCall::Write => {
                 let asked: WriteArgs = args.parse()?;
-                let (full, _) = files::resolve(&seen(), &asked.path)?;
+                let (full, _) = files::resolve(&scope, &asked.path)?;
                 let written = self
                     .runs
                     .write(&self.pass, &full, Change::Whole(asked.content))?;
@@ -648,7 +704,7 @@ impl<R: Runs> AgentCalls<R> {
             }
             AgentCall::Edit => {
                 let asked: EditArgs = args.parse()?;
-                let (full, _) = files::resolve(&seen(), &asked.path)?;
+                let (full, _) = files::resolve(&scope, &asked.path)?;
                 let change = Change::Part {
                     old: asked.old,
                     new: asked.new,
@@ -656,6 +712,22 @@ impl<R: Runs> AgentCalls<R> {
                 };
                 let written = self.runs.write(&self.pass, &full, change)?;
                 Ok(json!({ "edited": written.path, "replaced": written.replaced }))
+            }
+            AgentCall::Delete => {
+                let asked: PathArgs = args.parse()?;
+                files::not_a_link(&scope, &asked.path)?;
+                let (full, _) = files::resolve(&scope, &asked.path)?;
+                let written = self.runs.write(&self.pass, &full, Change::Delete)?;
+                Ok(json!({ "deleted": written.path }))
+            }
+            AgentCall::Move => {
+                let asked: MoveArgs = args.parse()?;
+                files::not_a_link(&scope, &asked.path)?;
+                files::not_a_link(&scope, &asked.to)?;
+                let (full, from) = files::resolve(&scope, &asked.path)?;
+                let (to, _) = files::resolve(&scope, &asked.to)?;
+                let written = self.runs.write(&self.pass, &full, Change::Move(to))?;
+                Ok(json!({ "moved": from, "to": written.path }))
             }
             AgentCall::Done => {
                 self.tell(Told::Done(args.parse()?))?;
@@ -791,6 +863,12 @@ struct AskArgs {
     issue: bool,
 }
 
+// What a `read` found.
+enum Read {
+    Picture(Vec<u8>),
+    Text(files::Shown),
+}
+
 #[derive(Deserialize)]
 struct ReadArgs {
     path: String,
@@ -813,6 +891,17 @@ struct SearchArgs {
 struct WriteArgs {
     path: String,
     content: String,
+}
+
+#[derive(Deserialize)]
+struct PathArgs {
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct MoveArgs {
+    path: String,
+    to: String,
 }
 
 #[derive(Deserialize)]
@@ -938,9 +1027,13 @@ mod tests {
             self.routing.clone()
         }
 
-        fn saw(&self, pass: &Pass, path: String, hash: String) {
+        fn saw(&self, pass: &Pass, path: String, hash: String, shown: bool) {
             if let Some(writes) = self.writes.lock().unwrap().as_ref() {
-                writes.saw(pass.agent, &path, hash);
+                if shown {
+                    writes.saw(pass.agent, &path, hash);
+                } else {
+                    writes.glimpsed(pass.agent, &path, hash);
+                }
             }
         }
 
@@ -1207,7 +1300,10 @@ mod tests {
         );
         let leads = [Role::Coordinator, Role::Planner];
         for (role, tool) in leads.iter().flat_map(|role| {
-            ["check", "look", "play", "done", "write", "edit"].map(|tool| (*role, tool))
+            [
+                "check", "look", "play", "done", "write", "edit", "delete", "move",
+            ]
+            .map(|tool| (*role, tool))
         }) {
             let refused = called(&fake, role, tool, json!({})).unwrap_err();
             assert_eq!(refused, format!("unknown tool: {tool}"));
@@ -1219,7 +1315,7 @@ mod tests {
     }
 
     #[test]
-    fn the_coordinator_replies_passes_on_or_sends_a_fix_of_what_is_there() {
+    fn the_coordinator_replies_passes_on_or_sends_a_change_in_the_project() {
         let tree = TempTree::new();
         tree.write("app.jsonl", "[\"AppConfig\",{\"name\":\"arena\"}]\n");
         tree.write("assets/areas/hero/hero.jsonl", "");
@@ -1237,10 +1333,12 @@ mod tests {
             coordinator("fix", fix)
         };
         fix(json!({ "files": ["assets/areas/hero", "app.jsonl"] })).unwrap();
+        // What it makes is not there yet.
+        fix(json!({ "files": ["src/jump.rs", "tests/jump.rs"] })).unwrap();
         for wrong in [
             json!({}),
-            json!({ "files": ["assets/areas/villain"] }),
-            json!({ "files": ["assets/new.jsonl"] }),
+            json!({ "files": ["../elsewhere.rs"] }),
+            json!({ "files": ["."] }),
         ] {
             assert!(fix(wrong.clone()).is_err(), "{wrong}");
         }
@@ -1250,6 +1348,7 @@ mod tests {
                 "replied Space jumps.",
                 r#"to the planner Some("a new level")"#,
                 r#"fix Higher jump ["assets/areas/hero", "app.jsonl"]"#,
+                r#"fix Higher jump ["src/jump.rs", "tests/jump.rs"]"#,
             ]
         );
     }
@@ -1271,7 +1370,9 @@ mod tests {
                 json!("find"),
                 json!("search"),
                 json!("write"),
-                json!("edit")
+                json!("edit"),
+                json!("delete"),
+                json!("move")
             ]
         );
         assert_eq!(

@@ -63,7 +63,7 @@ pub(crate) fn control(spec: SessionSpec) -> io::Result<()> {
     });
     serve(
         spec,
-        Session::open_seen,
+        Session::open_reporting,
         BufReader::new(io::stdin()),
         &output,
         &Watchdog::ending_the_process(),

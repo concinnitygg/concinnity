@@ -7,11 +7,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::{Drive, RunEvent};
+use crate::api::agent::area;
 use crate::api::agent::check::{Routed, Routing, Verdict, verify};
 use crate::api::agent::problem::Problem;
 use crate::api::agent::prompt::{Found, Who};
 use crate::api::agent::provider::Activity;
 use crate::api::agent::run::{AfterCheck, Run, State, TurnEnd};
+use crate::api::agent::scope::same;
+use crate::api::agent::used;
 
 impl Drive<'_> {
     // What task `id`'s problems are told apart by.
@@ -72,6 +75,10 @@ impl Drive<'_> {
             let Some(routing) = self.routing(&id) else {
                 continue;
             };
+            if !self.builds(&routing.wrote) && !self.builds(&routing.earlier) {
+                self.unchecked(&id);
+                continue;
+            }
             match self.verify(&id, routing) {
                 Ok(()) => return,
                 Err(why) => {
@@ -111,12 +118,40 @@ impl Drive<'_> {
         Ok(())
     }
 
-    // Whether a task changed the project and no check that passed one has seen
-    // it as the prompt left it.
+    // Whether a task changed what an application builds and no check that
+    // passed one has seen the project as the prompt left it.
     pub(super) fn is_unlooked(&self) -> bool {
         !self.context.stopping.load(Ordering::Relaxed)
             && self.checks.looked != Some(self.context.writes.made())
-            && !self.prompt.wrote_before().is_empty()
+            && self.builds(&self.prompt.wrote_before())
+    }
+
+    // Whether any of `files` may change what an application builds: an asset
+    // or `.jsonl` file, or one an application used or named when a task of the
+    // prompt began or names now.
+    fn builds(&self, files: &BTreeSet<String>) -> bool {
+        let at = &self.context.layout;
+        if files.iter().any(|file| area::builds(at, file)) {
+            return true;
+        }
+        let named = |sources: &BTreeSet<String>| {
+            files
+                .iter()
+                .any(|file| sources.iter().any(|source| same(source, file)))
+        };
+        !files.is_empty() && (named(&self.checks.named) || named(&used::sources(at)))
+    }
+
+    // Task `id`, and the prompt's tasks before it, changed nothing an
+    // application builds, so it passes with no check and no cook.
+    fn unchecked(&mut self, id: &str) {
+        let Some(run) = self.prompt.worker(id) else {
+            return;
+        };
+        match run.checked(Ok(())) {
+            AfterCheck::Retry(message) => self.tell(id, &message),
+            AfterCheck::Over => self.close(&Who::Worker(id.to_string())),
+        }
     }
 
     // The prompt is over and its agents are gone: check the project once more

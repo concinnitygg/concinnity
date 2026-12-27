@@ -89,7 +89,7 @@ export function plannedText({ counted }: Crew): string {
 
 // What the coordinator's card says it did once it sent the prompt on.
 export function sentText(run: RunView): string {
-  return (run.tasks ?? []).some((task) => task.fix) ? "Sent a small fix to a worker" : "Sent it to the planner";
+  return (run.tasks ?? []).some((task) => task.fix) ? "Sent it to a worker" : "Sent it to the planner";
 }
 
 // The places the cards are in, by task id or null for a free one, now that

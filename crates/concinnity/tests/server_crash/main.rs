@@ -176,12 +176,20 @@ fn left(scenario: &Scenario, stage: &Stage, run: &str) -> Result<(), String> {
     if live {
         return Err(format!("the prompt runs again: {prompt:#}"));
     }
-    let mut now = stage.tree();
-    now.retain(|path, _| !path.ends_with('/'));
-    same("the project after the restart", &now, &killed)?;
+    // A folder that holds nothing may go with what was not in place in it.
+    let files = |tree: &Tree| {
+        let mut files = tree.clone();
+        files.retain(|path, _| !path.ends_with('/'));
+        files
+    };
+    same(
+        "the project after the restart",
+        &files(&stage.tree()),
+        &files(&killed),
+    )?;
     ended(scenario, &prompt)?;
-    // What it shows is what a cook of the project says.
-    if matches!(scenario.kill, Kill::Ended) {
+    // What it shows is what a cook of the project says, when it checked.
+    if matches!(scenario.kill, Kill::Ended) && scenario.checks {
         let cooked = runs(stage, &["cook", "-f", scenario::APP]);
         match (scenario.shows, cooked) {
             (None, Ok(())) => {}
@@ -218,10 +226,12 @@ fn left(scenario: &Scenario, stage: &Stage, run: &str) -> Result<(), String> {
     };
     same("the project after the Undo", &stage.tree(), &after)?;
     // One that had an error before the prompt has it again.
+    // So does a project with no application, which has nothing to load.
     let errors = [scenarios::BROKEN, scenarios::UNREAD];
-    if after
-        .values()
-        .any(|text| errors.iter().any(|error| text.contains(error)))
+    if !after.contains_key(scenario::APP)
+        || after
+            .values()
+            .any(|text| errors.iter().any(|error| text.contains(error)))
     {
         return Ok(());
     }
@@ -361,10 +371,16 @@ fn lists(prompt: &Value, start: &Tree, now: &Tree) -> Result<(), String> {
         .filter_map(|file| file["path"].as_str())
         .collect();
     listed.sort_unstable();
+    // A file that is gone is listed too, and a folder never is.
+    let gone = start.keys().filter(|path| !now.contains_key(*path));
     let changed = now
         .iter()
-        .filter(|(path, text)| start.get(*path) != Some(*text));
-    let changed: Vec<&str> = changed.map(|(path, _)| path.as_str()).collect();
+        .filter(|(path, text)| start.get(*path) != Some(*text))
+        .map(|(path, _)| path)
+        .chain(gone)
+        .filter(|path| !path.ends_with('/'));
+    let mut changed: Vec<&str> = changed.map(String::as_str).collect();
+    changed.sort_unstable();
     if listed == changed {
         Ok(())
     } else {

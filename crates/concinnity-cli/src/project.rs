@@ -210,31 +210,6 @@ pub(crate) fn data_dir() -> Option<PathBuf> {
     tree().map(|tree| tree.data_dir())
 }
 
-/// The tree of the project in `folder` for what an agent has built, checked or
-/// played: [`tree_for`], reading only what `Layout::seen` names.
-///
-/// # Errors
-///
-/// As [`tree_for`] and `Layout::of`.
-pub fn tree_seen(folder: &Path) -> std::io::Result<StateTree> {
-    Ok(tree_for(folder)?.only(Layout::of(folder)?.seen()))
-}
-
-/// The tree of the project in `folder` for a session a server opens, which an
-/// agent may look at and play: [`tree_seen`], but for the demo, which no agent
-/// writes and which reads the whole of its own folder.
-///
-/// # Errors
-///
-/// As [`tree_seen`].
-pub(crate) fn tree_served(folder: &Path) -> std::io::Result<StateTree> {
-    if crate::demo::is_at(folder) {
-        tree_for(folder)
-    } else {
-        tree_seen(folder)
-    }
-}
-
 /// What a build of the session's project reads its files from.
 pub(crate) fn root() -> Option<Root> {
     tree().map(|tree| tree.root().clone())
@@ -267,68 +242,6 @@ mod tests {
         assert!(previews_stay(&project, &dir.join("tools/preview")).is_ok());
         std::os::unix::fs::symlink(dir.join("outside"), &previews).unwrap();
         assert!(previews_stay(&project, &previews).is_err());
-    }
-
-    // The tree a server's session and an agent's cook open reads only what an
-    // agent sees of the project; a person's own reads the whole of it.
-    #[test]
-    fn a_tree_for_an_agents_work_reads_only_what_an_agent_sees() {
-        let dir = concinnity_testing::TempTree::new();
-        dir.write("app.jsonl", "[\"AppConfig\",{\"name\":\"arena\"}]\n");
-        dir.write("assets/areas/a.jsonl", "");
-        dir.write("assets/.kept/a.jsonl", "");
-        dir.write("src/a.jsonl", "");
-        let reads = |tree: &StateTree, path: &str| tree.root().find(path, path).is_ok();
-        let (own, seen) = (
-            tree_for(dir.path()).unwrap(),
-            tree_seen(dir.path()).unwrap(),
-        );
-        for path in ["app.jsonl", "assets/areas/a.jsonl"] {
-            assert!(reads(&own, path) && reads(&seen, path), "{path}");
-        }
-        for path in ["src/a.jsonl", "assets/.kept/a.jsonl"] {
-            assert!(reads(&own, path) && !reads(&seen, path), "{path}");
-        }
-        assert!(!reads(&own, "../a.jsonl"));
-        // A run keeps the limit of the tree it is a run of.
-        let running = tree_running(&seen, Some(&dir.path().join("app.jsonl")));
-        assert!(!reads(&running, "src/a.jsonl"));
-    }
-
-    // The demo is laid out as its repository is, with the picture its
-    // `AppConfig` names beside its application, and a server's session opens it
-    // so: held to its own folder, and not to what an agent sees.
-    #[test]
-    fn a_servers_session_reads_the_whole_of_the_demo() {
-        let demo = crate::per_user::folder().unwrap().join("demo");
-        std::fs::create_dir_all(&demo).unwrap();
-        let app = "[\"AppConfig\",{\"name\":\"Demo\",\"preview\":\"preview.png\"}]\n";
-        std::fs::write(demo.join("app.jsonl"), app).unwrap();
-        std::fs::write(demo.join("preview.png"), "").unwrap();
-        let checks = |tree: &StateTree| {
-            crate::authoring::validate(&demo.join("app.jsonl"), Some(tree.root()))
-                .unwrap()
-                .is_ok()
-        };
-        assert!(checks(&tree_served(&demo).unwrap()));
-        assert!(
-            !checks(&tree_seen(&demo).unwrap()),
-            "an agent's own is held"
-        );
-        let served = tree_served(&demo).unwrap();
-        assert!(
-            served
-                .root()
-                .find("../outside.png", "../outside.png")
-                .is_err()
-        );
-
-        // A copy of it anywhere else is a project like any other.
-        let copy = concinnity_testing::TempTree::new();
-        copy.write("app.jsonl", app);
-        copy.write("preview.png", "");
-        let held = tree_served(copy.path()).unwrap();
-        assert!(held.root().find("preview.png", "").is_err());
     }
 
     // Opening hands the session a tree and nothing else resolves one: the
