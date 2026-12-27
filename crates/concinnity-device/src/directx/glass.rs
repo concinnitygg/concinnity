@@ -103,11 +103,7 @@ pub(in crate::directx) fn build_glass_producer(
         rt_root_sig,
         hot_reload,
     } = build;
-    let trace = if rt_root_sig.is_some() {
-        TraceBuild::Try
-    } else {
-        TraceBuild::Skip
-    };
+    let trace = TraceBuild::at_init(rt_root_sig.is_some());
     let pipelines = build_glass_pipelines(env, root_sig, rt_root_sig, trace, hot_reload)?;
 
     let mut records = Vec::with_capacity(panels.len());

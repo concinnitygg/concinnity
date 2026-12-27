@@ -12,6 +12,7 @@ use concinnity_engine::render::backend::init::ShadowMapSizes;
 use concinnity_engine::render::backend::{BackendProbe, RenderBackend};
 use concinnity_engine::render::buffers::retire_pool::RetirePool;
 use concinnity_engine::render::scene_state::SceneState;
+use concinnity_engine::render::shader::live_buckets::LiveBuckets;
 use concinnity_engine::render::shader::reload::ShaderReload;
 use concinnity_engine::render::{
     backend, backend::error, backend::init, output::hdr, shadow::spot, slots::rewrites,
@@ -326,7 +327,7 @@ pub(super) struct CullState {
     pub(super) variant_buffers: Vec<PooledBuffer>,
     // Per frame, the buckets its view can pick, a bit each (see
     // `GpuCullVariants::live_buckets`); the others' regions skip drawing.
-    pub(super) live_buckets: Vec<std::sync::atomic::AtomicU64>,
+    pub(super) live_buckets: LiveBuckets,
     // The engine's compiled bindless main-pass and pre-pass SPIR-V, retained so
     // a bucket that resolves to the engine default can build its pipelines
     // without recompiling.

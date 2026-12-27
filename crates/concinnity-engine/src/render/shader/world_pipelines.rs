@@ -443,6 +443,15 @@ impl<P> WorldPipelines<P> {
             .filter(|(_, p)| p.is_some())
             .map(|(slot, _)| slot + 1)
     }
+
+    /// Every bucket past the default whose pipeline is installed, ascending,
+    /// with the pipeline to update in place.
+    pub fn resident_mut(&mut self) -> impl Iterator<Item = (usize, &mut P)> {
+        self.slots
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(slot, p)| Some((slot + 1, p.as_mut()?)))
+    }
 }
 
 /// Whether a rebuilt shader bucket may replace the live one, given whether

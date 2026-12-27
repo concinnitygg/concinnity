@@ -4,6 +4,7 @@
 
 mod block_alloc;
 pub mod block_pool;
+pub mod geometry_queue;
 pub mod growth;
 pub mod range_alloc;
 pub mod retire_pool;

@@ -3,12 +3,9 @@
 // streaming pump installs them as their scenes pin.
 
 use concinnity_engine::components::ShaderPrograms;
-use concinnity_engine::render::backend::WorldShaders;
 use concinnity_engine::render::backend::error::RenderResult;
-use concinnity_engine::render::backend::{PipelineBuilder, PipelineSwap, PreparedPipelines};
-use concinnity_engine::render::shader::bucket_host::{
-    BucketHost, BucketPair, evict_shader, install_shader, update_shader,
-};
+use concinnity_engine::render::backend::{PipelineBuilder, PreparedPipelines};
+use concinnity_engine::render::shader::bucket_host::{BucketHost, BucketPair};
 use concinnity_engine::render::shader::programs::surface::SurfaceVariant;
 use concinnity_engine::render::shader::world_pipelines::WorldPipelines;
 use std::sync::Arc;
@@ -71,38 +68,12 @@ impl BucketHost for MtlContext {
     fn retire_pair(&self, displaced: BucketPipelines) {
         drop(displaced);
     }
-}
 
-impl WorldShaders for MtlContext {
-    fn install_world_shader(
-        &mut self,
-        bucket: u32,
-        programs: &ShaderPrograms,
-        prepared: Option<PreparedPipelines>,
-    ) -> RenderResult<()> {
-        install_shader(self, bucket, programs, prepared)
-    }
-
-    fn evict_world_shader(&mut self, bucket: u32) {
-        evict_shader(self, bucket);
-    }
-
-    fn update_world_shader(
-        &mut self,
-        bucket: u32,
-        programs: &ShaderPrograms,
-        prepared: Option<PreparedPipelines>,
-    ) -> RenderResult<PipelineSwap> {
-        update_shader(self, bucket, programs, prepared)
-    }
-
-    // A builder for this context's world Shader and volume pipelines, for a
-    // streaming or hot-reload worker.
-    fn pipeline_builder(&self) -> Option<Arc<dyn PipelineBuilder>> {
-        Some(Arc::new(MtlPipelineBuilder {
+    fn worker_builder(&self) -> Arc<dyn PipelineBuilder> {
+        Arc::new(MtlPipelineBuilder {
             device: self.hw.device.clone(),
             targets: self.bucket_build(),
             variants: self.cull.world_pipelines.variants(),
-        }))
+        })
     }
 }

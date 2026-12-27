@@ -5,12 +5,9 @@
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::ShaderPrograms;
-use concinnity_engine::render::backend::WorldShaders;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
-use concinnity_engine::render::backend::{PipelineBuilder, PipelineSwap, PreparedPipelines};
-use concinnity_engine::render::shader::bucket_host::{
-    BucketHost, BucketPair, evict_shader, install_shader, rebuild_installed, update_shader,
-};
+use concinnity_engine::render::backend::{PipelineBuilder, PreparedPipelines};
+use concinnity_engine::render::shader::bucket_host::{BucketHost, BucketPair, rebuild_installed};
 use concinnity_engine::render::shader::programs::surface::SurfaceVariant;
 use concinnity_engine::render::shader::world_pipelines::{BucketSource, WorldPipelines};
 use std::sync::Arc;
@@ -47,23 +44,13 @@ impl DxContext {
             };
             self.cull.main_prepass_pso = build(0, source);
         }
-        let buckets: Vec<usize> = self.cull.world_pipelines.resident_buckets().collect();
-        for bucket in buckets {
-            let Some(psos) = self.cull.world_pipelines.get(bucket) else {
-                continue;
-            };
-            if psos.prepass.is_some() {
-                continue;
-            }
-            let fresh = match psos.programs.as_ref() {
-                Some(programs) => build(bucket, PrepassSource::World(programs, hot_reload)),
-                None => build(
-                    bucket,
-                    PrepassSource::Engine(&self.cull.bindless_main_shaders),
-                ),
-            };
-            if let Some(psos) = self.cull.world_pipelines.get_mut(bucket) {
-                psos.prepass = fresh;
+        for (bucket, psos) in self.cull.world_pipelines.resident_mut() {
+            if psos.prepass.is_none() {
+                let source = match psos.programs.as_ref() {
+                    Some(programs) => PrepassSource::World(programs, hot_reload),
+                    None => PrepassSource::Engine(&self.cull.bindless_main_shaders),
+                };
+                psos.prepass = build(bucket, source);
             }
         }
     }
@@ -143,7 +130,11 @@ impl DxContext {
         frame_idx: usize,
     ) -> u32 {
         let mut issued = 0;
-        for bucket in self.drawn_buckets(frame_idx) {
+        for bucket in
+            self.cull
+                .live_buckets
+                .drawn(frame_idx, &self.cull.variants, &self.cull.world_pipelines)
+        {
             let Some(psos) = self.cull.world_pipelines.get(bucket) else {
                 continue;
             };
@@ -169,7 +160,11 @@ impl DxContext {
         frame_idx: usize,
     ) -> u32 {
         let mut issued = 0;
-        for bucket in self.drawn_buckets(frame_idx) {
+        for bucket in
+            self.cull
+                .live_buckets
+                .drawn(frame_idx, &self.cull.variants, &self.cull.world_pipelines)
+        {
             let Some(prepass) = self
                 .cull
                 .world_pipelines
@@ -185,19 +180,6 @@ impl DxContext {
             issued += 1;
         }
         issued
-    }
-
-    // The buckets past the default whose regions draw in frame `frame_idx`:
-    // resident, holding records, and pickable in that frame's view.
-    fn drawn_buckets(&self, frame_idx: usize) -> impl Iterator<Item = usize> + '_ {
-        let live = self
-            .cull
-            .live_buckets
-            .get(frame_idx)
-            .map_or(u64::MAX, |l| l.load(std::sync::atomic::Ordering::Relaxed));
-        self.cull
-            .variants
-            .drawn_buckets(live, self.cull.world_pipelines.resident_buckets())
     }
 
     // Execute stream `stream`'s list of `indirect`, one of the main view's
@@ -284,40 +266,14 @@ impl BucketHost for DxContext {
             self.hw.alloc.retire(prepass);
         }
     }
-}
 
-impl WorldShaders for DxContext {
-    fn install_world_shader(
-        &mut self,
-        bucket: u32,
-        programs: &ShaderPrograms,
-        prepared: Option<PreparedPipelines>,
-    ) -> RenderResult<()> {
-        install_shader(self, bucket, programs, prepared)
-    }
-
-    fn evict_world_shader(&mut self, bucket: u32) {
-        evict_shader(self, bucket);
-    }
-
-    fn update_world_shader(
-        &mut self,
-        bucket: u32,
-        programs: &ShaderPrograms,
-        prepared: Option<PreparedPipelines>,
-    ) -> RenderResult<PipelineSwap> {
-        update_shader(self, bucket, programs, prepared)
-    }
-
-    // A builder for this context's world Shader and volume PSOs, for a
-    // streaming or hot-reload worker.
-    fn pipeline_builder(&self) -> Option<Arc<dyn PipelineBuilder>> {
-        Some(Arc::new(DxPipelineBuilder {
+    fn worker_builder(&self) -> Arc<dyn PipelineBuilder> {
+        Arc::new(DxPipelineBuilder {
             device: self.hw.device.clone(),
             info_queue: self.hw.info_queue.clone(),
             world: self.world_pso_targets(),
             volumes: self.volume_pso_targets(),
             variants: self.cull.world_pipelines.variants(),
-        }))
+        })
     }
 }

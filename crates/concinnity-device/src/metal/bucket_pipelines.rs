@@ -205,12 +205,9 @@ impl MtlContext {
         if let Some(pipelines) = self.cull.main_pipeline.as_mut() {
             sync_prepass(&device, build, 0, pipelines, world_default.as_ref());
         }
-        let buckets: Vec<usize> = self.cull.world_pipelines.resident_buckets().collect();
-        for bucket in buckets {
-            if let Some(pipelines) = self.cull.world_pipelines.get_mut(bucket) {
-                let programs = pipelines.programs.clone();
-                sync_prepass(&device, build, bucket, pipelines, programs.as_ref());
-            }
+        for (bucket, pipelines) in self.cull.world_pipelines.resident_mut() {
+            let programs = pipelines.programs.clone();
+            sync_prepass(&device, build, bucket, pipelines, programs.as_ref());
         }
     }
 

@@ -1,42 +1,16 @@
-//! The scene `VkContext` lends to the `SceneHost` defaults, and the writer that
-//! stages its streamed geometry for the shared vertex / index buffers: each
-//! write is copied by the next geometry submit (see `geometry_upload`), so none
-//! waits on the GPU. Also the blocking `write_geometry_region` helper, which
+//! The scene `VkContext` lends to the `SceneHost` defaults, whose streamed
+//! geometry is staged for the next geometry submit (see `geometry_upload`), so no
+//! write waits on the GPU. Also the blocking `write_geometry_region` helper, which
 //! copies into a buffer through its own one-shot submit, for the init and
 //! rebuild paths that write fresh buffers.
 
 use ash::vk;
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::backend::{GeometryEdit, SceneHost};
-use concinnity_engine::render::scene_state::{GeometryBuffer, GeometryWriter, SceneState};
+use concinnity_engine::render::scene_state::SceneState;
 
-use super::super::allocator::DeviceAllocator;
 use super::super::context::VkContext;
-use super::super::geometry_upload::{GeometryTarget, GeometryUploads};
 use super::super::texture;
-
-// Stages each write for the next geometry copy submit, which lands it after
-// every earlier GPU read of the buffer and before any later one.
-struct StagingWriter<'a> {
-    alloc: &'a DeviceAllocator,
-    uploads: &'a mut GeometryUploads,
-}
-
-impl GeometryWriter for StagingWriter<'_> {
-    fn write(&mut self, buffer: GeometryBuffer, offset: usize, bytes: &[u8]) -> RenderResult<()> {
-        let target = match buffer {
-            GeometryBuffer::Vertex => GeometryTarget::Vertex,
-            GeometryBuffer::Index => GeometryTarget::Index,
-        };
-        self.uploads.stage(self.alloc, target, offset as u64, bytes)
-    }
-
-    fn reserve(&mut self, bytes: u64) {
-        if let Err(e) = self.uploads.reserve(self.alloc, bytes) {
-            tracing::warn!("mesh streaming: geometry staging reserve failed: {e}");
-        }
-    }
-}
 
 impl SceneHost for VkContext {
     fn scene(&self) -> Option<&SceneState> {
@@ -48,10 +22,7 @@ impl SceneHost for VkContext {
     }
 
     fn edit_geometry(&mut self, edit: GeometryEdit<'_>) -> Option<RenderResult<()>> {
-        let mut writer = StagingWriter {
-            alloc: &self.hw.alloc,
-            uploads: self.geometry_uploads.get_mut(),
-        };
+        let mut writer = self.geometry_uploads.get_mut().writer(&self.hw.alloc);
         Some(edit(&mut self.state, &mut writer))
     }
 }
