@@ -9,22 +9,50 @@ use std::sync::atomic::Ordering;
 use super::{Drive, RunEvent};
 use crate::api::agent::area;
 use crate::api::agent::check::{Other, Routed, Routing, Verdict, verify};
-use crate::api::agent::prompt::Who;
+use crate::api::agent::claim::Claim;
+use crate::api::agent::problem::Problem;
+use crate::api::agent::prompt::{Found, Who};
 use crate::api::agent::provider::Activity;
-use crate::api::agent::run::{AfterCheck, State, TurnEnd};
+use crate::api::agent::run::{AfterCheck, Run, State, TurnEnd};
 
 impl Drive<'_> {
     // What task `id`'s problems are told apart by.
     pub(super) fn routing(&mut self, id: &str) -> Option<Routing> {
         let others = self.others(id);
-        let before = self.worker(id)?.before.known.clone();
-        let wrote = self.prompt.worker(id)?.wrote().clone();
+        let later = self.later();
+        let before = self.worker(id)?.before.clone();
+        let run = self.prompt.worker(id)?;
+        let (wrote, holds) = (run.wrote().clone(), run.claim().clone());
         Some(Routing {
             wrote,
             earlier: self.prompt.wrote_before(),
+            holds,
             before,
+            outset: self.outset.clone().unwrap_or_default(),
             others,
+            later,
         })
+    }
+
+    // What the prompt's tasks not run yet are to hold, and, while a failed one
+    // waits to be planned again, what the failed ones changed.
+    fn later(&self) -> Claim {
+        let at = self.context.scope.layout();
+        let mut later = Claim::default();
+        for task in self.prompt.later() {
+            let areas = task.new_areas.iter().chain(&task.areas);
+            later.take(Claim {
+                areas: areas.map(|name| area::folder_of(at, name)).collect(),
+                files: task.files.iter().cloned().collect(),
+            });
+        }
+        if self.replan {
+            for file in self.prompt.failures().iter().flat_map(|task| &task.files) {
+                later.areas.extend(area::area_of(at, file));
+                later.files.insert(file.clone());
+            }
+        }
+        later
     }
 
     // The prompt's running tasks other than `id`, and what each holds. A task
@@ -95,35 +123,91 @@ impl Drive<'_> {
             let Some(routing) = self.routing(&id) else {
                 continue;
             };
-            let at = self.context.scope.layout().clone();
-            let cook = Arc::clone(&self.context.cook);
-            let stopping = Arc::clone(&self.context.stopping);
-            let sender = self.sender.clone();
-            let task = id.clone();
-            let spawned = std::thread::Builder::new()
-                .name("agent-check".to_string())
-                .spawn(move || {
-                    let cook = |root: &Path| cook(root, &stopping);
-                    let (verdict, routed) = verify(&at, &routing, &cook);
-                    drop(sender.send(RunEvent::Verified {
-                        task,
-                        verdict,
-                        routed,
-                    }));
-                });
-            match spawned {
-                Ok(_) => {
-                    self.checks.busy = Some(id);
-                    return;
-                }
-                Err(e) => {
+            match self.verify(&id, routing) {
+                Ok(()) => return,
+                Err(why) => {
                     if let Some(run) = self.prompt.worker(&id) {
-                        run.failed(format!("the check could not start: {e}"));
+                        run.failed(why);
                     }
                     self.close(&Who::Worker(id));
                 }
             }
         }
+    }
+
+    // Check the project, and cook it, on a thread of its own, for the task or
+    // the prompt numbered `id`.
+    fn verify(&mut self, id: &str, routing: Routing) -> Result<(), String> {
+        let at = self.context.scope.layout().clone();
+        let cook = Arc::clone(&self.context.cook);
+        let stopping = Arc::clone(&self.context.stopping);
+        let sender = self.sender.clone();
+        let task = id.to_string();
+        std::thread::Builder::new()
+            .name("agent-check".to_string())
+            .spawn(move || {
+                let cook = |root: &Path| cook(root, &stopping);
+                let (verdict, routed) = verify(&at, &routing, &cook);
+                drop(sender.send(RunEvent::Verified {
+                    task,
+                    verdict,
+                    routed,
+                }));
+            })
+            .map_err(|e| format!("the check could not start: {e}"))?;
+        self.checks.busy = Some(id.to_string());
+        self.checks.began = self.context.writes.made();
+        Ok(())
+    }
+
+    // Whether a task changed the project and no check that passed one has seen
+    // it as the prompt left it.
+    pub(super) fn is_unlooked(&self) -> bool {
+        !self.context.stopping.load(Ordering::Relaxed)
+            && self.checks.looked != Some(self.context.writes.made())
+            && !self.prompt.wrote_before().is_empty()
+    }
+
+    // The prompt is over and its agents are gone: check the project once more
+    // when no check has seen it as it now is, so what the prompt shows is never
+    // what an earlier check found. Whether that is still to end; a stop ends it.
+    pub(super) fn looks_last(&mut self) -> bool {
+        if self.context.stopping.load(Ordering::Relaxed) {
+            if self.checks.looked != Some(self.context.writes.made()) {
+                self.prompt.found = Found::default();
+            }
+            return false;
+        }
+        if !self.is_unlooked() {
+            return false;
+        }
+        if self.checks.busy.is_none() {
+            let id = self.prompt.id().to_string();
+            // Every problem is only shown, as no task is left to fix one.
+            let routing = Routing {
+                earlier: self.prompt.wrote_before(),
+                ..Routing::default()
+            };
+            if let Err(why) = self.verify(&id, routing) {
+                self.checks.began = self.context.writes.made();
+                self.looked_last(Verdict::Fail(why), &Routed::default());
+                return false;
+            }
+        }
+        true
+    }
+
+    // The last look at the project ended with `verdict`.
+    fn looked_last(&mut self, verdict: Verdict, routed: &Routed) {
+        let mut problems = routed.elsewhere();
+        if let Verdict::Fix(why) | Verdict::Fail(why) = verdict {
+            problems.push(Problem::unplaced(why));
+        }
+        self.checks.looked = Some(self.checks.began);
+        self.prompt.found = Found {
+            problems,
+            unused: routed.unused.clone(),
+        };
     }
 
     // The server's check of task `id` ended with `verdict`.
@@ -133,6 +217,14 @@ impl Drive<'_> {
         }
         // The stop on its way ends the prompt; the agent is told nothing.
         if self.context.stopping.load(Ordering::Relaxed) {
+            return;
+        }
+        if self.prompt.is_over() {
+            // One of a task that ended meanwhile says nothing of the project
+            // as it was left.
+            if id == self.prompt.id() {
+                self.looked_last(verdict, routed);
+            }
             return;
         }
         // A task is not done while an area made for it holds nothing: the
@@ -155,8 +247,13 @@ impl Drive<'_> {
                 .title(other)
                 .unwrap_or_else(|| other.to_string())
         });
+        let mut found = None;
         let after = match self.prompt.worker(id) {
             Some(run) if run.state() == State::Checking => {
+                found = Some(Found {
+                    problems: routed.elsewhere(),
+                    unused: routed.unused.clone(),
+                });
                 run.found_elsewhere(&routed.elsewhere(), &routed.unused);
                 match verdict {
                     Verdict::Fail(why) => {
@@ -176,6 +273,12 @@ impl Drive<'_> {
             }
             _ => None,
         };
+        if let Some(found) = found {
+            self.prompt.found = found;
+        }
+        let done = |run: &mut Run| run.state() == State::Done;
+        let passed = self.prompt.worker(id).is_some_and(done);
+        self.checks.looked = passed.then_some(self.checks.began);
         if let (Some(other), Some(title)) = (&waits_on, &waited) {
             if let Some(run) = self.prompt.worker(id) {
                 run.fold(Activity::Step(format!("Waiting for '{title}' to cook")));

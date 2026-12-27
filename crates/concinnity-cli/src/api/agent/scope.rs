@@ -6,7 +6,7 @@
 //! alone, and so are hidden entries.
 //!
 //! Symlinks: a path is resolved before it is judged, so one that a link leads
-//! out of these is refused. The journal does not follow them.
+//! out of these is refused.
 
 use concinnity_host::store::source::{Root, Seen};
 use std::collections::BTreeSet;
@@ -158,8 +158,7 @@ impl Scope {
     }
 
     /// The files directly in the project's folder that are its applications' now
-    /// or are this scope's, each with its full path. A link is none, as the
-    /// journal follows none.
+    /// or are this scope's, each with its full path. A link is none.
     pub(super) fn top_files(&self) -> Vec<(String, PathBuf)> {
         let root = self.layout.root();
         let mut names = self.seen.files.clone();
@@ -168,15 +167,6 @@ impl Scope {
             .into_iter()
             .map(|name| (name.clone(), root.join(name)))
             .filter(|(_, path)| path.symlink_metadata().is_ok_and(|meta| meta.is_file()))
-            .collect()
-    }
-
-    /// The paths in `paths` it does not allow.
-    pub(super) fn outside<'a>(&self, paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-        paths
-            .into_iter()
-            .filter(|path| !self.allows(path))
-            .map(str::to_string)
             .collect()
     }
 }
@@ -295,42 +285,30 @@ pub(super) mod tests {
     #[test]
     fn the_story_sources_an_application_names_are_allowed() {
         let tree = TempTree::new();
-        tree.write(
-            "app.jsonl",
-            concat!(
-                r#"["AppConfig",{"name":"arena"}]"#,
-                "\n",
-                r#"["StoryImport",{"source":"assets/story/intro.md"}]"#,
-                "\n",
-                r#"["StoryImport",{"source":"assets/story/tale.txt"}]"#,
-                "\n",
-                r#"["StoryImport",{"source":"assets/.kept/packed.md"}]"#,
-                "\n",
-                r#"["StoryImport",{"source":"README.md"}]"#,
-                "\n"
-            ),
-        );
-        tree.write("README.md", "# Mine\n");
-        tree.write("assets/story/tale.txt", "Once\n");
-        tree.write("assets/.kept/packed.md", "# Packed\n");
-        tree.write("assets/story/intro.md", "# Intro\n");
+        let mut app = "[\"AppConfig\",{\"name\":\"arena\"}]\n".to_string();
+        for source in [
+            "assets/story/intro.md",
+            "assets/story/tale.txt",
+            "assets/.kept/packed.md",
+            "README.md",
+        ] {
+            app += "[\"StoryImport\",{\"source\":\"";
+            app += source;
+            app += "\"}]\n";
+            tree.write(source, "Once\n");
+        }
+        tree.write("app.jsonl", &app);
         tree.write("assets/story/other.md", "# Other\n");
         let scope = scope(tree.path());
-        assert_eq!(
-            scope.outside([
-                "assets/story/intro.md",
-                "assets/story/tale.txt",
-                "assets/.kept/packed.md",
-                "assets/story/other.md",
-                "README.md",
-                "app.jsonl"
-            ]),
-            [
-                "assets/story/tale.txt",
-                "assets/.kept/packed.md",
-                "assets/story/other.md",
-                "README.md"
-            ]
-        );
+        assert!(scope.allows("assets/story/intro.md"));
+        assert!(scope.allows("app.jsonl"));
+        for path in [
+            "assets/story/tale.txt",
+            "assets/.kept/packed.md",
+            "assets/story/other.md",
+            "README.md",
+        ] {
+            assert!(!scope.allows(path), "{path}");
+        }
     }
 }

@@ -34,7 +34,6 @@ const run = (state: RunState, tasks: TaskView[] = [], asker?: string): RunView =
   summary: null,
   decisions: [],
   files: [],
-  others: [],
   error: null,
   undoable: false,
   elsewhere: [],

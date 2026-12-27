@@ -123,8 +123,6 @@ export interface RunView {
   decisions: string[];
   // The files its agents changed, which an undo puts back.
   files: FileChange[];
-  // The files something else changed while it ran, which no undo touches.
-  others: FileChange[];
   error: string | null;
   undoable: boolean;
   // The files it changed that changed again since, so its undo would be

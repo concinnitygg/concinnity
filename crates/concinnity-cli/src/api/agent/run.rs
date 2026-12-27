@@ -121,7 +121,7 @@ pub(in crate::api) enum Fix {
     /// Sent, and not handed back.
     Sent,
     /// Its worker handed it to the planner, which planned the request in its
-    /// place: it ended as failed, with its changes put back.
+    /// place: it ended as failed, and its changes stay.
     Handed,
 }
 
@@ -150,10 +150,6 @@ pub(in crate::api) struct TaskView {
     /// answer, nor for a task to end.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(super) took: u64,
-    /// Whether a check of its work has run, so what it found elsewhere is
-    /// what a check said, not what none did.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) checked: bool,
     pub(super) state: State,
     pub(super) rev: u64,
     /// The latest steps, oldest first.
@@ -199,7 +195,6 @@ impl TaskView {
             polish: false,
             fix: None,
             took: 0,
-            checked: false,
             state: State::Pending,
             rev: 1,
             steps: Vec::new(),
@@ -279,8 +274,6 @@ pub(super) struct Run {
     // What its earlier programs used, once it is started again: a program
     // reports what it used from its own start.
     spent_before: u64,
-    // Why it failed, before any note on what became of its changes.
-    cause: Option<String>,
     // The numbers of the tasks it waited for.
     after: Vec<String>,
     // Since when its agent works, while it does.
@@ -302,7 +295,6 @@ impl Run {
             told_elsewhere: false,
             told_dropped: false,
             spent_before: 0,
-            cause: None,
             after: Vec::new(),
             since: None,
         }
@@ -330,8 +322,8 @@ impl Run {
     }
 
     /// Its worker hands the fix to the planner, for `why`: it ends as failed,
-    /// so what it changed is put back. Whether it did, as only a small fix
-    /// still going can be handed back.
+    /// and what it changed stays. Whether it did, as only a small fix still
+    /// going can be handed back.
     pub(super) fn hand_back(&mut self, why: &str) -> bool {
         if self.view.state.is_over() || self.view.fix != Some(Fix::Sent) {
             return false;
@@ -514,8 +506,9 @@ impl Run {
         let mut parts = Vec::new();
         if !problems.is_empty() && !self.told_elsewhere {
             parts.push(format!(
-                "These problems appeared in files you do not hold. If your change caused \
-                 them, claim those files and fix them; otherwise call done.\n\n{}",
+                "These problems appeared in files you do not hold. If your change, or an \
+                 earlier task of this request, caused them, claim those files and fix them; \
+                 otherwise call done.\n\n{}",
                 listed(problems).join("\n")
             ));
         }
@@ -587,8 +580,7 @@ impl Run {
     pub(super) fn found_elsewhere(&mut self, problems: &[Problem], unused: &[String]) {
         let kept = listed(problems);
         let unused = capped(unused);
-        if !self.view.checked || self.view.elsewhere != kept || self.view.unused != unused {
-            self.view.checked = true;
+        if self.view.elsewhere != kept || self.view.unused != unused {
             self.view.elsewhere = kept;
             self.view.elsewhere_count = problems.len();
             self.view.unused = unused;
@@ -602,56 +594,17 @@ impl Run {
         &self.wrote
     }
 
-    /// The task is over: note the files its agent changed, failing it for any
-    /// it wrote outside what it may write, which an undo cannot put back.
-    pub(super) fn finish(&mut self, files: Vec<FileChange>, outside: &[String]) {
+    /// The task is over: note the files it changed.
+    pub(super) fn finish(&mut self, files: Vec<FileChange>) {
         if !self.view.state.is_over() {
             self.fail("the agent ended without finishing".to_string());
-        }
-        // A guard: every write the run counts was allowed, and so in scope.
-        if !outside.is_empty() {
-            self.fail(format!(
-                "the agent wrote files it may not, which undo cannot put back: {}",
-                outside.join(", ")
-            ));
         }
         self.view.files = files;
         self.view.rev += 1;
     }
 
-    /// The task failed and what its agent changed was put back, or stays
-    /// for `refused`.
-    pub(super) fn put_back(&mut self, refused: Option<String>) {
-        let note = match refused {
-            None => {
-                self.view.files.clear();
-                "; its changes were put back".to_string()
-            }
-            Some(why) => format!("; its changes stay, as {why}"),
-        };
-        if let Some(error) = &mut self.view.error {
-            error.push_str(&note);
-        }
-        self.view.rev += 1;
-    }
-
-    /// Its changes were put back but for what `why` names.
-    pub(super) fn left_behind(&mut self, why: &str) {
-        if let Some(error) = &mut self.view.error {
-            error.push_str(", but ");
-            error.push_str(why);
-        }
-        self.view.rev += 1;
-    }
-
-    /// Why it failed, without what became of its changes.
-    pub(super) fn cause(&self) -> Option<&str> {
-        self.cause.as_deref()
-    }
-
     fn fail(&mut self, error: String) {
         self.view.asked = None;
-        self.cause = Some(error.clone());
         self.view.error = Some(error);
         self.set(State::Failed);
     }
@@ -888,52 +841,6 @@ mod tests {
     }
 
     #[test]
-    fn a_write_outside_its_files_fails_a_finished_task() {
-        let file = |path: &str| FileChange {
-            path: path.into(),
-            change: Change::Added,
-        };
-        let outside = ["notes.txt".to_string()];
-        let mut run = run();
-        end(&mut run);
-        run.checked(Ok(()));
-        run.finish(vec![file("notes.txt"), file("scene.jsonl")], &outside);
-        assert_eq!(run.state(), State::Failed);
-        assert_eq!(run.view().files.len(), 2);
-        let error = run.view().error.as_deref().unwrap();
-        assert!(error.contains("notes.txt") && error.contains("cannot put back"));
-    }
-
-    #[test]
-    fn a_failed_task_says_whether_its_changes_were_put_back() {
-        let file = |path: &str| FileChange {
-            path: path.into(),
-            change: Change::Changed,
-        };
-        let mut back = run();
-        back.failed("the check still fails".into());
-        back.finish(vec![file("a.jsonl")], &[]);
-        back.put_back(None);
-        assert!(back.view().files.is_empty());
-        assert_eq!(
-            back.view().error.as_deref(),
-            Some("the check still fails; its changes were put back")
-        );
-        let mut kept = run();
-        kept.failed("the check still fails".into());
-        kept.finish(vec![file("a.jsonl")], &[]);
-        kept.put_back(Some("these changed since: a.jsonl".into()));
-        assert_eq!(kept.view().files, [file("a.jsonl")]);
-        assert!(
-            kept.view()
-                .error
-                .as_deref()
-                .unwrap()
-                .ends_with("changed since: a.jsonl")
-        );
-    }
-
-    #[test]
     fn a_planner_done_with_its_plan_takes_up_a_new_message() {
         let mut run = run();
         assert_eq!(end(&mut run), Some(TurnEnd::Check));
@@ -960,7 +867,7 @@ mod tests {
         raised(&run);
         run.checked(Ok(()));
         raised(&run);
-        run.finish(Vec::new(), &[]);
+        run.finish(Vec::new());
         raised(&run);
     }
 }

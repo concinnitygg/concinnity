@@ -13,6 +13,7 @@ use super::area;
 use super::lock;
 use super::provider::{in_project, project_path};
 use super::scope::{FOLDS_CASE, Scope};
+use super::writes::Writes;
 use crate::authoring::named;
 use crate::command::App;
 use crate::project::Layout;
@@ -55,7 +56,7 @@ impl Claim {
         areas.next().or_else(|| files.next()).cloned()
     }
 
-    fn take(&mut self, other: Self) {
+    pub(super) fn take(&mut self, other: Self) {
         self.areas.extend(other.areas);
         self.files.extend(other.files);
     }
@@ -135,7 +136,7 @@ pub(super) struct Claims(Mutex<Vec<Held>>);
 impl Claims {
     /// Grant `ask` to the task of run `run` in the project of `scope`, which
     /// its agents may write within, all or nothing, and make its new areas, and
-    /// the application of a project that has none yet. New areas join the
+    /// the application of a project that has none yet, by `writes`. New areas join the
     /// application in the file `app`, which the prompt is about, or the
     /// project's only one.
     ///
@@ -150,6 +151,7 @@ impl Claims {
         run: &str,
         ask: &Ask,
         scope: &Scope,
+        writes: &mut Writes,
     ) -> Result<Granted, String> {
         let at = scope.layout();
         let folder = at.root();
@@ -169,7 +171,16 @@ impl Claims {
             ));
         }
         let (wrote, started) = match found {
-            Some(found) => join(&held, at, app, run, &ask.new_areas, found)?,
+            Some(found) => {
+                let join = Join {
+                    held: &held,
+                    at,
+                    chosen: app,
+                    run,
+                    new: &ask.new_areas,
+                };
+                join.make(found, writes)?
+            }
             None => (Vec::new(), false),
         };
         let claim = if let Some(h) = held.iter_mut().find(|h| h.run == run) {
@@ -215,63 +226,63 @@ impl Claims {
     }
 }
 
-// Make areas `new` for run `run` and join them to the application of the project
-// at `at`, `chosen` or its only one, found as `app`, starting the application of
-// a new project: the files written, and whether it started one.
-fn join(
-    held: &[Held],
-    at: &Layout,
-    chosen: Option<&str>,
-    run: &str,
-    new: &[String],
-    app: Result<Option<App>, String>,
-) -> Result<(Vec<String>, bool), String> {
-    let folder = at.root();
-    // A project with no application is looked at again now that no other task
-    // can be starting it.
-    let app = match app {
-        Ok(None) => area::app_of(folder, chosen),
-        found => found,
-    };
-    if new.is_empty() && !matches!(app, Ok(None)) {
-        return Ok((Vec::new(), false));
-    }
-    let app = app?;
-    let starts = app.is_none();
-    // A new area joins the application's file, which no other task may be
-    // writing meanwhile.
-    let app = match app {
-        Some(app) => app.path,
-        None => area::app_file(folder, chosen)?,
-    };
-    let name = named(folder, &app);
-    if let Some(other) = held
-        .iter()
-        .find(|h| h.folder == folder && h.run != run && h.claim.covers(&name))
-    {
-        return Err(format!(
-            "{name} is held by the task of run {}, so a new area cannot join it yet; \
-             claim it once that task ends, or ask the user",
-            other.run
-        ));
-    }
-    // The first task of a new project starts its application.
-    let started = starts.then(|| area::start(folder)).transpose()?;
-    let app = started.as_ref().map_or(app, |new| folder.join(&new.file));
-    let name = named(folder, &app);
-    match area::create(at, &app, new) {
-        Ok(mut wrote) => {
-            if !wrote.contains(&name) {
-                wrote.push(name);
-            }
-            Ok((wrote, starts))
+// New areas to make for run `run` and join to the application of the project at
+// `at`, `chosen` or its only one, while others hold `held`.
+struct Join<'a> {
+    held: &'a [Held],
+    at: &'a Layout,
+    chosen: Option<&'a str>,
+    run: &'a str,
+    new: &'a [String],
+}
+
+impl Join<'_> {
+    // Make them, the application found as `app`, and start the application of a
+    // new project: the files written, and whether it started one.
+    fn make(
+        self,
+        app: Result<Option<App>, String>,
+        writes: &mut Writes,
+    ) -> Result<(Vec<String>, bool), String> {
+        let Self { at, run, new, .. } = self;
+        let folder = at.root();
+        // A project with no application is looked at again now that no other
+        // task can be starting it.
+        let app = match app {
+            Ok(None) => area::app_of(folder, self.chosen),
+            found => found,
+        };
+        if new.is_empty() && !matches!(app, Ok(None)) {
+            return Ok((Vec::new(), false));
         }
-        Err(e) => {
-            if let Some(started) = started {
-                drop(started.take_away(folder));
-            }
-            Err(e)
+        let (app, starts) = match app? {
+            Some(app) => (app.path, false),
+            None => (area::app_file(folder, self.chosen)?, true),
+        };
+        // A new area joins the application's file, which no other task may be
+        // writing meanwhile.
+        let name = named(folder, &app);
+        if let Some(other) = self
+            .held
+            .iter()
+            .find(|h| h.folder == folder && h.run != run && h.claim.covers(&name))
+        {
+            return Err(format!(
+                "{name} is held by the task of run {}, so a new area cannot join it yet; \
+                 claim it once that task ends, or ask the user",
+                other.run
+            ));
         }
+        area::may_join(at, &app, new)?;
+        // The first task of a new project starts its application.
+        if starts {
+            area::start(folder, writes, run)?;
+        }
+        let mut wrote = area::create(at, &app, new, writes, run)?;
+        if !wrote.contains(&name) {
+            wrote.push(name);
+        }
+        Ok((wrote, starts))
     }
 }
 
@@ -384,6 +395,7 @@ mod tests {
 
     use super::*;
     use crate::api::agent::scope::tests::scope;
+    use crate::api::agent::writes::tests::writes;
 
     const APP: &str = "[\"AppConfig\",{\"name\":\"arena\"}]\n";
 
@@ -428,6 +440,7 @@ mod tests {
                 "1",
                 &ask(&["market"], &["hall"], &["app.jsonl"]),
                 &scope(tree.path()),
+                &mut writes(tree.path()),
             )
             .unwrap();
         assert_eq!(
@@ -438,7 +451,13 @@ mod tests {
         assert_eq!(claims.held("1"), granted.claim);
         // A second call adds to what is held.
         let more = claims
-            .grant(None, "1", &ask(&["lamps"], &[], &[]), &scope(tree.path()))
+            .grant(
+                None,
+                "1",
+                &ask(&["lamps"], &[], &[]),
+                &scope(tree.path()),
+                &mut writes(tree.path()),
+            )
             .unwrap();
         assert!(
             more.claim.covers("assets/areas/hall/x.jsonl")
@@ -453,7 +472,7 @@ mod tests {
         tree.write("garden/notes.txt", "");
         let root = tree.join("garden");
         let scope = scope(&root);
-        let grant = |run: &str, ask: &Ask| claims.grant(None, run, ask, &scope);
+        let grant = |run: &str, ask: &Ask| claims.grant(None, run, ask, &scope, &mut writes(&root));
         let granted = grant("1", &ask(&["market"], &[], &[])).unwrap();
         assert_eq!(
             granted.wrote,
@@ -476,7 +495,13 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         std::fs::create_dir(&root).unwrap();
         let granted = Claims::default()
-            .grant(None, "1", &ask(&[], &[], &["assets/sky.jsonl"]), &scope)
+            .grant(
+                None,
+                "1",
+                &ask(&[], &[], &["assets/sky.jsonl"]),
+                &scope,
+                &mut writes(&root),
+            )
             .unwrap();
         assert_eq!(granted.wrote, ["garden.jsonl"]);
         assert!(area::has_app(&root));
@@ -511,7 +536,13 @@ mod tests {
             (ask(&[], &[], &[]), "names nothing"),
         ] {
             let refused = claims
-                .grant(None, "1", &bad, &scope(tree.path()))
+                .grant(
+                    None,
+                    "1",
+                    &bad,
+                    &scope(tree.path()),
+                    &mut writes(tree.path()),
+                )
                 .unwrap_err();
             assert!(refused.contains(why), "{refused}");
         }
@@ -525,10 +556,22 @@ mod tests {
         let claims = Claims::default();
         let scope = scope(tree.path());
         claims
-            .grant(None, "7.1", &ask(&[], &[], &["app.jsonl"]), &scope)
+            .grant(
+                None,
+                "7.1",
+                &ask(&[], &[], &["app.jsonl"]),
+                &scope,
+                &mut writes(tree.path()),
+            )
             .unwrap();
         let refused = claims
-            .grant(None, "7.2", &ask(&["market"], &[], &[]), &scope)
+            .grant(
+                None,
+                "7.2",
+                &ask(&["market"], &[], &[]),
+                &scope,
+                &mut writes(tree.path()),
+            )
             .unwrap_err();
         assert!(
             refused.starts_with("app.jsonl is held by the task of run 7.1"),
@@ -537,7 +580,13 @@ mod tests {
         assert!(!tree.join("assets/areas/market").exists());
         claims.release("7.1");
         claims
-            .grant(None, "7.2", &ask(&["market"], &[], &[]), &scope)
+            .grant(
+                None,
+                "7.2",
+                &ask(&["market"], &[], &[]),
+                &scope,
+                &mut writes(tree.path()),
+            )
             .unwrap();
     }
 
@@ -550,6 +599,7 @@ mod tests {
                 "1",
                 &ask(&[], &[], &["./assets//scenes/hall.jsonl"]),
                 &scope(tree.path()),
+                &mut writes(tree.path()),
             )
             .unwrap();
         assert_eq!(
@@ -566,10 +616,22 @@ mod tests {
         let claims = Claims::default();
         let scope = scope(tree.path());
         claims
-            .grant(None, "1", &ask(&[], &["hall"], &["app.jsonl"]), &scope)
+            .grant(
+                None,
+                "1",
+                &ask(&[], &["hall"], &["app.jsonl"]),
+                &scope,
+                &mut writes(tree.path()),
+            )
             .unwrap();
         let refused = claims
-            .grant(None, "2", &ask(&["market"], &["hall"], &[]), &scope)
+            .grant(
+                None,
+                "2",
+                &ask(&["market"], &["hall"], &[]),
+                &scope,
+                &mut writes(tree.path()),
+            )
             .unwrap_err();
         assert!(
             refused.contains("assets/areas/hall is held by the task of run 1"),
@@ -577,10 +639,22 @@ mod tests {
         );
         assert!(!tree.join("assets/areas/market").exists());
         let refused = claims
-            .grant(None, "2", &ask(&[], &[], &["app.jsonl"]), &scope)
+            .grant(
+                None,
+                "2",
+                &ask(&[], &[], &["app.jsonl"]),
+                &scope,
+                &mut writes(tree.path()),
+            )
             .unwrap_err();
         assert!(refused.contains("app.jsonl is held"), "{refused}");
-        let folded = claims.grant(None, "2", &ask(&[], &[], &["App.jsonl"]), &scope);
+        let folded = claims.grant(
+            None,
+            "2",
+            &ask(&[], &[], &["App.jsonl"]),
+            &scope,
+            &mut writes(tree.path()),
+        );
         // In another case it is not the application's own file, whether or not
         // the file system folds case.
         let folded = folded.unwrap_err();
@@ -593,12 +667,19 @@ mod tests {
                 "3",
                 &ask(&[], &["hall"], &[]),
                 &self::scope(other.path()),
+                &mut writes(other.path()),
             )
             .unwrap();
         claims.release("1");
         assert_eq!(claims.held("1"), Claim::default());
         claims
-            .grant(None, "2", &ask(&[], &["hall"], &[]), &scope)
+            .grant(
+                None,
+                "2",
+                &ask(&[], &["hall"], &[]),
+                &scope,
+                &mut writes(tree.path()),
+            )
             .unwrap();
     }
 
@@ -652,7 +733,7 @@ mod tests {
         let scope = scope(tree.path());
         let grant = |app: Option<&str>| {
             let ask = ask(&["market"], &[], &[]);
-            claims.grant(app, "1", &ask, &scope)
+            claims.grant(app, "1", &ask, &scope, &mut writes(tree.path()))
         };
         let refused = grant(None).unwrap_err();
         assert!(refused.contains("several applications"), "{refused}");

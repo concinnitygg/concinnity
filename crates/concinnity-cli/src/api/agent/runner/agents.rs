@@ -4,7 +4,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use super::{Drive, RunEvent};
@@ -214,7 +213,6 @@ impl Drive<'_> {
             self.kill();
             return;
         }
-        self.context.stopping.store(true, Ordering::Relaxed);
         self.prompt.fail(BUDGET.to_string());
         self.kill();
     }

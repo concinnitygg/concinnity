@@ -12,12 +12,12 @@ use std::time::{Duration, Instant};
 use concinnity_testing::write_into;
 use serde_json::json;
 
-use super::scenario::{Edit, Event, Scenario, start};
+use super::scenario::{Edit, Event, Files, Scenario, Sight};
 use super::scenarios;
 
 /// How long anything a scenario waits for may take. It is only ever reached
 /// when something is wrong.
-const LIMIT: Duration = Duration::from_mins(2);
+pub(crate) const LIMIT: Duration = Duration::from_mins(2);
 const PAUSE: Duration = Duration::from_millis(50);
 
 const PROJECT: &str = "project";
@@ -25,9 +25,14 @@ const HOME: &str = "home";
 // Where the tools keep files of their own, in the project as in the home.
 const TOOLS: &str = ".concinnity";
 const MARKS: &str = "marks";
+// What the planner was last told.
+const TOLD: &str = "told";
 // The name of the scenario, which the agents read.
 const NAME: &str = "scenario";
 const SERVER_LOG: &str = "server.log";
+
+/// The end of the name of a file not in place yet, beside the one it will be.
+pub(crate) const PARTIAL: &str = ".cn-partial";
 
 /// The project by path, without what the tools keep in it, each file with its
 /// text, and each folder that holds nothing as itself with a `/`.
@@ -44,20 +49,23 @@ impl Stage {
     /// its server runs.
     pub(crate) fn set(root: &Path, scenario: &Scenario, agent: &Path) -> Self {
         let project = root.join(PROJECT);
-        for (path, text) in start() {
-            write_into(&project, &path, text);
+        for (path, text) in &scenario.start {
+            write_into(&project, path, text);
         }
         write_into(root, NAME, scenario.name);
         fs::create_dir(root.join(MARKS)).expect("the marks' folder is made");
         // Any other agent program of this machine's is not looked for.
-        let settings = json!({
+        let mut settings = json!({
             "agent": "claude",
-            "agent_workers": scenario.tasks.len(),
+            "agent_workers": scenario.tasks.len().max(1),
             "agents": {
                 "claude": { "path": agent },
                 "codex": { "path": root.join("no-such-program") },
             },
         });
+        if let Some(limit) = scenario.token_limit {
+            settings["agent_token_limit"] = json!(limit);
+        }
         let kept = root.join(HOME).join(TOOLS);
         write_into(&kept, "settings.json", settings.to_string());
         Self {
@@ -142,6 +150,11 @@ impl Stage {
         self.mark(Event::Edited);
     }
 
+    /// The project's file at `path`, as it is.
+    pub(crate) fn text(&self, path: &str) -> String {
+        fs::read_to_string(self.project.join(path)).unwrap_or_default()
+    }
+
     /// The project as it is.
     pub(crate) fn tree(&self) -> Tree {
         let mut tree = Tree::new();
@@ -151,7 +164,8 @@ impl Stage {
                 .expect("under the project")
                 .to_string_lossy()
                 .replace('\\', "/");
-            if name.starts_with(TOOLS) {
+            // A new application's project is given a `.gitignore`, for the tools.
+            if name.starts_with(TOOLS) || name == ".gitignore" {
                 continue;
             }
             if !is_dir {
@@ -163,15 +177,39 @@ impl Stage {
         tree
     }
 
-    /// When the prompt `run` last noted that its server runs, in nanoseconds
-    /// since the Unix epoch. A server that starts tells by it what changed
-    /// after the last one stopped.
-    pub(crate) fn last_alive(&self, run: &str) -> Option<u128> {
-        let name = format!("{run}.alive");
-        let (path, _) = walk(&self.home())
-            .into_iter()
-            .find(|(path, _)| path.ends_with(&name))?;
-        fs::read_to_string(path).ok()?.parse().ok()
+    /// Whether `sight` is on the disk.
+    pub(crate) fn sees(&self, sight: Sight, start: &Files) -> bool {
+        let kept_in = |folder: &str| {
+            let mut kept = walk(&self.home()).into_iter();
+            kept.any(|(path, is_dir)| {
+                !is_dir && path.parent().is_some_and(|within| within.ends_with(folder))
+            })
+        };
+        match sight {
+            Sight::Kept => kept_in("blobs"),
+            Sight::Noted => kept_in("records"),
+            Sight::Partial(file) => {
+                let file = self.project.join(file);
+                let name = file.file_name().expect("a name").to_string_lossy();
+                file.with_file_name(format!(".{name}{PARTIAL}")).exists()
+            }
+            Sight::Written(file) => {
+                let had = start.iter().find(|(path, _)| path == file);
+                let had = had.map(|(_, text)| text.len() as u64);
+                let now = fs::metadata(self.project.join(file)).ok();
+                now.is_some_and(|now| Some(now.len()) != had)
+            }
+        }
+    }
+
+    /// Keep what the planner was told.
+    pub(crate) fn tell(&self, told: &str) {
+        write_into(&self.root, TOLD, told);
+    }
+
+    /// What the planner was last told.
+    pub(crate) fn told(&self) -> String {
+        fs::read_to_string(self.root.join(TOLD)).unwrap_or_default()
     }
 }
 

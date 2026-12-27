@@ -365,11 +365,6 @@ mod tests {
     fn all_that_is_kept_for_a_project_that_is_gone_can_go() {
         let (tools, arena) = tools(Path::new(GONE));
         let kept = prompts(&tools, GONE);
-        // A prompt cut short there has nothing left to be put back in.
-        tools.write(
-            &format!("agent/{kept}/open/1.1.json"),
-            r#"{"task":"1.1","before":{}}"#,
-        );
         let agents = agents(&tools, Sessions::idle());
         let asked = json!({ "what": "project", "outputs": arena, "kept": kept });
         clear(Some(tools.path()), &agents, &asked).unwrap();
@@ -445,7 +440,7 @@ mod tests {
     fn what_no_record_owns_is_listed_and_never_cleared() {
         let (tools, arena) = tools(Path::new(GONE));
         let kept = prompts(&tools, GONE);
-        tools.write(&format!("agent/{kept}/undo/7.json"), "[]");
+        tools.write(&format!("agent/{kept}/records/7.json"), "[]");
         let agents = agents(&tools, Sessions::idle());
         let record = tools.join("projects").join(&arena).join("project.json");
         let folder = tools.join("agent").join(&kept).join("folder");
@@ -483,7 +478,7 @@ mod tests {
             tools
                 .join("agent")
                 .join(&kept)
-                .join("undo/7.json")
+                .join("records/7.json")
                 .is_file()
         );
     }

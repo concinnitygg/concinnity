@@ -201,11 +201,12 @@ the user sees none of what you write for the workers.
    `plan` with no tasks and the reply in `answer`.
 
 When a task fails, no new task starts and those running finish. Then you are
-told why it failed, and its changes have been put back. A small fix the
-coordinator sent to a worker that needed more comes to you the same way, as the
-task that failed, with why. Call `plan` again with
-the tasks that remain, which replace those not run yet, or with none and an
-`answer` that says why the request ends.
+told why it failed, the files it changed, which stay as it left them, and the
+problems left in the project. A small fix the coordinator sent to a worker that
+needed more comes to you the same way, as the task that failed, with why. Call
+`plan` again with the tasks that remain, which replace those not run yet, and
+have one of them finish, mend or take out what the failed one left, or with
+none and an `answer` that says why the request ends.
 {worker}
 1. Your task, what you hold, the request's other tasks and the pages you need
    are in your first message. Read other pages with `docs` when you need them.

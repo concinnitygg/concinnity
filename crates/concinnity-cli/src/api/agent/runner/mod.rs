@@ -3,9 +3,10 @@
 //! planner; make the areas the plan names, run each task once the tasks it waits for
 //! are done, several at once, each with a worker of its own whose writes are
 //! answered from its task's claim, check and cook each task's work one task at
-//! a time on a thread of its own, put back a task that failed and, once the
-//! tasks running have ended, start the planner to plan again, and keep what
-//! it changed after each task and once it has ended.
+//! a time on a thread of its own, start the planner to plan again once a task
+//! has failed and the tasks running have ended, and keep what the prompt
+//! changed after each task and once it has ended. What a task changed stays,
+//! however it ended.
 //!
 //! Each agent is a program of its own, started with a token of its own,
 //! which goes when it ends: the coordinator ends once it has sent the
@@ -16,43 +17,37 @@
 mod agents;
 mod checks;
 mod claims;
-mod put_back;
 mod schedule;
 mod settle;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::area;
 use super::check::{CookFailed, Known, Routed, Routing, Verdict};
 use super::claim::{Ask, Claim, Granted};
 use super::generated::Generated;
 use super::history::History;
-use super::journal::{Journal, Snapshot, TaskRecord};
-use super::left::Left;
 use super::plan::{Plan, Route};
+use super::problem::Problem;
 use super::process::Output;
 use super::prompt::{Prompt, RunView, Who};
 use super::provider::{Choice, Provider};
 use super::scope::Scope;
 use super::tools::Told;
+use super::writes::{Change, Writes, Written};
 use agents::Live;
 
 pub(in crate::api) use agents::{Pass, Passes};
-pub(super) use put_back::{Ended, Kept};
 
 // How often a prompt looks at the clock while nothing happens.
 const TICK: Duration = Duration::from_millis(250);
-
-// How often a prompt with a task running notes that it still runs, so what
-// changed after a server stopped is told from what its tasks wrote.
-const ALIVE: Duration = Duration::from_secs(1);
 
 /// What a prompt is told.
 pub(super) enum RunEvent {
@@ -82,17 +77,21 @@ pub(super) enum RunEvent {
         ask: Ask,
         reply: Sender<Result<Claim, String>>,
     },
-    /// A worker asks to write the file at `full` with the server's own file
-    /// tools: the path the project names it by, now its task's, or why not,
-    /// goes back on `reply`.
+    /// One of its agents read the file the project names `path`, which held
+    /// what hashes to `hash`.
+    Saw {
+        agent: u32,
+        path: String,
+        hash: String,
+    },
+    /// A worker asks to make `change` to the file at `full`: what was written,
+    /// or why it was not, goes back on `reply`.
     Write {
         agent: u32,
         full: PathBuf,
-        reply: Sender<Result<String, String>>,
+        change: Change,
+        reply: Sender<Result<Written, String>>,
     },
-    /// The write a worker was let make with the server's own file tools, to
-    /// the file the project names `path`, is done.
-    Written { path: String },
     /// A worker's own check asks whose each problem is: the answer goes back
     /// on `reply`.
     Routing { agent: u32, reply: Sender<Routing> },
@@ -146,7 +145,8 @@ pub(super) struct Context {
     pub(super) coordinator_system: System,
     pub(super) planner_system: System,
     pub(super) worker_system: System,
-    pub(super) journal: Journal,
+    /// Makes every write to the project, and notes each for the undo.
+    pub(super) writes: Writes,
     /// Where the files its agents make are listed.
     pub(super) generated: Generated,
     pub(super) history: History,
@@ -177,15 +177,8 @@ impl Context {
 /// is about, when it has one.
 pub(super) type System = Box<dyn Fn(Option<&str>) -> String + Send>;
 
-/// Starts an application by the title given, telling the function given of each
-/// file it is about to make.
-pub(super) type Make = Box<
-    dyn Fn(
-            &str,
-            &mut dyn FnMut(&area::NewApp) -> Result<(), String>,
-        ) -> Result<area::NewApp, String>
-        + Send,
->;
+/// Starts an application by the title given, for the task or prompt numbered.
+pub(super) type Make = Box<dyn Fn(&str, &mut Writes, &str) -> Result<area::NewApp, String> + Send>;
 
 /// Cooks the project at a folder until the flag is set: nothing, or why it
 /// failed. Shared with the thread a check runs on.
@@ -195,14 +188,7 @@ pub(super) type Cook = Arc<dyn Fn(&Path, &AtomicBool) -> Result<(), CookFailed> 
 /// the application whose file is given, when the prompt is about one: all it
 /// now holds and the files written for it, or why nothing was granted.
 pub(super) type Grant =
-    Box<dyn Fn(&str, Option<&str>, &Ask, &Scope) -> Result<Granted, String> + Send>;
-
-// The project before a task: its files and folders, and what its check found.
-struct Before {
-    files: Snapshot,
-    folders: BTreeSet<String>,
-    known: Known,
-}
+    Box<dyn Fn(&str, Option<&str>, &Ask, &Scope, &mut Writes) -> Result<Granted, String> + Send>;
 
 /// Drive `prompt` to its end, telling `publish` each change. `events` is the
 /// prompt's, and `sender` its other end, which its agents' output is sent on.
@@ -224,11 +210,8 @@ pub(super) fn drive(
         checks: Checks::default(),
         replan: false,
         started: 0,
-        left: Left::of(context.root()),
+        outset: None,
         context,
-        noted: 0,
-        unmade: Vec::new(),
-        alive: Instant::now(),
     };
     publish(&drive.last);
     let message = drive.prompt.text().to_string();
@@ -239,6 +222,7 @@ pub(super) fn drive(
             && drive.coordinator.is_none()
             && drive.planner.is_none()
             && drive.no_worker_live()
+            && !drive.looks_last()
         {
             break;
         }
@@ -247,7 +231,6 @@ pub(super) fn drive(
             Err(RecvTimeoutError::Timeout) => drive.expire(),
             Err(RecvTimeoutError::Disconnected) => break,
         }
-        drive.alive();
         drive.show();
     }
     // A check still going on ends with the prompt: its cook reads the flag.
@@ -257,16 +240,12 @@ pub(super) fn drive(
     drive.end()
 }
 
-// A running task's worker: its program while it runs, the project before it
-// began, and whether its check waits on another task.
+// A running task's worker: its program while it runs, what a check found
+// before it began, and whether its own check waits on another task.
 struct Worker {
     id: String,
     live: Option<Live>,
-    before: Before,
-    // When `before` was noted, counted within the prompt.
-    since: u64,
-    // The files something else changed while it ran.
-    strayed: BTreeSet<String>,
+    before: Known,
     waiting: bool,
 }
 
@@ -276,6 +255,10 @@ struct Worker {
 struct Checks {
     queue: VecDeque<String>,
     busy: Option<String>,
+    // How many writes the prompt had made when that check began, and when the
+    // last check did, if it passed its task or was the last look at the project.
+    began: usize,
+    looked: Option<usize>,
 }
 
 struct Drive<'a> {
@@ -294,33 +277,14 @@ struct Drive<'a> {
     replan: bool,
     // How many agents it has started.
     started: u32,
-    // How many tasks' projects it has noted before they began.
-    noted: u64,
-    // The files it wrote, each as it last left it.
-    left: Left,
-    // Areas of failed tasks still joined to the application's file, which
-    // another running task holds: they are taken away once none does.
-    unmade: Vec<Unmade>,
-    // When it last noted that it runs.
-    alive: Instant,
-}
-
-// The areas a failed task made, still joined to the application's file while
-// another running task holds it.
-struct Unmade {
-    // The failed task.
-    id: String,
-    names: Vec<String>,
-    // The folders above them that were made for them, deepest first.
-    above: Vec<String>,
-    // What the task changed in the application's file and the areas' index
-    // files, which the prompt's record takes once they are taken away.
-    taken: TaskRecord,
+    // The problems in the project before its first task began, once one has.
+    outset: Option<Vec<Problem>>,
 }
 
 impl Drive<'_> {
     // Publish the prompt if it changed since it last was.
     fn show(&mut self) {
+        self.prompt.looking = self.prompt.is_over() && self.is_unlooked();
         let view = self.prompt.view();
         if view != self.last {
             self.prompt.raise();
@@ -404,8 +368,8 @@ impl Drive<'_> {
                 };
                 drop(reply.send(taken));
             }
-            // The claim is granted here, between the prompt's other events, so
-            // a stop never leaves an area made that the task did not note.
+            // The claim is granted here, between the prompt's other events, as
+            // it writes to the project too.
             RunEvent::Claim { agent, ask, reply } => {
                 let granted = match self.who(agent) {
                     Some(Who::Worker(id)) => self.widen(&id, &ask),
@@ -413,14 +377,21 @@ impl Drive<'_> {
                 };
                 drop(reply.send(granted));
             }
-            RunEvent::Write { agent, full, reply } => {
-                let allowed = match self.who(agent) {
-                    Some(who) => self.allow(&who, &full.to_string_lossy()),
-                    None => Err("no task is running".to_string()),
+            RunEvent::Saw { agent, path, hash } => self.context.writes.saw(agent, &path, hash),
+            // Written here too, one at a time, so a task that is over never
+            // writes.
+            RunEvent::Write {
+                agent,
+                full,
+                change,
+                reply,
+            } => {
+                let written = match self.who(agent) {
+                    Some(Who::Worker(id)) => self.write(agent, &id, &full, change),
+                    _ => Err("no task is running".to_string()),
                 };
-                drop(reply.send(allowed));
+                drop(reply.send(written));
             }
-            RunEvent::Written { path } => self.left.written(&path),
             RunEvent::Routing { agent, reply } => {
                 if let Some(Who::Worker(id)) = self.who(agent)
                     && let Some(routing) = self.routing(&id)
@@ -472,16 +443,6 @@ impl Drive<'_> {
                 }
             }
             _ => {}
-        }
-    }
-
-    // Note that the prompt still runs, while a task does or it has an
-    // application to take away.
-    fn alive(&mut self) {
-        let leaves = !self.workers.is_empty() || self.context.started.is_some();
-        if leaves && self.alive.elapsed() >= ALIVE {
-            self.context.journal.alive(self.prompt.id());
-            self.alive = Instant::now();
         }
     }
 }

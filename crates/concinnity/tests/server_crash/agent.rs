@@ -77,11 +77,23 @@ impl Agent {
     fn run(mut self) {
         let brief = self.lines.next().expect("a brief").expect("it reads");
         if self.coordinates {
-            self.tool("to_planner", &json!({}));
+            match &self.scenario.fix {
+                Some(fix) => self.tool("fix", &fix.fix()),
+                None => self.tool("to_planner", &json!({})),
+            };
             ends_turn();
         } else if self.plans {
-            let tasks: Vec<Value> = self.scenario.tasks.iter().map(Task::planned).collect();
-            self.tool("plan", &json!({ "tasks": tasks }));
+            self.stage.tell(&brief);
+            // The first plan is over once a task of it is.
+            let first = &self.scenario.tasks;
+            let again = first.iter().any(|t| self.stage.has(Event::Began(t.title)));
+            let tasks = if again { &self.scenario.again } else { first };
+            let tasks: Vec<Value> = tasks.iter().map(Task::planned).collect();
+            let mut plan = json!({ "tasks": tasks, "polish": self.scenario.polish.is_some() });
+            if let Some(title) = self.scenario.title {
+                plan["title"] = json!(title);
+            }
+            self.tool("plan", &plan);
             ends_turn();
         } else {
             self.work(&brief);
@@ -92,36 +104,99 @@ impl Agent {
     }
 
     fn work(&mut self, brief: &str) {
-        let tasks = std::mem::take(&mut self.scenario.tasks);
-        let task = tasks
-            .iter()
-            .find(|task| brief.contains(&task.brief()))
+        let scenario = self.stage.scenario();
+        // The server briefs the polish itself, with what the others were told.
+        let polish = brief.contains("Yours is the last: see the whole application");
+        let polish = scenario.polish.as_ref().filter(|_| polish);
+        let task = polish
+            .or_else(|| scenario.all().find(|task| brief.contains(&task.brief())))
             .expect("a task of the scenario");
         self.stage.mark(Event::Began(task.title));
+        let done = json!({ "summary": format!("built {}", task.title) });
         for step in &task.steps {
             self.step(step);
         }
-        if task.end == End::Done {
-            self.tool(
-                "done",
-                &json!({ "summary": format!("built {}", task.title) }),
-            );
-            ends_turn();
-        } else {
-            self.stage.mark(Event::Holding(task.title));
+        match task.end {
+            End::Done => {
+                self.tool("done", &done);
+                ends_turn();
+            }
+            End::Fails(_) => {
+                self.tool("done", &done);
+                ends_turn();
+                while let Some(Ok(_)) = self.lines.next() {
+                    self.tool("done", &done);
+                    ends_turn();
+                }
+            }
+            End::HandsBack(why) => {
+                self.tool("hand_back", &json!({ "why": why }));
+                ends_turn();
+            }
+            End::Dies => std::process::exit(1),
+            End::Cut => self.stage.mark(Event::Holding(task.title)),
         }
     }
 
-    fn step(&self, step: &Step) {
+    fn step(&mut self, step: &Step) {
         match step {
+            Step::Read(path) => self.read(path),
             Step::Write(path, text) => self.write(path, text),
+            Step::Refused(path, text, why) => {
+                let whole = json!({ "path": path, "content": text });
+                let answer = self.call("write", &whole);
+                assert!(answer.contains(r#""isError":true"#), "{answer}");
+                assert!(answer.contains(why), "{answer}");
+            }
             Step::Append(path, line) => {
+                self.read(path);
                 let text = fs::read_to_string(self.file(path)).expect("the file reads");
                 self.write(path, &(text + line));
             }
-            Step::Claim(ask) => self.tool("claim", ask),
+            Step::Rewrite(path, text) => {
+                self.read(path);
+                self.write(path, text);
+            }
+            Step::Edit(path, old, new) => {
+                let part = json!({ "path": path, "old": old, "new": new });
+                self.tool("edit", &part);
+            }
+            Step::EditRefused(path, old, new, why) => {
+                let part = json!({ "path": path, "old": old, "new": new });
+                let answer = self.call("edit", &part);
+                assert!(answer.contains(r#""isError":true"#), "{answer}");
+                assert!(answer.contains(why), "{answer}");
+            }
+            Step::Told(what) => {
+                self.tool("done", &json!({ "summary": "done, or so it seems" }));
+                ends_turn();
+                let told = self.lines.next().expect("a problem").expect("it reads");
+                assert!(told.contains(what), "{told}");
+            }
+            Step::Spend(tokens) => says(&json!({
+                "type": "assistant",
+                "message": {
+                    "id": "spent",
+                    "role": "assistant",
+                    "content": [],
+                    "usage": { "input_tokens": tokens, "output_tokens": 1 },
+                },
+            })),
+            Step::Swap(path, one, two) => {
+                // Far more than are made before the server is killed.
+                for _ in 0..100_000 {
+                    self.write(path, one);
+                    self.write(path, two);
+                }
+            }
+            Step::Claim(ask) => drop(self.tool("claim", ask)),
+            Step::Mark(event) => self.stage.mark(*event),
             Step::Await(event) => self.stage.wait_for(*event),
         }
+    }
+
+    fn read(&self, path: &str) {
+        self.tool("read", &json!({ "path": path }));
     }
 
     // Have the server write the project's file at `path`.
@@ -136,17 +211,26 @@ impl Agent {
             .fold(project.to_path_buf(), |at, part| at.join(part))
     }
 
-    // Call the server's tool `name`, which must succeed.
-    fn tool(&self, name: &str, arguments: &Value) {
+    // Call the server's tool `name`, which must succeed, and return its answer.
+    fn tool(&self, name: &str, arguments: &Value) -> String {
+        let answer = self.call(name, arguments);
+        assert!(answer.contains(r#""isError":false"#), "{name}: {answer}");
+        answer
+    }
+
+    // Call the server's tool `name`, and return its answer. A server that was
+    // killed gives none, which ends the agent.
+    fn call(&self, name: &str, arguments: &Value) -> String {
         let call = json!({
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
             "params": { "name": name, "arguments": arguments },
         });
-        let answer = post(&self.address, &self.path, &self.admits, &call.to_string())
-            .expect("the tools answer");
-        assert!(answer.contains(r#""isError":false"#), "{name}: {answer}");
+        match post(&self.address, &self.path, &self.admits, &call.to_string()) {
+            Ok(answer) if !answer.is_empty() => answer,
+            _ => std::process::exit(0),
+        }
     }
 }
 

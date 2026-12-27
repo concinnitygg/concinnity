@@ -319,7 +319,7 @@ mod tests {
             });
             task.fold(Activity::TurnEnded { error: None });
             task.checked(Ok(()));
-            run.task_over(&id, Vec::new());
+            run.task_over(&id);
         }
         run.heard(
             &Who::Coordinator,

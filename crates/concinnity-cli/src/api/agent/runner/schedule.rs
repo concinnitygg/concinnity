@@ -2,18 +2,14 @@
 //! plan, each task's worker once the tasks it waits for are done, and a new
 //! plan once a task has failed.
 
-use std::collections::BTreeSet;
-use std::time::Instant;
-
 use super::agents::BUDGET;
-use super::{Before, Drive, Worker};
+use super::{Drive, Worker};
 use crate::api::agent::area;
 use crate::api::agent::brief;
-use crate::api::agent::check::check;
-use crate::api::agent::claim::{Claim, Granted};
-use crate::api::agent::journal::Open;
+use crate::api::agent::check::{check, left_by};
+use crate::api::agent::claim::Granted;
 use crate::api::agent::plan::{Plan, Route, Task};
-use crate::api::agent::prompt::{RunView, Who};
+use crate::api::agent::prompt::Who;
 use crate::api::agent::run::{State, TurnEnd};
 use crate::api::agent::tools::Role;
 use crate::authoring::named;
@@ -177,9 +173,8 @@ impl Drive<'_> {
     }
 
     // Start the new application the prompt asks for, if it does and has none
-    // yet, called `title` or by the request's own words. The prompt is kept,
-    // and each file noted, before that file is made, so a server that stops
-    // from there on takes it away again.
+    // yet, called `title` or by the request's own words. The prompt is kept
+    // before that file is made, so a server that stops from there on finds it.
     fn start_app(&mut self, title: Option<&str>) -> Result<(), String> {
         if self.prompt.is_over() {
             return Ok(());
@@ -189,28 +184,14 @@ impl Drive<'_> {
         };
         let title = title.map_or_else(|| title_from(self.prompt.text()), str::to_string);
         let id = self.prompt.id().to_string();
-        let started = make(&title, &mut |new| {
-            self.context.journal.alive(&id);
-            let view = RunView {
-                app: Some(new.file.clone()),
-                new_app: Some(new.text.clone()),
-                ..self.prompt.view()
-            };
-            if let Err(e) = self.keep(&view) {
-                tracing::warn!("the prompt could not be kept: {e}");
-            }
-            self.context
-                .journal
-                .starting(&id, new)
-                .map_err(|e| format!("the new application could not be noted: {e}"))
-        })?;
+        self.keep_so_far();
+        let started = make(&title, &mut self.context.writes, &id)?;
         self.prompt
             .named(started.file.clone(), started.text.clone());
         self.context.scope.add_app(&started.file);
         self.context.app = Some(started.file.clone());
         self.context.started = Some(started);
-        self.alive = Instant::now();
-        self.show();
+        self.keep_so_far();
         Ok(())
     }
 
@@ -274,8 +255,7 @@ impl Drive<'_> {
                 return;
             };
             // A task whose worker never started ends here, as a failed one
-            // does: what was made for it is put back, and a new plan is asked
-            // for.
+            // does: a new plan is asked for.
             if let Err(why) = self.start_worker(&id, &task) {
                 if let Some(run) = self.prompt.worker(&id) {
                     run.exited(why);
@@ -297,74 +277,24 @@ impl Drive<'_> {
         Some(named(folder, &app))
     }
 
-    // Whether a running task other than `id` holds the application's file,
-    // which its agent may be writing.
-    pub(super) fn app_held_beside(&self, id: &str) -> bool {
-        self.prompt.claims_but(id).next().is_some()
-            && self
-                .app_name()
-                .is_some_and(|app| self.prompt.claims_but(id).any(|claim| claim.covers(&app)))
-    }
-
-    // Note the project, grant the task its claim, and start its worker.
+    // Check the project, grant the task its claim, and start its worker.
     fn start_worker(&mut self, id: &str, task: &Task) -> Result<(), String> {
         let at = self.context.scope.layout().clone();
-        // Noted afresh for each task: the one started just before has made its
-        // areas, and its agent may be writing.
-        let (files, folders) = self
-            .context
-            .journal
-            .noted(&self.context.scope)
-            .map_err(|e| format!("the project could not be noted: {e}"))?;
-        self.noted += 1;
-        // Kept before anything is written for the task, so a server that
-        // stops from here on can still put it back.
-        let mut open = Open {
-            task: id.to_string(),
-            title: task.title.clone(),
-            since: self.noted,
-            before: files.clone(),
-            folders: folders.clone(),
-            claim: Claim::default(),
-            wrote: Vec::new(),
-            // Only a name nothing is under, as for a later claim.
-            made: task
-                .new_areas
-                .iter()
-                .filter(|name| area::is_free(&at, name))
-                .cloned()
-                .collect(),
-        };
-        self.context.journal.alive(self.prompt.id());
-        self.alive = Instant::now();
-        self.context
-            .journal
-            .open(&open)
-            .map_err(|e| format!("the project could not be noted: {e}"))?;
-        // The prompt is kept before the first write for its first task too,
-        // so a server that stops from here on finds it.
+        // Checked afresh for each task, as others may be writing.
+        let before = check(&at).known();
+        self.outset.get_or_insert_with(|| before.problems.clone());
+        // The prompt is kept before the first write for its first task, so a
+        // server that stops from here on finds it.
         self.keep_so_far();
         self.workers.push(Worker {
             id: id.to_string(),
-            since: self.noted,
             live: None,
-            before: Before {
-                files,
-                folders,
-                known: check(&at).known(),
-            },
-            strayed: BTreeSet::new(),
+            before,
             waiting: false,
         });
-        self.note_strayed();
         let granted = self.grant(id, &task.ask());
         let Granted { claim, wrote, .. } =
             granted.map_err(|why| format!("its claim was refused: {why}"))?;
-        open.claim = claim.clone();
-        open.wrote.clone_from(&wrote);
-        if let Err(e) = self.context.journal.open(&open) {
-            tracing::warn!("what the task holds could not be kept: {e}");
-        }
         if let Some(run) = self.prompt.worker(id) {
             run.claimed(claim.clone(), wrote, &task.new_areas);
         }
@@ -418,6 +348,11 @@ impl Drive<'_> {
             return;
         }
         let pending: Vec<Task> = self.prompt.later().cloned().collect();
+        let problems = left_by(
+            self.context.scope.layout(),
+            self.prompt.wrote_before(),
+            self.outset.as_deref().unwrap_or_default(),
+        );
         let message = brief::failed(&brief::Replan {
             request: self.prompt.text(),
             direction: self.prompt.direction(),
@@ -425,6 +360,7 @@ impl Drive<'_> {
             heard: self.prompt.answers(),
             earlier: &self.prompt.earlier(),
             failures: self.prompt.failures(),
+            problems: &problems,
             pending: &pending,
             at: self.context.scope.layout(),
         });

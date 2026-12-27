@@ -445,7 +445,7 @@ impl Looker<'_> {
     // The application `stage` opens, as it starts, kept as its card's picture.
     // One that cannot be kept is still the look's. It is kept while the task's
     // end waits, or not at all once it has ended, so none is left behind by a
-    // task whose changes are put back after.
+    // prompt that is undone after.
     fn card(&self, stage: &Stage) -> Result<Vec<u8>, String> {
         let shot = self.shot(true)?;
         let keep = |_: &mut Looking| apps::keep_look(self.at.root(), &stage.file, &shot);
