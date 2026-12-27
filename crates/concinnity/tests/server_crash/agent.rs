@@ -35,6 +35,8 @@ struct Agent {
     // rather than carrying one out.
     coordinates: bool,
     plans: bool,
+    // Its instructions.
+    system: String,
     // Where the server's tools are, and the header that admits it to them.
     address: String,
     path: String,
@@ -50,6 +52,8 @@ impl Agent {
         // Its files are kept in the stage's home folder.
         let stage = Stage::around(Path::new(value("--mcp-config")));
         let settings = fs::read_to_string(value("--settings")).expect("its settings");
+        let system =
+            fs::read_to_string(value("--append-system-prompt-file")).expect("its instructions");
         let config = fs::read(value("--mcp-config")).expect("the tools' configuration");
         let config: Value = serde_json::from_slice(&config).expect("the configuration is JSON");
         let servers = config["mcpServers"].as_object().expect("the servers");
@@ -68,6 +72,7 @@ impl Agent {
             lines: io::stdin().lines(),
             coordinates: settings.contains("__to_planner"),
             plans: settings.contains("__plan"),
+            system,
             address: address.to_string(),
             path: format!("/{path}"),
             admits: format!("Authorization: {bearer}\r\nContent-Type: application/json\r\n"),
@@ -176,6 +181,64 @@ impl Agent {
                 assert!(answer.contains(r#""isError":true"#), "{answer}");
                 assert!(answer.contains(why), "{answer}");
             }
+            Step::Delete(path) => {
+                self.read(path);
+                self.tool("delete", &json!({ "path": path }));
+            }
+            Step::DeleteRefused(path, why) => {
+                self.refused("delete", &json!({ "path": path }), why);
+            }
+            Step::Move(path, to) => {
+                self.read(path);
+                self.tool("move", &json!({ "path": path, "to": to }));
+            }
+            Step::MoveRefused(path, to, why) => {
+                self.refused("move", &json!({ "path": path, "to": to }), why);
+            }
+            Step::RefusedThrough(link, target, why) => {
+                let at = self.file(link);
+                if symlink(&self.file(target), &at, true) {
+                    let through = format!("{link}/new.txt");
+                    let whole = json!({ "path": through, "content": "x" });
+                    self.refused("write", &whole, why);
+                    unlink(&at, true);
+                }
+            }
+            Step::LinkRefused(link, target) => {
+                let at = self.file(link);
+                if symlink(&self.file(target), &at, false) {
+                    self.read(link);
+                    self.refused("delete", &json!({ "path": link }), "is a link");
+                    let to = json!({ "path": link, "to": "moved.txt" });
+                    self.refused("move", &to, "is a link");
+                    unlink(&at, false);
+                }
+            }
+            Step::Glimpse(path) => {
+                self.call("read", &json!({ "path": path }));
+            }
+            Step::Removes(path) => {
+                self.tool("delete", &json!({ "path": path }));
+            }
+            Step::Moves(path, to) => {
+                self.tool("move", &json!({ "path": path, "to": to }));
+            }
+            Step::Finds(pattern, files) => {
+                let found = self.answer("find", &json!({ "pattern": pattern }));
+                assert_eq!(found["files"], json!(files), "{pattern}");
+            }
+            Step::Searches(text, files) => {
+                let found = self.answer("search", &json!({ "text": text }));
+                let lines = found["found"].as_array().expect("lines found");
+                let mut found: Vec<&str> = lines
+                    .iter()
+                    .filter_map(|line| line.as_str()?.split(':').next())
+                    .collect();
+                found.dedup();
+                assert_eq!(found, *files, "{text}");
+            }
+            Step::Knows(what) => assert!(self.system.contains(what), "{what}"),
+            Step::Lacks(what) => assert!(!self.system.contains(what), "{what}"),
             Step::Told(what) => {
                 self.tool("done", &json!({ "summary": "done, or so it seems" }));
                 ends_turn();
@@ -213,6 +276,25 @@ impl Agent {
             Step::Mark(event) => self.stage.mark(*event),
             Step::Await(event) => self.stage.wait_for(*event),
         }
+    }
+
+    // Call the server's tool `name`, which is refused in words that hold `why`.
+    fn refused(&self, name: &str, arguments: &Value, why: &str) {
+        let answer = self.call(name, arguments);
+        assert!(answer.contains(r#""isError":true"#), "{answer}");
+        assert!(answer.contains(why), "{answer}");
+    }
+
+    // Call the server's tool `name`, which must succeed, and return what it
+    // answered, read.
+    fn answer(&self, name: &str, arguments: &Value) -> Value {
+        let answer = self.tool(name, arguments);
+        let (_, body) = answer.split_once("\r\n\r\n").expect("a body");
+        let answer: Value = serde_json::from_str(body).expect("JSON");
+        let text = answer["result"]["content"][0]["text"]
+            .as_str()
+            .expect("a text answer");
+        serde_json::from_str(text).expect("the answer is JSON")
     }
 
     fn read(&self, path: &str) {
@@ -283,4 +365,37 @@ fn ends_turn() {
         "is_error": false,
         "modelUsage": { "stand-in": { "inputTokens": 1, "outputTokens": 1 } },
     }));
+}
+
+// Make a link at `at` to `target`, a folder or a file, and say whether it was
+// made. Windows makes one only for a user with the right to, which a test
+// machine may not give: there it is not made.
+fn symlink(target: &Path, at: &Path, folder: bool) -> bool {
+    #[cfg(unix)]
+    let linked = {
+        let _ = folder;
+        std::os::unix::fs::symlink(target, at)
+    };
+    #[cfg(windows)]
+    let linked = if folder {
+        std::os::windows::fs::symlink_dir(target, at)
+    } else {
+        std::os::windows::fs::symlink_file(target, at)
+    };
+    // ERROR_PRIVILEGE_NOT_HELD
+    if cfg!(windows) && linked.as_ref().err().and_then(io::Error::raw_os_error) == Some(1314) {
+        return false;
+    }
+    linked.expect("the link is made");
+    true
+}
+
+// Take away the link at `at` to a folder or a file.
+fn unlink(at: &Path, folder: bool) {
+    let gone = if cfg!(windows) && folder {
+        fs::remove_dir(at)
+    } else {
+        fs::remove_file(at)
+    };
+    gone.expect("the link goes");
 }

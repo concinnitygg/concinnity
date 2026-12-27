@@ -110,14 +110,6 @@ impl Session {
         Self::open_in(&tree, spec, status)
     }
 
-    /// [`open_reporting`](Self::open_reporting) for a session a server drives,
-    /// which an agent may look at and play: it reads only what an agent sees of
-    /// the project, unless it is the demo.
-    pub(crate) fn open_seen(spec: SessionSpec, status: &Reporter) -> io::Result<Self> {
-        let tree = crate::project::tree_served(&spec.project)?;
-        Self::open_in(&tree, spec, status)
-    }
-
     fn open_in(tree: &StateTree, spec: SessionSpec, status: &Reporter) -> io::Result<Self> {
         let log = SessionLog::default();
         let scope = app::Scope::open(tree.clone(), spec.launch.quiet, log.clone())?;

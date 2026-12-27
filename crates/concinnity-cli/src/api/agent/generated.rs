@@ -105,6 +105,11 @@ impl Generated {
         }
         self.change(|files| {
             for Wrote { path, made, hash } in wrote {
+                // One taken away is listed no more.
+                let Some(hash) = hash else {
+                    files.remove(path);
+                    continue;
+                };
                 if *made {
                     files.entry(path.clone()).or_default().app = app.map(str::to_string);
                 }

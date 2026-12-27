@@ -28,7 +28,7 @@ pub(crate) use add::{
 pub(crate) use app::{
     App, app_at, app_files, apps_under, no_application, project_files, stays_under,
 };
-pub(crate) use app_name::{first_app, free_names, title_from};
+pub(crate) use app_name::{free_names, title_from};
 pub(crate) use check::check;
 pub(crate) use cook::{Verbosity, cook, cook_path};
 pub(crate) use data_files::{DATA_EXTENSION, DataFiles, data_files};

@@ -113,7 +113,6 @@ impl Invocation {
             None if self.cli.command.exports_for_a_server() => {
                 crate::project::tree_building_apart(folder)
             }
-            None if self.cli.command.builds_for_an_agent() => crate::project::tree_seen(folder),
             None => crate::project::tree_for(folder),
         }
     }

@@ -317,12 +317,6 @@ impl Commands {
         }
     }
 
-    // Whether the command builds what an agent wrote, and so reads only what an
-    // agent sees of the project.
-    pub(crate) fn builds_for_an_agent(&self) -> bool {
-        matches!(self, Self::Cook(a) if a.seen)
-    }
-
     // Whether a server started the command to export an app.
     pub(crate) fn exports_for_a_server(&self) -> bool {
         matches!(self, Self::Export(a) if a.control.is_some())
@@ -560,11 +554,6 @@ pub(crate) struct CookArgs {
     /// Also show the cook's informational messages, such as each imported mesh
     #[arg(short, long)]
     pub(crate) verbose: bool,
-
-    /// Read only the applications' own files and the visible files in the
-    /// assets folder, as a cook of an agent's work does
-    #[arg(long, hide = true)]
-    pub(crate) seen: bool,
 }
 
 #[derive(Debug, clap::Args)]

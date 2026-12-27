@@ -113,7 +113,7 @@ Download one component's pinned release, check it against its pinned sha256 and 
 
 ## Page agent
 
-The tools the agents a prompt on the server's page starts are offered: the coordinator reads the prompt and replies, sends a small fix to one worker or passes it on, the planner plans its tasks, and a worker carries out each one. Each is offered its role's tools alone, and MCP clients none of them.
+The tools the agents a prompt on the server's page starts are offered: the coordinator reads the prompt and replies, sends a change to one worker or passes it on, the planner plans its tasks, and a worker carries out each one. Each is offered its role's tools alone, and MCP clients none of them.
 
 ### `docs`
 
@@ -130,16 +130,16 @@ Coordinator only. Answer the message yourself, when it needs no change to the pr
 
 ### `fix`
 
-Coordinator only. Send a small fix straight to one worker: a change to something the application already has, which needs no new part and leaves its overall look alone, such as a jump that is too low or a lamp's color. Name the files it changes, which must be there already. A worker that finds it needs more hands it to the planner.
+Coordinator only. Send the request straight to one worker: a change to the project's code, docs or configuration, of any size, or a small change to something an application already has, which leaves its overall look alone, such as a jump that is too low or a lamp's color. Name the files you expect it to change or make. A worker that finds it needs more hands it to the planner.
 
-- `title`: A string. What the user sees of the fix: a few words, at most 60 characters. Required.
+- `title`: A string. What the user sees of the change: a few words, at most 60 characters. Required.
 - `brief`: A string. What the worker changes, in full: what the user asked for and what you know of where it is. The user never sees it. Required.
-- `files`: An array of strings. The files the fix changes, which are there already, named from the project's folder, such as `arena.jsonl`; or the folder they are in, such as `assets/areas/market`. Required.
+- `files`: An array of strings. The files you expect it to change or make, named from the project's folder, such as `arena.jsonl` or `src/parse.rs`; or the folders they are in, such as `assets/areas/market`. Required.
 - `docs`: An array of strings. The reference pages its worker needs, such as [`PointLight`](assets/PointLight.md).
 
 ### `to_planner`
 
-Coordinator only. Pass the request to the planner, which splits it into tasks: a new application, a new part, a change to several parts or to the look, or anything you are unsure of.
+Coordinator only. Pass the request to the planner, which splits it into tasks: a new application, a new part of one, a change to several of its parts or to its look, or anything you are unsure of.
 
 - `note`: A string. What the planner should know of the request that the request does not say, such as how you read it. Leave it out when there is nothing.
 
@@ -155,13 +155,13 @@ Planner only. Plan the request in one call: the tasks workers carry out. Tasks r
 
 ### `hand_back`
 
-Small fix only. Hand the fix to the planner, when it needs more than a small change to what is there: a new part, a change to several parts, or to the look. What you changed stays, and the planner plans the request with `why`.
+Coordinator's change only. Hand the request to the planner, when it needs more than one worker: a new application, a new part of one, a change to several of its parts or to its look. What you changed stays, and the planner plans the request with `why`.
 
-- `why`: A string. What the fix needs that a small change cannot give, in a sentence or two. Required.
+- `why`: A string. What the request needs that one worker cannot give, in a sentence or two. Required.
 
 ### `check`
 
-Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line, one found in many assets of a file as one line with all their lines: `problems` are in lines you wrote, or a file you made that no application includes, and yours to fix, `appeared_elsewhere` are new in lines you have not written, `other_tasks` are in lines another running task of the request wrote, `not_yours` were there before the request began, in lines you have not written, or were left by a task that failed, and `unused` names the areas and files no application includes, whose problems are left out unless this request wrote there. `no_longer_included` lists files an application included when your task began or since, and none does now. Read-only.
+Worker only. Validate every `.jsonl` file of the applications without cooking, each included file within the files that include it, and list each problem by its file and line, one found in many assets of a file as one line with all their lines: `problems` are in lines you wrote, or a file you made that no application includes, and yours to fix, `appeared_elsewhere` are new in lines you have not written, `other_tasks` are in lines another running task of the request wrote, `not_yours` were there before the request began, in lines you have not written, or were left by a task that failed, and `unused` names the areas and files no application includes, whose problems are left out unless this request wrote there. `no_longer_included` lists files an application included when your task began or since, and none does now. Read-only.
 
 ### `look`
 
@@ -198,7 +198,7 @@ Worker only. Finish your task: a short summary for the user, the decisions later
 
 ### `read`
 
-Read a file of the project, each line numbered: from line `offset`, `limit` lines, at most 2000. A PNG, JPEG, GIF or WebP picture is shown. Paths are named from the project's folder, such as `assets/areas/market/market.jsonl`. Only the files in `assets/` and the applications' own can be read. Read-only.
+Read a file of the project, each line numbered: from line `offset`, `limit` lines, at most 2000. A PNG, JPEG, GIF or WebP picture is shown. Paths are named from the project's folder, such as `assets/areas/market/market.jsonl` or `src/main.rs`. Any file in the project's folder can be read, hidden ones too, and none outside it. Read-only.
 
 - `path`: A string. The file, named from the project's folder. Required.
 - `offset`: A non-negative integer. The line to start at, counted from 1.
@@ -206,20 +206,20 @@ Read a file of the project, each line numbered: from line `offset`, `limit` line
 
 ### `find`
 
-Name the project's files whose path matches `pattern`: `*` and `?` within a name, `**` across folders, such as `assets/areas/**/*.jsonl`. A pattern with no `/` matches a file's name in any folder. Hidden entries are passed by. Read-only.
+Name the project's files whose path matches `pattern`: `*` and `?` within a name, `**` across folders, such as `assets/areas/**/*.jsonl`. A pattern with no `/` matches a file's name in any folder. `.git`, `node_modules`, `target` and folders tagged as caches are passed by, and so are links. Read-only.
 
 - `pattern`: A string. The pattern, such as `*.jsonl`. Required.
 
 ### `search`
 
-List each line of the project's files that holds `text`, as `path:line: line`, at most 200. Case is ignored unless `text` has a capital. `files` keeps it to the files a pattern matches, as `find` takes it. Read-only.
+List each line of the project's files that holds `text`, as `path:line: line`, at most 200. Case is ignored unless `text` has a capital. `files` keeps it to the files a pattern matches, as `find` takes it, and it passes by what `find` does. Read-only.
 
 - `text`: A string. The text to find: words, not a pattern. Required.
 - `files`: A string. A pattern of the files to look in.
 
 ### `write`
 
-Worker only. Write a whole file, making it and its folders if need be. Only `.jsonl` files, `.hlsl` shaders and the story files an application names may be written, in `assets/`, and the applications' own files. Read a file that is there already first: a write over one you have not read, or that has changed since, by the user or by another task, is refused. Then read it again and make your change to what it holds now.
+Worker only. Write a whole file, making it and its folders if need be. Any file in the project's folder may be written, but none in a `.git` folder. Read a file that is there already first: a write over one you have not read, or that has changed since, by the user or by another task, is refused. Then read it again and make your change to what it holds now.
 
 - `path`: A string. The file, named from the project's folder. Required.
 - `content`: A string. All of the file's text. Required.
@@ -232,6 +232,19 @@ Worker only. Replace `old` with `new` in a file: the one place `old` is, or ever
 - `old`: A string. The text to replace, exactly as it is. Required.
 - `new`: A string. The text to put in its place. Required.
 - `all`: True or false. Replace every place `old` is.
+
+### `delete`
+
+Worker only. Delete a file of the project, not a folder or a link, and none in a `.git` folder. Read it first, even a picture or a file that is not text: deleting one you have not read, or that has changed since, by the user or by another task, is refused. The user's Undo brings it back.
+
+- `path`: A string. The file, named from the project's folder. Required.
+
+### `move`
+
+Worker only. Move or rename a file of the project, not a link, making the folders it goes in. Read it first, even a picture or a file that is not text: moving one you have not read, or that has changed since, is refused, and so is moving it onto a file that is there. Nothing in a `.git` folder is moved, nor anything into one.
+
+- `path`: A string. The file, named from the project's folder. Required.
+- `to`: A string. Where it goes, named from the project's folder, where no file is. Required.
 
 ## Application
 

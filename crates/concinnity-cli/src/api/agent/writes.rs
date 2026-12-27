@@ -1,5 +1,6 @@
 //! Every write to the project a prompt makes, its agents' and the server's own,
-//! made here, those to one file one at a time. Each is noted for the prompt's
+//! and every file an agent deletes or moves, made here, those to one file one at
+//! a time. Each is noted for the prompt's
 //! undo before the file changes, and refused when it cannot be. The file is
 //! compared just before with what the agent last saw of it, so a write over what
 //! it has not seen is refused, and with what the prompt last left there, so a
@@ -11,11 +12,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
+use concinnity_host::store::atomic::rename_new;
+
 use super::files::replaced;
-use super::journal::{Journal, Record, Touched, Wrote, hash_of, parents, place};
+use super::journal::{Journal, Record, Touched, Wrote, hash_file, hash_of, parents, place};
 use super::lines::{Authored, Lines};
 use super::lock;
-use super::scope::{Scope, same};
+use super::scope::{FOLDS_CASE, Scope, same};
 
 // Why an agent that has ended, or is ending, writes nothing.
 const ENDED: &str = "the task has ended";
@@ -27,15 +30,29 @@ pub(in crate::api) enum Change {
     Whole(String),
     /// `new` in place of `old`: in the one place it is, or in each with `all`.
     Part { old: String, new: String, all: bool },
+    /// No file: it is deleted.
+    Delete,
+    /// The file moved to this, in full, where no file is.
+    Move(PathBuf),
 }
 
 /// A change made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::api) struct Written {
-    /// The file, as the project names it.
+    /// The file, as the project names it: where a moved one is now.
     pub(super) path: String,
     /// How many places it replaced, none for a whole file.
     pub(super) replaced: usize,
+}
+
+// What one change about to be made to one file is noted as: the file, what it
+// holds, what it is to hold, both by their hash and `None` for no file, and
+// the folders made for it.
+struct Noting<'a> {
+    path: &'a str,
+    was: Option<&'a String>,
+    left: Option<&'a str>,
+    made: Vec<String>,
 }
 
 /// Another running task: its number, and the files it wrote.
@@ -77,6 +94,9 @@ struct State {
     record: Record,
     // What each agent, by its number, last saw in each file, by its hash.
     seen: BTreeMap<(u32, String), String>,
+    // The same for the files it read but was not shown as text, such as a
+    // picture or one too large: enough to delete or move one, never to write.
+    glimpsed: BTreeMap<(u32, String), String>,
     // How many it has made.
     made: usize,
     // The task of each agent that may write, by the agent's number.
@@ -124,6 +144,7 @@ impl Writes {
                 scope,
                 record: Record::default(),
                 seen: BTreeMap::new(),
+                glimpsed: BTreeMap::new(),
                 made: 0,
                 agents: BTreeMap::new(),
                 tasks: BTreeMap::new(),
@@ -141,11 +162,6 @@ impl Writes {
 
     pub(super) fn journal(&self) -> &Journal {
         &self.journal
-    }
-
-    /// The prompt's agents may see and write the application's file `file` too.
-    pub(super) fn add_app(&self, file: &str) {
-        self.state().scope.add_app(file);
     }
 
     /// How many it has made.
@@ -259,36 +275,60 @@ impl Writes {
         self.state().seen.insert((agent, path.to_string()), hash);
     }
 
+    /// Agent `agent` read the file at `path`, which held what hashes to `hash`,
+    /// but was not shown it as text.
+    pub(super) fn glimpsed(&self, agent: u32, path: &str, hash: String) {
+        self.state()
+            .glimpsed
+            .insert((agent, path.to_string()), hash);
+    }
+
     /// Make `change` to the file at `full` for agent `agent`, now one of its
-    /// task's.
+    /// task's, as the file moved to is.
     ///
     /// # Errors
     ///
     /// Why it was not made: the agent may not write it or has not read what it
-    /// holds, the text to replace is not there, or the file cannot be read,
-    /// noted or written.
+    /// holds, the text to replace is not there, a move would replace a file, or
+    /// the file cannot be read, noted, written or removed.
     pub(super) fn change(
         &self,
         agent: u32,
         full: &Path,
         change: Change,
     ) -> Result<Written, String> {
+        let whole = |path| Written { path, replaced: 0 };
+        match change {
+            Change::Whole(text) => self.edit(agent, full, |_, _| Ok((text, 0))),
+            Change::Part { old, new, all } => self.edit(agent, full, |path, now| {
+                let now = now.ok_or_else(|| format!("{path} is not there"))?;
+                replaced(now, &old, &new, all).map_err(|e| format!("{path}: {e}"))
+            }),
+            Change::Delete => self.remove(agent, full).map(whole),
+            Change::Move(to) => self.rename(agent, full, &to).map(whole),
+        }
+    }
+
+    // Write what `text` makes of the file at `full`, its path in the project
+    // and what it holds, for agent `agent`: the text, and how many places it
+    // replaced.
+    fn edit(
+        &self,
+        agent: u32,
+        full: &Path,
+        text: impl FnOnce(&str, Option<Vec<u8>>) -> Result<(String, usize), String>,
+    ) -> Result<Written, String> {
         let path = self.state().scope.writable(&full.to_string_lossy())?;
         let _going = self.go(Some(agent), &path).ok_or(ENDED)?;
         let task = self.state().agents.get(&agent).cloned().ok_or(ENDED)?;
         let now = held(&self.root.join(&path)).map_err(|e| format!("{path}: {e}"))?;
         let hash = now.as_deref().map(hash_of);
-        self.has_seen(agent, &path, now.as_deref(), hash.as_ref())?;
+        let empty = now.as_deref().map(<[u8]>::is_empty);
+        self.has_seen(agent, &path, empty, hash.as_ref(), false)?;
         let was = now
             .as_deref()
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
-        let (text, replaced) = match change {
-            Change::Whole(text) => (text, 0),
-            Change::Part { old, new, all } => {
-                let now = now.ok_or_else(|| format!("{path} is not there"))?;
-                replaced(now, &old, &new, all).map_err(|e| format!("{path}: {e}"))?
-            }
-        };
+        let (text, replaced) = text(&path, now)?;
         self.put(&task, &path, hash.as_ref(), text.as_bytes())
             .map_err(|e| format!("{path}: {e}"))?;
         self.author(&task, &path, was.as_deref(), &text);
@@ -322,15 +362,19 @@ impl Writes {
         &self,
         agent: u32,
         path: &str,
-        now: Option<&[u8]>,
+        empty: Option<bool>,
         hash: Option<&String>,
+        glimpse: bool,
     ) -> Result<(), String> {
-        let why = match self.state().seen.get(&(agent, path.to_string())) {
-            _ if now.is_none() => return Ok(()),
-            None if now.is_some_and(<[u8]>::is_empty) => return Ok(()),
-            seen if seen == hash => return Ok(()),
-            Some(_) => "has changed since you last read or wrote it; read it again",
-            None => "is there already and you have not read it; read it",
+        let state = self.state();
+        let key = (agent, path.to_string());
+        let glimpsed = state.glimpsed.get(&key).filter(|_| glimpse);
+        let why = match state.seen.get(&key) {
+            _ if empty.is_none() => return Ok(()),
+            None if glimpsed.is_none() && empty == Some(true) => return Ok(()),
+            seen if seen == hash || (glimpsed.is_some() && glimpsed == hash) => return Ok(()),
+            None if glimpsed.is_none() => "is there already and you have not read it; read it",
+            _ => "has changed since you last read or wrote it; read it again",
         };
         Err(format!("{path} {why} before you change it"))
     }
@@ -349,6 +393,165 @@ impl Writes {
         self.put(task, path, None, text.as_bytes())?;
         self.author(task, path, None, text);
         Ok(())
+    }
+
+    // Delete the file at `full` for agent `agent`, now one of its task's.
+    // Returns it as the project names it.
+    fn remove(&self, agent: u32, full: &Path) -> Result<String, String> {
+        let path = self.state().scope.writable(&full.to_string_lossy())?;
+        let _going = self.go(Some(agent), &path).ok_or(ENDED)?;
+        let task = self.state().agents.get(&agent).cloned().ok_or(ENDED)?;
+        let file = self.root.join(&path);
+        let hash = self.read_before_change(agent, &path)?;
+        let noting = Noting {
+            path: &path,
+            was: Some(&hash),
+            left: None,
+            made: Vec::new(),
+        };
+        let at = |e: io::Error| format!("{path}: {e}");
+        let before = self
+            .keep_before(&path, &file, Some(&hash))
+            .and_then(|()| self.note(&task, vec![noting]))
+            .map_err(|e| at(for_undo(&e)))?
+            .pop()
+            .flatten();
+        let first = self.count(&task, &path);
+        let removed = holds(&file, Some(&hash)).and_then(|()| fs::remove_file(&file));
+        if let Err(e) = removed {
+            self.unwritten(&path, before, &[]);
+            self.uncount(&task, &path, first);
+            return Err(at(e));
+        }
+        let mut state = self.state();
+        state.lines.remove(&path);
+        state.makers.remove(&path);
+        state.seen.remove(&(agent, path.clone()));
+        state.glimpsed.remove(&(agent, path.clone()));
+        state.made += 1;
+        Ok(path)
+    }
+
+    // Move the file at `from` to `to`, both in full, for agent `agent`, so both
+    // are now its task's. A file at `to` is never replaced. Returns where it is
+    // now, as the project names it.
+    fn rename(&self, agent: u32, from: &Path, to: &Path) -> Result<String, String> {
+        let (from, to) = {
+            let state = self.state();
+            let scope = &state.scope;
+            let from = scope.writable(&from.to_string_lossy())?;
+            (from, scope.writable(&to.to_string_lossy())?)
+        };
+        if same(&from, &to) {
+            return Err(format!("{from} is where it is to go already"));
+        }
+        // The two in the order every move takes them, so no two moves wait on
+        // each other.
+        let key = |path: &String| {
+            if FOLDS_CASE {
+                path.to_ascii_lowercase()
+            } else {
+                path.clone()
+            }
+        };
+        let (one, two) = if key(&from) < key(&to) {
+            (&from, &to)
+        } else {
+            (&to, &from)
+        };
+        let _one = self.go(Some(agent), one).ok_or(ENDED)?;
+        let _two = self.go(Some(agent), two).ok_or(ENDED)?;
+        let task = self.state().agents.get(&agent).cloned().ok_or(ENDED)?;
+        let (old, new) = (self.root.join(&from), self.root.join(&to));
+        let hash = self.read_before_change(agent, &from)?;
+        let taken = || -> Result<(), String> {
+            match new.symlink_metadata() {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(format!("{to}: {e}")),
+                Ok(_) => Err(format!(
+                    "{to} is there already, and a move never replaces a file; delete it first or \
+                     move to another name"
+                )),
+            }
+        };
+        taken()?;
+        let made: Vec<String> = parents(&to)
+            .take_while(|folder| !self.root.join(folder).exists())
+            .map(str::to_string)
+            .collect();
+        let changes = vec![
+            Noting {
+                path: &from,
+                was: Some(&hash),
+                left: None,
+                made: Vec::new(),
+            },
+            Noting {
+                path: &to,
+                was: None,
+                left: Some(&hash),
+                made: made.clone(),
+            },
+        ];
+        let before = self
+            .keep_before(&from, &old, Some(&hash))
+            .and_then(|()| self.note(&task, changes))
+            .map_err(|e| format!("{from}: {}", for_undo(&e)))?;
+        let counted = [self.count(&task, &from), self.count(&task, &to)];
+        let moved = new
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| holds(&old, Some(&hash)))
+            .and_then(|()| rename_new(&old, &new));
+        if let Err(e) = moved {
+            for ((path, before), first) in [&from, &to].into_iter().zip(before).zip(counted) {
+                let made: &[String] = if *path == to { &made } else { &[] };
+                self.unwritten(path, before, made);
+                self.uncount(&task, path, first);
+            }
+            return Err(match e.kind() {
+                io::ErrorKind::AlreadyExists => taken().err().unwrap_or_else(|| e.to_string()),
+                _ => format!("{from}: {e}"),
+            });
+        }
+        let mut state = self.state();
+        if let Some(lines) = state.lines.remove(&from) {
+            state.lines.insert(to.clone(), lines);
+        }
+        state.makers.remove(&from);
+        state.makers.insert(to.clone(), task);
+        let key = (agent, from.clone());
+        let (seen, glimpsed) = (state.seen.remove(&key), state.glimpsed.remove(&key));
+        if seen.as_ref() == Some(&hash) {
+            state.seen.insert((agent, to.clone()), hash);
+        } else if glimpsed.is_some() {
+            state.glimpsed.insert((agent, to.clone()), hash);
+        }
+        state.made += 1;
+        Ok(to)
+    }
+
+    // The hash of what the file at `path` holds, which agent `agent` is about
+    // to delete or move: refused when there is none, or it is not as the agent
+    // last read it.
+    fn read_before_change(&self, agent: u32, path: &str) -> Result<String, String> {
+        let file = self.root.join(path);
+        if !file.is_file() {
+            return Err(format!("{path} is not a file"));
+        }
+        let at = |e: io::Error| format!("{path}: {e}");
+        let empty = fs::metadata(&file).map_err(at)?.len() == 0;
+        let hash = hash_file(&file).map_err(at)?;
+        self.has_seen(agent, path, Some(empty), Some(&hash), true)?;
+        Ok(hash)
+    }
+
+    // The file at `path` is not `task`'s after all, when the change that made
+    // it so, `first`, never landed.
+    fn uncount(&self, task: &str, path: &str, first: bool) {
+        if first && let Some(began) = self.state().tasks.get_mut(task) {
+            began.files.remove(path);
+        }
     }
 
     // Task `task` left `now` in the file at `path`, which held `was`, and no
@@ -372,10 +575,7 @@ impl Writes {
     fn put(&self, task: &str, path: &str, was: Option<&String>, bytes: &[u8]) -> io::Result<()> {
         let hash = hash_of(bytes);
         let file = self.root.join(path);
-        let unchanged = |file: &Path| match held(file)?.as_deref().map(hash_of) {
-            now if now.as_ref() == was => Ok(()),
-            _ => Err(io::Error::other("it has just changed; read it again")),
-        };
+        let unchanged = |file: &Path| holds(file, was);
         if was == Some(&hash) {
             self.count(task, path);
             return Ok(());
@@ -384,19 +584,23 @@ impl Writes {
             .take_while(|folder| !self.root.join(folder).exists())
             .map(str::to_string)
             .collect();
-        let noted = self
+        let noting = Noting {
+            path,
+            was,
+            left: Some(&hash),
+            made: made.clone(),
+        };
+        let before = self
             .keep_before(path, &file, was)
-            .and_then(|()| self.note(task, path, was, &hash, made.clone()));
-        let before = noted.map_err(|e| {
-            io::Error::new(e.kind(), format!("it could not be kept for an undo: {e}"))
-        })?;
+            .and_then(|()| self.note(task, vec![noting]))
+            .map_err(|e| for_undo(&e))?
+            .pop()
+            .flatten();
         // Its task's before it is in place, so no check finds it no one's.
         let first = self.count(task, path);
         place(&file, bytes, unchanged).inspect_err(|_| {
             self.unwritten(path, before, &made);
-            if first && let Some(began) = self.state().tasks.get_mut(task) {
-                began.files.remove(path);
-            }
+            self.uncount(task, path, first);
         })?;
         self.state().made += 1;
         Ok(())
@@ -410,20 +614,20 @@ impl Writes {
         began.is_some_and(|began| began.files.insert(path.to_string()))
     }
 
-    // Note on the disk that `task` is about to change the file at `path` from
-    // `was` to `left`, making the folders `made`: what was noted of it before.
-    fn note(
-        &self,
-        task: &str,
-        path: &str,
-        was: Option<&String>,
-        left: &str,
-        made: Vec<String>,
-    ) -> io::Result<Option<Touched>> {
+    // Note on the disk, at once, that `task` is about to make each change of
+    // `changes`: what was noted of each file before.
+    fn note(&self, task: &str, changes: Vec<Noting<'_>>) -> io::Result<Vec<Option<Touched>>> {
         let mut state = self.state();
         let mut record = state.record.clone();
-        let before = record.of(path).cloned();
-        record.note(task, path, was, left, made);
+        let mut before = Vec::with_capacity(changes.len());
+        for change in changes {
+            let first = record.of(change.path).cloned();
+            record.note(task, change.path, change.was, change.left, change.made);
+            if first.is_none() {
+                record.keep_mode(change.path, mode_of(&self.root.join(change.path)));
+            }
+            before.push(first);
+        }
         self.journal.save(&self.run, &record)?;
         state.record = record;
         Ok(before)
@@ -461,6 +665,38 @@ impl Writes {
     }
 }
 
+// Why a change could not be noted for an undo, in words that say so.
+// The Unix permissions of the file at `file`, where it is there and the
+// system has them.
+fn mode_of(file: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::metadata(file)
+            .ok()
+            .map(|meta| meta.permissions().mode())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        None
+    }
+}
+
+fn for_undo(e: &io::Error) -> io::Error {
+    io::Error::new(e.kind(), format!("it could not be kept for an undo: {e}"))
+}
+
+// Refuse a change to the file at `file` once it no longer holds what hashes to
+// `was`, `None` for no file: something else has just changed it.
+fn holds(file: &Path, was: Option<&String>) -> io::Result<()> {
+    if held(file)?.as_deref().map(hash_of).as_ref() == was {
+        Ok(())
+    } else {
+        Err(io::Error::other("it has just changed; read it again"))
+    }
+}
+
 // What the file at `file` holds, `None` when it is not there.
 fn held(file: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(file) {
@@ -484,9 +720,7 @@ pub(super) mod tests {
     /// The writes of prompt 1 in the project at `root`, whose journal is in a
     /// hidden folder there. Agents 1 to 3 may write, for its task 1.
     pub(in crate::api::agent) fn writes(root: &Path) -> Writes {
-        let mut scope = scope(root);
-        scope.add_app("app.jsonl");
-        let writes = Writes::new(Journal::at(root.join(".journal")), "1", scope);
+        let writes = Writes::new(Journal::at(root.join(".journal")), "1", scope(root));
         writes.begin("1.1");
         for agent in 1..=3 {
             writes.admit(agent, "1.1");
@@ -572,6 +806,91 @@ pub(super) mod tests {
         let refused = writes.journal().undo("1", tree.path());
         assert_eq!(refused, Err(UndoError::Changed(vec![FILE.into()])));
         assert_eq!(text(&tree, FILE), "five\n");
+    }
+
+    #[test]
+    fn a_delete_or_a_move_needs_the_file_read_as_it_is_and_undoes_exactly() {
+        let tree = TempTree::new();
+        tree.write(FILE, "one\n");
+        tree.write(".env", "KEY=1\n");
+        let writes = writes(tree.path());
+        let delete =
+            |writes: &Writes, path: &str| writes.change(1, &tree.join(path), Change::Delete);
+        let unread = delete(&writes, FILE).unwrap_err();
+        assert!(unread.contains("have not read it"), "{unread}");
+        let to = tree.join("src/new/a.jsonl");
+        let unread = writes.change(1, &tree.join(FILE), Change::Move(to.clone()));
+        assert!(unread.unwrap_err().contains("have not read it"));
+        read(&writes, &tree);
+        tree.write(FILE, "by hand\n");
+        let stale = writes.change(1, &tree.join(FILE), Change::Move(to.clone()));
+        assert!(stale.unwrap_err().contains("read it again"));
+        let stale = delete(&writes, FILE).unwrap_err();
+        assert!(stale.contains("read it again"), "{stale}");
+        assert_eq!(text(&tree, FILE), "by hand\n");
+        read(&writes, &tree);
+        writes
+            .change(1, &tree.join(FILE), Change::Move(to.clone()))
+            .unwrap();
+        assert!(!tree.join(FILE).exists());
+        assert_eq!(fs::read_to_string(&to).unwrap(), "by hand\n");
+        // What it moved it has seen where it is now.
+        delete(&writes, "src/new/a.jsonl").unwrap();
+        writes.saw(1, ".env", hash_of(b"KEY=1\n"));
+        delete(&writes, ".env").unwrap();
+        assert!(!to.exists() && !tree.join(".env").exists());
+        writes.journal().undo("1", tree.path()).unwrap();
+        assert_eq!(text(&tree, FILE), "by hand\n");
+        assert_eq!(text(&tree, ".env"), "KEY=1\n");
+        assert!(!tree.join("src").exists(), "the folders it made go");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_deleted_or_moved_comes_back_runnable_as_it_was() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let tree = TempTree::new();
+        tree.write("run.sh", "echo one\n");
+        tree.write("go.sh", "echo two\n");
+        let mode = |path: &str| fs::metadata(tree.join(path)).unwrap().permissions().mode() & 0o777;
+        for path in ["run.sh", "go.sh"] {
+            fs::set_permissions(tree.join(path), fs::Permissions::from_mode(0o750)).unwrap();
+        }
+        let writes = writes(tree.path());
+        writes.saw(1, "run.sh", hash_of(b"echo one\n"));
+        writes.saw(1, "go.sh", hash_of(b"echo two\n"));
+        writes
+            .change(1, &tree.join("run.sh"), Change::Delete)
+            .unwrap();
+        let to = Change::Move(tree.join("bin/go.sh"));
+        writes.change(1, &tree.join("go.sh"), to).unwrap();
+        writes.journal().undo("1", tree.path()).unwrap();
+        assert_eq!((mode("run.sh"), mode("go.sh")), (0o750, 0o750));
+    }
+
+    #[test]
+    fn a_move_never_replaces_a_file_and_nothing_goes_into_the_history() {
+        let tree = TempTree::new();
+        tree.write(FILE, "one\n");
+        tree.write("assets/b.jsonl", "two\n");
+        tree.write(".git/config", "x\n");
+        let writes = writes(tree.path());
+        read(&writes, &tree);
+        let moved = |to: &str| writes.change(1, &tree.join(FILE), Change::Move(tree.join(to)));
+        let taken = moved("assets/b.jsonl").unwrap_err();
+        assert!(taken.contains("is there already"), "{taken}");
+        let same = moved(FILE).unwrap_err();
+        assert!(same.contains("already"), "{same}");
+        let history = moved(".git/a.jsonl").unwrap_err();
+        assert!(history.contains(".git"), "{history}");
+        writes.saw(1, ".git/config", hash_of(b"x\n"));
+        let history = writes.change(1, &tree.join(".git/config"), Change::Delete);
+        assert!(history.unwrap_err().contains(".git"));
+        assert_eq!(text(&tree, FILE), "one\n");
+        assert_eq!(text(&tree, "assets/b.jsonl"), "two\n");
+        assert_eq!(text(&tree, ".git/config"), "x\n");
+        assert!(!tree.join(".git/a.jsonl").exists());
     }
 
     #[test]

@@ -439,13 +439,6 @@ source file names in turn: the files beside a glTF or an FBX, a story's
 pictures and sounds, and a preset found by name. A shader may `#include`
 nothing. A build given no root holds nothing.
 
-A build of what an agent wrote, and a session a server opens for an agent to
-look at or play, is held further: it reads the applications' own files and the
-files in the assets folder that are not hidden, as the agents' file tools do,
-and anything else in the project is refused the same way. `cn` in a terminal
-reads the whole project, and so does a session of the demo, which no agent
-writes.
-
 A path on a command line is another matter: it is relative to the working
 directory, as any command's is. `cn add assets/models/scene.glb`, run at the
 top of the project, writes the line that names it the same way. `cn add`
@@ -3167,7 +3160,7 @@ a file the page sends into the assets folder of one of its projects, under a
 size cap, and adds it to
 the project's application as `cn add` would, and `/agent` serves MCP over HTTP
 to the agents a prompt from the page runs, each with only its role's tools: a
-coordinator that reads the prompt first and replies, sends a small fix to one
+coordinator that reads the prompt first and replies, sends a change to one
 worker or passes it on, a planner that plans the prompt's tasks, and a worker
 per task. [Page agent](agent.md) describes how a prompt runs.
 `cn mcp` speaks

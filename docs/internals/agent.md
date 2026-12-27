@@ -1,7 +1,7 @@
 # Page agent
 
 How a prompt typed on `cn serve`'s page turns into changes to a project: a
-coordinator agent reads it first and replies, sends a small fix straight to a
+coordinator agent reads it first and replies, sends a change straight to one
 worker, or passes it to a planner agent, which plans the work; workers carry out
 the tasks, several at once where the plan lets them, and the server owns
 everything in between. The code is
@@ -26,12 +26,12 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `runner`   | One prompt on its own thread: drives its coordinator, planner and workers over one channel.    |
 | `prompt`   | The prompt's state as the page sees it (`RunView`), its tasks, replans, summary and spend.     |
 | `run`      | One agent's state (`Run`, shown as a `TaskView`): steps, said text, question, files.           |
-| `plan`     | The planner's plan, the coordinator's small fix, and their checks.                             |
+| `plan`     | The planner's plan, the coordinator's change for one worker, and their checks.                 |
 | `brief`    | What each agent is told: system text and first message.                                        |
 | `outline`  | The project as the planner is first shown it, and its parts as the coordinator is.             |
 | `tools`    | The MCP tools each role is offered at `/agent`, and their handlers.                            |
 | `area`     | Area names and folders, and the applications the server starts.                                |
-| `scope`    | What any agent may write at all.                                                               |
+| `scope`    | What any agent may reach and write at all: the project's folder, but for `.git`.               |
 | `check`    | The server's check and cook after a task, and who each problem goes to.                        |
 | `problem`  | A problem a check found, and how a list of them is shown.                                      |
 | `used`     | Which asset files the applications use, and which none does.                                    |
@@ -53,7 +53,8 @@ is told before one is asked: `agent/status` carries what is wrong with the
 settings (`problem`) and with the folder (`refusal`), and whether each program
 is found and signed in, so the page says why and holds Send (`blocked` in
 `agent.ts`). `agent/prompt` refuses the same cases. A folder with no
-application is not one of them: it is a new project.
+application is not one of them: it may be a new project, or one with no
+application at all, such as a code repository.
 
 `agent/prompt` takes an optional `app`: the file of the application the prompt
 is about, as `apps/list` names it (`arena.jsonl`). It must be an
@@ -99,8 +100,8 @@ person picked to start from on the page; the agents are told it as the kind of
 application asked for.
 
 1. The server starts the **coordinator**, on the picked model at its lowest
-   effort, so the person hears back soon. It [replies, sends a small fix or
-   passes the prompt on](#the-coordinator-and-small-fixes). Only the last
+   effort, so the person hears back soon. It [replies, sends the change to one
+   worker or passes the prompt on](#the-coordinator-and-one-worker). Only the last
    starts the planner.
 2. The server starts the **planner**, on the picked model and effort. Its
    brief is the skill's planner part, the application's [decisions so far and
@@ -147,17 +148,25 @@ still writes.
 | ----------- | ------------------------------------------------------- | ----------------------------------------- |
 | Coordinator | `docs`, `reply`, `fix`, `to_planner`, `ask`             | `read`, `find`, `search`                  |
 | Planner     | `docs`, `plan`, `ask`                                   | `read`, `find`, `search`                  |
-| Worker      | `docs`, `check`, `look`, `play`, `ask`, `done`          | `read`, `find`, `search`, `write`, `edit` |
+| Worker      | `docs`, `check`, `look`, `play`, `ask`, `done`          | `read`, `find`, `search`, `write`, `edit`, `delete`, `move` |
 | Fixer       | a worker's, and `hand_back`                             | a worker's                                |
 
 An agent program's own shell and file tools are off, so all an agent sees and
-changes goes through the server's file tools (`files.rs`). They see the
-applications' own files and what is in the assets folder, never a hidden entry,
-and nothing else of the project's folder, which may be a whole repository.
-What an agent checks, looks at, plays and has cooked reads the same files and
-no others (`Layout::seen`, `Scope::root`): a line naming anything else in the
-project, or anything outside it, is a problem the agent is told of by its path
-alone.
+changes goes through the server's file tools (`files.rs`). They reach every
+file in the project's folder, hidden ones such as `.env` too, as Claude Code's
+and Codex's own do, and nothing outside it, through a link or `..` either
+(`Scope::find`, judged by the real path). Nothing in a `.git` folder is ever
+written, deleted or moved, though it may be read (`Scope::writable`), and
+neither is what cn keeps for itself: the `archive`, `trashing` and
+`thumbnails` folders in the project's `.concinnity` folder, and cn's own
+per-user folder where it lies in the project. A text
+file is read up to 4 MB, and a file with a zero byte early on is no text.
+`find` and `search` pass by `.git`, `node_modules`, `target` and
+`.concinnity` folders, any folder holding a `CACHEDIR.TAG`, links and the
+partial files writes leave, by a fixed list rather than the project's
+`.gitignore`, at most 200,000 entries and 32 folders deep. What an agent
+checks, looks at, plays and has cooked reads the project as a person's own
+build does.
 `read` shows a picture as a picture, and ends a long answer in time for the
 agent to be shown it, saying which line to read on from. `Role::tools` in
 `tools.rs` names each role's tools; the adapter writes the command line from
@@ -201,7 +210,7 @@ adapter's `held`), so the turns still owed (`Run::has_unread`) say whether every
 answer has been read. A question that takes the place of an open issue is an issue
 too. The mark is kept with the question and sent to the page (`asked.issue`).
 
-## The coordinator and small fixes
+## The coordinator and one worker
 
 The coordinator is told, in `coordinator.md` and `brief::coordinator`, the
 application's earlier requests in short (`past::worker`) and the project's
@@ -210,13 +219,14 @@ files, at most 50 of those, with no ids. It ends each turn with one call:
 
 - `reply`: a question or a remark with nothing to build. The prompt ends done
   with the text as its reply, and no planner or worker starts.
-- `fix`: one small change to what is there, as one task: `title`, `brief`,
-  the `files` it changes, or the folders they are in, all of them there already,
-  and `docs`. A fix that names what is not there, or that breaks a rule of a
-  plan, is refused as a plan would be, so the coordinator fixes it or passes the
-  prompt on. The server runs it as the
-  prompt's only task, with a **fixer**: a worker told that it is a small fix,
-  with one more tool.
+- `fix`: a change one worker makes, as one task: any change to the project's
+  code, docs or configuration, whatever its size and the files it makes, or a
+  small change to what an application has: `title`, `brief`, the `files` it is
+  expected to change or make, or the folders they are in, all in the project,
+  and `docs`. One that names a file outside the project, or that breaks a rule
+  of a plan, is refused as a plan would be, so the coordinator fixes it or
+  passes the prompt on. The server runs it as the prompt's only task, with a
+  **fixer**: a worker told that the request is its alone, with one more tool.
 - `to_planner`: anything else, with an optional `note` the planner is told.
   On a page for a new application, which has nothing to fix, the brief says to
   pass a request for one on.
@@ -224,7 +234,9 @@ files, at most 50 of those, with no ids. It ends each turn with one call:
 It may `read` a file to answer a question; finding out what a change needs is
 the planner's.
 
-A fix the fixer finds bigger than that goes to the planner. The fixer calls
+A request the fixer finds needs more than one worker, such as a new
+application, a new part of one or a change to several of its parts or its look,
+goes to the planner. The fixer calls
 `hand_back` with why. The server stops the fixer and fails its task as handed
 (`Run::hand_back`), and from there it is a failed task like any other: what it
 changed stays, and the planner starts with what failed, what it changed and
@@ -333,6 +345,14 @@ what the application is, and the latest, and the oldest between them go. What
 is left out is said to be. An answer is kept as it is given once the prompt has
 a plan, so a server that stops keeps it.
 
+The project's own instructions for agents reach the planner and every worker
+at the end of their system text, as Claude Code and Codex read them
+(`brief::notes`): the first of `AGENTS.md` and `CLAUDE.md` at the project's
+top that is there, read through the scope as `read` would, once per agent as it
+starts. They are cut at 32 KiB, Codex's default `project_doc_max_bytes`, at a
+character, and the agent is told where and that it may read the rest. The
+coordinator is not told them.
+
 ## The polish task
 
 No worker sees the application whole: each looks at its own part. So a plan may
@@ -360,11 +380,10 @@ It is extra, so it never costs the prompt what its tasks did:
 
 The agents work in the project's folder, and every file name they give or are
 given starts there, as an `Include` writes it: `assets/areas/market/market.jsonl`.
-The folder may be a whole repository, and the agents are to have none of the
-rest of it, so all they can read or list is a **scope** (`api/agent/scope.rs`):
-the files under the assets folder, and the applications' files. A `.jsonl` file
-at the top with no `AppConfig` line is not one of those, nor is anything hidden
-or what a link leads out to. The check and the outline look at the same files.
+The folder may be a whole repository, and the agents work in all of it, as a
+coding agent does. What they may reach is a **scope** (`api/agent/scope.rs`):
+every file in the project's folder, judged by where it really is once links are
+followed, and none outside it; and no write lands in a `.git` folder.
 
 An area is a folder of authored content, `assets/areas/<slug>/`, joined to the
 application (the one the prompt is about, else the project's only one) by one
@@ -373,37 +392,55 @@ what it holds (`market`, `lamps`), so a later prompt finds it and changes it in
 place. It is how the skill tells workers to lay files out, and no more: the
 worker that makes one writes its index file and then adds the `Include` to the
 application's file, in that order, so the hot reload never walks an `Include` to
-a file that is not there yet. Every `$id` declared in an area's files starts
-with `<slug>.`, which the check enforces, so two areas never define the same id.
+a file that is not there yet. The skill tells workers to start every `$id`
+declared in an area's files with `<slug>.`, so two areas seldom meet; that is
+advice, not a rule, and an id declared twice is a problem the check finds.
 
-The first task in a project with no application has one started for it before
-its worker is (`area::start`): an `AppConfig` named after the project's folder,
-in a file named after it as a new application's is, as `cn add` does. The file
-counts as that task's, and the prompt's Undo takes it away.
+A project with no application gets one only when a plan asks for it: a first
+plan that gives a `title` starts it before any task does, as for a prompt with
+`new`, and the planner is told to give one only for a request for an
+application. A request for code, docs or anything else makes none. At the
+prompt's normal end, one started that nothing was written to is taken away, as
+a new application's is.
 
 ## Writes
 
-A worker's `write` and `edit` are allowed when `scope` allows the file: a
-`.jsonl` file, an `.hlsl` shader, or a story `.md` an application names, in the
-assets folder and never a hidden entry, or an application's own file. A refusal
-says why, and shows as a step. The coordinator and the planner have neither
-tool.
+A worker's `write`, `edit`, `delete` and `move` are allowed when `scope` allows
+the file: any file of the project but one in a `.git` folder or one cn keeps
+for itself. A refusal says why, and shows as a step. The coordinator and the
+planner have none of these tools. `delete` takes a file, never a folder, and
+`delete` and `move` refuse a path whose last part is a link: the Undo keeps a
+file's bytes, not a link, and a write through a link changes the file it leads
+to, as before. `move` makes the folders its new
+place needs and never replaces a file there: the rename itself refuses one
+(`atomic::rename_new`: `renamex_np` with `RENAME_EXCL` on macOS,
+`renameat2` with `RENAME_NOREPLACE` on Linux, `MoveFileExW` without
+`MOVEFILE_REPLACE_EXISTING` on Windows, and a hard link and an unlink
+elsewhere), so a file that appears between the check and the move stays.
 
 `writes.rs` makes each write on the thread of the call that asks for it, and
 those the server makes for a prompt too, such as an application it starts. In
 order:
 
 1. It reads the file, and compares it with what this agent last read or wrote
-   there. `write` and `edit` are both refused when the agent never read the file,
-   or when the file has changed since, and the agent is told to read it. `write`
+   there. Each of the four is refused when the agent never read the file, or
+   when the file has changed since, and the agent is told to read it. `write`
    may make a file that is not there, and an empty one the agent never read has
-   nothing to lose.
-2. It notes the write for the prompt's [Undo](#undo-and-history), on the disk.
-   When that fails, the write is refused.
-3. It writes a hidden file beside the one to change (`.NAME.cn-partial`),
-   compares the file once more, and moves the new one into its place, with the
-   permissions the old one had. A server killed at any point leaves the file
-   whole, as it was or as it was to be.
+   nothing to lose. A `read` of a picture, or of a file that is no text or too
+   large, notes the hash of all its bytes too, so the agent may delete or move
+   it, though never write or edit it. A move locks both its paths, in one order, so two moves
+   never wait on each other.
+2. It keeps what the file holds and notes the change for the prompt's
+   [Undo](#undo-and-history), on the disk: for a move, both paths in one save,
+   the old one left with no file and the new one with its contents. When that
+   fails, the change is refused.
+3. It compares the file once more and makes the change: a write goes to a
+   hidden file beside the one to change (`.NAME.cn-partial`) and is moved into
+   its place with the permissions the old one had; a delete removes the file; a
+   move renames it. A server killed at any point leaves each path as it was or
+   as it was to be, which the record knows, so a restart changes nothing and
+   the Undo puts back the bytes at the paths they were at, with the Unix
+   permissions each file had before the prompt.
 
 A task's files are the ones it wrote this way. A write the agent only tried is
 not the task's. A task that ends waits for the write its agent has going on, and
@@ -510,8 +547,17 @@ graphics API the user chose, but leaves a choice still on trial as it is.
 
 ## Check and cook, per task
 
-When a worker calls `done`, the server checks each application with its
-includes on a thread of its own, one task at a time so cooks never overlap,
+A task that changed no file an application may build from passes its `done`
+with no check and no cook. A file counts when it is in the assets folder or a
+`.jsonl` file anywhere (`area::builds`), or when an application used or named
+it as any task of the prompt began or names it now (`used::sources`: every
+text in an entry's arguments that is the path of a file there, such as a
+story, a shader or a picture). A task counts when it or an earlier task of the
+prompt changed such a file. So a code or docs change is checked by nobody but
+its worker.
+
+When a worker calls `done` having changed such a file, the server checks each
+application with its includes on a thread of its own, one task at a time so cooks never overlap,
 while the other workers carry on. It sorts the problems (`check::route`):
 
 - A problem in a line the task wrote is the task's, even one that was there
@@ -596,8 +642,8 @@ for as long as one cook may take.
 Stop ends that cook or skips it, and the prompt ends as it would have, with
 nothing said of the project unless its last check still holds. A server that
 stops before the last look is over leaves the prompt cut short, which says
-nothing of the project either. A prompt whose tasks changed no file is not
-looked at.
+nothing of the project either. A prompt whose tasks changed no file an
+application may build from is not looked at.
 
 ## When a task fails
 
@@ -978,9 +1024,7 @@ turn: an adapter whose program would refuse a message mid-turn holds it until
 the turn ends, as Codex's does.
 
 The server's file tools (`files.rs`) follow links only while they stay in the
-project and out of its hidden entries, judged by the real path, as writes are.
-`find` and `search` also pass by what the cook and a run write at the project's
-top, as the journal does.
+project, judged by the real path, as writes are.
 
 It must offer streamed turns with later messages into the same context, MCP
 tools over HTTP with a bearer token, a way to turn off everything but those

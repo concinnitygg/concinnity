@@ -26,12 +26,6 @@ fn folder() -> io::Result<PathBuf> {
     Ok(per_user::folder()?.join("demo"))
 }
 
-/// Whether `project` is the demo's folder. No agent writes it: it is nobody's
-/// project, laid out as its repository is.
-pub(crate) fn is_at(project: &Path) -> bool {
-    folder().is_ok_and(|demo| per_user::one_folder(project, &demo) == Some(true))
-}
-
 /// The demo's project folder, downloaded first unless it already holds the
 /// pinned commit, reporting the download to `status`.
 ///

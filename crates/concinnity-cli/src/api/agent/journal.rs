@@ -1,8 +1,9 @@
 //! Undo for a project that need not be a git repository. Just before a prompt
-//! first writes to a file, what the file holds is kept, and before each write
-//! what is about to be in it is noted, both on the disk before the file
-//! changes. So a server killed at any point leaves each file holding something
-//! its record knows, and a prompt it cut short is undone as any other is.
+//! first writes to a file, or deletes or moves it, what the file holds is kept,
+//! and before each change what is about to be in it, or that nothing is, is
+//! noted, both on the disk before the file changes. So a server killed at any
+//! point leaves each file holding something its record knows, and a prompt it
+//! cut short is undone as any other is.
 //!
 //! An undo is all or nothing: it is refused, naming the files, when any holds
 //! something the prompt neither found nor left there, or was changed by
@@ -37,32 +38,37 @@ pub(super) struct Touched {
     path: String,
     // What it held before the prompt first wrote it, which is kept.
     before: Option<String>,
-    // Each contents the prompt left in it or was about to, the latest last.
-    left: Vec<String>,
+    // Each contents the prompt left in it or was about to, the latest last:
+    // `None` where it took the file away.
+    left: Vec<Option<String>>,
     // Whether something else changed it between two of the prompt's writes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     edited: bool,
     // The folders made for it, deepest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     made: Vec<String>,
+    // Its Unix permissions before the prompt first wrote it, so a file the
+    // prompt took away comes back as it was, runnable or not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mode: Option<u32>,
     // The tasks that wrote it.
     by: Vec<By>,
 }
 
 // What one task did to a file: what it held before the task first wrote it, and
-// what the task last left in it.
+// what the task last left in it, `None` for no file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct By {
     task: String,
     was: Option<String>,
-    left: String,
+    left: Option<String>,
 }
 
 impl Touched {
     // Whether `now`, what the file holds, is something the prompt found or left
     // there.
     fn knows(&self, now: Option<&String>) -> bool {
-        self.before.as_ref() == now || now.is_some_and(|now| self.left.contains(now))
+        self.before.as_ref() == now || self.left.iter().any(|left| left.as_ref() == now)
     }
 
     // Whether undoing the prompt would lose what something else wrote.
@@ -83,7 +89,13 @@ impl Touched {
             Ok(())
         };
         let done = match before {
-            Some(before) => place(&file, before, &mut last),
+            Some(before) => {
+                let placed = place(&file, before, &mut last);
+                // Windows keeps no such permissions.
+                #[cfg(unix)]
+                let placed = placed.and_then(|()| set_mode(&file, self.mode));
+                placed
+            }
             None => last(&file).and_then(|()| gone(fs::remove_file(&file))),
         };
         done.map_err(|e| {
@@ -102,16 +114,16 @@ pub(super) struct Wrote {
     pub(super) path: String,
     /// Whether there was none before the task.
     pub(super) made: bool,
-    /// What the task left in it, by its hash.
-    pub(super) hash: String,
+    /// What the task left in it, by its hash, `None` when it took it away.
+    pub(super) hash: Option<String>,
 }
 
 impl From<Wrote> for FileChange {
     fn from(wrote: Wrote) -> Self {
-        let change = if wrote.made {
-            Change::Added
-        } else {
-            Change::Changed
+        let change = match (wrote.made, &wrote.hash) {
+            (true, _) => Change::Added,
+            (false, None) => Change::Removed,
+            (false, Some(_)) => Change::Changed,
         };
         Self {
             path: wrote.path,
@@ -123,15 +135,16 @@ impl From<Wrote> for FileChange {
 impl Record {
     /// Note that `task` is about to change the file at `path` from `was` to
     /// `left`, making the folders `made` for it, deepest first. Contents are
-    /// named by their hash.
+    /// named by their hash, and `None` is no file.
     pub(super) fn note(
         &mut self,
         task: &str,
         path: &str,
         was: Option<&String>,
-        left: &str,
+        left: Option<&str>,
         made: Vec<String>,
     ) {
+        let left = left.map(str::to_string);
         let at = self.0.iter().position(|t| t.path == path);
         let at = at.unwrap_or_else(|| {
             self.0.push(Touched {
@@ -140,23 +153,35 @@ impl Record {
                 left: Vec::new(),
                 edited: false,
                 made: Vec::new(),
+                mode: None,
                 by: Vec::new(),
             });
             self.0.len() - 1
         });
         let touched = &mut self.0[at];
         touched.edited |= !touched.knows(was);
-        touched.left.retain(|kept| kept != left);
-        touched.left.push(left.to_string());
+        touched.left.retain(|kept| *kept != left);
+        touched.left.push(left.clone());
         touched.made.extend(made);
         if let Some(by) = touched.by.iter_mut().find(|by| by.task == task) {
-            by.left = left.to_string();
+            by.left = left;
         } else {
             touched.by.push(By {
                 task: task.to_string(),
                 was: was.cloned(),
-                left: left.to_string(),
+                left,
             });
+        }
+    }
+
+    /// Note the permissions the file at `path` had before the prompt first
+    /// wrote it, `mode`, when it was there then and none are noted yet.
+    pub(super) fn keep_mode(&mut self, path: &str, mode: Option<u32>) {
+        if let Some(touched) = self.0.iter_mut().find(|t| t.path == path)
+            && touched.before.is_some()
+            && touched.mode.is_none()
+        {
+            touched.mode = mode;
         }
     }
 
@@ -185,14 +210,17 @@ impl Record {
                 continue;
             };
             let now = current(&root.join(&touched.path)).ok().flatten();
-            if by.left != by.was.as_deref().unwrap_or_default() && now != by.was {
+            if by.left != by.was && now != by.was {
+                // Of a change that never landed, what the file still holds.
+                let hash = if touched.left.contains(&now) {
+                    now
+                } else {
+                    by.left.clone()
+                };
                 wrote.push(Wrote {
                     path: touched.path.clone(),
                     made: by.was.is_none(),
-                    // Of a write that never landed, what the file still holds.
-                    hash: now
-                        .filter(|now| touched.left.contains(now))
-                        .unwrap_or_else(|| by.left.clone()),
+                    hash,
                 });
             }
         }
@@ -515,10 +543,23 @@ pub(super) fn place(
         .inspect_err(|_| drop(fs::remove_file(&partial)))
 }
 
+// Give the file at `file` the Unix permissions `mode`, when there are some.
+#[cfg(unix)]
+fn set_mode(file: &Path, mode: Option<u32>) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    match mode {
+        Some(mode) => fs::set_permissions(file, fs::Permissions::from_mode(mode)),
+        None => Ok(()),
+    }
+}
+
+/// The end of the name of a file a write has not yet moved into place.
+pub(super) const PARTIAL: &str = ".cn-partial";
+
 // Where the file at `file` is written before it is moved into place.
 fn partial_of(file: &Path) -> PathBuf {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
-    file.with_file_name(format!(".{name}.cn-partial"))
+    file.with_file_name(format!(".{name}{PARTIAL}"))
 }
 
 /// The folders above the project's file at `path`, deepest first.
@@ -527,19 +568,6 @@ pub(super) fn parents(path: &str) -> impl Iterator<Item = &str> {
         .rev()
         .filter(|&(_, c)| c == '/')
         .map(move |(at, _)| &path[..at])
-}
-
-/// What is in the folder `dir` of a project's assets folder, in name order,
-/// but for hidden entries.
-///
-/// # Errors
-///
-/// When the folder cannot be read.
-pub(super) fn authored(dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
-    let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
-    entries.retain(|entry| !entry.file_name().to_string_lossy().starts_with('.'));
-    entries.sort_by_key(fs::DirEntry::file_name);
-    Ok(entries)
 }
 
 // The hash of the file at `file` now, `None` when it is not there.
@@ -648,9 +676,7 @@ mod tests {
         }
 
         fn writes(&self, run: &str) -> Writes {
-            let mut scope = scope(self.root());
-            scope.add_app(APP);
-            Writes::new(self.journal(), run, scope)
+            Writes::new(self.journal(), run, scope(self.root()))
         }
 
         // Run `run` has task `RUN.1` add to the application's file.
@@ -707,8 +733,14 @@ mod tests {
         let hash = |text: &str| hash_of(text.as_bytes());
         journal.keep(b"app\n").unwrap();
         let mut record = Record::default();
-        record.note("1.1", APP, Some(&hash("app\n")), &hash("one\n"), Vec::new());
-        record.note("1.1", NEW, None, &hash("new\n"), Vec::new());
+        record.note(
+            "1.1",
+            APP,
+            Some(&hash("app\n")),
+            Some(&hash("one\n")),
+            Vec::new(),
+        );
+        record.note("1.1", NEW, None, Some(&hash("new\n")), Vec::new());
         journal.save("1", &record).unwrap();
         fixture
             .project
@@ -717,11 +749,17 @@ mod tests {
         assert!(journal.stale("1", fixture.root()).is_empty());
         // The first landed, and a second one did not.
         fixture.project.write(APP, "one\n");
-        record.note("1.1", APP, Some(&hash("one\n")), &hash("two\n"), Vec::new());
+        record.note(
+            "1.1",
+            APP,
+            Some(&hash("one\n")),
+            Some(&hash("two\n")),
+            Vec::new(),
+        );
         journal.save("1", &record).unwrap();
         let wrote = record.wrote(fixture.root(), "1.1");
         assert_eq!(wrote.len(), 1);
-        assert_eq!(wrote[0].hash, hash("one\n"), "what the file holds");
+        assert_eq!(wrote[0].hash, Some(hash("one\n")), "what the file holds");
         journal.clear_partial("1", fixture.root());
         let left = fs::read_dir(fixture.project.join("assets/areas/market"));
         assert_eq!(left.unwrap().count(), 0);

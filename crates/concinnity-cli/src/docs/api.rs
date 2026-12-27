@@ -129,7 +129,7 @@ fn heading(topic: Topic) -> (&'static str, &'static str) {
         ),
         Topic::Agent => (
             "Page agent",
-            "The tools the agents a prompt on the server's page starts are offered: the coordinator reads the prompt and replies, sends a small fix to one worker or passes it on, the planner plans its tasks, and a worker carries out each one. Each is offered its role's tools alone, and MCP clients none of them.",
+            "The tools the agents a prompt on the server's page starts are offered: the coordinator reads the prompt and replies, sends a change to one worker or passes it on, the planner plans its tasks, and a worker carries out each one. Each is offered its role's tools alone, and MCP clients none of them.",
         ),
         Topic::App => ("Application", "The running application itself."),
         Topic::Content => (

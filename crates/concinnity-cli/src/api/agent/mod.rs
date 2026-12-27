@@ -1,6 +1,6 @@
 //! The page's prompt: one at a time, run in a project folder the server
 //! knows, from the prompt to its end. A coordinator agent reads the prompt
-//! first: it replies, sends a small fix to one worker, or passes the prompt to
+//! first: it replies, sends a change to one worker, or passes the prompt to
 //! a planner agent, which plans its tasks; the server runs them, several at
 //! once where the plan lets it, each with a worker agent of its own, and
 //! starts a planner again only when a task fails. The agents are programs the server starts, feeds and stops, of
@@ -711,7 +711,9 @@ impl Agents {
             crate::installed::program().map_err(|e| format!("cn could not find itself: {e}"))?;
         let app = subject.app.map(|app| about(folder, app)).transpose()?;
         let fresh = subject.new;
-        let make = fresh.then(|| maker(settings, folder, dir.clone()));
+        // A project with no application has one only when a plan names it.
+        let bare = !area::has_app(folder);
+        let make = (fresh || bare).then(|| maker(settings, folder, dir.clone()));
         // A new application starts with nothing decided or asked of it.
         let (decisions, past) = if fresh {
             let others = history.runs();
@@ -725,18 +727,7 @@ impl Agents {
             (history.decisions(app), history.past(app))
         };
         let starter = subject.starter.map(str::to_string);
-        let scope = Scope::of(layout.clone()).with_apps(app.clone());
-        let first = {
-            let (folder, settings) = (folder.to_path_buf(), settings.clone());
-            Box::new(move |writes: &Writes, task: &str| {
-                if area::has_app(&folder) {
-                    return Ok(None);
-                }
-                let started = area::start(&folder, writes, task)?;
-                ignore_generated(&folder, &settings);
-                Ok(Some(started))
-            })
-        };
+        let scope = Scope::of(layout.clone());
         let release = {
             let agents = self.clone();
             Box::new(move |task: &str| {
@@ -748,7 +739,6 @@ impl Agents {
             provider: picked.provider,
             app: app.clone(),
             make,
-            first,
             started: None,
             layout: layout.clone(),
             tools_url: self.0.tools_url.clone(),
@@ -764,11 +754,15 @@ impl Agents {
                 let skill = crate::command::web_skill(WebRole::Worker);
                 let earlier = past::worker(&past);
                 let (decisions, starter) = (decisions.clone(), starter.clone());
+                let scope = Scope::of(layout.clone());
                 Box::new(move |app| {
+                    let notes = brief::notes(&scope);
                     let about = brief::About {
                         app,
                         fresh,
                         starter: starter.as_deref(),
+                        bare: app.is_none() && bare,
+                        notes: &notes,
                     };
                     brief::system(&skill, &decisions, &earlier, about)
                 })
@@ -780,7 +774,8 @@ impl Agents {
                     let about = brief::About {
                         app,
                         fresh,
-                        starter: None,
+                        bare: app.is_none() && bare,
+                        ..brief::About::default()
                     };
                     brief::coordinator(&earlier, about, &outline::parts(&layout))
                 })
@@ -791,10 +786,13 @@ impl Agents {
                 let layout = layout.clone();
                 Box::new(move |app| {
                     let outline = outline::outline(&layout);
+                    let notes = brief::notes(&Scope::of(layout.clone()));
                     let about = brief::About {
                         app,
                         fresh,
                         starter: starter.as_deref(),
+                        bare: app.is_none() && bare,
+                        notes: &notes,
                     };
                     brief::planner(&skill, &decisions, &earlier, about, &outline)
                 })
@@ -1134,9 +1132,13 @@ impl Runs for Agents {
         written
     }
 
-    fn saw(&self, pass: &Pass, path: String, hash: String) {
+    fn saw(&self, pass: &Pass, path: String, hash: String, shown: bool) {
         if let Ok(writes) = self.writes() {
-            writes.saw(pass.agent, &path, hash);
+            if shown {
+                writes.saw(pass.agent, &path, hash);
+            } else {
+                writes.glimpsed(pass.agent, &path, hash);
+            }
         }
     }
 }
@@ -1579,7 +1581,6 @@ mod tests {
         let dir = project_dir(fixture.store.path(), &folder);
         let writes = Writes::new(Journal::at(dir.clone()), "7", scope(&folder));
         writes.make("7", "app-2.jsonl", started).unwrap();
-        writes.add_app("app-2.jsonl");
         // The agent gave it a light.
         let lit = |text| text + "[\"PointLight\",{}]\n";
         writes.rewrite("7.1", "app-2.jsonl", lit).unwrap();

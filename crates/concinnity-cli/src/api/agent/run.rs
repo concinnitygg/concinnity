@@ -112,7 +112,7 @@ pub(in crate::api) struct Report {
     pub(super) unsolved: Vec<String>,
 }
 
-/// A small fix the coordinator sent straight to a worker.
+/// The one task the coordinator sent straight to a worker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(in crate::api) enum Fix {
@@ -140,7 +140,7 @@ pub(in crate::api) struct TaskView {
     /// application once the plan's tasks are done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) polish: bool,
-    /// Whether it is a small fix the coordinator sent straight to a worker,
+    /// Whether it is the one task the coordinator sent straight to a worker,
     /// and whether that worker handed it to the planner; none when not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) fix: Option<Fix>,
@@ -215,7 +215,7 @@ impl TaskView {
         self
     }
 
-    /// This task, as the prompt's small fix when `fix` says so.
+    /// This task, as the coordinator's one task when `fix` says so.
     pub(super) fn fixing(mut self, fix: bool) -> Self {
         self.fix = fix.then_some(Fix::Sent);
         self
@@ -314,20 +314,20 @@ impl Run {
         self.view.polish = true;
     }
 
-    /// It is the prompt's small fix.
+    /// It is the coordinator's one task.
     pub(super) fn fixes(&mut self) {
         self.view.fix = Some(Fix::Sent);
     }
 
     /// Its worker hands the fix to the planner, for `why`: it ends as failed,
-    /// and what it changed stays. Whether it did, as only a small fix still
-    /// going can be handed back.
+    /// and what it changed stays. Whether it did, as only the coordinator's
+    /// task still going can be handed back.
     pub(super) fn hand_back(&mut self, why: &str) -> bool {
         if self.view.state.is_over() || self.view.fix != Some(Fix::Sent) {
             return false;
         }
         self.view.fix = Some(Fix::Handed);
-        self.fail(format!("it needs more than a small fix: {why}"));
+        self.fail(format!("it needs more than one worker: {why}"));
         true
     }
 

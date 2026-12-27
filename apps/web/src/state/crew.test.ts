@@ -112,7 +112,7 @@ describe("the coordinator", () => {
 
   it("says where it sent the prompt", () => {
     const fix: TaskView = { ...task("1.1", "working"), fix: "sent" };
-    expect(sentText({ ...reading("done"), tasks: [fix] })).toBe("Sent a small fix to a worker");
+    expect(sentText({ ...reading("done"), tasks: [fix] })).toBe("Sent it to a worker");
     expect(sentText(reading("done"))).toBe("Sent it to the planner");
   });
 

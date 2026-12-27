@@ -1,5 +1,5 @@
 //! One prompt: its coordinator, its planner, its tasks, and how it ended. The
-//! coordinator answers, sends a small fix to one worker, or passes the request
+//! coordinator answers, sends a change to one worker, or passes the request
 //! to the planner, which plans the tasks; the server runs each once the tasks
 //! it waits for are done, several at once, and starts the planner again only
 //! when one fails. A plan that asks for it is followed by a polish task of the
@@ -280,7 +280,7 @@ pub(super) struct Prompt {
     pub(super) planner: Option<Run>,
     // What the coordinator sent for the request, read once its turn ends.
     route: Option<Route>,
-    // The number of the small fix the coordinator sent, once it is taken.
+    // The number of the change the coordinator sent, once it is taken.
     fix: Option<String>,
     // Its tasks that ran or never will, in order.
     past: Vec<TaskView>,
@@ -362,6 +362,11 @@ impl Prompt {
     pub(super) fn for_new(mut self, new: bool) -> Self {
         self.new = if new { NewApp::Asked } else { NewApp::No };
         self
+    }
+
+    /// Whether it asks for a new application.
+    pub(super) fn asks_new(&self) -> bool {
+        self.new != NewApp::No
     }
 
     /// The application it asks for was started in the file `app`, as the
@@ -590,9 +595,9 @@ impl Prompt {
         self.plans == 0
     }
 
-    // The planner's plans are counted on from the prompt's, with one rule: a
-    // small fix its worker handed to the planner is not one of them, as the
-    // request then simply went to the planner. Any other fix, failed on its
+    // The planner's plans are counted on from the prompt's, with one rule:
+    // the coordinator's change its worker handed to the planner is not one of
+    // them, as the request then simply went to the planner. Any other fix, failed on its
     // own, counts as the prompt's first plan, and the planner after it plans
     // again like any.
 
@@ -606,7 +611,7 @@ impl Prompt {
         self.plans <= REPLANS + self.handed() && !self.is_over()
     }
 
-    // How many of its plans the rule leaves out: the small fix, when its
+    // How many of its plans the rule leaves out: the coordinator's change, when its
     // worker handed it to the planner.
     fn handed(&self) -> u32 {
         let Some(id) = self.fix.as_deref() else {
@@ -681,14 +686,14 @@ impl Prompt {
         true
     }
 
-    /// Run the small fix `task`, the prompt's only task until it is done or
+    /// Run the coordinator's change `task`, the prompt's only task until it is done or
     /// handed to the planner.
     pub(super) fn take_fix(&mut self, task: Task) {
         self.take_tasks(vec![task]);
         self.fix = Some(format!("{}.{}", self.id, self.tasks));
     }
 
-    /// Whether task `id` is the small fix the coordinator sent.
+    /// Whether task `id` is the change the coordinator sent.
     pub(super) fn is_fix(&self, id: &str) -> bool {
         self.fix.as_deref() == Some(id)
     }
@@ -1313,7 +1318,7 @@ mod tests {
         assert_eq!(prompt.view().summary.as_deref(), Some("made a.jsonl"));
     }
 
-    // How many plans the planner may make after a small fix that ended as
+    // How many plans the planner may make after the coordinator's change that ended as
     // `ends` does: none when the fix finished, was stopped or cut short, as no
     // planner starts then; and whether its first is its first plan.
     fn after_fix(ends: &str) -> (u32, bool) {

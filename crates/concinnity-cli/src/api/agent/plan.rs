@@ -50,7 +50,7 @@ impl Plan {
 pub(in crate::api) enum Route {
     /// It needs no change: this is the reply.
     Reply(String),
-    /// A small fix, which one worker makes.
+    /// A change one worker makes.
     Fix(Task),
     /// The planner plans it, told this of it when the coordinator says
     /// something.
@@ -118,7 +118,7 @@ pub(super) fn check(plan: &Plan, topic: impl Fn(&str) -> bool) -> Result<(), Str
     Ok(())
 }
 
-// What any task needs, planned or a small fix.
+// What any task needs, planned or sent to one worker.
 fn check_task(task: &Task, topic: impl Fn(&str) -> bool) -> Result<(), String> {
     let title = task.title.trim();
     if title.is_empty() || title.chars().count() > TITLE_CHARS {
@@ -135,8 +135,8 @@ fn check_task(task: &Task, topic: impl Fn(&str) -> bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Check the small fix `task` for the project of `scope`: it changes only what is
-/// there already.
+/// Check `task`, sent to one worker, for the project of `scope`: the files it
+/// names are in the project, there already or not.
 ///
 /// # Errors
 ///
@@ -147,18 +147,10 @@ pub(super) fn check_fix(
     topic: impl Fn(&str) -> bool,
 ) -> Result<(), String> {
     if task.files.is_empty() {
-        return Err("a fix names the files or folders it changes".to_string());
+        return Err("a change names the files or folders it changes or makes".to_string());
     }
-    let root = scope.layout().root();
     for file in &task.files {
-        if !scope
-            .find(file)
-            .is_ok_and(|named| root.join(named).exists())
-        {
-            return Err(format!(
-                "{file} is not there; a fix changes only what is there, so call `to_planner`"
-            ));
-        }
+        scope.find(file)?;
     }
     check_task(task, topic)
 }
@@ -255,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fix_names_files_that_are_there() {
+    fn a_change_for_one_worker_names_files_in_the_project() {
         let tree = TempTree::new();
         tree.write("app.jsonl", "[\"AppConfig\",{\"name\":\"arena\"}]\n");
         tree.write("assets/areas/hall/hall.jsonl", "");
@@ -269,10 +261,15 @@ mod tests {
             check_fix(&task, &scope(tree.path()), |_| true)
         };
         assert_eq!(fix(&["app.jsonl", "assets/areas/hall"]), Ok(()));
+        // What it makes is not there yet.
+        assert_eq!(
+            fix(&["src/main.rs", "src/parse.rs", "tests/parse.rs"]),
+            Ok(())
+        );
         assert!(fix(&[]).unwrap_err().contains("names the files"));
-        for missing in ["assets/areas/market", "src/main.rs"] {
-            let refused = fix(&["app.jsonl", missing]).unwrap_err();
-            assert!(refused.contains("`to_planner`"), "{refused}");
+        for outside in ["../elsewhere.rs", "/etc/hosts", "."] {
+            let refused = fix(&["app.jsonl", outside]).unwrap_err();
+            assert!(refused.starts_with(outside), "{refused}");
         }
     }
 }

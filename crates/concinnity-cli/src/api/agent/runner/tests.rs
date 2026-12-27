@@ -546,31 +546,32 @@ impl Fixture {
         let folder = self.folder.clone();
         let layout = Layout::of(&folder).unwrap();
         let (sender, events) = channel();
-        let start: First = {
-            let (asks, sender, folder) = (self.asks.clone(), sender.clone(), folder.clone());
-            Box::new(move |writes, task| {
-                if let Some(question) = asks.clone().filter(|_| task == "1.1") {
+        // The first worker asks, as it starts.
+        let worker_system: System = {
+            let (asks, sender) = (self.asks.clone(), sender.clone());
+            let started = AtomicBool::new(false);
+            Box::new(move |_| {
+                if let Some(question) = asks
+                    .clone()
+                    .filter(|_| !started.swap(true, Ordering::Relaxed))
+                {
                     let asked = Told::Asked(question);
                     drop(sender.send(RunEvent::Told(PLANNER + 1, asked)));
                 }
-                if area::has_app(&folder) {
-                    return Ok(None);
-                }
-                area::start(&folder, writes, task).map(Some)
+                "WORKER".to_string()
             })
         };
-        let scope = Scope::of(layout.clone()).with_apps(self.app.clone());
+        let scope = Scope::of(layout.clone());
         let writes = Arc::new(Writes::new(self.journal(), "1", scope));
         let context = Context {
             program: self.store.join("work/agent.sh"),
             provider: provider::provider(self.provider).unwrap(),
             app: self.app.clone(),
-            make: self.new.then(|| -> Make {
+            make: (self.new || !area::has_app(&folder)).then(|| -> Make {
                 Box::new(move |title, writes, prompt| {
                     area::start_new(&folder, title, &[], writes, prompt)
                 })
             }),
-            first: start,
             started: None,
             layout,
             tools_url: "http://127.0.0.1:1/agent".into(),
@@ -582,7 +583,7 @@ impl Fixture {
             undo_keep_days: 0,
             coordinator_system: Box::new(|_| "COORDINATOR".to_string()),
             planner_system: Box::new(|_| "PLANNER".to_string()),
-            worker_system: Box::new(|_| "WORKER".to_string()),
+            worker_system,
             writes: Arc::clone(&writes),
             generated: Generated::of(&self.folder),
             history: History::at(self.store.join("history")),
@@ -695,9 +696,10 @@ fn states(view: &RunView) -> Vec<State> {
 
 #[cfg(unix)]
 #[test]
-fn a_prompt_in_a_new_project_starts_its_application_and_undoes_it() {
+fn a_plan_that_names_an_application_in_a_project_with_none_starts_it_and_undoes_it() {
     let fixture = Fixture {
         workers: 2,
+        title: Some("Night Market".into()),
         ..Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#)
     };
     fs::remove_file(fixture.folder.join("app.jsonl")).unwrap();
@@ -713,8 +715,11 @@ fn a_prompt_in_a_new_project_starts_its_application_and_undoes_it() {
             "{text}"
         );
     }
-    let added = view.files.iter().find(|f| f.path == file).unwrap();
-    assert_eq!(added.change, crate::api::agent::run::Change::Added);
+    assert!(
+        view.files.iter().any(|f| f.path == file),
+        "{:?}",
+        view.files
+    );
     fixture.undo().unwrap();
     assert!(!app.exists() && !fixture.folder.join("assets/areas").exists());
 }

@@ -263,8 +263,8 @@ describe("taskFailureText", () => {
     expect(taskFailureText({ error: "the agent ended without finishing" })).toBe("It didn't finish");
   });
 
-  it("says a small fix handed to the planner was passed on, not that it failed", () => {
-    const error = "it needs more than a small fix: a new area";
+  it("says a change handed to the planner was passed on, not that it failed", () => {
+    const error = "it needs more than one worker: a new area";
     expect(taskFailureText({ error, fix: "handed" })).toBe("Passed to the planner, as it needed more");
   });
 });

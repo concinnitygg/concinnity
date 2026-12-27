@@ -1,8 +1,8 @@
 //! The scenarios. A new one is a function here, listed in `all`.
 
 use super::scenario::{
-    APP, Edit, End, Event, Files, Kill, Raced, Scenario, Sight, Step, Task, Undo, app, area,
-    include, joined, light,
+    APP, Edit, End, Event, Files, Kill, PICTURE, Raced, Scenario, Sight, Step, Task, Undo, app,
+    area, include, joined, light,
 };
 
 const KIT: &str = "assets/kit.jsonl";
@@ -88,6 +88,7 @@ pub(crate) fn all() -> Vec<Scenario> {
     all.extend(races_cut_short());
     all.extend(areas_cut_short());
     all.extend(applications_cut_short());
+    all.extend(open_folder());
     all
 }
 
@@ -945,4 +946,457 @@ fn an_area_never_included() -> Scenario {
         left: with_areas("", &["market"]),
         ..Scenario::of("an_area_never_included")
     }
+}
+
+// What a project's own instructions say, at their start and past what an agent
+// is told of them.
+const OWN_FIRST: &str = "OWN_RULES_BEGIN";
+const OWN_LAST: &str = "OWN_RULES_END";
+const NOTES: &str = "notes.txt";
+const MOVED: &str = "docs/new/notes.txt";
+
+fn open_folder() -> Vec<Scenario> {
+    let mut all = vec![
+        code_in_a_folder_with_no_application(),
+        code_beside_an_application_is_not_checked(),
+        a_change_for_one_worker_to_an_application_is_checked(),
+        any_file_of_the_project(),
+        what_no_agent_may_write(),
+        changed_after_an_edit("deleted_after_an_edit", Step::Delete(NOTES), None),
+        changed_after_an_edit("moved_after_an_edit", Step::Move(NOTES, MOVED), Some(MOVED)),
+        moved_then_edited(),
+        pictures_and_files_that_are_no_text(),
+        links_are_neither_deleted_nor_moved(),
+        named_by_the_application(
+            "a_story_the_application_names_is_checked",
+            STORY,
+            story("**ghost:** Boo."),
+            "not declared",
+            story("**guide:** Hello again."),
+        ),
+        named_by_the_application(
+            "a_shader_the_application_names_is_checked",
+            SHADER,
+            "float4 shade(Surface s) { return 1; }\n".to_string(),
+            "unknown type name",
+            shader("0.5"),
+        ),
+        a_picture_the_application_names_is_checked_once_deleted(),
+    ];
+    all.extend(deletes_cut_short());
+    all.extend(moves_cut_short());
+    all
+}
+
+// The project of one application, which includes `KIT`, and `NOTES`.
+fn with_notes() -> Files {
+    let mut files = with_kit(light("lamp"));
+    files.push((NOTES.to_string(), "my notes\n".to_string()));
+    files
+}
+
+// `files` with `path`'s text taken to `to`, or taken away with none.
+fn without(files: &Files, path: &str, to: Option<&str>) -> Files {
+    let mut left: Files = files.iter().filter(|(p, _)| p != path).cloned().collect();
+    if let Some(to) = to {
+        let text = files
+            .iter()
+            .find(|(p, _)| p == path)
+            .expect("the file")
+            .1
+            .clone();
+        left.push((to.to_string(), text));
+    }
+    left
+}
+
+// A picture, a file that is no text and one too large to read as text are
+// deleted and moved once the agent has asked to read them, as any file is, and
+// the Undo puts each back.
+fn pictures_and_files_that_are_no_text() -> Scenario {
+    const SKY: &str = "art/sky.png";
+    const BINARY: &str = "data/blob.bin";
+    const LARGE: &str = "data/large.txt";
+    const KEPT: &str = "data/kept/blob.bin";
+    let mut start = with_notes();
+    start.push((SKY.to_string(), PICTURE.to_string()));
+    start.push((PREVIEW.to_string(), PICTURE.to_string()));
+    start.push((BINARY.to_string(), "a\0b\n".to_string()));
+    start.push((LARGE.to_string(), "x".repeat(5 * 1024 * 1024) + "\n"));
+    let steps = vec![
+        Step::DeleteRefused(SKY, "you have not read it"),
+        Step::Glimpse(SKY),
+        Step::Removes(SKY),
+        Step::Glimpse(PREVIEW),
+        Step::Moves(PREVIEW, "art/old/preview.png"),
+        Step::Glimpse(BINARY),
+        Step::Moves(BINARY, KEPT),
+        Step::Glimpse(LARGE),
+        Step::Removes(LARGE),
+    ];
+    let left = without(&without(&start, SKY, None), LARGE, None);
+    let left = without(
+        &without(&left, BINARY, Some(KEPT)),
+        PREVIEW,
+        Some("art/old/preview.png"),
+    );
+    Scenario {
+        fix: Some(Task::writes("files", &[SKY], steps, End::Done)),
+        kill: Kill::Ended,
+        left: vec![left],
+        checks: false,
+        start,
+        ..Scenario::of("pictures_and_files_that_are_no_text")
+    }
+}
+
+// A delete or a move of a link is refused, and the file it leads to stays.
+fn links_are_neither_deleted_nor_moved() -> Scenario {
+    let steps = vec![Step::LinkRefused("link.txt", NOTES)];
+    Scenario {
+        fix: Some(Task::writes("links", &[NOTES], steps, End::Done)),
+        kill: Kill::Ended,
+        left: vec![with_notes()],
+        checks: false,
+        start: with_notes(),
+        ..Scenario::of("links_are_neither_deleted_nor_moved")
+    }
+}
+
+const STORY: &str = "story/intro.md";
+const SHADER: &str = "shaders/water.hlsl";
+const PREVIEW: &str = "art/preview.png";
+
+fn story(line: &str) -> String {
+    format!(
+        "---\ntitle: Intro\ncharacters:\n  guide: {{ name: Guide }}\n---\n\n# start\n\n{line}\n"
+    )
+}
+
+fn shader(gray: &str) -> String {
+    format!(
+        "float4 shade(VertexOut v, GpuObjectData od) {{ return float4({gray}, {gray}, {gray}, 1); }}\n"
+    )
+}
+
+// The kit of an application that names a story, a shader and a picture
+// outside the assets folder, and those files.
+fn naming() -> Files {
+    let kit = format!(
+        "{}{}{}{}",
+        light("lamp"),
+        format_args!("[\"StoryImport\",{{\"$id\":\"intro\",\"source\":\"{STORY}\"}}]\n"),
+        format_args!("[\"Shader\",{{\"$id\":\"water\",\"fragment\":\"{SHADER}\"}}]\n"),
+        texture(),
+    );
+    let mut files = with_kit(kit);
+    files.push((STORY.to_string(), story("**guide:** Hello there.")));
+    files.push((SHADER.to_string(), shader("1")));
+    files.push((PREVIEW.to_string(), PICTURE.to_string()));
+    files
+}
+
+fn texture() -> String {
+    format!("[\"Texture\",{{\"$id\":\"preview\",\"source\":\"{PREVIEW}\"}}]\n")
+}
+
+// A task breaks a story or a shader the application names, outside the assets
+// folder: it is checked and told what it broke, and mends it.
+fn named_by_the_application(
+    name: &'static str,
+    path: &'static str,
+    broken: String,
+    said: &'static str,
+    mended: String,
+) -> Scenario {
+    let steps = vec![
+        Step::Rewrite(path.to_string(), broken),
+        Step::Told(said),
+        Step::Write(path.to_string(), mended.clone()),
+    ];
+    let mut left = without(&naming(), path, None);
+    left.push((path.to_string(), mended));
+    Scenario {
+        start: naming(),
+        fix: Some(Task::writes("named", &[path], steps, End::Done)),
+        kill: Kill::Ended,
+        left: vec![left],
+        ..Scenario::of(name)
+    }
+}
+
+// A task deletes the picture the application's texture names: the check tells
+// it the cook fails, and it takes the texture out.
+fn a_picture_the_application_names_is_checked_once_deleted() -> Scenario {
+    let steps = vec![
+        Step::Glimpse(PREVIEW),
+        Step::Removes(PREVIEW),
+        Step::Told("failed to open texture source"),
+        Step::Drop(KIT, texture()),
+    ];
+    let start = naming();
+    let mut left = without(&start, PREVIEW, None);
+    left[1].1 = left[1].1.replace(&texture(), "");
+    // The picture's folder stays, empty.
+    left.push(("art/".to_string(), String::new()));
+    Scenario {
+        start,
+        fix: Some(Task::writes("named", &[PREVIEW, KIT], steps, End::Done)),
+        kill: Kill::Ended,
+        left: vec![left],
+        ..Scenario::of("a_picture_the_application_names_is_checked_once_deleted")
+    }
+}
+
+// A code request in a folder with no application, sent to one worker, who is
+// told the project's own oversized instructions and lists past what builds
+// and history keep: it makes a source file and its test, no application is
+// made and nothing is checked, and the Undo takes both away.
+fn code_in_a_folder_with_no_application() -> Scenario {
+    let own = format!(
+        "{OWN_FIRST}\n{}{OWN_LAST}\n",
+        "Keep functions short.\n".repeat(2_000)
+    );
+    let start: Files = [
+        ("AGENTS.md", own.as_str()),
+        ("README.md", "# lib NEEDLE\n"),
+        ("src/main.rs", "fn main() {} // NEEDLE\n"),
+        ("target/debug/build.rs", "// NEEDLE\n"),
+        ("web/node_modules/pkg/index.rs", "// NEEDLE\n"),
+        (".git/hooks/pre-commit.rs", "// NEEDLE\n"),
+    ]
+    .map(|(path, text)| (path.to_string(), text.to_string()))
+    .to_vec();
+    let mut left = start.clone();
+    left.push(("src/lib.rs".to_string(), "pub fn add() {}\n".to_string()));
+    left.push((
+        "tests/lib_test.rs".to_string(),
+        "#[test]\nfn adds() {}\n".to_string(),
+    ));
+    let steps = vec![
+        Step::Knows(OWN_FIRST),
+        Step::Lacks(OWN_LAST),
+        Step::Knows("first 32768 of its"),
+        Step::Finds("**/*.rs", vec!["src/main.rs"]),
+        Step::Searches("NEEDLE", vec!["README.md", "src/main.rs"]),
+        Step::Write(left[6].0.clone(), left[6].1.clone()),
+        Step::Write(left[7].0.clone(), left[7].1.clone()),
+    ];
+    Scenario {
+        start,
+        fix: Some(Task::writes(
+            "code",
+            &["src/lib.rs", "tests/lib_test.rs"],
+            steps,
+            End::Done,
+        )),
+        kill: Kill::Ended,
+        left: vec![left],
+        checks: false,
+        ..Scenario::of("code_in_a_folder_with_no_application")
+    }
+}
+
+// A code change beside an application with an error of its own: no check
+// runs for it, so the prompt shows nothing of that error.
+fn code_beside_an_application_is_not_checked() -> Scenario {
+    let start = with_kit(BROKEN.to_string());
+    let mut left = start.clone();
+    left.push(("src/lib.rs".to_string(), "pub fn add() {}\n".to_string()));
+    Scenario {
+        fix: Some(Task::writes(
+            "code",
+            &["src/lib.rs"],
+            vec![Step::Write(left[2].0.clone(), left[2].1.clone())],
+            End::Done,
+        )),
+        kill: Kill::Ended,
+        left: vec![left],
+        checks: false,
+        start,
+        ..Scenario::of("code_beside_an_application_is_not_checked")
+    }
+}
+
+// A change one worker makes to what an application builds from is checked,
+// and its worker told of what it broke.
+fn a_change_for_one_worker_to_an_application_is_checked() -> Scenario {
+    let steps = vec![
+        Step::Rewrite(KIT.to_string(), BROKEN.to_string()),
+        Step::Told("NotARealAssetType"),
+        Step::Write(KIT.to_string(), light("mended")),
+    ];
+    Scenario {
+        start: with_kit(light("lamp")),
+        fix: Some(Task::writes("kit", &[KIT], steps, End::Done)),
+        kill: Kill::Ended,
+        left: vec![with_kit(light("mended"))],
+        ..Scenario::of("a_change_for_one_worker_to_an_application_is_checked")
+    }
+}
+
+// Hidden files, files outside the assets and new folders are written,
+// deleted and moved, and the Undo puts every one back as it was.
+fn any_file_of_the_project() -> Scenario {
+    let mut start = with_notes();
+    start.push((".env".to_string(), "KEY=1\n".to_string()));
+    start.push(("old/name.txt".to_string(), "named\n".to_string()));
+    let mut left = without(&start, ".env", None);
+    left = without(&left, "old/name.txt", Some("new/place/name.txt"));
+    left = without(&left, NOTES, Some(".hidden/notes.txt"));
+    left.push(("old/".to_string(), String::new()));
+    left.push((".env.local".to_string(), "KEY=2\n".to_string()));
+    left.push(("docs/guide/intro.md".to_string(), "# Intro\n".to_string()));
+    let steps = vec![
+        Step::Write(".env.local".to_string(), "KEY=2\n".to_string()),
+        Step::Write("docs/guide/intro.md".to_string(), "# Intro\n".to_string()),
+        Step::Delete(".env"),
+        Step::Move("old/name.txt", "new/place/name.txt"),
+        Step::Move(NOTES, ".hidden/notes.txt"),
+    ];
+    Scenario {
+        fix: Some(Task::writes("files", &[".env"], steps, End::Done)),
+        kill: Kill::Ended,
+        left: vec![left],
+        checks: false,
+        start,
+        ..Scenario::of("any_file_of_the_project")
+    }
+}
+
+// Nothing in the history is written, nothing outside the project, through a
+// link or `..`, and no move replaces a file.
+fn what_no_agent_may_write() -> Scenario {
+    let mut start = with_notes();
+    start.push((".git/config".to_string(), "[core]\n".to_string()));
+    let steps = vec![
+        Step::Read(".git/config"),
+        Step::Refused(".git/config", "x".to_string(), ".git"),
+        Step::DeleteRefused(".git/config", ".git"),
+        Step::Read(NOTES),
+        Step::MoveRefused(NOTES, ".git/notes.txt", ".git"),
+        Step::Refused("../outside.txt", "x".to_string(), "outside the project"),
+        Step::RefusedThrough("away", "..", "outside the project"),
+        Step::MoveRefused(NOTES, KIT, "is there already"),
+        Step::DeleteRefused("assets", "is not a file"),
+    ];
+    Scenario {
+        fix: Some(Task::writes("refused", &[NOTES], steps, End::Done)),
+        kill: Kill::Ended,
+        left: vec![start.clone()],
+        checks: false,
+        start,
+        ..Scenario::of("what_no_agent_may_write")
+    }
+}
+
+// The user edits `NOTES` after the agent read it: its `change` is refused, and
+// made once it reads the file again. The Undo puts back what the user wrote.
+fn changed_after_an_edit(name: &'static str, change: Step, to: Option<&'static str>) -> Scenario {
+    let mine = "mine\n".to_string();
+    let refused = match &change {
+        Step::Move(path, to) => Step::MoveRefused(path, to, "read it again"),
+        _ => Step::DeleteRefused(NOTES, "read it again"),
+    };
+    let steps = vec![
+        Step::Read(NOTES),
+        Step::Mark(Event::Wrote("one")),
+        Step::Await(Event::Edited),
+        refused,
+        change,
+    ];
+    fn edited() -> Files {
+        let mut files = with_notes();
+        files[2].1.push_str("mine\n");
+        files
+    }
+    let left = without(&edited(), NOTES, to);
+    Scenario {
+        start: with_notes(),
+        tasks: vec![Task::writes("one", &[NOTES], steps, End::Done)],
+        edit: Some(Edit {
+            once: Event::Wrote("one"),
+            file: NOTES,
+            line: mine,
+        }),
+        kill: Kill::Ended,
+        left: vec![left],
+        checks: false,
+        undo: Undo::RestoresTo(edited),
+        ..Scenario::of(name)
+    }
+}
+
+// The user edits a file after an agent moved it: the Undo is refused, naming
+// it, and moves nothing back.
+fn moved_then_edited() -> Scenario {
+    let mut left = without(&with_notes(), NOTES, Some(MOVED));
+    left[2].1.push_str("mine\n");
+    Scenario {
+        start: with_notes(),
+        tasks: vec![Task::writes(
+            "one",
+            &[NOTES],
+            vec![Step::Move(NOTES, MOVED)],
+            End::Cut,
+        )],
+        edit: Some(Edit {
+            once: Event::Holding("one"),
+            file: MOVED,
+            line: "mine\n".to_string(),
+        }),
+        left: vec![left],
+        undo: Undo::Refused(MOVED),
+        ..Scenario::of("moved_then_edited")
+    }
+}
+
+// The server is killed at each point of a delete.
+fn deletes_cut_short() -> Vec<Scenario> {
+    let at = |name, sight| Scenario {
+        start: with_notes(),
+        tasks: vec![Task::writes(
+            "one",
+            &[NOTES],
+            vec![Step::Delete(NOTES)],
+            End::Cut,
+        )],
+        kill: Kill::Seen(sight),
+        left: vec![with_notes(), without(&with_notes(), NOTES, None)],
+        ..Scenario::of(name)
+    };
+    vec![
+        at("delete_kept", Sight::Kept),
+        at("delete_noted", Sight::Noted),
+        at("delete_made", Sight::Gone(NOTES)),
+    ]
+}
+
+// The server is killed at each point of a move into folders it makes.
+fn moves_cut_short() -> Vec<Scenario> {
+    let at = |name, sight| {
+        let mut made = with_notes();
+        made.push(("docs/new/".to_string(), String::new()));
+        Scenario {
+            start: with_notes(),
+            tasks: vec![Task::writes(
+                "one",
+                &[NOTES],
+                vec![Step::Move(NOTES, MOVED)],
+                End::Cut,
+            )],
+            kill: Kill::Seen(sight),
+            left: vec![
+                with_notes(),
+                made,
+                without(&with_notes(), NOTES, Some(MOVED)),
+            ],
+            ..Scenario::of(name)
+        }
+    };
+    vec![
+        at("move_kept", Sight::Kept),
+        at("move_noted", Sight::Noted),
+        at("move_made", Sight::Written(MOVED)),
+    ]
 }

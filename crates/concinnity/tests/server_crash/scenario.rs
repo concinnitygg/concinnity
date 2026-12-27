@@ -7,6 +7,19 @@ use serde_json::{Value, json};
 /// Files of the project, by their path in it: each one's text.
 pub(crate) type Files = Vec<(String, String)>;
 
+/// The text of a file in [`Files`] that holds [`PNG`]: the stage writes the
+/// picture for it, and reads the picture back as it.
+pub(crate) const PICTURE: &str = "(the picture)";
+
+/// A picture of one pixel, which a texture cooks from.
+pub(crate) const PNG: [u8; 70] = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xdf, 0xe0, 0xf0,
+    0x1f, 0x00, 0x07, 0x00, 0x02, 0xbf, 0x2b, 0xd7, 0xc7, 0xe2, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
 /// One prompt, and the server killed under it. `Scenario::of` is one with
 /// nothing in it, which the scenarios fill in.
 pub(crate) struct Scenario {
@@ -15,7 +28,7 @@ pub(crate) struct Scenario {
     pub(crate) start: Files,
     /// What the application is called, when the prompt asks for a new one.
     pub(crate) title: Option<&'static str>,
-    /// The small fix the coordinator sends to a worker, before any plan.
+    /// The change the coordinator sends to one worker, before any plan.
     pub(crate) fix: Option<Task>,
     pub(crate) tasks: Vec<Task>,
     /// The tasks of the plan made once one of the others failed.
@@ -37,6 +50,9 @@ pub(crate) struct Scenario {
     pub(crate) raced: Option<Raced>,
     /// Whether the prompt fails when it is not cut short.
     pub(crate) fails: bool,
+    /// Whether the server checks and cooks what the prompt wrote, as it does
+    /// for what an application builds from.
+    pub(crate) checks: bool,
     pub(crate) undo: Undo,
 }
 
@@ -73,6 +89,8 @@ pub(crate) enum Sight {
     Partial(&'static str),
     /// This file of the project, other than it was before the prompt.
     Written(&'static str),
+    /// This file of the project, gone.
+    Gone(&'static str),
 }
 
 /// One task of the prompt, as the planner plans it, and its agent's part.
@@ -101,6 +119,38 @@ pub(crate) enum Step {
     Edit(&'static str, String, String),
     /// Ask for the same, which is refused in words that hold the last.
     EditRefused(&'static str, String, String, &'static str),
+    /// Ask to read a file, which may not be shown as text, and take whatever
+    /// the answer is.
+    Glimpse(&'static str),
+    /// Read a file, and delete it.
+    Delete(&'static str),
+    /// Delete a file, with no read first.
+    Removes(&'static str),
+    /// Move a file to the second path, with no read first.
+    Moves(&'static str, &'static str),
+    /// Make a link at the first path to the file at the second, named from the
+    /// project's folder, ask to delete it and to move it, which are refused, and
+    /// take the link away. Where no link can be made, nothing is done.
+    LinkRefused(&'static str, &'static str),
+    /// Ask to delete a file, which is refused in words that hold the last.
+    DeleteRefused(&'static str, &'static str),
+    /// Read a file, and move it to the second path.
+    Move(&'static str, &'static str),
+    /// Ask to move a file, which is refused in words that hold the last.
+    MoveRefused(&'static str, &'static str, &'static str),
+    /// Make a link at the first path to the folder at the second, named from
+    /// the project's folder, ask to write a file through it, which is refused
+    /// in words that hold the last, and take the link away. Where no link can
+    /// be made, as on Windows without the right to make one, nothing is done.
+    RefusedThrough(&'static str, &'static str, &'static str),
+    /// Find the files that match a pattern: these, in order.
+    Finds(&'static str, Vec<&'static str>),
+    /// Search for a text: it is in these files alone.
+    Searches(&'static str, Vec<&'static str>),
+    /// Its instructions hold this.
+    Knows(&'static str),
+    /// Its instructions do not hold this.
+    Lacks(&'static str),
     /// Call the task done, and be told of a problem whose words hold this.
     Told(&'static str),
     /// Use this many tokens.
@@ -260,6 +310,7 @@ impl Scenario {
             left: Vec::new(),
             raced: None,
             fails: false,
+            checks: true,
             undo: Undo::Restores,
         }
     }

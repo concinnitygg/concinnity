@@ -467,40 +467,6 @@ fn mcp_outlives_a_session_that_does_not_open() {
     assert_ne!(replies[&4]["result"]["isError"], true, "{}", replies[&4]);
 }
 
-// A session a server opens is what an agent looks at and plays, so it reads the
-// applications' own files and the assets folder alone, as an agent does. The
-// open is refused as a file that does not validate is, before anything is drawn,
-// though all the file holds is valid.
-#[test]
-fn a_servers_session_reads_only_what_an_agent_sees() {
-    let project = Project::with_app(HELLO_APP);
-    let part = "[\"TextLabel\",{\"$id\":\"part\",\"content\":\"SECRET_MARK\"}]\n";
-    project.write("src/part.jsonl", part);
-    project.write("assets/.kept/part.jsonl", part);
-    for (file, path) in [
-        ("a.jsonl", "src/part.jsonl"),
-        ("b.jsonl", "assets/.kept/part.jsonl"),
-    ] {
-        project.write(
-            file,
-            &format!("{HELLO_APP}[\"Include\",{{\"path\":\"{path}\"}}]\n"),
-        );
-    }
-    let open = |file: &str| {
-        format!(
-            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"session-open","arguments":{{"file":"{file}"}}}}}}"#
-        )
-    };
-    for file in ["a.jsonl", "b.jsonl"] {
-        let replies = mcp(&project, &[], &[&open(file)]);
-        let result = &replies[&1]["result"];
-        assert_eq!(result["isError"], true, "{result}");
-        let text = result["content"][0]["text"].to_string();
-        assert!(text.contains("validation failed"), "{text}");
-        assert!(!text.contains("SECRET_MARK"), "{text}");
-    }
-}
-
 // Ends the server however its test returns.
 struct Server(std::process::Child);
 
@@ -879,8 +845,7 @@ fn app_with_rock(path: &str) -> String {
 }
 
 // No cook reads a file from outside the project, by a full path, `..` or a
-// link. A cook of an agent's work reads the applications' own files and the
-// assets folder alone, whatever an earlier cook of the same file left cached.
+// link.
 #[test]
 fn a_cook_reads_only_the_files_it_may() {
     let outside = tempfile::tempdir().expect("a folder outside");
@@ -895,17 +860,6 @@ fn a_cook_reads_only_the_files_it_may() {
     let project = Project::with_app(&app_with_rock("src/rock.obj"));
     project.write("src/rock.obj", &rock_obj(0.5));
     expect_ok(&project.cn(&["cook"]), "cn cook");
-    refused(&project, &["cook", "--seen"], "may be used here");
-    refused(
-        &project,
-        &["cook", "--seen", "-f", "app.jsonl"],
-        "may be used here",
-    );
-    expect_ok(&project.cn(&["cook"]), "cn cook again");
-
-    project.write("assets/rock.obj", &rock_obj(0.5));
-    project.write("app.jsonl", &app_with_rock("assets/rock.obj"));
-    expect_ok(&project.cn(&["cook", "--seen"]), "cn cook --seen");
 
     let full = outside.join("rock.obj");
     #[cfg_attr(not(unix), expect(unused_mut, reason = "the links are added on unix"))]
@@ -916,6 +870,7 @@ fn a_cook_reads_only_the_files_it_may() {
         let real = project.path().canonicalize().expect("real");
         let up = "../".repeat(real.components().count() - 1);
         ways.push(format!("{up}{}", ways[0].trim_start_matches('/')));
+        std::fs::create_dir_all(project.path().join("assets")).expect("the assets folder");
         std::os::unix::fs::symlink(&outside, project.path().join("assets/out")).expect("link");
         ways.push("assets/out/rock.obj".to_string());
     }

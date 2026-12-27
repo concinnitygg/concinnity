@@ -1,7 +1,9 @@
 //! The file tools the agents use, as their programs' own shells and file tools
 //! are off: read a file, find files by name, search them for text, and what an
-//! edit makes of one. Each stays within what an agent may see of the project;
-//! `writes` makes what they write.
+//! edit makes of one. Each stays within the project's folder; `writes` makes
+//! what they write. A find or a search passes by what is built or fetched, as a
+//! coding agent's does: a `.git` folder, a package folder, and a folder tagged
+//! as a cache, which a Cargo `target` is.
 
 use std::borrow::Cow;
 use std::fmt::Write as _;
@@ -9,8 +11,8 @@ use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use super::journal::{authored, hash_of};
-use super::scope::Scope;
+use super::journal::{PARTIAL, hash_file, hash_of};
+use super::scope::{Scope, same};
 use crate::api::transport::tools::picture_type;
 use crate::authoring::named;
 
@@ -33,8 +35,17 @@ const LARGEST: u64 = 4 * 1024 * 1024;
 // How much of a file is looked at first, to pass by one that is not text.
 const SNIFFED: u64 = 8 * 1024;
 
-// How deep a walk of the project goes.
+// How deep a walk of the project goes, and how many entries it looks at.
 const DEPTH: usize = 32;
+const ENTRIES: usize = 200_000;
+
+// The folders a walk passes by: a repository's history, and what a build or a
+// package manager writes.
+const PASSED: [&str; 4] = [".git", "node_modules", "target", ".concinnity"];
+
+// What a folder of regenerable output holds, by the Cache Directory Tagging
+// convention.
+const CACHE_TAG: &str = "CACHEDIR.TAG";
 
 /// The file `path` names, from the project's folder or in full: its full path,
 /// and its path as the project names it, both where it really is, through any
@@ -42,10 +53,46 @@ const DEPTH: usize = 32;
 ///
 /// # Errors
 ///
-/// When an agent of `scope` may not see it.
+/// When it is outside the project.
 pub(super) fn resolve(scope: &Scope, path: &str) -> Result<(PathBuf, String), String> {
     let named = scope.find(path)?;
     Ok((scope.layout().root().join(&named), named))
+}
+
+/// The text of the file `path` names in the project of `scope`, or none when it
+/// is outside the project, not there, too large or not text.
+pub(super) fn text(scope: &Scope, path: &str) -> Option<String> {
+    let (full, _) = resolve(scope, path).ok()?;
+    text_of(&full).ok()
+}
+
+/// Refuses the path an agent names `path` when its last part is a link: a
+/// delete or a move acts on a file, and a link is not one, though a write
+/// follows it.
+///
+/// # Errors
+///
+/// That it is a link.
+pub(super) fn not_a_link(scope: &Scope, path: &str) -> Result<(), String> {
+    let full = scope.layout().root().join(path);
+    match full.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_symlink() => Err(format!(
+            "{path} is a link, and only a file is deleted or moved; change the file it leads to \
+             by its own path"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The file `path` names in the project of `scope`, as the project names it,
+/// and the hash of all it holds, read in parts however large it is: or none
+/// when it is outside the project or not a file there.
+pub(super) fn glimpse(scope: &Scope, path: &str) -> Option<(String, String)> {
+    let (full, named) = resolve(scope, path).ok()?;
+    if !full.is_file() {
+        return None;
+    }
+    Some((named, hash_file(&full).ok()?))
 }
 
 /// The picture at `path` in the project of `scope`, or none when that file is
@@ -123,7 +170,7 @@ pub(super) fn read(
     })
 }
 
-/// The files an agent of `scope` may see whose path matches `pattern`: `*` and
+/// The files of the project of `scope` whose path matches `pattern`: `*` and
 /// `?` within a name, `**` across folders, and a pattern with no `/` matched
 /// against the file's own name in any folder.
 pub(super) fn find(scope: &Scope, pattern: &str) -> Vec<String> {
@@ -138,7 +185,7 @@ pub(super) fn find(scope: &Scope, pattern: &str) -> Vec<String> {
     found
 }
 
-/// Each line of the files an agent of `scope` may see that holds `text`, as
+/// Each line of the files of the project of `scope` that holds `text`, as
 /// `path:line: line`: in the files `glob` matches, or in every file. Case is
 /// ignored unless `text` has a capital.
 pub(super) fn search(scope: &Scope, text: &str, glob: Option<&str>) -> Vec<String> {
@@ -247,40 +294,51 @@ fn not_text() -> io::Error {
     io::Error::other("not a text file")
 }
 
-// Hand each file an agent of `scope` may see to `each`, by its path in the
-// project and in full, until it answers false: the applications' own, then those
-// of the assets folder.
+// Hand each file of the project of `scope` to `each`, by its path in the
+// project and in full, until it answers false.
 fn each_file(scope: &Scope, each: &mut dyn FnMut(&str, &Path) -> bool) {
-    let layout = scope.layout();
-    if scope
-        .top_files()
-        .iter()
-        .all(|(named, full)| each(named, full))
-    {
-        walk(layout.root(), &layout.assets_dir(), 0, each);
-    }
+    let root = scope.layout().root();
+    let mut left = ENTRIES;
+    walk(root, root, 0, &mut left, each);
 }
 
 // Hand each file under `dir` to `each`, as the project at `root` names it and
-// in full, passing hidden entries, what the tools write and links by, until it
-// answers false.
-fn walk(root: &Path, dir: &Path, depth: usize, each: &mut dyn FnMut(&str, &Path) -> bool) -> bool {
-    if depth > DEPTH {
+// in full, in name order, passing links and the folders a walk passes by, until
+// it answers false or `left` entries have been looked at.
+fn walk(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    left: &mut usize,
+    each: &mut dyn FnMut(&str, &Path) -> bool,
+) -> bool {
+    if depth > DEPTH || dir.join(CACHE_TAG).exists() {
         return true;
     }
-    let Ok(entries) = authored(dir) else {
+    let Ok(entries) = fs::read_dir(dir) else {
         return true;
     };
+    let mut entries: Vec<fs::DirEntry> = entries.flatten().collect();
+    entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
+        if *left == 0 {
+            return false;
+        }
+        *left -= 1;
         let Ok(kind) = entry.file_type() else {
             continue;
         };
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
         let path = entry.path();
         if kind.is_dir() {
-            if !walk(root, &path, depth + 1, each) {
+            if PASSED.iter().any(|passed| same(&name, passed)) {
+                continue;
+            }
+            if !walk(root, &path, depth + 1, left, each) {
                 return false;
             }
-        } else if kind.is_file() && !each(&named(root, &path), &path) {
+        } else if kind.is_file() && !name.ends_with(PARTIAL) && !each(&named(root, &path), &path) {
             return false;
         }
     }
@@ -377,20 +435,12 @@ mod tests {
             None,
         )
         .unwrap_err();
-        assert!(
-            refused.contains("not one of the project's own"),
-            "{refused}"
-        );
+        assert!(refused.contains("outside the project"), "{refused}");
         let refused = resolve(&scope(tree.path()), "assets/areas/away/new.jsonl").unwrap_err();
-        assert!(
-            refused.contains("not one of the project's own"),
-            "{refused}"
-        );
-        let refused = resolve(&scope(tree.path()), "assets/areas/git/config").unwrap_err();
-        assert!(
-            refused.contains("not one of the project's own"),
-            "{refused}"
-        );
+        assert!(refused.contains("outside the project"), "{refused}");
+        // The history is read where it really is.
+        let (_, named) = resolve(&scope(tree.path()), "assets/areas/git/config").unwrap();
+        assert_eq!(named, ".git/config");
         let (full, named) = resolve(&scope(tree.path()), "assets/areas/here/market.jsonl").unwrap();
         assert_eq!(named, "assets/areas/market/market.jsonl");
         assert_eq!(full, tree.path().canonicalize().unwrap().join(&named));
@@ -459,9 +509,20 @@ mod tests {
     }
 
     #[test]
-    fn a_find_matches_names_and_folders_and_skips_hidden_ones() {
+    fn a_find_matches_names_and_folders_and_passes_by_builds_and_history() {
         let tree = tree();
+        tree.write(".env", "KEY=1\n");
+        tree.write("src/.hidden/lib.rs", "");
+        tree.write("target/debug/out.jsonl", "");
+        tree.write("web/node_modules/pkg/index.jsonl", "");
+        tree.write(
+            "build/CACHEDIR.TAG",
+            "Signature: 8a477f597d28d172789f06886806bc55\n",
+        );
+        tree.write("build/cache.jsonl", "");
         let root = &scope(tree.path());
+        assert_eq!(find(root, ".env"), [".env"]);
+        assert_eq!(find(root, "**/*.rs"), ["src/.hidden/lib.rs"]);
         assert_eq!(
             find(root, "*.jsonl"),
             ["app.jsonl", "assets/areas/market/market.jsonl"]
@@ -474,7 +535,8 @@ mod tests {
             find(root, "**/m?rket.jsonl"),
             ["assets/areas/market/market.jsonl"]
         );
-        assert!(find(root, "config").is_empty(), "hidden");
+        assert!(find(root, "config").is_empty(), "the history");
+        assert_eq!(search(root, "KEY", None).len(), 1);
         assert!(find(root, "assets/areas/*.jsonl").is_empty());
         assert_eq!(find(root, "**/**/areas/**/**/*.jsonl").len(), 1);
         let many = format!("{}x", "**/".repeat(200));
