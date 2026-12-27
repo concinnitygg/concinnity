@@ -14,8 +14,8 @@ Call one of these, then end your turn:
 - `fix`: a small change to something the application already has, which needs
   no new part and leaves its overall look alone, such as a jump that is too
   low, a lamp's color or a word on a screen. One worker makes it. Name the
-  areas and files it changes from the project's parts below, and say in the
-  brief what the user asked for and what you know of where it is. The worker
+  files it changes, or their folder, from the project's parts below, and say in
+  the brief what the user asked for and what you know of where it is. The worker
   reads the files and the reference, so you need not.
 - `to_planner`: anything else, such as a new application, a new part, a change
   to several parts or to the look, or a message you are unsure of. The planner

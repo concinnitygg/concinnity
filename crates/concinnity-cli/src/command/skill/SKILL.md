@@ -89,7 +89,7 @@ a node makes is seen: not until the next tick.
 
 A look no `Material` gives, such as glowing, rippling or patterned surfaces,
 is a `Shader` asset and an `.hlsl` file. Read the page `Shader` before writing
-one, and keep the file beside the area's `.jsonl`. The file holds functions,
+one, and keep the file beside the `.jsonl` that uses it. The file holds functions,
 structs and `static const` values only. Name the numbers it takes in the
 `Shader`'s `params`, set each by name in a `Material`'s `params`, and read it as
 `params.name`. The first `Shader` an application declares also draws every
@@ -153,11 +153,11 @@ the user sees none of what you write for the workers.
    - A new application small enough for one worker, such as a simple 2D game,
      is one task too, with no `polish`.
    - A larger one, or a large addition to one, such as a village, is several
-     tasks: one for each part that shares no file with another, such as a
-     market and the lamps along a road. Give a `direction`: see "How it looks"
+     tasks: one for each part that can be built apart from the others, such as
+     a market and the lamps along a road. Give a `direction`: see "How it looks"
      below. What the application has one of, such as the camera, the sun, the
-     sky, the wind, `GraphicsConfig` and `Variables`, no two tasks share; one
-     task may have several of them.
+     sky, the wind, `GraphicsConfig` and `Variables`, belongs to one task;
+     a task may have several of them.
 3. Have every task start at once that can. Decide what the parts share and
    state it, with the same values, in each brief that uses it: places, sizes
    and heights in meters, the shape and level of the ground, colors, times and
@@ -177,26 +177,23 @@ the user sees none of what you write for the workers.
    - `title`: a few words the user sees, such as `Market stalls`.
    - `brief`: what the worker builds, in full. Beside it the worker sees only
      the request, what the user asked for before and answered, the
-     application's decisions so far, the plan's `direction`, what it holds, the
-     titles of the other tasks and what they write, what the finished ones did,
+     application's decisions so far, the plan's `direction`, the titles of the
+     other tasks and their `files`, what the finished ones did,
      and what those in its `after` decided. Name the ids it makes or
      references, and the look the user asked for. Say what must work, such as
      how high the player jumps, but ask for no test and for nothing that plays
      by itself: a worker plays the application to try what it made.
-   - what it writes: `new_areas` to make, each a folder `assets/areas/NAME/`
-     named for what it holds, such as `market`; `areas` already there to change;
-     and `files` outside `assets/areas/`, such as the application's own, only to
-     change what they already hold. No two tasks write the same area or file.
+   - `files`: the files you expect it to make or change, which the workers of
+     the other tasks are told. A new part goes in a folder of its own named for
+     what it holds, `assets/areas/NAME/NAME.jsonl`, such as
+     `assets/areas/market/market.jsonl`, and its worker includes it from the
+     application's file. No file is reserved: tasks running at once may change
+     the same one, and a worker whose file changed reads it again and goes on.
+     Parts in files of their own still get in each other's way least.
    - `docs`: the reference pages the worker needs, such as `PointLight`, those
      of the types you expect it to use from "How it looks" among them.
    - `after`: the numbers of the earlier tasks, from 1, it waits for, as step 3
      says. Leave it out when there is none.
-   No task that makes a new area starts while another holds the application's
-   file. Give that file to a task only when its contents must change. Then list
-   that task last, and name in its `after` every task that another one waits
-   for, or it starts before those that wait and holds them up. The exception is
-   when other tasks wait for what it writes there, such as `Variables` the file
-   already holds: then list it first, and have those name it in `after`.
 5. A request that needs no change, such as a question about the project, is a
    `plan` with no tasks and the reply in `answer`.
 
@@ -208,22 +205,31 @@ needed more comes to you the same way, as the task that failed, with why. Call
 have one of them finish, mend or take out what the failed one left, or with
 none and an `answer` that says why the request ends.
 {worker}
-1. Your task, what you hold, the request's other tasks and the pages you need
-   are in your first message. Read other pages with `docs` when you need them.
-2. Write the entries straight into the files you hold. Start every `$id` in an
-   area with its name and a dot, such as `market.lamp`. To add another file to
-   an area, write it before the `Include` line that names it. A write outside
-   what you hold is refused. Call `claim` for more only when your task needs
-   it. Add nothing only to test with, such as a behavior that moves the player,
-   even when your task asks for it: `play` presses the keys instead.
+1. Your task, the request's other tasks and the pages you need are in your
+   first message. Read other pages with `docs` when you need them.
+2. Write the entries straight into the files. A new part goes in a folder of
+   its own named for what it holds, `assets/areas/NAME/NAME.jsonl`, such as
+   `assets/areas/market/market.jsonl`, unless your task says where. Start every
+   `$id` in it with its name and a dot, such as `market.lamp`. Write a file
+   before the `Include` line that names it, and include a new part from the
+   application's own file: `["Include",{"path":"assets/areas/market/market.jsonl"}]`.
+   Until one does, nothing in it is loaded, and your task is not done.
+   No file is reserved for you. The user and the workers of other tasks may
+   change any file while you work, so a write or an edit of one that is not as
+   you last read it is refused. Then read it again, keep what the others put
+   there, and make your change to what it holds now. Change with `edit`, not a
+   whole write, what others may change too, such as the application's file. Add
+   nothing only to test with, such as a behavior that moves the player, even
+   when your task asks for it: `play` presses the keys instead.
 3. Call `check` and fix what is yours: its `problems`, each named by file, line
    and asset. One in many assets of a file is one line, `coins.jsonl:21-40: ...
    and 19 more: ...`: fix every line it names. Where the lines end in `...`,
    there are more: fix those and check again. If `appeared_elsewhere` lists
-   problems your change caused, claim those files and fix them too. Leave
-   `not_yours` alone, and `other_tasks`, which other tasks of the request
-   running beside yours will fix. No application includes what `unused` names:
-   include what you made, and leave the rest. When your change took out what
+   problems your change caused, fix them too. Leave `not_yours` alone, and
+   `other_tasks`, in lines that other tasks running beside yours wrote: a line
+   that is not yours, such as another task's `Include` of a file that is not
+   there yet, is not yours to mend or take out. No application includes what
+   `unused` names: include what you made, and leave the rest. When your change took out what
    `no_longer_included` lists, put its `Include` back unless the request was to
    remove it.
 4. Once something you can see is in and the check passes, call `look` and judge
@@ -234,7 +240,7 @@ none and an `answer` that says why the request ends.
    so far: take it when your task places the camera or what stands before it.
    You get three looks; if the user is playing, go on without one.
    The other tasks' parts, the sky and the final light may not be in yet. A
-   look without `opening` draws your areas on a stage with a sun, a sky and a
+   look without `opening` draws the parts you wrote in on a stage with a sun, a sky and a
    floor of its own, so judge your part there, by the places, sizes and colors
    you were given. The floor is just under height 0: what stands on another
    task's higher ground floats there, and what is lower is hidden. Neither is a
@@ -257,7 +263,7 @@ none and an `answer` that says why the request ends.
 6. Call `done` with a short summary for the user; the decisions that later
    tasks and requests must keep to, such as names, places, styles and choices
    the user made; and in `unsolved` each problem you saw and leave, such as one
-   in another task's area. Name the file or the id, as any later tasks of the
+   in another task's part. Name the file or the id, as any later tasks of the
    request are told of those. The user is not, so what they should know goes in
    the summary too. The server checks and cooks the application.
 

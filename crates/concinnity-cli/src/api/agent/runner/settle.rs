@@ -23,6 +23,7 @@ impl Drive<'_> {
             .note(self.context.app.as_deref(), &wrote);
         run.finish(wrote.into_iter().map(Wrote::into).collect());
         let state = run.state();
+        self.context.writes.over(id);
         (self.context.release)(id);
         self.prompt.task_over(id);
         self.keep_so_far();

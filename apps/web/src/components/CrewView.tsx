@@ -5,7 +5,6 @@
 
 import { useState } from "react";
 import {
-  claimText,
   isLive,
   shownState,
   stateLabel,
@@ -114,9 +113,9 @@ function LeadCard({ task, title, doing, did }: { task: TaskView; title: string; 
   );
 }
 
-// One agent at work: what it does now and just did, where, and what it has
-// used. It opens to its earlier steps, what it said and the files it changed.
-// A small fix handed to the planner reads as passed on, not as failed.
+// One agent at work: what it does now and just did, and what it has used. It
+// opens to its earlier steps, what it said and the files it changed. A small
+// fix handed to the planner reads as passed on, not as failed.
 function AgentCard({ task }: { task: TaskView }) {
   const [open, setOpen] = useState(false);
   const state = shownState(task);
@@ -131,7 +130,6 @@ function AgentCard({ task }: { task: TaskView }) {
       </p>
       {open ? <TaskMore task={task} brief /> : <p className="agent-prev">{task.steps.at(-2)}</p>}
       <p className="agent-meta">
-        <span className="agent-where">{claimText(task.claim)}</span>
         <span>{tallyText(task)}</span>
       </p>
     </article>

@@ -1,40 +1,24 @@
-//! Areas: the parts of a project's world a task writes, each a folder under
-//! `areas/` in the project's assets folder, whose index file the application
-//! includes. A file is named from the project's folder, as an `Include` names
-//! it. An area is named for
-//! what it holds, outlives the task that made it, and every `$id` its files
-//! declare starts with its name and a dot, so no two areas declare one id.
+//! Areas: the parts of a project's world, each a folder under `areas/` in the
+//! project's assets folder, whose index file the application includes. A file is
+//! named from the project's folder, as an `Include` names it. An area is named
+//! for what it holds, and every `$id` its files declare starts with its name and
+//! a dot, so no two areas declare one id. The applications the server starts are
+//! here too.
 
-use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use concinnity_cook::Diagnostic;
 use concinnity_cook::authoring::world::{entry_id, entry_type_name, parse_world_lines};
-use concinnity_cook::build_only::include::file_root;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 use super::scope::FOLDS_CASE;
 use super::writes::Writes;
-use crate::authoring::{named, slashed};
+use crate::authoring::named;
 use crate::command::{App, app_at, app_config_line, apps_under, first_app, free_names};
 use crate::project::{Layout, archive_dir};
 
 // The folder, at the top of the assets folder, that holds a project's areas.
 const AREAS: &str = "areas";
-
-// The longest name an area takes.
-const NAME_CHARS: usize = 32;
-
-/// Whether `name` can name an area: lowercase letters, digits and dashes, at
-/// most 32, starting with a letter.
-pub(super) fn valid_name(name: &str) -> bool {
-    name.len() <= NAME_CHARS
-        && name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
 
 /// The folder that holds the areas of the project at `at`, as it names it.
 pub(super) fn areas_in(at: &Layout) -> String {
@@ -44,11 +28,6 @@ pub(super) fn areas_in(at: &Layout) -> String {
 /// The folder of area `name` in the project at `at`, as it names it.
 pub(super) fn folder_of(at: &Layout, name: &str) -> String {
     format!("{}/{AREAS}/{name}", at.assets())
-}
-
-/// The name of the area whose folder is `folder`.
-pub(super) fn name_of(folder: &str) -> &str {
-    folder.rsplit('/').next().unwrap_or(folder)
 }
 
 /// The area the file at `path` in the project at `at` is in, by its name. On a
@@ -66,10 +45,10 @@ pub(in crate::api) fn area_of(at: &Layout, path: &str) -> Option<String> {
     })
 }
 
-/// What follows `areas/` in the path of the file at `path` in the project at
-/// `at`, when it is in that folder, which on a system whose file names ignore
-/// case is `Areas/` too.
-pub(super) fn in_areas<'a>(at: &Layout, path: &'a str) -> Option<&'a str> {
+// What follows `areas/` in the path of the file at `path` in the project at
+// `at`, when it is in that folder, which on a system whose file names ignore
+// case is `Areas/` too.
+fn in_areas<'a>(at: &Layout, path: &'a str) -> Option<&'a str> {
     let (top, rest) = at.in_assets(path)?.split_once('/')?;
     let named = if FOLDS_CASE {
         top.eq_ignore_ascii_case(AREAS)
@@ -95,15 +74,7 @@ pub(super) fn exists(at: &Layout, name: &str) -> bool {
     at.root().join(index_of(at, name)).is_file()
 }
 
-/// Whether area `name` can be made in the project at `at`: nothing is in its
-/// folder.
-pub(super) fn is_free(at: &Layout, name: &str) -> bool {
-    std::fs::read_dir(at.root().join(folder_of(at, name)))
-        .map_or(true, |mut dir| dir.next().is_none())
-}
-
-/// The application of the project at `root` that new areas join, by
-/// [`app_of`].
+/// The application of the project at `root` a prompt is about, by [`app_of`].
 ///
 /// # Errors
 ///
@@ -113,36 +84,14 @@ pub(super) fn application(root: &Path, chosen: Option<&str>) -> Result<App, Stri
         .ok_or_else(|| "the project has no application (no file declares an AppConfig)".to_string())
 }
 
-/// The file of the application new areas join in the project at `root`, by
-/// [`app_of`]. A project with none yet is a new one, whose application will be
-/// the one [`start`] makes.
-///
-/// # Errors
-///
-/// When [`app_of`] finds no application, or the new one can have no name.
-pub(super) fn app_file(root: &Path, chosen: Option<&str>) -> Result<PathBuf, String> {
-    match app_of(root, chosen)? {
-        Some(app) => Ok(app.path),
-        None => first_app(root)
-            .map(|(path, _)| path)
-            .map_err(|e| e.to_string()),
-    }
-}
-
 /// Whether the project at `root` has an application, so it is not a new one.
 pub(super) fn has_app(root: &Path) -> bool {
     !apps_under(root).is_empty()
 }
 
-/// The application new areas join in the project at `root`: the one in the
-/// file `chosen` directly in it, which the prompt is about, else the only
-/// one, or none in a new project.
-///
-/// # Errors
-///
-/// When `chosen` is no application's file, or none is chosen and the project
-/// has several applications.
-pub(super) fn app_of(root: &Path, chosen: Option<&str>) -> Result<Option<App>, String> {
+// The application of the project at `root` in the file `chosen` directly in it,
+// which the prompt is about, else the only one, or none in a new project.
+fn app_of(root: &Path, chosen: Option<&str>) -> Result<Option<App>, String> {
     if let Some(file) = chosen {
         return app_at(root, file)
             .map(Some)
@@ -157,7 +106,7 @@ pub(super) fn app_of(root: &Path, chosen: Option<&str>) -> Result<Option<App>, S
                 .map(|app| format!("{} ({})", app.name, named(root, &app.path)))
                 .collect();
             Err(format!(
-                "the project has several applications, so a new area cannot pick one: {}",
+                "the project has several applications, and the request names none: {}",
                 names.join(", ")
             ))
         }
@@ -170,7 +119,7 @@ pub(super) fn app_of(root: &Path, chosen: Option<&str>) -> Result<Option<App>, S
 /// # Errors
 ///
 /// When it can have no name or its file cannot be made.
-pub(super) fn start(root: &Path, writes: &mut Writes, task: &str) -> Result<NewApp, String> {
+pub(super) fn start(root: &Path, writes: &Writes, task: &str) -> Result<NewApp, String> {
     let (_, name) = first_app(root).map_err(|e| e.to_string())?;
     let new = NewApp::of(&name.file, &name.title);
     writes
@@ -230,7 +179,7 @@ pub(super) fn start_new(
     root: &Path,
     title: &str,
     held: &[String],
-    writes: &mut Writes,
+    writes: &Writes,
     task: &str,
 ) -> Result<NewApp, String> {
     for name in free_names(title, root, &archive_dir(root), held) {
@@ -247,127 +196,6 @@ pub(super) fn start_new(
 
 fn not_started(e: &std::io::Error) -> String {
     format!("the new application could not be started: {e}")
-}
-
-/// Check that areas `names` can be made in the project at `at` and joined to the
-/// application's file `app`, there or about to be.
-///
-/// # Errors
-///
-/// When `app` cannot be written or reads its includes from a folder `areas/` is
-/// not in, or the way to `app` or to an area's index passes through a link,
-/// which nothing is written through.
-pub(super) fn may_join(at: &Layout, app: &Path, names: &[String]) -> Result<(), String> {
-    let root = at.root();
-    unlinked(root, app)?;
-    for name in names {
-        unlinked(root, &root.join(index_of(at, name)))?;
-    }
-    includes(at, app, names)?;
-    match File::options().append(true).open(app) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            Err(format!("{} cannot be written: {e}", named(root, app)))
-        }
-        _ => Ok(()),
-    }
-}
-
-/// Make the areas `names` in the project at `at`, which [`may_join`] let, and
-/// join each to `app`, for `task`: write each one's empty index file, then the
-/// `Include` lines that name them, so no `Include` ever names a missing file.
-/// Returns the files written, as the project names them.
-///
-/// # Errors
-///
-/// When a file cannot be written. What was made before it stays.
-pub(super) fn create(
-    at: &Layout,
-    app: &Path,
-    names: &[String],
-    writes: &mut Writes,
-    task: &str,
-) -> Result<Vec<String>, String> {
-    if names.is_empty() {
-        return Ok(Vec::new());
-    }
-    let lines = includes(at, app, names)?;
-    let mut written = Vec::new();
-    for name in names {
-        let index = index_of(at, name);
-        writes
-            .make(task, &index, "")
-            .map_err(|e| format!("{index} could not be written: {e}"))?;
-        written.push(index);
-    }
-    let app = named(at.root(), app);
-    let joined = writes.rewrite(task, &app, |mut text| {
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        for line in &lines {
-            text.push_str(line);
-            text.push('\n');
-        }
-        text
-    });
-    joined.map_err(|e| format!("the application's file could not be written: {e}"))?;
-    written.push(app);
-    Ok(written)
-}
-
-// Refuses `path` in the project at `root` when it, or a folder on the way to
-// it, is a link, naming the first that is. Parts not there yet are no links.
-fn unlinked(root: &Path, path: &Path) -> Result<(), String> {
-    let Ok(inside) = path.strip_prefix(root) else {
-        return Err(format!("{} is outside the project", path.display()));
-    };
-    let mut at = root.to_path_buf();
-    for part in inside.components() {
-        at.push(part);
-        let name = named(root, &at);
-        let meta = match std::fs::symlink_metadata(&at) {
-            Ok(meta) => meta,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(format!("{name} could not be read: {e}")),
-        };
-        if meta.file_type().is_symlink() {
-            return Err(format!(
-                "{name} is a link; replace it with what it links to, to let agents add areas"
-            ));
-        }
-    }
-    Ok(())
-}
-
-// The paths the application's file `app` in the project at `at` includes
-// areas `names` by, one each.
-fn included(at: &Layout, app: &Path, names: &[String]) -> Result<Vec<String>, String> {
-    let root = at.root();
-    let app_root = file_root(Some(app), Some(root), Some(root)).unwrap_or_else(|| root.into());
-    names
-        .iter()
-        .map(|name| {
-            let index = root.join(index_of(at, name));
-            let from_app = index.strip_prefix(&app_root).map_err(|_| {
-                format!(
-                    "the application reads its includes from {}, which {}/ is not in",
-                    app_root.display(),
-                    areas_in(at)
-                )
-            })?;
-            Ok(slashed(from_app))
-        })
-        .collect()
-}
-
-// The lines that include areas `names` from the application's file `app` in
-// the project at `at`, one each.
-fn includes(at: &Layout, app: &Path, names: &[String]) -> Result<Vec<String>, String> {
-    let paths = included(at, app, names)?;
-    Ok(paths
-        .iter()
-        .map(|path| json!(["Include", { "path": path }]).to_string())
-        .collect())
 }
 
 /// Each `$id` declared in the project at `at`'s area files that does not
@@ -416,97 +244,6 @@ mod tests {
 
     const APP: &str = "[\"AppConfig\",{\"name\":\"arena\"}]";
 
-    // Make areas `names` in the project in `tree` and join them to `app`.
-    fn joined(tree: &TempTree, app: &Path, names: &[String]) -> Result<Vec<String>, String> {
-        let at = layout(tree.path());
-        may_join(&at, app, names)?;
-        create(&at, app, names, &mut writes(tree.path()), "1")
-    }
-
-    // `path` in `tree` where the project really is, as an application is found.
-    fn real(tree: &TempTree, path: &str) -> PathBuf {
-        tree.path().canonicalize().unwrap().join(path)
-    }
-
-    #[test]
-    fn a_read_only_app_file_is_left_as_it_is() {
-        let tree = TempTree::new();
-        tree.write("app.jsonl", APP);
-        let app = real(&tree, "app.jsonl");
-        let writable = std::fs::metadata(&app).unwrap().permissions();
-        let mut permissions = writable.clone();
-        permissions.set_readonly(true);
-        std::fs::set_permissions(&app, permissions).unwrap();
-        let refused = joined(&tree, &app, &["market".to_string()]).unwrap_err();
-        assert!(
-            refused.starts_with("app.jsonl cannot be written"),
-            "{refused}"
-        );
-        assert_eq!(std::fs::read_to_string(&app).unwrap(), APP);
-        assert!(!tree.join("assets/areas").exists(), "no area is made");
-        // So the tree can go on every system.
-        std::fs::set_permissions(&app, writable).unwrap();
-    }
-
-    // Nothing is written where a link leads, which may be outside the project.
-    #[cfg(unix)]
-    #[test]
-    fn no_area_is_added_through_a_link() {
-        use std::os::unix::fs::symlink;
-        let refused = |link: &str, to: &str, app: &str| {
-            let tree = TempTree::new();
-            tree.write("real/app.jsonl", APP);
-            tree.write("real/assets/areas/market/.keep", "");
-            if let Some((parent, _)) = link.rsplit_once('/') {
-                std::fs::create_dir_all(tree.join(parent)).unwrap();
-            }
-            symlink(to, tree.join(link)).unwrap();
-            let app = real(&tree, app);
-            let refused = joined(&tree, &app, &["market".to_string()]).unwrap_err();
-            assert_eq!(
-                std::fs::read_to_string(tree.join("real/app.jsonl")).unwrap(),
-                APP
-            );
-            assert!(!tree.join("real/assets/areas/market/market.jsonl").exists());
-            refused
-        };
-        let file = refused("app.jsonl", "real/app.jsonl", "app.jsonl");
-        assert!(
-            file.starts_with("app.jsonl is a link; replace it with what"),
-            "{file}"
-        );
-        let folder = refused("game", "real", "game/app.jsonl");
-        assert!(folder.starts_with("game is a link"), "{folder}");
-        let dangling = refused("gone", "nowhere", "gone/app.jsonl");
-        assert!(dangling.starts_with("gone is a link"), "{dangling}");
-        let areas = refused("assets/areas", "../real/assets/areas", "real/app.jsonl");
-        assert!(areas.starts_with("assets/areas is a link"), "{areas}");
-        let area = refused(
-            "assets/areas/market",
-            "../../real/assets/areas/market",
-            "real/app.jsonl",
-        );
-        assert!(area.starts_with("assets/areas/market is a link"), "{area}");
-    }
-
-    #[test]
-    fn an_area_is_named_in_lowercase_words() {
-        for name in ["market", "lamps-2", "a"] {
-            assert!(valid_name(name), "{name}");
-        }
-        for name in [
-            "",
-            "Market",
-            "2lamps",
-            "lamp.s",
-            "lamp/s",
-            "lamp_s",
-            &"a".repeat(33),
-        ] {
-            assert!(!valid_name(name), "{name}");
-        }
-    }
-
     #[test]
     fn a_file_is_in_the_area_its_folder_names() {
         let tree = TempTree::new();
@@ -528,33 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_area_writes_its_file_before_the_include_that_names_it() {
-        let tree = TempTree::new();
-        tree.write("app.jsonl", APP);
-        let names = ["market".to_string(), "lamps".to_string()];
-        let written = joined(&tree, &real(&tree, "app.jsonl"), &names).unwrap();
-        assert_eq!(
-            written,
-            [
-                "assets/areas/market/market.jsonl",
-                "assets/areas/lamps/lamps.jsonl",
-                "app.jsonl"
-            ]
-        );
-        assert!(exists(&layout(tree.path()), "market") && !is_free(&layout(tree.path()), "market"));
-        let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
-        assert_eq!(
-            app,
-            format!(
-                "{APP}\n{}\n{}\n",
-                r#"["Include",{"path":"assets/areas/market/market.jsonl"}]"#,
-                r#"["Include",{"path":"assets/areas/lamps/lamps.jsonl"}]"#
-            )
-        );
-    }
-
-    #[test]
-    fn new_areas_join_the_one_application() {
+    fn a_prompt_that_names_no_application_is_about_the_only_one() {
         let tree = TempTree::new();
         assert!(
             application(tree.path(), None)
@@ -577,7 +288,7 @@ mod tests {
     // Start one called `title` in the project at `project`.
     fn started(project: &Path, title: &str, held: &[&str]) -> NewApp {
         let held: Vec<String> = held.iter().map(|file| (*file).to_string()).collect();
-        start_new(project, title, &held, &mut writes(project), "1").unwrap()
+        start_new(project, title, &held, &writes(project), "1").unwrap()
     }
 
     #[test]
@@ -587,9 +298,9 @@ mod tests {
         tree.write("garden/garden.jsonl", light);
         let root = tree.join("garden");
         // The file there is no application, and is left as it is.
-        let app = app_file(&root, None).unwrap();
-        assert!(!has_app(&root) && app == root.join("garden-2.jsonl"));
-        let started = start(&root, &mut writes(&root), "1").unwrap();
+        let app = root.join("garden-2.jsonl");
+        assert!(!has_app(&root) && !app.exists());
+        let started = start(&root, &writes(&root), "1").unwrap();
         assert_eq!(app_at(&root, "garden-2.jsonl").unwrap().name, "garden");
         started.take_away(&root).unwrap();
         assert!(!app.exists());

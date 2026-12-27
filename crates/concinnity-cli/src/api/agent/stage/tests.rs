@@ -25,22 +25,17 @@ fn stage_of(tree: &TempTree) -> PathBuf {
     previews_of(tree.path()).join("market.jsonl")
 }
 
-fn holding(areas: &[&str], files: &[&str]) -> Claim {
-    let set = |names: &[&str]| -> BTreeSet<String> { names.iter().map(|n| (*n).into()).collect() };
-    Claim {
-        areas: areas
-            .iter()
-            .map(|name| format!("assets/areas/{name}"))
-            .collect(),
-        files: set(files),
-    }
+// What a task wrote: the index file of each of `areas`, and `files`.
+fn wrote(areas: &[&str], files: &[&str]) -> BTreeSet<String> {
+    let indexes = areas.iter().map(|a| format!("assets/areas/{a}/{a}.jsonl"));
+    indexes.chain(files.iter().map(|f| (*f).into())).collect()
 }
 
 fn market(tree: &TempTree) -> Stage {
     prepare(
         &Layout::of(tree.path()).unwrap(),
         None,
-        &holding(&["market"], &[]),
+        &wrote(&["market"], &[]),
         false,
     )
     .unwrap()
@@ -187,13 +182,13 @@ fn an_area_two_applications_include_is_staged_in_the_one_the_prompt_is_about() {
         ]
         .join("\n"),
     );
-    let claim = holding(&["market"], &[]);
+    let files = wrote(&["market"], &[]);
     market(&tree);
     assert_eq!(copied(&tree), ["brick"]);
     prepare(
         &Layout::of(tree.path()).unwrap(),
         Some("bench.jsonl"),
-        &claim,
+        &files,
         false,
     )
     .unwrap();
@@ -201,7 +196,7 @@ fn an_area_two_applications_include_is_staged_in_the_one_the_prompt_is_about() {
     prepare(
         &Layout::of(tree.path()).unwrap(),
         Some("app.jsonl"),
-        &claim,
+        &files,
         false,
     )
     .unwrap();
@@ -218,8 +213,8 @@ fn a_task_with_only_loose_files_is_shown_in_the_application() {
         &[],
     );
     tree.write("assets/lamps.jsonl", r#"["PointLight",{}]"#);
-    let claim = holding(&[], &["assets/lamps.jsonl"]);
-    let stage = prepare(&Layout::of(tree.path()).unwrap(), None, &claim, false).unwrap();
+    let files = wrote(&[], &["assets/lamps.jsonl"]);
+    let stage = prepare(&Layout::of(tree.path()).unwrap(), None, &files, false).unwrap();
     assert_eq!(
         stage,
         Stage {
@@ -234,12 +229,12 @@ fn a_task_with_only_loose_files_is_shown_in_the_application() {
         "bench.jsonl",
         "[\"AppConfig\",{\"name\":\"bench\"}]\n[\"Include\",{\"path\":\"assets/lamps.jsonl\"}]\n",
     );
-    let refused = prepare(&Layout::of(tree.path()).unwrap(), None, &claim, false).unwrap_err();
+    let refused = prepare(&Layout::of(tree.path()).unwrap(), None, &files, false).unwrap_err();
     assert!(refused.contains("several applications"), "{refused}");
     let stage = prepare(
         &Layout::of(tree.path()).unwrap(),
         Some("bench.jsonl"),
-        &claim,
+        &files,
         false,
     )
     .unwrap();
@@ -267,7 +262,7 @@ fn a_look_at_the_whole_application_names_what_the_tasks_areas_and_files_declare(
     let stage = prepare(
         &Layout::of(tree.path()).unwrap(),
         None,
-        &holding(&["market"], &[]),
+        &wrote(&["market"], &[]),
         true,
     )
     .unwrap();
@@ -281,13 +276,13 @@ fn a_look_at_the_whole_application_names_what_the_tasks_areas_and_files_declare(
         }
     );
     assert!(!stage_of(&tree).exists(), "no stage is written for it");
-    let both = holding(&["market"], &["assets/lamps.jsonl"]);
+    let both = wrote(&["market"], &["assets/lamps.jsonl"]);
     let stage = prepare(&Layout::of(tree.path()).unwrap(), None, &both, true).unwrap();
     assert_eq!(stage.names, ["lamp", "market.stall", "market.well"]);
 }
 
 #[test]
-fn tasks_holding_different_areas_have_stages_of_their_own() {
+fn tasks_that_wrote_in_different_areas_have_stages_of_their_own() {
     let tree = project(&[], &[BOX]);
     let long: Vec<String> = (0..9).map(|n| format!("{}{n}", "a".repeat(30))).collect();
     let mut all = vec!["lamps", "well"];
@@ -299,7 +294,7 @@ fn tasks_holding_different_areas_have_stages_of_their_own() {
         let stage = prepare(
             &Layout::of(tree.path()).unwrap(),
             None,
-            &holding(areas, &[]),
+            &wrote(areas, &[]),
             false,
         )
         .unwrap()

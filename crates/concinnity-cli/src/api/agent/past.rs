@@ -309,7 +309,7 @@ mod tests {
         });
         run.take_tasks(tasks.collect());
         for title in done {
-            let (id, _) = run.next_task(|_| true).unwrap();
+            let (id, _) = run.next_task().unwrap();
             let task = run.worker(&id).unwrap();
             task.sent();
             task.done(Report {

@@ -30,10 +30,10 @@ const RECORDS: &str = "records";
 #[serde(transparent)]
 pub(super) struct Record(Vec<Touched>);
 
-// A file a prompt wrote, by its path in the project. Contents are named by
-// their hash, and `None` is no file.
+/// A file a prompt wrote, by its path in the project. Contents are named by
+/// their hash, and `None` is no file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Touched {
+pub(super) struct Touched {
     path: String,
     // What it held before the prompt first wrote it, which is kept.
     before: Option<String>,
@@ -160,6 +160,22 @@ impl Record {
         }
     }
 
+    /// What it notes of the file at `path`.
+    pub(super) fn of(&self, path: &str) -> Option<&Touched> {
+        self.0.iter().find(|touched| touched.path == path)
+    }
+
+    /// Note of the file at `path` what `before` does, and nothing when it is
+    /// none.
+    pub(super) fn restore(&mut self, path: &str, before: Option<Touched>) {
+        let at = self.0.iter().position(|touched| touched.path == path);
+        match (at, before) {
+            (Some(at), Some(before)) => self.0[at] = before,
+            (Some(at), None) => drop(self.0.remove(at)),
+            (None, before) => self.0.extend(before),
+        }
+    }
+
     /// The files of the project at `root` that `task` changed: not one that
     /// holds what it did before the task, as when a write never landed.
     pub(super) fn wrote(&self, root: &Path, task: &str) -> Vec<Wrote> {
@@ -185,11 +201,6 @@ impl Record {
 
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
-    }
-
-    /// Whether it names the file at `path`.
-    pub(super) fn names(&self, path: &str) -> bool {
-        self.0.iter().any(|touched| touched.path == path)
     }
 
     /// Whether the file at `path` is the only one it names.
@@ -606,6 +617,7 @@ pub(super) fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()>
 mod tests {
     use concinnity_testing::TempTree;
 
+    use super::super::scope::tests::scope;
     use super::super::writes::{Change, Writes};
     use super::*;
 
@@ -636,13 +648,15 @@ mod tests {
         }
 
         fn writes(&self, run: &str) -> Writes {
-            Writes::new(self.journal(), run, self.root())
+            let mut scope = scope(self.root());
+            scope.add_app(APP);
+            Writes::new(self.journal(), run, scope)
         }
 
         // Run `run` has task `RUN.1` add to the application's file.
         fn adds(&self, run: &str) {
             let task = format!("{run}.1");
-            let mut writes = self.writes(run);
+            let writes = self.writes(run);
             writes.rewrite(&task, APP, |text| text + run).unwrap();
         }
 
@@ -664,7 +678,7 @@ mod tests {
     #[test]
     fn an_undo_puts_back_every_file_and_folder_all_tasks_wrote() {
         let fixture = Fixture::new();
-        let mut writes = fixture.writes("1");
+        let writes = fixture.writes("1");
         writes.make("1.1", NEW, "").unwrap();
         writes.rewrite("1.1", APP, |text| text + "one\n").unwrap();
         writes.rewrite("1.2", APP, |text| text + "two\n").unwrap();
@@ -718,7 +732,7 @@ mod tests {
     #[test]
     fn an_undo_is_refused_whole_when_something_else_changed_a_file() {
         let fixture = Fixture::new();
-        let mut writes = fixture.writes("1");
+        let writes = fixture.writes("1");
         writes.make("1.1", NEW, "new\n").unwrap();
         writes.rewrite("1.1", APP, |text| text + "one\n").unwrap();
         let undo = || fixture.journal().undo("1", fixture.root());
@@ -740,7 +754,7 @@ mod tests {
     #[test]
     fn a_file_changed_while_it_is_undone_is_neither_replaced_nor_removed() {
         let fixture = Fixture::new();
-        let mut writes = fixture.writes("1");
+        let writes = fixture.writes("1");
         writes.make("1.1", NEW, "new\n").unwrap();
         writes.rewrite("1.1", APP, |text| text + "one\n").unwrap();
         let Record(touched) = fixture.journal().record("1").unwrap();
@@ -761,7 +775,7 @@ mod tests {
     #[test]
     fn an_undo_whose_kept_contents_are_gone_changes_nothing() {
         let fixture = Fixture::new();
-        let mut writes = fixture.writes("1");
+        let writes = fixture.writes("1");
         writes.make("1.1", NEW, "new\n").unwrap();
         writes.rewrite("1.1", APP, |text| text + "one\n").unwrap();
         fs::remove_dir_all(fixture.store.join(BLOBS)).unwrap();
@@ -814,10 +828,12 @@ mod tests {
         let fixture = Fixture::new();
         let bytes = b"\xef\xbb\xbfapp\r\nno end";
         fs::write(fixture.project.join(APP), bytes).unwrap();
-        let mut writes = fixture.writes("1");
+        let writes = fixture.writes("1");
         writes.saw(1, APP, hash_of(bytes));
         let change = Change::Whole("mine\n".to_string());
-        writes.change(1, "1.1", APP, change).unwrap();
+        writes.admit(1, "1.1");
+        let app = fixture.project.join(APP);
+        writes.change(1, &app, change).unwrap();
         fixture.journal().undo("1", fixture.root()).unwrap();
         assert_eq!(fs::read(fixture.project.join(APP)).unwrap(), bytes);
     }

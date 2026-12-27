@@ -184,7 +184,7 @@ mod tests {
             title: "Lamp".into(),
             ..Task::default()
         }]);
-        let (task, _) = prompt.next_task(|_| true).unwrap();
+        let (task, _) = prompt.next_task().unwrap();
         let run = prompt.worker(&task).unwrap();
         run.sent();
         run.done(Report {

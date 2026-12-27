@@ -36,12 +36,6 @@ export interface FileChange {
   change: FileChangeKind;
 }
 
-// What a run's task holds: areas by name, and files outside them.
-export interface Claim {
-  areas: string[];
-  files: string[];
-}
-
 // What a run has used: the tokens its agents read afresh and wrote.
 export interface Spend {
   tokens: number;
@@ -76,8 +70,6 @@ export interface TaskView {
   // The files its agent changed.
   files: FileChange[];
   error: string | null;
-  // What the task holds.
-  claim: Claim;
   elsewhere: string[];
   elsewhere_count: number;
   // The areas and files its last check found no application uses; absent when
@@ -130,7 +122,7 @@ export interface RunView {
   changed_since?: string[];
   // Whether the user closed its line once it ended; unset on an older record.
   dismissed?: boolean;
-  // What its last check found outside what its task holds and did not break.
+  // What its last check found outside the files its tasks wrote.
   elsewhere: string[];
   // How many problems were left elsewhere in all; `elsewhere` keeps the first
   // 50 and a line counting the rest.
@@ -138,6 +130,8 @@ export interface RunView {
   // The areas and files its last check found no application uses, whose
   // problems are left out; absent when there are none.
   unused?: string[];
+  // The files its running tasks have written so far; absent when there are none.
+  changing?: string[];
 }
 
 // An agent program the prompt can run: what the page calls it, what it offers
@@ -292,14 +286,6 @@ const LABELS: Record<RunState, string> = {
 
 export function stateLabel(state: RunState): string {
   return LABELS[state];
-}
-
-// Where a run's task works, as its line says it: its first area's folder, or
-// its first file, and how many more it holds. Null before it claims anything.
-export function claimText(claim: Claim): string | null {
-  const held = [...claim.areas, ...claim.files];
-  if (held.length === 0) return null;
-  return held.length === 1 ? held[0] : `${held[0]} +${held.length - 1}`;
 }
 
 // The tasks running now, in the order they started.

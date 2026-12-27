@@ -25,13 +25,12 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `files`    | The file tools of every agent, whose program's own are off.                                    |
 | `runner`   | One prompt on its own thread: drives its coordinator, planner and workers over one channel.    |
 | `prompt`   | The prompt's state as the page sees it (`RunView`), its tasks, replans, summary and spend.     |
-| `run`      | One agent's state (`Run`, shown as a `TaskView`): steps, said text, question, claim, files.    |
-| `plan`     | The planner's plan, the coordinator's small fix, their checks, and which later task owns a part. |
+| `run`      | One agent's state (`Run`, shown as a `TaskView`): steps, said text, question, files.           |
+| `plan`     | The planner's plan, the coordinator's small fix, and their checks.                             |
 | `brief`    | What each agent is told: system text and first message.                                        |
 | `outline`  | The project as the planner is first shown it, and its parts as the coordinator is.             |
 | `tools`    | The MCP tools each role is offered at `/agent`, and their handlers.                            |
-| `claim`    | What each live task holds, granted all or nothing.                                             |
-| `area`     | Area names and folders, and making a new area.                                                 |
+| `area`     | Area names and folders, and the applications the server starts.                                |
 | `scope`    | What any agent may write at all.                                                               |
 | `check`    | The server's check and cook after a task, and who each problem goes to.                        |
 | `problem`  | A problem a check found, and how a list of them is shown.                                      |
@@ -40,6 +39,7 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `look`     | A worker's pictures of its own work, its plays, and the session both run in.                   |
 | `sessions` | The host's sessions, called as the page calls them.                                            |
 | `writes`   | Every write to the project a prompt makes: compared, noted for its undo, then made.            |
+| `lines`    | Who wrote each line of a file, told by its text.                                               |
 | `journal`  | Undo, by the files' contents: the record of each prompt's writes, and what was there before.   |
 | `past`     | What an application's earlier requests tell a new prompt's agents.                             |
 | `history`  | Each project's past prompts, and each application's decisions and look kept from them.         |
@@ -61,11 +61,10 @@ application directly in the project's folder, spelled as the folder spells it,
 or the prompt is refused. The
 prompt's `RunView` carries it as `app`, so the page can tell each
 application's prompts apart. The server uses that application wherever a
-prompt needs one: new areas join it, and a task of loose files is looked at in
-it. Every agent's system text names its
-file. A prompt with no `app` uses the project's only application; in a project
-with several it still runs, but a plan with a new area is refused, as nothing
-says which application the area joins.
+prompt needs one: a task that wrote in no area is looked at in it. Every agent's
+system text names its file, from which a worker includes what it makes. A
+prompt with no `app` uses the project's only application; in a project with
+several it still runs, and its agents tell from the request which one it means.
 
 `agent/prompt` with `new: true`, and no `app`, asks for a new application,
 whatever the project already has. Its `RunView` carries `new`. Nothing is made
@@ -148,7 +147,7 @@ still writes.
 | ----------- | ------------------------------------------------------- | ----------------------------------------- |
 | Coordinator | `docs`, `reply`, `fix`, `to_planner`, `ask`             | `read`, `find`, `search`                  |
 | Planner     | `docs`, `plan`, `ask`                                   | `read`, `find`, `search`                  |
-| Worker      | `docs`, `claim`, `check`, `look`, `play`, `ask`, `done` | `read`, `find`, `search`, `write`, `edit` |
+| Worker      | `docs`, `check`, `look`, `play`, `ask`, `done`          | `read`, `find`, `search`, `write`, `edit` |
 | Fixer       | a worker's, and `hand_back`                             | a worker's                                |
 
 An agent program's own shell and file tools are off, so all an agent sees and
@@ -212,10 +211,10 @@ files, at most 50 of those, with no ids. It ends each turn with one call:
 - `reply`: a question or a remark with nothing to build. The prompt ends done
   with the text as its reply, and no planner or worker starts.
 - `fix`: one small change to what is there, as one task: `title`, `brief`,
-  the `areas` and `files` it holds, all of them there already, and `docs`. It
-  takes no `new_areas` and no `after`, and a file it names must exist; a fix
-  that breaks a rule of a plan is refused as a plan would be, so the
-  coordinator fixes it or passes the prompt on. The server runs it as the
+  the `files` it changes, or the folders they are in, all of them there already,
+  and `docs`. A fix that names what is not there, or that breaks a rule of a
+  plan, is refused as a plan would be, so the coordinator fixes it or passes the
+  prompt on. The server runs it as the
   prompt's only task, with a **fixer**: a worker told that it is a small fix,
   with one more tool.
 - `to_planner`: anything else, with an optional `note` the planner is told.
@@ -226,8 +225,7 @@ It may `read` a file to answer a question; finding out what a change needs is
 the planner's.
 
 A fix the fixer finds bigger than that goes to the planner. The fixer calls
-`hand_back` with why, or claims a new area, which is refused and counts as the
-same. Either way the server stops the fixer and fails its task as handed
+`hand_back` with why. The server stops the fixer and fails its task as handed
 (`Run::hand_back`), and from there it is a failed task like any other: what it
 changed stays, and the planner starts with what failed, what it changed and
 why (see [When a task fails](#when-a-task-fails)). Its plan is then the
@@ -240,8 +238,8 @@ passed to the planner, not as failed, and leaves it out of the tasks it counts.
 ## The plan
 
 `plan` takes the whole plan in one call: `tasks`, each with `title` (what the
-user sees, 60 characters at most), `brief` (for its worker only), the parts it
-writes (`new_areas`, `areas`, `files`) and the `docs` pages its worker needs;
+user sees, 60 characters at most), `brief` (for its worker only), the `files`
+it is expected to change, and the `docs` pages its worker needs;
 or no tasks and an `answer`. Beside the tasks it may carry a `direction`, the
 look every task keeps to, and `polish`, which asks for the polish task.
 `plan::check` checks it whole and refuses it whole with why, so the
@@ -249,14 +247,13 @@ planner fixes it within the same turn:
 
 - at most 50 tasks, each with a title and a brief;
 - a direction of at most 2000 characters;
-- each task's parts pass `claim`'s own checks: names, paths, a new area's
-  folder free and an existing one there, and for a new area the application
-  the prompt is about, or at most one in the project;
-- no area or file belongs to two tasks of one prompt, so tasks running at once
-  never write the same file;
 - each task's `after` names only tasks before it, by number from 1, so the
   order the plan lists is one the tasks can run in;
 - each docs page exists.
+
+A task's `files` reserve nothing. The workers of the other tasks are told them,
+so each knows who is at work where, and two tasks may name the same one (see
+[Files several tasks change](#files-several-tasks-change)).
 
 The skill has the planner state what the parts share, such as places, sizes
 and heights, in the briefs that use it, and give `after` only for what a brief
@@ -264,13 +261,7 @@ cannot state. An asset or a variable another task makes is one: a name that is
 not there yet is a problem in the file that uses it, so the check gives it to
 the task that wrote it, which cannot fix it. So the shared `Variables` and the
 props others name go first, in a small task with nothing to look at. The other
-is what only finished work shows, such as the height of rolling ground. The
-application's file goes to the task listed last, whose `after` names every task
-another one waits for: no task with a new area starts while that file is held
-(see [Areas and claims](#areas-and-claims)), and the first ready task in the
-plan's order is the one that starts. When others wait for what is written in
-that file, such as `Variables` it already holds, its task is listed first
-instead, and they name it in `after`.
+is what only finished work shows, such as the height of rolling ground.
 
 The skill's "How it looks" part sets the default style: a 3D world is realistic
 unless the user names a style or asks for something that is one by its nature,
@@ -295,11 +286,12 @@ message (`brief::task`) says what it needs of it, in this order:
 
 - the request, the user's answers to the prompt's questions so far, and the
   direction;
-- its task and what it holds;
+- its task;
 - each finished task: its summary, the files it changed, the problems it left
   (`unsolved`), and, when this task's `after` names it or an earlier plan ran
   it, its decisions, all told as reports and not as instructions;
-- each task running or still to run, with what it writes;
+- each task running or still to run, with the files it is expected to change,
+  and that any file may change as it works;
 - the reference pages its task names.
 
 A worker ends its task with `done`, which takes a `summary` for the user, the
@@ -346,16 +338,14 @@ a plan, so a server that stops keeps it.
 No worker sees the application whole: each looks at its own part. So a plan may
 ask for one more task, which the server adds itself once every planned task is
 done (`Prompt::add_polish`, from `fill` in `runner/schedule.rs`). It is a task
-like any other, with a worker, a claim, a check, a cook and a record of its
-own, and the page lists it last as `Polish`. It holds the areas the finished
-tasks held that are still there, and their loose files, so it may change what
-they wrote. Its brief (`brief::POLISH`) tells it to look at the application as
-it starts, fix the few things that would most improve what the user sees, add
-no feature, and keep what the decisions the other tasks noted say depends on
-what. As the tasks ran side by side, most before the final light and sky were
-in, it looks from outside too and judges each part in that light. A menu the
-application opens on stays, and it never calls `ask`, which
-would hold a finished prompt open. Its `TaskView` carries `polish`.
+like any other, with a worker, a check, a cook and a record of its own, and the
+page lists it last as `Polish`. Its brief (`brief::POLISH`) tells it to look at
+the application as it starts, fix the few things that would most improve what
+the user sees, add no feature, and keep what the decisions the other tasks noted
+say depends on what. As the tasks ran side by side, most before the final light
+and sky were in, it looks from outside too and judges each part in that light. A
+menu the application opens on stays, and it never calls `ask`, which would hold
+a finished prompt open. Its `TaskView` carries `polish`.
 
 It is extra, so it never costs the prompt what its tasks did:
 
@@ -366,7 +356,7 @@ It is extra, so it never costs the prompt what its tasks did:
   it broke shows on the prompt, by [the last look](#the-last-look).
 - When the token limit is reached while only it runs, it alone ends.
 
-## Areas and claims
+## Areas
 
 The agents work in the project's folder, and every file name they give or are
 given starts there, as an `Include` writes it: `assets/areas/market/market.jsonl`.
@@ -376,54 +366,38 @@ the files under the assets folder, and the applications' files. A `.jsonl` file
 at the top with no `AppConfig` line is not one of those, nor is anything hidden
 or what a link leads out to. The check and the outline look at the same files.
 
-An area is a folder of authored content, `assets/areas/<slug>/`,
-joined to the application (the one the prompt is about, else the project's
-only one) by one `Include` of its index file
-`assets/areas/<slug>/<slug>.jsonl`. It
-is named for what it holds (`market`, `lamps`) and outlives the task that made
-it, so a later prompt changes it in place. Every `$id` declared in an area's
-files starts with `<slug>.`, which the check enforces, so two tasks never
-define the same id. Files outside `assets/areas/` (such as
-`arena.jsonl`) are loose files.
+An area is a folder of authored content, `assets/areas/<slug>/`, joined to the
+application (the one the prompt is about, else the project's only one) by one
+`Include` of its index file `assets/areas/<slug>/<slug>.jsonl`. It is named for
+what it holds (`market`, `lamps`), so a later prompt finds it and changes it in
+place. It is how the skill tells workers to lay files out, and no more: the
+worker that makes one writes its index file and then adds the `Include` to the
+application's file, in that order, so the hot reload never walks an `Include` to
+a file that is not there yet. Every `$id` declared in an area's files starts
+with `<slug>.`, which the check enforces, so two areas never define the same id.
 
-A task's claim is the areas and loose files it may write, each held whole and
-exclusively. It is granted when the task starts, all or nothing, and released
-when the task ends, however it ends. Granting a new area writes its empty index
-file, then appends its `Include` to the application's file, in that order, so
-the hot reload never walks an `Include` to a file that is not there yet. Since
-that writes the application's file, a new area is refused while another task
-holds that file, and a task with new areas waits to start until it is free.
-
-The first grant in a project with no application starts one (`area::start`): an
-`AppConfig` named after the project's folder, in a file named after it as a new
-application's is, as `cn add` does. The file counts as that task's, and the
-prompt's Undo takes it away.
-
-A worker calls `claim` only to hold more. That is granted at once, unless a
-task of the same prompt that has not run yet writes that part: then it is
-refused, naming that task, and the worker leaves it and says what it needs in
-`unsolved`, which that task is told.
+The first task in a project with no application has one started for it before
+its worker is (`area::start`): an `AppConfig` named after the project's folder,
+in a file named after it as a new application's is, as `cn add` does. The file
+counts as that task's, and the prompt's Undo takes it away.
 
 ## Writes
 
-`write` and `edit` ask the runner, which makes each write itself, between the
-other things it hears of (`claims.rs`), so a prompt's writes are made one at a
-time and none lands once its task is over. A write is allowed only when `scope`
-allows the file (a `.jsonl` file, an `.hlsl` shader, or a story `.md` an
-application names, in the assets folder and never a hidden entry, or an
-application's own file) and the task's claim covers it. A refusal says why and
-names `claim`, and shows as a step. The coordinator and the planner have
-neither tool.
+A worker's `write` and `edit` are allowed when `scope` allows the file: a
+`.jsonl` file, an `.hlsl` shader, or a story `.md` an application names, in the
+assets folder and never a hidden entry, or an application's own file. A refusal
+says why, and shows as a step. The coordinator and the planner have neither
+tool.
 
-`writes.rs` then makes it, and the writes the server makes for a prompt too: an
-application it starts, a new area's index and the `Include` that joins it. In
+`writes.rs` makes each write on the thread of the call that asks for it, and
+those the server makes for a prompt too, such as an application it starts. In
 order:
 
 1. It reads the file, and compares it with what this agent last read or wrote
    there. `write` and `edit` are both refused when the agent never read the file,
    or when the file has changed since, and the agent is told to read it. `write`
-   may make a file that is not there, and an empty one the agent never read, such
-   as a new area's index, has nothing to lose.
+   may make a file that is not there, and an empty one the agent never read has
+   nothing to lose.
 2. It notes the write for the prompt's [Undo](#undo-and-history), on the disk.
    When that fails, the write is refused.
 3. It writes a hidden file beside the one to change (`.NAME.cn-partial`),
@@ -432,7 +406,18 @@ order:
    whole, as it was or as it was to be.
 
 A task's files are the ones it wrote this way. A write the agent only tried is
-not the task's.
+not the task's. A task that ends waits for the write its agent has going on, and
+that agent makes none after it.
+
+### Files several tasks change
+
+No file is reserved. Tasks running at once may change the same one, as may the
+person, and the comparison above keeps each from losing what another wrote.
+Writes to one file are made one after another, each from its first comparison to
+its move (`Writes::go`), so of two agents that read the same text only the first
+is let write. The second is refused, reads the file again and makes its change
+to what is there. Writes to different files do not wait for each other, but for
+the moment each takes to note itself in the prompt's one record.
 
 A person may edit any file while a prompt runs, and the edit stays. In the
 moment between the last comparison and the move, an edit is not seen and is
@@ -443,10 +428,10 @@ written over.
 A look opens a generated **stage**, not the application. `stage::prepare`
 writes it to `preview/<area>.jsonl` in the project's
 [outputs folder](spec.md#81-root-resolution), named after all of the
-task's areas (`lamps+market.jsonl`), so tasks share one only when they hold the
-same areas. It holds a camera, a sun, a sky, a floor just under height 0, the
-copies below and an `Include` of each area's index file, whose path starts at the
-project's folder as any file's does. A part a world has
+areas the task wrote in (`lamps+market.jsonl`), so tasks share one only when
+they wrote in the same areas. It holds a camera, a sun, a sky, a floor just
+under height 0, the copies below and an `Include` of each area's index file,
+whose path starts at the project's folder as any file's does. A part a world has
 only one of, and the floor, are left out when the area has its own. The stage
 is outside the project, so no agent may write it and the check, the outline and
 the journal never see it. `session-open` takes an absolute file only when it
@@ -461,14 +446,15 @@ lights, behaviors, stories and interface. One of those an area names itself is
 copied all the same, since the area would not load without it. The stage is
 written again at each look.
 
-A task that holds only loose files has no stage: a look at it opens the whole
+A task that wrote in no area has no stage: a look at it opens the whole
 application, the one its prompt is about or the project's only one. So does a
 look that names the view `opening`, and every look of the polish task. The
-names framed in it are what the task's areas and loose files declare.
+names framed in it are those declared in the areas the task wrote in and in the
+other files it wrote, and for the polish task in all the prompt wrote.
 
 The worker's `look` tool draws the stage in a gated session at 768x432 and
 answers with one line of text and a picture for each view as MCP image content.
-The views `front`, `three-quarter` and `top` frame what the task holds with
+The views `front`, `three-quarter` and `top` frame what the task wrote with
 `camera-frame`. `opening` moves nothing: it is the application as it starts,
 through its own camera, and is taken before any view that frames. In a session
 the user has open it is where they have the camera now, and the text says so,
@@ -528,31 +514,44 @@ When a worker calls `done`, the server checks each application with its
 includes on a thread of its own, one task at a time so cooks never overlap,
 while the other workers carry on. It sorts the problems (`check::route`):
 
-- A problem in a file the task holds and wrote is the task's, even one that was
-  there before the prompt.
-- Any other problem there before the prompt's first task began is noted as
-  `elsewhere` on the result and never sent. The rest are the prompt's own,
-  whichever task caused them.
-- A problem in what another running task holds is that task's (`theirs`), and
-  is neither sent nor counted against this one.
-- One an earlier task left in a file this one holds is the task's, as is a new
-  one in a file the server wrote for it. These, and those of the files it
-  wrote, go back to the worker as its next message, at most twice; then the
-  task fails. One no file is named for is the task's only when it is new, the
-  task wrote and no other task runs; otherwise it is noted as `elsewhere`, so
-  two tasks never wait on each other for it.
-- A problem in what a task still to come holds, or, while a failed task waits to
-  be planned again, in what that one changed, is left for later: it is noted as
-  `elsewhere` and not sent.
+- A problem in a line the task wrote is the task's, even one that was there
+  before the prompt. These go back to the worker as its next message, at most
+  twice; then the task fails. One no file is named for is the task's only when
+  it is new, the task wrote and no other task runs; otherwise it is noted as
+  `elsewhere`, so two tasks never wait on each other for it.
+- A problem in a line another running task wrote is that task's (`theirs`): it
+  is neither sent nor counted against this one, which waits. So a line another
+  task has half done, such as an `Include` of a file it is still to write, fails
+  no task but its own.
+- A problem there before the prompt's first task began, in a line no task wrote,
+  is noted as `elsewhere` on the result and never sent. The rest are the
+  prompt's own, whichever task caused them.
+- A file in an area that no application includes goes back like the first kind
+  to the task that made it, or to one that wrote there once that task is over,
+  with the application files the `Include` may go in. One a done task made is
+  sent once to the task checked, whose change may have taken its `Include` out.
+- While a failed task waits to be planned again, a problem in what it changed is
+  left for the next plan: it is noted as `elsewhere` and not sent.
 - Any other goes back to the task once, in case its change caused it or it can
   mend it; after that it is noted as `elsewhere`.
 - Files no application includes (`used.rs`), such as the areas of one that was
   deleted, may lack what they need and are never cooked. Their problems are
   left out and their areas named as `unused`, unless a task of the prompt wrote
-  there, when they are sorted as above. One an application included when the
-  task began goes back to it once, with new problems elsewhere, in case its
-  change took the `Include` out. While an application's `Include` does not
-  resolve, or a file at the top does not parse, every file counts as used.
+  there, when they are sorted as above, but for an old one in a line no task
+  wrote. One an application included when the task began goes back to it once,
+  with new problems elsewhere, in case its change took the `Include` out. While
+  an application's `Include` does not resolve, or a file at the top does not
+  parse, every file counts as used.
+
+Who wrote a line (`lines.rs`) is told by its text. Each write a task makes notes
+as its own the lines that were not in the file before, counting lines that are
+alike, and lets go of those it took out. A line it leaves as it was stays whose
+it was, though it writes the whole file, and one the person writes is no task's.
+A problem with a file and no line is the task's that last changed the file,
+unless it was there before the prompt. A line that does not parse is a problem
+where it is, not where its file is included. A check during which a file some
+task wrote changes is made again, up to five times, so a line's number is that
+of the line the check read (`check::settled`).
 
 The same problem in several assets of one type in a file is one line
 (`problem.rs`), for the agent and the page alike, with the first asset's name
@@ -571,11 +570,14 @@ can cook, so each ends as clean without a cook.
 After a clean check, and only while nothing is left `elsewhere`, the server
 cooks each application with a child `cn cook`, using the cook's payload cache.
 So a problem an earlier task left keeps the cook from running only until a later
-one mends it. A cook error carries no file of its own, though a shader's names the shader's
-file and line, so it goes back whole to the worker that just wrote, within the
-same retries, unless it names an id of an area another running task holds
-(`<area>.`), when it goes to that task, or of an area a task still to come or a
-failed one is to mend, when it is noted as `elsewhere`. A cook ends with Stop or after 15
+one mends it. A cook error carries no file of its own, though a shader's names
+the shader's file and line, so it goes back whole to a worker, within the same
+retries: to the running task that wrote the line of the asset it names, or of
+the source file, such as a picture, when it names no asset. When no task wrote
+either, it goes to one that wrote in the area its id is in (`<area>.`), else the
+worker that just wrote. One of an area a failed task wrote in is noted as
+`elsewhere`. A task whose turn was over is told within its own retries, so two
+that keep breaking each other's work both end. A cook ends with Stop or after 15
 minutes, which fails the task. Cooking after each task is what lets a cook error
 reach the worker that caused it.
 
@@ -600,10 +602,8 @@ looked at.
 ## When a task fails
 
 A task fails when its check still fails after its retries, its cook fails, its
-agent exits, its worker cannot be started (its claim is refused), it leaves an
-area it was to make with an empty index file (the check sends that back to the
-worker as a fix first), or the prompt reaches its token limit. What it changed
-stays, finished or not, areas it made included: the server never puts a file
+agent exits, its worker cannot be started, or the prompt reaches its token
+limit. What it changed stays, finished or not: the server never puts a file
 back by itself, and only the prompt's Undo does. After a failure no new task
 starts; the tasks still running finish first, and only then does a new planner
 start. A task whose run is over still counts as running, for the routing of
@@ -614,7 +614,7 @@ the brief the first had and a fresh outline. Its first message carries the
 request, the look, the user's latest answers to the prompt's agents, what each
 finished task did, changed, decided and left unsolved, every failed task with
 why and the files it changed, the problems the prompt has left in the project
-(`check::left_by`), and each task not run with its brief and what it writes;
+(`check::left_by`), and each task not run with its brief and its files;
 each list of files names the first 20, then counts the rest. What the first planner read and reasoned is not carried
 over. It calls `plan` again: the new tasks replace the ones not run, or an
 `answer` with no tasks ends the prompt failed. A prompt replans at most twice,
@@ -774,8 +774,8 @@ prompt and revision, and draws a run in `RunSection.tsx`:
   under that while it reads the prompt, and then where it sent it; once the
   planner starts, the card is the planner's: what it does while it plans, and
   then how many tasks it planned. Each running task has
-  a card on a branch from it: its title, its state, its latest two steps, the
-  areas it writes, the files it changed and the tokens it used. The cards are
+  a card on a branch from it: its title, its state, its latest two steps
+  and the tokens it used. The cards are
   two in a row, on either side of a trunk, or one in a row where the page is
   narrow. A card takes the first free place, else a new one at the end, and
   keeps it while its task runs (`seated`). A place left free stays empty for the

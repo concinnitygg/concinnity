@@ -8,13 +8,12 @@
 //! role and task alone. The user sees each task, its steps, the questions, the
 //! spend and how it ended, and can stop the prompt or undo what it changed.
 //!
-//! A task holds the areas and files its plan gives it, granted as it starts;
-//! the server answers each write from that claim.
+//! No file is reserved for a task: tasks running at once may change the same one,
+//! and a write from an agent that has not seen what the file holds is refused.
 //!
 //!   provider the agent programs, and each one's protocol
-//!   area     the folders of the world a task writes
+//!   area     the parts of the world, a folder each, and starting applications
 //!   plan     the planner's plan and the coordinator's fix, checked whole
-//!   claim    what each live task holds
 //!   check    the server's check and cook, and who each problem goes to
 //!   files    the file tools its agents use
 //!   look     a worker's pictures of its own work
@@ -29,6 +28,7 @@
 //!   scope    what an agent may see and write
 //!   stage    the small world a task's work is looked at on
 //!   writes   every write to the project, and what each agent saw there
+//!   lines    who wrote each line of a file
 //!   journal  what each prompt wrote, and its undo
 //!   generated the files agents made, and for which application
 //!   history  a project's past prompts and decisions
@@ -37,12 +37,12 @@
 mod area;
 mod brief;
 mod check;
-mod claim;
 mod files;
 mod generated;
 mod history;
 mod journal;
 pub(in crate::api) mod kept;
+mod lines;
 mod locate;
 mod look;
 mod outline;
@@ -61,6 +61,7 @@ pub(crate) mod tools;
 mod used;
 mod writes;
 
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -82,7 +83,6 @@ use crate::command::{WebRole, apps_under};
 use crate::project::Layout;
 use crate::settings::ToolSettings;
 use check::Routing;
-use claim::{Ask, Claim, Claims};
 use history::{History, project_dir};
 use journal::{Journal, Wrote};
 use look::{Look, Looker, Looks, Play, View};
@@ -121,8 +121,8 @@ const RUN_FILES: &str = "run";
 // Why no prompt runs on a machine with no per-user folder.
 const NO_STORE: &str = "this machine has no per-user folder to keep runs in";
 
-// How long a claim waits for its run to grant it, which a cook can hold up.
-const CLAIM_WAIT: Duration = Duration::from_mins(20);
+// How long a tool waits for its run to answer, which a check can hold up.
+const RUN_WAIT: Duration = Duration::from_mins(20);
 
 /// The page's prompt: the live run, and the projects' past ones.
 #[derive(Clone)]
@@ -139,7 +139,6 @@ struct Shared {
     store: Option<PathBuf>,
     finder: Finder,
     live: Mutex<Option<Live>>,
-    claims: Claims,
     // Whether an upload is landing now. Changed and read with `live` held, so
     // an upload never overlaps a run, an undo or another upload.
     upload: AtomicBool,
@@ -300,6 +299,8 @@ struct Live {
     // What its live agents present: a token for each, made as it starts and
     // gone once it ends.
     passes: Arc<Mutex<Passes>>,
+    // What its agents' writes are made by.
+    writes: Arc<Writes>,
     events: Sender<RunEvent>,
     view: Arc<Mutex<RunView>>,
 }
@@ -323,7 +324,6 @@ impl Agents {
             store,
             finder: Finder::REAL,
             live: Mutex::new(None),
-            claims: Claims::default(),
             upload: AtomicBool::new(false),
             export: Mutex::new(None),
             last_id: AtomicU64::new(0),
@@ -617,6 +617,7 @@ impl Agents {
         let view = Arc::new(Mutex::new(run.view()));
         let (events, received) = channel();
         let sender = events.clone();
+        let writes = Arc::clone(&context.writes);
         let agents = self.clone();
         let shared = Arc::clone(&view);
         let ended = id.clone();
@@ -637,6 +638,7 @@ impl Agents {
             layout,
             stopping,
             passes,
+            writes,
             events,
             view,
         });
@@ -724,27 +726,20 @@ impl Agents {
         };
         let starter = subject.starter.map(str::to_string);
         let scope = Scope::of(layout.clone()).with_apps(app.clone());
-        let grant = {
-            let agents = self.clone();
+        let first = {
             let (folder, settings) = (folder.to_path_buf(), settings.clone());
-            Box::new(
-                move |task: &str,
-                      app: Option<&str>,
-                      ask: &Ask,
-                      scope: &Scope,
-                      writes: &mut Writes| {
-                    let granted = agents.0.claims.grant(app, task, ask, scope, writes)?;
-                    if granted.started {
-                        ignore_generated(&folder, &settings);
-                    }
-                    Ok(granted)
-                },
-            )
+            Box::new(move |writes: &Writes, task: &str| {
+                if area::has_app(&folder) {
+                    return Ok(None);
+                }
+                let started = area::start(&folder, writes, task)?;
+                ignore_generated(&folder, &settings);
+                Ok(Some(started))
+            })
         };
         let release = {
             let agents = self.clone();
             Box::new(move |task: &str| {
-                agents.0.claims.release(task);
                 agents.0.looks.release(task, &agents.0.sessions);
             })
         };
@@ -753,8 +748,9 @@ impl Agents {
             provider: picked.provider,
             app: app.clone(),
             make,
+            first,
             started: None,
-            scope,
+            layout: layout.clone(),
             tools_url: self.0.tools_url.clone(),
             passes: Arc::default(),
             token_limit: settings
@@ -804,7 +800,7 @@ impl Agents {
                 })
             },
             files: dir.join(RUN_FILES),
-            writes: Writes::new(Journal::at(dir), subject.run, folder),
+            writes: Arc::new(Writes::new(Journal::at(dir), subject.run, scope)),
             generated: Generated::of(folder),
             history,
             cook: {
@@ -813,7 +809,6 @@ impl Agents {
                     check::cook(&cn, project, stop, &cooking)
                 })
             },
-            grant,
             release,
             pages: tools::pages,
             stopping: Arc::default(),
@@ -943,6 +938,14 @@ impl Agents {
         ))
     }
 
+    // The live prompt's writes.
+    fn writes(&self) -> Result<Arc<Writes>, String> {
+        self.live()
+            .as_ref()
+            .map(|live| Arc::clone(&live.writes))
+            .ok_or_else(|| "no run is live".to_string())
+    }
+
     // The live prompt's events.
     fn events(&self) -> Result<Sender<RunEvent>, String> {
         self.live()
@@ -962,11 +965,9 @@ impl Agents {
             .map_err(|_| "that run has ended".to_string())
     }
 
-    // Prompt `id` ended: it is no longer live, and its tasks let go of their
-    // claims.
+    // Prompt `id` ended: it is no longer live.
     fn ended(&self, id: &str) {
         let mut live = self.live();
-        self.0.claims.release_prompt(id);
         if live.as_ref().is_some_and(|live| live.id == id) {
             *live = None;
         }
@@ -1024,9 +1025,16 @@ impl Agents {
     fn looking(
         &self,
         pass: &Pass,
-        see: impl FnOnce(&Looker<'_>, &Claim) -> Result<Look, String>,
+        see: impl FnOnce(&Looker<'_>, &BTreeSet<String>) -> Result<Look, String>,
     ) -> Result<Look, String> {
         let (layout, task, stopping) = self.task_of(pass).ok_or("no task is running")?;
+        let writes = self.writes()?;
+        // The polish looks at what every task made.
+        let files = if task.polish {
+            writes.files()
+        } else {
+            writes.files_of(&task.id)
+        };
         let app = self.app();
         let looker = Looker {
             sessions: &self.0.sessions,
@@ -1038,7 +1046,7 @@ impl Agents {
             stopping: &stopping,
             wait: look::WAIT,
         };
-        see(&looker, &task.claim)
+        see(&looker, &files)
     }
 }
 
@@ -1073,15 +1081,15 @@ impl Runs for Agents {
             .ok()?
             .send(RunEvent::Routing { agent, reply })
             .ok()?;
-        answer.recv_timeout(CLAIM_WAIT).ok()
+        answer.recv_timeout(RUN_WAIT).ok()
     }
 
     fn look(&self, pass: &Pass, views: &[View]) -> Result<Look, String> {
-        self.looking(pass, |looker, claim| looker.look(claim, views))
+        self.looking(pass, |looker, files| looker.look(files, views))
     }
 
     fn play(&self, pass: &Pass, play: Play) -> Result<Look, String> {
-        self.looking(pass, |looker, claim| looker.play(claim, play))
+        self.looking(pass, |looker, files| looker.play(files, play))
     }
 
     // Answered between the prompt's other events, so a question the agent
@@ -1096,7 +1104,7 @@ impl Runs for Agents {
             })
             .map_err(|_| "that run has ended".to_string())?;
         answer
-            .recv_timeout(CLAIM_WAIT)
+            .recv_timeout(RUN_WAIT)
             .map_err(|_| "the run did not answer".to_string())?
     }
 
@@ -1110,47 +1118,25 @@ impl Runs for Agents {
             })
             .map_err(|_| "that run has ended".to_string())?;
         answer
-            .recv_timeout(CLAIM_WAIT)
+            .recv_timeout(RUN_WAIT)
             .map_err(|_| "the run did not answer the plan".to_string())?
     }
 
-    // The prompt grants it, between its other events, and so hears of it
-    // before the agent does: the writes the agent makes next are answered
-    // from it.
-    fn claim(&self, pass: &Pass, ask: &Ask) -> Result<Claim, String> {
-        let (reply, answer) = channel();
-        self.events()?
-            .send(RunEvent::Claim {
-                agent: pass.agent,
-                ask: ask.clone(),
-                reply,
-            })
-            .map_err(|_| "that run has ended".to_string())?;
-        answer
-            .recv_timeout(CLAIM_WAIT)
-            .map_err(|_| "the run did not answer the claim".to_string())?
-    }
-
-    // Made by the prompt, from the task's claim, between its other events.
+    // Made here rather than between the prompt's events, so one file's write
+    // never waits for another's, nor for a check.
     fn write(&self, pass: &Pass, full: &Path, change: Change) -> Result<Written, String> {
-        let (reply, answer) = channel();
-        self.events()?
-            .send(RunEvent::Write {
-                agent: pass.agent,
-                full: full.to_path_buf(),
-                change,
-                reply,
-            })
-            .map_err(|_| "that run has ended".to_string())?;
-        answer
-            .recv_timeout(CLAIM_WAIT)
-            .map_err(|_| "the run did not answer the write".to_string())?
+        let written = self.writes()?.change(pass.agent, full, change);
+        let told = match &written {
+            Ok(_) => Told::Wrote,
+            Err(why) => Told::Refused(why.clone()),
+        };
+        self.tell(pass, told);
+        written
     }
 
     fn saw(&self, pass: &Pass, path: String, hash: String) {
-        if let Ok(events) = self.events() {
-            let agent = pass.agent;
-            drop(events.send(RunEvent::Saw { agent, path, hash }));
+        if let Ok(writes) = self.writes() {
+            writes.saw(pass.agent, &path, hash);
         }
     }
 }
@@ -1179,8 +1165,8 @@ fn maker(settings: &ToolSettings, folder: &Path, dir: PathBuf) -> Make {
 
 // The file of the application the project at `root` names `app`, which a prompt
 // is about, or why it cannot be. It is one of the folder's applications as the
-// folder spells it, since the journal and the claims name a file by that
-// spelling alone.
+// folder spells it, since the journal names a file by that spelling
+// alone.
 fn about(root: &Path, app: &str) -> Result<String, String> {
     let file = Some(OsStr::new(app));
     apps_under(root)
@@ -1299,8 +1285,10 @@ mod tests {
     use concinnity_testing::TempTree;
 
     use super::look::tests::FakeHost;
+    use super::scope::tests::scope;
     #[cfg(unix)]
     use super::tools::Role;
+    use super::writes::tests::writes;
     use super::*;
 
     struct Fixture {
@@ -1399,7 +1387,7 @@ mod tests {
                 dir,
             )
             .unwrap_or_else(|e| panic!("{e}"));
-        let layout = context.scope.layout();
+        let layout = context.layout;
         assert_eq!((layout.root(), layout.assets()), (&*folder, "kept/content"));
     }
 
@@ -1576,8 +1564,8 @@ mod tests {
         let folder = canonical(fixture.project.path());
         let dir = project_dir(fixture.store.path(), &folder);
         let make = maker(&ToolSettings::default(), &folder, dir.clone());
-        let mut writes = Writes::new(Journal::at(dir), "8", &folder);
-        let file = make(title, &mut writes, "8").unwrap().file;
+        let writes = Writes::new(Journal::at(dir), "8", scope(&folder));
+        let file = make(title, &writes, "8").unwrap().file;
         writes.journal().drop_run("8").unwrap();
         file
     }
@@ -1589,8 +1577,9 @@ mod tests {
         let mut view = ran(&fixture);
         let folder = canonical(fixture.project.path());
         let dir = project_dir(fixture.store.path(), &folder);
-        let mut writes = Writes::new(Journal::at(dir.clone()), "7", &folder);
+        let writes = Writes::new(Journal::at(dir.clone()), "7", scope(&folder));
         writes.make("7", "app-2.jsonl", started).unwrap();
+        writes.add_app("app-2.jsonl");
         // The agent gave it a light.
         let lit = |text| text + "[\"PointLight\",{}]\n";
         writes.rewrite("7.1", "app-2.jsonl", lit).unwrap();
@@ -1624,7 +1613,7 @@ mod tests {
     fn ran(fixture: &Fixture) -> RunView {
         let folder = canonical(fixture.project.path());
         let dir = project_dir(fixture.store.path(), &folder);
-        let mut writes = Writes::new(Journal::at(dir.clone()), "7", &folder);
+        let writes = Writes::new(Journal::at(dir.clone()), "7", scope(&folder));
         writes.make("7.1", "assets/scene.jsonl", "[]\n").unwrap();
         let mut run = Prompt::new("7".into(), folder.to_string_lossy().into(), "add".into(), 1);
         run.answered("Added a scene.".into());
@@ -1700,11 +1689,11 @@ mod tests {
             title: "Lamp".into(),
             ..plan::Task::default()
         }]);
-        let (task, _) = prompt.next_task(|_| true).unwrap();
+        let (task, _) = prompt.next_task().unwrap();
         History::at(dir.clone())
             .save(&prompt.view(), &folder)
             .unwrap();
-        let mut writes = Writes::new(Journal::at(dir.clone()), "7", &folder);
+        let writes = Writes::new(Journal::at(dir.clone()), "7", scope(&folder));
         writes.make(&task, "assets/scene.jsonl", "[]\n").unwrap();
         let partial = "assets/.scene.jsonl.cn-partial";
         fixture.project.write(partial, "[");
@@ -1983,6 +1972,7 @@ mod tests {
             layout: Layout::of(fixture.project.path()).unwrap(),
             stopping: Arc::default(),
             passes: Arc::default(),
+            writes: Arc::new(writes(fixture.project.path())),
             events,
             view: Arc::new(Mutex::new(
                 Prompt::new("8".into(), String::new(), "add".into(), 1).view(),
@@ -2020,6 +2010,7 @@ mod tests {
             layout: Layout::of(fixture.project.path()).unwrap(),
             stopping: Arc::default(),
             passes: Arc::default(),
+            writes: Arc::new(writes(fixture.project.path())),
             events: events.clone(),
             view: Arc::new(Mutex::new(
                 Prompt::new("8".into(), String::new(), "add".into(), 1).view(),
@@ -2142,7 +2133,7 @@ while read more; do :; done
 
         let asked = json!({ "folder": fixture.project.path(), "text": "lamps" });
         let run = call(&agents, "agent/prompt", &asked).unwrap()["run"].clone();
-        let task = json!({ "title": "Lamps", "brief": "some", "new_areas": ["lamps"] });
+        let task = json!({ "title": "Lamps", "brief": "some" });
         let routed = called(Role::Coordinator, "to_planner", json!({}));
         assert_eq!(routed["isError"], false, "{routed}");
         fixture.store.write("routed", "");

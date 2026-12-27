@@ -30,7 +30,7 @@ use concinnity_testing::TempTree;
 use concinnity_testing::suite::{self, Report, Suite};
 use serde_json::{Value, json};
 
-use scenario::{Edit, End, Event, Files, Kill, Scenario, Sight, Undo};
+use scenario::{Edit, End, Event, Files, Kill, Raced, Scenario, Sight, Undo};
 use server::{Server, cn};
 use stage::{LIMIT, Look, PARTIAL, Stage, Tree, until};
 
@@ -120,6 +120,18 @@ fn plays(scenario: &Scenario, stage: &Stage, server: &Server, run: &str) -> Resu
                 stage.mark(Event::Over(title_in(scenario, task)?));
             }
         }
+        for task in tasks(&prompt) {
+            let steps = task["steps"].as_array().into_iter().flatten();
+            let waits = |step: &Value| {
+                let step = step.as_str();
+                step.is_some_and(|step| {
+                    step.starts_with("Waiting for") && step.ends_with("to cook")
+                })
+            };
+            if steps.into_iter().any(waits) {
+                stage.mark(Event::Waits(title_in(scenario, task)?));
+            }
+        }
         let edited = edits(scenario, stage);
         if matches!(scenario.kill, Kill::Ended) {
             return Ok(if live {
@@ -152,8 +164,12 @@ fn left(scenario: &Scenario, stage: &Stage, run: &str) -> Result<(), String> {
     let mut killed = stage.tree();
     // What was not in place yet goes, with a folder that held nothing else.
     killed.retain(|path, _| !path.ends_with(PARTIAL));
-    if !scenario.left.iter().any(|left| tree_of(left) == killed) {
-        return Err(format!("the server left {}", shown(&killed)));
+    let mut settled = killed.clone();
+    if let Some(raced) = scenario.raced {
+        unraced(scenario, raced, &mut settled)?;
+    }
+    if !scenario.left.iter().any(|left| tree_of(left) == settled) {
+        return Err(format!("the server left {}", shown(&settled)));
     }
     let server = Server::start(stage)?;
     let (prompt, live) = server.prompt(run)?;
@@ -202,10 +218,43 @@ fn left(scenario: &Scenario, stage: &Stage, run: &str) -> Result<(), String> {
     };
     same("the project after the Undo", &stage.tree(), &after)?;
     // One that had an error before the prompt has it again.
-    if after.values().any(|text| text.contains(scenarios::BROKEN)) {
+    let errors = [scenarios::BROKEN, scenarios::UNREAD];
+    if after
+        .values()
+        .any(|text| errors.iter().any(|error| text.contains(error)))
+    {
         return Ok(());
     }
     loads(stage)
+}
+
+// Take the lines its tasks added to the file they `raced` on out of `tree`: each
+// task's are whole and in order, with none missing.
+fn unraced(scenario: &Scenario, raced: Raced, tree: &mut Tree) -> Result<(), String> {
+    let text = tree
+        .get_mut(raced.file)
+        .ok_or("the file raced on is gone")?;
+    let mut added = vec![0; scenario.tasks.len()];
+    let mut rest = String::new();
+    for line in text.split_inclusive('\n') {
+        let by = scenario
+            .tasks
+            .iter()
+            .zip(&mut added)
+            .find(|(task, n)| line == scenario::raced(task.title, **n));
+        match by {
+            Some((_, n)) => *n += 1,
+            None => rest.push_str(line),
+        }
+    }
+    if raced
+        .lines
+        .is_some_and(|lines| added.iter().any(|n| *n != lines))
+    {
+        return Err(format!("the tasks' lines in the file: {added:?}"));
+    }
+    *text = rest;
+    Ok(())
 }
 
 // Press Undo, and once it put `first` back, have the user edit `last`, which it
@@ -275,12 +324,14 @@ fn ended(scenario: &Scenario, prompt: &Value) -> Result<(), String> {
         match planned.end {
             End::Done => shown["state"] == "done",
             End::Fails(why) | End::HandsBack(why) => failed(why),
+            // One whose line another wrote over is left with nothing to mend.
+            End::Breaks(_, _, why) => failed(why) || shown["state"] == "done",
             End::Dies => failed(""),
             End::Cut => failed(CUT_SHORT) || shown["state"] == "skipped",
         }
     });
     let over = if done {
-        prompt["state"] == "done"
+        prompt["state"] == if scenario.fails { "failed" } else { "done" }
     } else {
         prompt["state"] == "failed" && prompt["error"] == CUT_SHORT
     };

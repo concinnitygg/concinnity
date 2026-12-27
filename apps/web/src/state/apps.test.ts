@@ -182,11 +182,9 @@ describe("workOf", () => {
     expect([...work]).toEqual([[ARENA.file, "changing"]]);
   });
 
-  it("marks what a task holds while it works, and not once it is over", () => {
-    const task = (state: string) => ({ id: "1.1", state, claim: { areas: [], files: ["arena.jsonl"] } });
-    const work = (state: string) => workOf(null, { a: run({ app: GARDEN.file, files: [], tasks: [task(state)] }) }, "/work", APPS);
-    expect([...work("working").keys()].sort()).toEqual([ARENA.file, GARDEN.file]);
-    expect([...work("failed").keys()]).toEqual([GARDEN.file]);
+  it("marks what a running task has written beside what the prompt is about", () => {
+    const work = workOf(null, { a: run({ app: ARENA.file, files: [], changing: [GARDEN.file] }) }, "/work", APPS);
+    expect([...work.keys()].sort()).toEqual([ARENA.file, GARDEN.file]);
   });
 
   it("leaves out an area's file of an application's name", () => {

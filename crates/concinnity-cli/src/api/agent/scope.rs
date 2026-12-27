@@ -29,6 +29,15 @@ const STORY: &str = "md";
 // Whether this system's file names ignore case, so `Cache/` is `cache/`.
 pub(super) const FOLDS_CASE: bool = cfg!(any(target_os = "macos", windows));
 
+/// Whether `a` and `b` are one path to the system.
+pub(super) fn same(a: &str, b: &str) -> bool {
+    if FOLDS_CASE {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
 /// The files the agents of one project may see and write, by their
 /// `/`-separated paths in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,6 +129,27 @@ impl Scope {
         self.seen.files.contains(path)
             || self.stories.contains(path)
             || (OPEN.iter().any(|end| path.ends_with(end)) && self.seen.has_asset(path))
+    }
+
+    /// The file at `path`, which an agent names in full, as the project names it.
+    ///
+    /// # Errors
+    ///
+    /// Why the agent may not write it.
+    pub(super) fn writable(&self, path: &str) -> Result<String, String> {
+        // A relative name would be judged by where the server runs, not where
+        // the write lands.
+        if !Path::new(path).is_absolute() {
+            return Err(format!("{path} is not a full path; name the file in full"));
+        }
+        let path = project_path(path, self.layout.root());
+        if !in_project(Path::new(&path)) {
+            return Err(format!("{path} is outside the project"));
+        }
+        if !self.allows(&path) {
+            return Err(self.unwritable(&path));
+        }
+        Ok(path)
     }
 
     // Why an agent may not see `path`, which is outside what it may.

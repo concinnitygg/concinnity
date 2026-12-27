@@ -15,8 +15,6 @@ use super::agents::RunFiles;
 #[cfg(unix)]
 use super::*;
 #[cfg(unix)]
-use crate::api::agent::claim::Claims;
-#[cfg(unix)]
 use crate::api::agent::journal::{self, Journal, UndoError};
 #[cfg(unix)]
 use crate::api::agent::plan::{Plan, Route, Task};
@@ -24,6 +22,8 @@ use crate::api::agent::plan::{Plan, Route, Task};
 use crate::api::agent::provider;
 #[cfg(unix)]
 use crate::api::agent::run::{FileChange, Fix, Question, State};
+#[cfg(unix)]
+use crate::api::agent::scope::Scope;
 #[cfg(unix)]
 use crate::api::agent::writes::{Change, Writes};
 #[cfg(unix)]
@@ -40,6 +40,9 @@ const PLANNER: u32 = 2;
 const ROUTE: &str = "ROUTE";
 #[cfg(unix)]
 const PLAN: &str = "PLAN";
+// What it names for the file of the application the prompt is about.
+#[cfg(unix)]
+const JOINED: &str = "APP";
 // What a fixer asks for in place of a file to write, to hand its fix back,
 // when this is in the store: it copies its area's index there first.
 #[cfg(unix)]
@@ -68,9 +71,6 @@ const COOKING: &str = "cooking";
 // the store: a file each.
 #[cfg(unix)]
 const ASKED: &str = "asked";
-// The answer to the test's claim, in the store.
-#[cfg(unix)]
-const CLAIMED: &str = "claimed";
 
 // A stand-in for Claude Code in every role, which notes each token it is
 // given. As the coordinator, which alone is given the tool that passes the
@@ -78,14 +78,14 @@ const CLAIMED: &str = "claimed";
 // alone is given the tool that plans, it notes how it was started and each
 // message, is sent the test's plan, and ends each turn. As a
 // worker, it first copies the prompt's kept record, then asks to write
-// `line` to its area's index file, then ends
-// each turn it is given, reporting `used` tokens, until its input closes.
-// With `Pair::Meet`, the workers of the market and
-// the lamps each wait, for a while, until both have written; with
-// `Pair::Vanish`, the lamps' worker exits once a cook has begun; with
-// `Pair::Hold`, each waits, for a while, once it has written. A brief
-// that names no area is for a task on the application's file, which it
-// adds `line` to. Each notes when it starts and ends.
+// `line` to its area's index file and, when it is new, to include that from
+// the application, then ends each turn it is given, reporting `used` tokens,
+// until its input closes. With `Pair::Meet`, the workers of the market and the
+// lamps each wait, for a while, until both have written; with `Pair::Vanish`,
+// the lamps' worker exits once a cook has begun; with `Pair::Hold`, each waits,
+// for a while, once it has written. A brief to build the `app` is for a task on
+// the application's file, which it adds `line` to, and the polish task's writes
+// the market's. Each notes when it starts and ends.
 #[cfg(unix)]
 fn agent(project: &Path, store: &Path, line: &str, used: u64, pair: Pair) -> String {
     let result = |used: u64| {
@@ -128,9 +128,9 @@ esac
 cp '{history}' '{kept}' 2>/dev/null
 read brief
 case "$brief" in
-*'`assets/areas/stalls/`'*) area=stalls;;
-*'`assets/areas/market/`'*) area=market;;
-*'`assets/areas/lamps/`'*) area=lamps;;
+*'build the stalls'*) area=stalls;;
+*'build the market'*|*'Every other task'*) area=market;;
+*'build the lamps'*) area=lamps;;
 *) area=app;;
 esac
 echo "start $area" >> '{order}'
@@ -138,7 +138,10 @@ line=$(printf '%s' '{line}' | sed "s/AREA/$area/")
 if [ $area = app ]; then
   let_write app.jsonl "$line"
 else
-  let_write assets/areas/$area/$area.jsonl "$line"
+  index=assets/areas/$area/$area.jsonl
+  [ -e $index ] || new=1
+  let_write $index "$line"
+  [ "$new" ] && let_write {app} "[\"Include\",{{\"path\":\"$index\"}}]"
 fi
 case "$may" in *__hand_back*)
   if [ -f '{hand_back_asked}' ]; then
@@ -152,6 +155,7 @@ echo '{worker}'
 while read more; do echo '{worker}'; done
 "#,
             order = store.join(ORDER).display(),
+            app = JOINED,
             project = project.display(),
             asked = store.join(ASKED).display(),
             meet = match pair {
@@ -214,12 +218,14 @@ while IFS= read -r line; do
     [ $role = coordinator ] && let_write {route}
     [ $role = planner ] && let_write {plan}
     [ $role = worker ] && let_write {index} '["PointLight",{{"$id":"market.lamp"}}]'
+    [ $role = worker ] && let_write {app} '["Include",{{"path":"{index}"}}]'
     [ $role = worker ] && echo '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","text":"Built it."}}}}}}'
     echo '{{"method":"turn/completed","params":{{"turn":{{"status":"completed"}}}}}}';;
   esac
 done
 "#,
         index = MARKET,
+        app = JOINED,
         threads = store.join(THREADS).display(),
         order = store.join(ORDER).display(),
         asked = store.join(ASKED).display(),
@@ -247,20 +253,40 @@ enum Pair {
     Hold,
 }
 
-// Make each write the stand-in agents ask for in `asked`, to a file of the
-// project in `folder`, as a run's tools do, while the prompt whose agents `passes` admits is `live`.
+// The file of the application a prompt about `app` includes what it makes
+// from: the only one when it names none, or the one it started beside another.
 #[cfg(unix)]
-fn answer_writes(
-    asked: &Path,
-    folder: &Path,
-    passes: &Mutex<Passes>,
-    events: &Sender<RunEvent>,
-    live: &std::sync::Weak<()>,
-    route: &Route,
-    mut leads: Vec<(Vec<Plan>, Vec<RunEvent>)>,
-) {
-    while live.strong_count() > 0 {
-        for entry in fs::read_dir(asked).into_iter().flatten().flatten() {
+fn app_in(folder: &Path, app: Option<&str>) -> Option<String> {
+    if let Ok(only) = area::application(folder, app) {
+        return Some(only.path.file_name()?.to_str()?.to_string());
+    }
+    let mut apps = crate::command::app_files(folder)
+        .into_iter()
+        .filter_map(|path| Some(path.file_name()?.to_str()?.to_string()));
+    apps.find(|file| file != "app.jsonl")
+}
+
+// What `answer_writes` answers the stand-in agents of one prompt from.
+#[cfg(unix)]
+struct Answers {
+    // Where they ask, and the project's folder.
+    asked: PathBuf,
+    folder: PathBuf,
+    passes: Arc<Mutex<Passes>>,
+    writes: Arc<Writes>,
+    events: Sender<RunEvent>,
+    // Gone once the prompt is over.
+    live: std::sync::Weak<()>,
+    app: Option<String>,
+    route: Route,
+}
+
+// Make each write the stand-in agents ask for, as a run's tools do, until the
+// prompt is over. `leads` are the plans of each planner, the last one first.
+#[cfg(unix)]
+fn answer_writes(with: &Answers, mut leads: Vec<(Vec<Plan>, Vec<RunEvent>)>) {
+    while with.live.strong_count() > 0 {
+        for entry in fs::read_dir(&with.asked).into_iter().flatten().flatten() {
             let ask = entry.path();
             if ask.extension().is_none_or(|end| end != "ask") {
                 continue;
@@ -269,12 +295,12 @@ fn answer_writes(
             let mut parts = text.splitn(3, '\n');
             let mut part = || parts.next().unwrap();
             let (token, file, line) = (part(), part(), part());
-            let pass = passes.lock().unwrap().admits(token);
+            let pass = with.passes.lock().unwrap().admits(token);
             let allowed = pass.and_then(|pass| match file {
                 ROUTE => {
                     let (reply, answer) = channel();
-                    let (agent, route) = (pass.agent, route.clone());
-                    events
+                    let (agent, route) = (pass.agent, with.route.clone());
+                    with.events
                         .send(RunEvent::Route {
                             agent,
                             route,
@@ -294,42 +320,38 @@ fn answer_writes(
                     for plan in plans {
                         let (reply, answer) = channel();
                         let agent = pass.agent;
-                        events.send(RunEvent::Plan { agent, plan, reply }).ok()?;
+                        with.events
+                            .send(RunEvent::Plan { agent, plan, reply })
+                            .ok()?;
                         drop(answer.recv_timeout(Duration::from_secs(10)));
                     }
                     for event in first {
-                        events.send(event).ok()?;
+                        with.events.send(event).ok()?;
                     }
                     Some(())
                 }
                 HAND_BACK => {
                     let why = Told::HandedBack("it needs a new part".into());
-                    events.send(RunEvent::Told(pass.agent, why)).ok()
+                    with.events.send(RunEvent::Told(pass.agent, why)).ok()
                 }
                 _ => {
-                    let (reply, answer) = channel();
-                    let (agent, full) = (pass.agent, folder.join(file));
-                    // It reads the file first. It adds to the application's,
-                    // and writes any other whole.
-                    let had = fs::read_to_string(&full).ok()?;
-                    let hash = journal::hash_of(had.as_bytes());
-                    let path = file.to_string();
-                    events.send(RunEvent::Saw { agent, path, hash }).ok()?;
-                    let had = if file == "app.jsonl" { &had } else { "" };
+                    let app = if file == JOINED {
+                        app_in(&with.folder, with.app.as_deref())
+                    } else {
+                        None
+                    };
+                    let file = app.as_deref().unwrap_or(file);
+                    let (agent, full) = (pass.agent, with.folder.join(file));
+                    // It reads the file first, if it is there. It adds to an
+                    // application's, and writes any other whole.
+                    let had = fs::read_to_string(&full).ok();
+                    if let Some(had) = &had {
+                        with.writes
+                            .saw(agent, file, journal::hash_of(had.as_bytes()));
+                    }
+                    let had = had.filter(|_| !file.contains('/')).unwrap_or_default();
                     let change = Change::Whole(format!("{had}{line}\n"));
-                    events
-                        .send(RunEvent::Write {
-                            agent,
-                            full,
-                            change,
-                            reply,
-                        })
-                        .ok()?;
-                    answer
-                        .recv_timeout(Duration::from_secs(10))
-                        .ok()?
-                        .ok()
-                        .map(drop)
+                    with.writes.change(agent, &full, change).ok().map(drop)
                 }
             });
             fs::remove_file(&ask).unwrap();
@@ -346,11 +368,6 @@ fn answer_writes(
     }
 }
 
-// A claim a test asks for, once the first holds of the store and the
-// project, for the agent of that number.
-#[cfg(unix)]
-type Claimer = (fn(&Path, &Path) -> bool, u32, Ask);
-
 #[cfg(unix)]
 struct Fixture {
     project: TempTree,
@@ -362,8 +379,6 @@ struct Fixture {
     cook: Cook,
     // When the user stops the prompt: once this holds of the store.
     stop_when: Option<fn(&Path) -> bool>,
-    // A claim the test asks for.
-    claim: Option<Claimer>,
     // The provider whose protocol the stand-in speaks.
     provider: &'static str,
     // The file of the application the prompt is about.
@@ -478,7 +493,6 @@ impl Fixture {
             passes: Arc::default(),
             cook: Arc::new(|_, _| Ok(())),
             stop_when: None,
-            claim: None,
             provider: "claude",
             app: None,
             new: false,
@@ -512,7 +526,7 @@ impl Fixture {
         fs::read_to_string(self.store.join(file)).unwrap_or_default()
     }
 
-    // Run a prompt whose planner plans `tasks`, each a new area.
+    // Run a prompt whose planner plans `tasks`, each an area.
     fn run(&self, tasks: &[&str]) -> RunView {
         self.run_after(tasks, Vec::new())
     }
@@ -529,28 +543,24 @@ impl Fixture {
     }
 
     fn run_plan(&self, tasks: &[(&str, &[usize])], first: Vec<RunEvent>) -> RunView {
-        let claims = Arc::new(Claims::default());
         let folder = self.folder.clone();
         let layout = Layout::of(&folder).unwrap();
-        let scope = Scope::of(layout.clone());
         let (sender, events) = channel();
-        let grant: Grant = {
-            let (asks, sender) = (self.asks.clone(), sender.clone());
-            let claims = Arc::clone(&claims);
-            Box::new(
-                move |task: &str,
-                      app: Option<&str>,
-                      ask: &Ask,
-                      scope: &Scope,
-                      writes: &mut Writes| {
-                    if let Some(question) = asks.clone().filter(|_| task == "1.1") {
-                        let asked = Told::Asked(question);
-                        drop(sender.send(RunEvent::Told(PLANNER + 1, asked)));
-                    }
-                    claims.grant(app, task, ask, scope, writes)
-                },
-            )
+        let start: First = {
+            let (asks, sender, folder) = (self.asks.clone(), sender.clone(), folder.clone());
+            Box::new(move |writes, task| {
+                if let Some(question) = asks.clone().filter(|_| task == "1.1") {
+                    let asked = Told::Asked(question);
+                    drop(sender.send(RunEvent::Told(PLANNER + 1, asked)));
+                }
+                if area::has_app(&folder) {
+                    return Ok(None);
+                }
+                area::start(&folder, writes, task).map(Some)
+            })
         };
+        let scope = Scope::of(layout.clone()).with_apps(self.app.clone());
+        let writes = Arc::new(Writes::new(self.journal(), "1", scope));
         let context = Context {
             program: self.store.join("work/agent.sh"),
             provider: provider::provider(self.provider).unwrap(),
@@ -560,8 +570,9 @@ impl Fixture {
                     area::start_new(&folder, title, &[], writes, prompt)
                 })
             }),
+            first: start,
             started: None,
-            scope,
+            layout,
             tools_url: "http://127.0.0.1:1/agent".into(),
             passes: Arc::clone(&self.passes),
             token_limit: self.token_limit,
@@ -572,16 +583,14 @@ impl Fixture {
             coordinator_system: Box::new(|_| "COORDINATOR".to_string()),
             planner_system: Box::new(|_| "PLANNER".to_string()),
             worker_system: Box::new(|_| "WORKER".to_string()),
-            writes: Writes::new(self.journal(), "1", &self.folder),
+            writes: Arc::clone(&writes),
             generated: Generated::of(&self.folder),
             history: History::at(self.store.join("history")),
             files: self.store.join("work/run"),
             cook: Arc::clone(&self.cook),
-            grant,
             release: {
                 let sender = sender.clone();
                 Box::new(move |task: &str| {
-                    claims.release(task);
                     if task == "1.2" {
                         let text = "Yes".to_string();
                         drop(sender.send(RunEvent::Answer { to: None, text }));
@@ -592,31 +601,15 @@ impl Fixture {
             stopping: Arc::default(),
         };
         let again: Vec<(&str, &[usize])> = self.again.iter().map(|t| (*t, &[][..])).collect();
-        let planned = |tasks: &[(&str, &[usize])], there: bool| Plan {
+        let planned = |tasks: &[(&str, &[usize])]| Plan {
             tasks: tasks
                 .iter()
-                .map(|(area, after)| {
-                    // An area the project has already is claimed as it
-                    // is, and any other is made.
-                    // `app` stands for a task that edits the
-                    // application's file.
-                    let had = there || area::exists(&layout, area);
-                    let (new_areas, areas, files) = if *area == "app" {
-                        (Vec::new(), Vec::new(), vec!["app.jsonl".to_string()])
-                    } else if had {
-                        (Vec::new(), vec![area.to_string()], Vec::new())
-                    } else {
-                        (vec![area.to_string()], Vec::new(), Vec::new())
-                    };
-                    Task {
-                        title: area.to_string(),
-                        brief: format!("build the {area}"),
-                        new_areas,
-                        areas,
-                        files,
-                        after: after.to_vec(),
-                        ..Task::default()
-                    }
+                .map(|(area, after)| Task {
+                    title: area.to_string(),
+                    brief: format!("build the {area}"),
+                    files: vec![format!("assets/areas/{area}/{area}.jsonl")],
+                    after: after.to_vec(),
+                    ..Task::default()
                 })
                 .collect(),
             title: self.title.clone(),
@@ -624,7 +617,7 @@ impl Fixture {
             polish: self.polish,
             ..Plan::default()
         };
-        let plan = planned(tasks, false);
+        let plan = planned(tasks);
         // Sent back once, for want of a title.
         let plans = if self.new && self.title.is_none() {
             vec![plan.clone(), plan]
@@ -643,36 +636,25 @@ impl Fixture {
                 drop(sender.send(RunEvent::Stop));
             });
         }
-        if let Some((when, agent, ask)) = self.claim.clone() {
-            let sender = sender.clone();
-            let (store, folder) = (self.store.path().to_path_buf(), self.folder.clone());
-            std::thread::spawn(move || {
-                for _ in 0..400 {
-                    if when(&store, &folder) {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(25));
-                }
-                let (reply, answer) = channel();
-                drop(sender.send(RunEvent::Claim { agent, ask, reply }));
-                let answered = answer.recv_timeout(Duration::from_secs(10));
-                drop(fs::write(store.join(CLAIMED), format!("{answered:?}")));
-            });
-        }
         let prompt = Prompt::new("1".into(), String::new(), "a market".into(), 1).for_new(self.new);
         let asked = self.store.join(ASKED);
         fs::create_dir_all(&asked).unwrap();
         let running = Arc::new(());
-        let (passes, live) = (Arc::clone(&self.passes), Arc::downgrade(&running));
-        let events_in = sender.clone();
+        let answers = Answers {
+            asked,
+            folder: self.folder.clone(),
+            passes: Arc::clone(&self.passes),
+            writes,
+            events: sender.clone(),
+            live: Arc::downgrade(&running),
+            app: self.app.clone(),
+            route: self.route.clone(),
+        };
         let mut leads = vec![(plans, first)];
         if !again.is_empty() {
-            leads.insert(0, (vec![planned(&again, true)], Vec::new()));
+            leads.insert(0, (vec![planned(&again)], Vec::new()));
         }
-        let (route, folder) = (self.route.clone(), self.folder.clone());
-        std::thread::spawn(move || {
-            answer_writes(&asked, &folder, &passes, &events_in, &live, &route, leads);
-        });
+        std::thread::spawn(move || answer_writes(&answers, leads));
         let view = drive(prompt, context, &events, &sender, &|view| {
             self.seen.borrow_mut().push(view.clone());
         });
@@ -739,7 +721,7 @@ fn a_prompt_in_a_new_project_starts_its_application_and_undoes_it() {
 
 #[cfg(unix)]
 #[test]
-fn a_new_area_joins_the_application_the_prompt_is_about_and_stays_when_it_fails() {
+fn what_a_prompt_makes_joins_the_application_it_is_about_and_stays_when_it_fails() {
     const BENCH: &str = "[\"AppConfig\",{\"name\":\"bench\"}]\n";
     let about = |line: &str| {
         let fixture = Fixture {
@@ -900,7 +882,7 @@ fn a_prompt_runs_its_planned_tasks_in_turn_and_undoes_as_one() {
 
 #[cfg(unix)]
 #[test]
-fn a_plan_that_asks_for_it_ends_with_a_polish_task_holding_the_others_areas() {
+fn a_plan_that_asks_for_it_ends_with_a_polish_task() {
     let fixture = Fixture {
         polish: true,
         ..Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#)
@@ -914,8 +896,6 @@ fn a_plan_that_asks_for_it_ends_with_a_polish_task_holding_the_others_areas() {
         ("1.3", "Polish")
     );
     assert!(polish.polish);
-    let held: Vec<&str> = polish.claim.areas.iter().map(String::as_str).collect();
-    assert_eq!(held, ["assets/areas/lamps", "assets/areas/market"]);
     // It ran once the others had ended, and wrote where they had.
     assert_eq!(
         fixture.noted(ORDER).lines().collect::<Vec<_>>()[4..],
@@ -1209,6 +1189,13 @@ fn the_prompt_is_kept_after_each_task_and_reads_back_cut_short() {
     let fixture = Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
     let view = fixture.run(&["market", "lamps"]);
     assert_eq!(view.state, State::Done, "{:?}", view.error);
+    // While each ran, the page was told what it had written.
+    for file in [MARKET, "app.jsonl", "assets/areas/lamps/lamps.jsonl"] {
+        let seen = fixture.seen.borrow();
+        let told = |view: &RunView| view.changing.iter().any(|path| path == file);
+        assert!(seen.iter().any(told), "{file}");
+    }
+    assert!(view.changing.is_empty());
     // The second worker found the first task kept, and its own begun.
     let kept: Vec<RunView> = serde_json::from_str(&fixture.noted(KEPT)).unwrap();
     let kept = kept.into_iter().next().unwrap();
@@ -1266,7 +1253,7 @@ fn a_failed_tasks_changes_stay_and_the_next_planner_is_told_of_them() {
         "Changed: assets/areas/market/market.jsonl, app.jsonl.",
         "assets/areas/market/market.jsonl:1: ",
         "- lamps: build the lamps",
-        "Writes: assets/areas/lamps (new).",
+        "Files: assets/areas/lamps/lamps.jsonl.",
     ] {
         assert!(replan.contains(told), "{told} in {replan}");
     }
@@ -1426,6 +1413,29 @@ fn a_task_beside_one_that_fails_is_done_and_both_leave_their_changes() {
     assert!(fixture.untouched());
 }
 
+// Each cook fails on an id of the one that did not break it last, as when two
+// tasks keep undoing each other's work: the retries of each still end them.
+#[cfg(unix)]
+#[test]
+fn two_tasks_that_keep_breaking_each_other_end_within_their_retries() {
+    let cooks = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let counted = Arc::clone(&cooks);
+    let fixture = Fixture {
+        cook: Arc::new(move |_, _| {
+            let area = ["lamps", "market"][counted.fetch_add(1, Ordering::Relaxed) as usize % 2];
+            Err(CookFailed::Broken(format!("unknown id {area}.lamp")))
+        }),
+        ..Fixture::meeting(r#"["PointLight",{"$id":"AREA.lamp"}]"#)
+    };
+    let view = fixture.run(&["market", "lamps"]);
+    assert_eq!(view.state, State::Failed, "{:?}", view.tasks);
+    assert!(view.tasks.iter().all(|t| t.state.is_over()));
+    assert!(states(&view).contains(&State::Failed));
+    let cooks = cooks.load(Ordering::Relaxed);
+    assert!(cooks <= 10, "{cooks} cooks");
+    assert!(view.tasks.iter().all(|t| t.failed_checks.len() <= 4));
+}
+
 // The second plan's task takes the failed one's area, and its cook runs.
 #[cfg(unix)]
 #[test]
@@ -1461,13 +1471,13 @@ fn a_later_task_mends_what_a_failed_one_left_and_the_cook_runs() {
 #[test]
 fn an_applications_file_changed_while_a_failed_task_ran_stays_and_is_not_undone() {
     let fixture = Fixture::new(r#"["NotARealAssetType",{}]"#);
-    // The worker adds a line to the application's file as it starts, as
+    // The worker adds a line to the application's file once it has written, as
     // the user saving it would.
     let program = fixture.store.join("work/agent.sh");
     let mine = r#"["PointLight",{"$id":"mine"}]"#;
     let script = fs::read_to_string(&program).unwrap().replacen(
-        "read brief\n",
-        &format!("read brief\necho '{mine}' >> app.jsonl\n"),
+        "echo \"end $area\"",
+        &format!("echo '{mine}' >> app.jsonl\necho \"end $area\""),
         1,
     );
     fs::write(&program, script).unwrap();
@@ -1481,40 +1491,13 @@ fn an_applications_file_changed_while_a_failed_task_ran_stays_and_is_not_undone(
 
 #[cfg(unix)]
 #[test]
-fn an_area_claimed_partway_through_a_task_is_undone_with_it() {
-    let fixture = Fixture {
-        // The market's task asks for a second area once it has started,
-        // and is stopped once that was answered.
-        claim: Some((
-            |store, _| {
-                fs::read_to_string(store.join(ORDER)).is_ok_and(|o| o.contains("start market"))
-            },
-            PLANNER + 1,
-            Ask {
-                new_areas: vec!["yard".to_string()],
-                ..Ask::default()
-            },
-        )),
-        stop_when: Some(|store| store.join(CLAIMED).exists()),
-        ..Fixture::with(r#"["PointLight",{"$id":"AREA.lamp"}]"#, 1_000, Pair::Hold)
-    };
-    let view = fixture.run(&["market"]);
-    assert_eq!(view.state, State::Stopped);
-    let claimed = fixture.noted(CLAIMED);
-    assert!(claimed.starts_with("Ok(Ok("), "{claimed}");
-    assert!(fixture.folder.join("assets/areas/yard/yard.jsonl").exists());
-    fixture.undo().unwrap();
-    assert!(fixture.untouched());
-}
-
-#[cfg(unix)]
-#[test]
 fn a_stop_with_two_tasks_running_ends_both_and_leaves_no_agent() {
     let fixture = Fixture {
-        // Once both have started; neither ends before it is stopped.
+        // Once both have written; neither ends before it is stopped.
         stop_when: Some(|store| {
-            let order = fs::read_to_string(store.join(ORDER)).unwrap_or_default();
-            order.contains("start market") && order.contains("start lamps")
+            let record = store.join("journal/records/1.json");
+            let record = fs::read_to_string(record).unwrap_or_default();
+            record.contains("market.jsonl") && record.contains("lamps.jsonl")
         }),
         workers: 2,
         ..Fixture::with(r#"["PointLight",{"$id":"AREA.lamp"}]"#, 1_000, Pair::Hold)
@@ -1582,21 +1565,6 @@ fn problems_already_in_two_running_tasks_areas_make_neither_wait() {
 
 #[cfg(unix)]
 #[test]
-fn a_task_that_leaves_its_new_area_empty_is_not_done() {
-    let fixture = Fixture::new("");
-    let view = fixture.run(&["market"]);
-    assert_eq!(view.state, State::Failed);
-    let error = view.tasks[0].error.as_deref().unwrap();
-    assert!(
-        error.contains("still empty: assets/areas/market/market.jsonl"),
-        "{error}"
-    );
-    fixture.undo().unwrap();
-    assert!(fixture.untouched());
-}
-
-#[cfg(unix)]
-#[test]
 fn a_check_waiting_on_a_task_that_ended_meanwhile_is_checked_again() {
     let fixture = Fixture::vanishing(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
     let view = fixture.run(&["market", "lamps"]);
@@ -1640,7 +1608,7 @@ fn fixing(line: &str) -> Fixture {
     let market = Task {
         title: "Brighter lamp".into(),
         brief: "build the market".into(),
-        areas: vec!["market".into()],
+        files: vec!["assets/areas/market".into()],
         ..Task::default()
     };
     let fixture = Fixture {
@@ -1667,75 +1635,34 @@ fn a_small_fix_runs_one_worker_on_what_is_there_with_no_planner() {
     assert!(fixture.noted(PLANNERS).is_empty());
 }
 
-// An error the project had before the prompt, left in the file the fix wrote, is
-// sent back until its retries are gone, and each plan after it once more.
+// An error the project had before the prompt, in a line the fix wrote anew, is
+// sent back until its retries are gone, and to the task after it once. In a
+// line the fix left as it was, it is only shown, and fails no task.
 #[cfg(unix)]
 #[test]
-fn an_old_problem_in_the_file_a_task_wrote_fails_it_and_never_loops() {
+fn an_old_problem_fails_only_the_task_that_wrote_its_line_and_never_loops() {
     let line = r#"["NotARealAssetType",{}]"#;
-    let fixture = Fixture {
-        again: &["market"],
-        ..fixing(line)
+    let with = |was: &str| {
+        let fixture = Fixture {
+            again: &["market"],
+            ..fixing(line)
+        };
+        fixture.project.write(MARKET, format!("{was}\n"));
+        let app = fixture.text("app.jsonl");
+        let include = format!("[\"Include\",{{\"path\":\"{MARKET}\"}}]\n");
+        fixture.project.write("app.jsonl", app + &include);
+        fixture.run(&["market"])
     };
-    fixture.project.write(MARKET, format!("{line}\n"));
-    let view = fixture.run(&["market"]);
-    assert_eq!(view.state, State::Failed);
-    assert_eq!(states(&view), [State::Failed; 3], "{:?}", view.tasks);
-    for task in &view.tasks {
-        assert_eq!(task.failed_checks.len(), 3, "{task:?}");
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn a_fix_that_asks_for_a_new_area_is_handed_to_the_planner_with_its_changes() {
-    let fixture = Fixture {
-        // The fix's worker asks for a new area once it has written.
-        claim: Some((
-            |store, folder| {
-                fs::read_to_string(store.join(ORDER)).is_ok_and(|o| o.contains("start market"))
-                    && fs::metadata(folder.join("assets/areas/market/market.jsonl"))
-                        .is_ok_and(|m| m.len() > 3)
-            },
-            PLANNER,
-            Ask {
-                new_areas: vec!["yard".to_string()],
-                ..Ask::default()
-            },
-        )),
-        ..fixing(r#"["PointLight",{"$id":"AREA.lamp"}]"#)
-    };
-    // It waits for the answer before it ends.
-    let program = fixture.store.join("work/agent.sh");
-    let wait = format!(
-        "[ $area = market ] && while [ ! -f '{}' ]; do sleep 0.05; done\necho \"end $area\"",
-        fixture.store.join(CLAIMED).display()
-    );
-    let script = fs::read_to_string(&program)
-        .unwrap()
-        .replacen("echo \"end $area\"", &wait, 1);
-    fs::write(&program, script).unwrap();
-    let view = fixture.run(&["lamps"]);
-    assert_eq!(view.state, State::Done, "{:?}", view.error);
-    let claimed = fixture.noted(CLAIMED);
-    assert!(
-        claimed.contains("the planner plans the request"),
-        "{claimed}"
-    );
-    assert_eq!(states(&view), [State::Failed, State::Done]);
-    let (fix, lamps) = (&view.tasks[0], &view.tasks[1]);
-    assert_eq!(fix.fix, Some(Fix::Handed));
-    assert!(lamps.fix.is_none() && lamps.plan == 2, "{lamps:?}");
-    let error = fix.error.as_deref().unwrap();
-    assert!(error.contains("asked for the new area yard"), "{error}");
-    // What it wrote stays, and the planner was told.
-    assert!(fixture.text(MARKET).contains("market.lamp"));
-    assert!(!fixture.folder.join("assets/areas/yard").exists());
-    assert_eq!(fixture.noted(PLANNERS).lines().count(), 1);
-    let told = fixture.noted(WOKEN);
-    assert!(told.contains("Brighter lamp"), "{told}");
-    assert!(told.contains(&format!("Changed: {MARKET}.")), "{told}");
-    assert!(view.planner.is_some());
+    let anew = with(r#"["NotARealAssetType", {}]"#);
+    let ended = [State::Failed, State::Done];
+    assert_eq!(states(&anew), ended, "{:?}", anew.tasks);
+    let checks: Vec<usize> = anew.tasks.iter().map(|t| t.failed_checks.len()).collect();
+    assert_eq!(checks, [3, 1], "{:?}", anew.tasks);
+    assert_eq!(anew.elsewhere_count, 1);
+    let same = with(line);
+    assert_eq!(states(&same), [State::Done], "{:?}", same.tasks);
+    assert!(same.tasks[0].failed_checks.is_empty());
+    assert_eq!(same.elsewhere_count, 1);
 }
 
 #[cfg(unix)]

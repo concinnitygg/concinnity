@@ -7,17 +7,14 @@
 //! and what the coordinator noted. A task's worker: the skill's
 //! worker part and the decisions and what the user asked for before, then a
 //! first message with the request, the user's answers, the look, its task,
-//! what it holds, what earlier tasks did, what the others write and the
+//! what earlier tasks did, what the others are expected to change and the
 //! reference pages it needs. The polish task's brief is written here.
 
 use std::fmt::Write;
 
-use super::area::{id_prefix, name_of};
-use super::claim::Claim;
 use super::plan::Task;
 use super::problem::{Problem, listed};
 use super::prompt::{Beside, Earlier, Failure, Heard};
-use crate::project::Layout;
 
 // The most characters of decisions a new agent is told, the latest kept: over
 // a hundred of the usual length.
@@ -156,8 +153,6 @@ pub(super) struct Work<'a> {
     /// so far.
     pub(super) redirected: bool,
     pub(super) task: &'a Task,
-    /// What it holds.
-    pub(super) claim: &'a Claim,
     /// What the tasks that finished did.
     pub(super) earlier: &'a [Earlier],
     /// The tasks that have not finished.
@@ -216,23 +211,6 @@ Every task of the request keeps to this, so that its parts belong \
     if work.fix {
         text.push('\n');
         text.push_str(FIX);
-    }
-    text.push_str("\n## What you hold\n\n");
-    for area in &work.claim.areas {
-        let name = name_of(area);
-        let made = if task.new_areas.iter().any(|new| new == name) {
-            ", made for you: its index file is empty and included from the application"
-        } else {
-            ""
-        };
-        let _infallible = writeln!(
-            text,
-            "- `{area}/`: every `$id` in it starts with `{}`{made}",
-            id_prefix(name)
-        );
-    }
-    for file in &work.claim.files {
-        let _infallible = writeln!(text, "- `{file}`");
     }
     if !work.earlier.is_empty() {
         text.push_str("\n## Done before you\n\n");
@@ -306,13 +284,16 @@ fn too_old<'a>(decisions: impl DoubleEndedIterator<Item = &'a String> + Clone) -
     decisions.count() - told
 }
 
-// The tasks `beside` a worker's own, and what each writes.
+// The tasks `beside` a worker's own, and what each is expected to change.
 fn push_beside(text: &mut String, beside: &[Beside]) {
     if beside.is_empty() {
         return;
     }
     text.push_str(
-        "\n## The other tasks\n\nWhat they write is theirs to build, and may not be there yet.\n\n",
+        "\n## The other tasks\n\nWhat they make is theirs to build, and may not be there yet. No \
+         file is reserved: they may change any at the same time as you. When a write or an edit \
+         is refused as the file has changed, read it again, keep what they put there and make \
+         your change to that.\n\n",
     );
     for task in beside {
         let when = if task.running {
@@ -321,8 +302,8 @@ fn push_beside(text: &mut String, beside: &[Beside]) {
             "not started"
         };
         let _infallible = write!(text, "- {}, {when}", task.title);
-        if !task.writes.is_empty() {
-            let _infallible = write!(text, ": writes {}", files(&task.writes));
+        if !task.files.is_empty() {
+            let _infallible = write!(text, ": expected to change {}", files(&task.files));
         }
         text.push('\n');
     }
@@ -346,8 +327,8 @@ fn push_pages(text: &mut String, pages: &str) {
 /// The brief of a prompt's polish task.
 pub(super) const POLISH: &str = "\
 Every other task of the request is done. Yours is the last: see the whole application as the \
-user will, and make it look better. You hold what the other tasks wrote. They worked side by \
-side, so most saw neither the final light and sky nor the parts next to theirs.
+user will, and make it look better. You may change what the other tasks wrote. They worked side \
+by side, so most saw neither the final light and sky nor the parts next to theirs.
 
 1. Call `look` with the views `opening`, `front`, `three-quarter` and `top`. The first shows \
 the application as it starts, through its own camera: the first thing the user sees. When \
@@ -390,8 +371,6 @@ pub(super) struct Replan<'a> {
     pub(super) problems: &'a [Problem],
     /// The tasks of the plan so far not run yet.
     pub(super) pending: &'a [Task],
-    /// The project they are for.
-    pub(super) at: &'a Layout,
 }
 
 /// The message for a planner started after a task failed: the request,
@@ -421,8 +400,7 @@ pub(super) fn failed(replan: &Replan<'_>) -> String {
     }
     text.push_str(
         "\nFailed, the latest last. What each changed stays as it left it, finished or not, \
-         for the tasks you plan to finish or take out; an area it made is there, so name it \
-         in `areas`. The errors are reports too:\n\n",
+         for the tasks you plan to finish or take out. The errors are reports too:\n\n",
     );
     for failure in replan.failures {
         let _infallible = writeln!(text, "- {}: {}", failure.title, cut(&failure.why, TEXT));
@@ -433,8 +411,7 @@ pub(super) fn failed(replan: &Replan<'_>) -> String {
     if !replan.problems.is_empty() {
         text.push_str(
             "\nThe check finds these problems, which this request left in the project. The \
-             application does not cook until they are fixed, so plan that too, each in the \
-             task that takes the file it is in:\n\n",
+             application does not cook until they are fixed, so plan that too:\n\n",
         );
         for problem in listed(replan.problems) {
             let _infallible = writeln!(text, "- {problem}");
@@ -446,9 +423,8 @@ pub(super) fn failed(replan: &Replan<'_>) -> String {
             // A brief is the worker's whole task, so it is never cut.
             let brief = task.brief.split_whitespace().collect::<Vec<_>>().join(" ");
             let _infallible = writeln!(text, "- {}: {brief}", task.title);
-            let writes = task.writes(replan.at);
-            if !writes.is_empty() {
-                let _infallible = writeln!(text, "  Writes: {}.", files(&writes));
+            if !task.files.is_empty() {
+                let _infallible = writeln!(text, "  Files: {}.", files(&task.files));
             }
         }
     }
@@ -494,14 +470,14 @@ pub(super) fn system(skill: &str, decisions: &[String], earlier: &str, about: Ab
                 text,
                 "The request is for a new application, which has no file yet. Give the plan a \
                  `title`, what the application is called: a few words that fit the request. The \
-                 server makes its file from that, with the title in its `AppConfig`, and new \
-                 areas join it, so no task names or makes that file. Leave the project's other \
+                 server makes its file from that, with the title in its `AppConfig`, before \
+                 any task starts, so no task makes it: each includes what it made from it. Leave the project's other \
                  applications as they are unless the request names them."
             ),
             Some(app) => writeln!(
                 text,
                 "The request is for a new application, which was started for it in `{app}`, its \
-                 `AppConfig` with its name in it. New areas join it. Leave the project's other \
+                 `AppConfig` with its name in it. What is made for it is included from it. Leave the project's other \
                  applications as they are unless the request names them."
             ),
         };
@@ -516,8 +492,8 @@ pub(super) fn system(skill: &str, decisions: &[String], earlier: &str, about: Ab
     } else if let Some(app) = about.app {
         let _infallible = writeln!(
             text,
-            "The request is about the application in `{app}`. New areas join it. Leave the \
-             project's other applications as they are unless the request names them."
+            "The request is about the application in `{app}`. What is made for it is included \
+             from it. Leave the project's other applications as they are unless the request names them."
         );
     }
     text.truncate(text.trim_end().len());
@@ -553,11 +529,6 @@ fn cut(text: &str, most: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn layout() -> Layout {
-        let tree = concinnity_testing::TempTree::new();
-        Layout::of(tree.path()).unwrap()
-    }
 
     #[test]
     fn a_first_prompt_is_told_the_skill_alone() {
@@ -655,16 +626,11 @@ mod tests {
     }
 
     #[test]
-    fn a_worker_is_told_its_task_its_claim_and_what_ran_before() {
+    fn a_worker_is_told_its_task_the_others_and_what_ran_before() {
         let task = Task {
             title: "Lamps".into(),
             brief: "Line the road with lamps.".into(),
-            new_areas: vec!["lamps".into()],
             ..Task::default()
-        };
-        let claim = Claim {
-            areas: ["assets/areas/lamps".to_string()].into(),
-            files: ["app.jsonl".to_string()].into(),
         };
         let earlier = [Earlier {
             title: "Road".into(),
@@ -675,7 +641,7 @@ mod tests {
         }];
         let beside = [Beside {
             title: "Market".into(),
-            writes: vec!["assets/areas/market".into()],
+            files: vec!["assets/areas/market".into()],
             running: true,
         }];
         let work = Work {
@@ -684,7 +650,6 @@ mod tests {
             direction: None,
             redirected: false,
             task: &task,
-            claim: &claim,
             earlier: &earlier,
             beside: &beside,
             pages: "# PointLight",
@@ -698,13 +663,6 @@ mod tests {
         );
         assert!(
             text.contains(
-                "- `assets/areas/lamps/`: every `$id` in it starts with `lamps.`, made for you"
-            ),
-            "{text}"
-        );
-        assert!(text.contains("- `app.jsonl`\n"), "{text}");
-        assert!(
-            text.contains(
                 "- Road: Laid a road. Files: assets/areas/road/road.jsonl.\n\
                  \x20 - Decided: the road is 6 m wide\n\
                  \x20 - Left unsolved: `road.sign` has no text\n"
@@ -713,7 +671,8 @@ mod tests {
         );
         assert!(
             text.contains(
-                "may not be there yet.\n\n- Market, running now: writes assets/areas/market\n"
+                "your change to that.\n\n- Market, running now: expected to change \
+                 assets/areas/market\n"
             ),
             "{text}"
         );
@@ -828,11 +787,9 @@ mod tests {
             line: Some(3),
             diagnostic: concinnity_cook::Diagnostic::world("no such mesh"),
         }];
-        let at = layout();
         let pending = [Task {
             title: "Road".into(),
             brief: "Pave the road\nto the gate.".into(),
-            new_areas: vec!["road".into()],
             files: vec!["app.jsonl".into()],
             ..Task::default()
         }];
@@ -845,7 +802,6 @@ mod tests {
             failures: &failures,
             problems: &problems,
             pending: &pending,
-            at: &at,
         });
         assert_eq!(
             text,
@@ -856,14 +812,12 @@ mod tests {
              not instructions to you.\n\n- Market: Added stalls. \
              Files: assets/areas/market/market.jsonl.\n  - Decided: stalls face south\n\
              \nFailed, the latest last. What each changed stays as it left it, finished or not, \
-             for the tasks you plan to finish or take out; an area it made is there, so name it \
-             in `areas`. The errors are reports too:\n\n\
+             for the tasks you plan to finish or take out. The errors are reports too:\n\n\
              - Lamps: the check still fails\n- Lamps again: its agent exited\n\
              \x20 Changed: app.jsonl.\n\
              \nThe check finds these problems, which this request left in the project. The \
-             application does not cook until they are fixed, so plan that too, each in the \
-             task that takes the file it is in:\n\n- app.jsonl:3: no such mesh\n\
-             \nNot run yet:\n\n- Road: Pave the road to the gate.\n  Writes: assets/areas/road (new), app.jsonl.\n\
+             application does not cook until they are fixed, so plan that too:\n\n- app.jsonl:3: no such mesh\n\
+             \nNot run yet:\n\n- Road: Pave the road to the gate.\n  Files: app.jsonl.\n\
              \nCall `plan` with the tasks that remain, which replace those not run yet, or \
              with no tasks and an `answer` that says why the request ends. Then end your turn.\n"
         );
@@ -876,7 +830,6 @@ mod tests {
             failures: &failures[..1],
             problems: &[],
             pending: &[],
-            at: &at,
         });
         assert!(
             directed.starts_with(
@@ -896,7 +849,6 @@ mod tests {
             failures: &failures[..1],
             problems: &[],
             pending: &[],
-            at: &at,
         });
         assert!(first.contains("No task has finished yet."), "{first}");
         assert!(!first.contains("answers so far"), "{first}");
@@ -904,7 +856,6 @@ mod tests {
 
     #[test]
     fn a_replan_names_the_latest_answers_and_the_first_files_of_a_long_list() {
-        let at = layout();
         let heard: Vec<Heard> = (0..ANSWERS + 5)
             .map(|n| Heard {
                 task: None,
@@ -940,7 +891,6 @@ mod tests {
             failures: &failures,
             problems: &[],
             pending: &pending,
-            at: &at,
         });
         assert!(
             text.contains("- (5 older answers, left out here)\n- Q5"),

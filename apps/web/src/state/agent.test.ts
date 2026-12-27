@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   askingAgent,
   blocked,
-  claimText,
   earlierRuns,
   earlierUnmade,
   foldRuns,
@@ -71,7 +70,6 @@ const task = (id: string, title: string, more: Partial<TaskView> = {}): TaskView
   decisions: [],
   files: [],
   error: null,
-  claim: { areas: [], files: [] },
   elsewhere: [],
   elsewhere_count: 0,
   ...more,
@@ -217,15 +215,6 @@ describe("earlierUnmade", () => {
     expect(ids(runs, null)).toEqual([]);
     const made = [asked("3"), asked("2", { app: "pong.jsonl" }), asked("1")];
     expect(ids(made, made[0])).toEqual([]);
-  });
-});
-
-describe("claimText", () => {
-  it("names the first area or file a task holds and counts the rest", () => {
-    expect(claimText({ areas: [], files: [] })).toBeNull();
-    expect(claimText({ areas: ["assets/areas/market"], files: [] })).toBe("assets/areas/market");
-    expect(claimText({ areas: [], files: ["app.jsonl"] })).toBe("app.jsonl");
-    expect(claimText({ areas: ["assets/areas/market", "assets/areas/lamps"], files: ["app.jsonl"] })).toBe("assets/areas/market +2");
   });
 });
 

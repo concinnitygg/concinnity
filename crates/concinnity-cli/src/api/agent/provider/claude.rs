@@ -660,7 +660,7 @@ mod tests {
         let settings = json_at(after(&args, "--settings")[0]);
         let allowed: Vec<String> =
             serde_json::from_value(settings["permissions"]["allow"].clone()).unwrap();
-        assert!(allowed.contains(&"mcp__concinnity__claim".into()));
+        assert!(allowed.contains(&"mcp__concinnity__check".into()));
         assert!(
             allowed.iter().all(|rule| rule.starts_with("mcp__")),
             "{allowed:?}"

@@ -5,7 +5,7 @@
 //! is kept out of the project, in the folder the tools write the project's
 //! outputs to, so no agent writes it, no check reads it and no undo notes it;
 //! its paths are read from the project's assets folder as any file's are. A
-//! task that holds no area is looked at in the whole application instead, and
+//! task that wrote in no area is looked at in the whole application instead, and
 //! so is any task that asks to be.
 //!
 //!   deps  what the areas reference elsewhere
@@ -13,7 +13,7 @@
 mod deps;
 
 use concinnity_host::store::source::Root;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -26,7 +26,6 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::area;
-use super::claim::Claim;
 use super::journal::hex;
 use crate::authoring::named;
 use crate::command::apps_under;
@@ -57,31 +56,25 @@ pub(super) struct Stage {
     pub(super) camera: bool,
 }
 
-/// The stage of a task holding `claim` in the project at `at`, written as
-/// the project stands now, or with `whole` the application itself. Its prompt
-/// is about the application in the file `app`, when it names one.
+/// The stage of a task that wrote `files` in the project at `at`, written as the
+/// project stands now, or the application itself when `whole`, or when none of
+/// them is in an area. Its prompt is about the application in the file `app`,
+/// when it names one.
 ///
 /// # Errors
 ///
-/// When the task holds nothing that can be opened, or a file cannot be read or
+/// When there is no one application to open, or a file cannot be read or
 /// written.
 pub(super) fn prepare(
     at: &Layout,
     app: Option<&str>,
-    claim: &Claim,
+    files: &BTreeSet<String>,
     whole: bool,
 ) -> Result<Stage, String> {
     let root = at.root();
-    if whole {
-        return application(at, app, claim);
-    }
-    let areas = areas(at, claim);
-    if areas.is_empty() {
-        // Areas since taken back leave nothing of the task's to show.
-        if claim.files.is_empty() || !claim.areas.is_empty() {
-            return Err("the task has nothing to look at".to_string());
-        }
-        return application(at, app, claim);
+    let areas = areas(at, files);
+    if whole || areas.is_empty() {
+        return application(at, app, files, &areas);
     }
     let file = path(root, &areas);
     write(at, app, &file, &areas).map_err(|e| format!("the stage could not be written: {e}"))?;
@@ -100,30 +93,27 @@ pub(super) fn prepare(
     })
 }
 
-// The areas `claim` holds that are there now.
-fn areas<'a>(at: &Layout, claim: &'a Claim) -> Vec<&'a str> {
-    claim
-        .areas
-        .iter()
-        .map(|folder| area::name_of(folder))
-        .filter(|name| area::exists(at, name))
-        .collect()
+// The areas `files` are in that are there now.
+fn areas(at: &Layout, files: &BTreeSet<String>) -> BTreeSet<String> {
+    let areas = files.iter().filter_map(|file| area::area_of(at, file));
+    areas.filter(|name| area::exists(at, name)).collect()
 }
 
 // The stage of `areas` for the project in `folder`, named after them all so
 // no other set shares it.
-fn path(folder: &Path, areas: &[&str]) -> PathBuf {
-    let mut slug = areas.join("+");
+fn path(folder: &Path, areas: &BTreeSet<String>) -> PathBuf {
+    let named: Vec<&str> = areas.iter().map(String::as_str).collect();
+    let mut slug = named.join("+");
     if slug.len() > NAME_CHARS {
         let digest = hex(&Sha256::digest(&slug)[..8]);
-        slug = format!("{}+{digest}", areas.first().copied().unwrap_or_default());
+        slug = format!("{}+{digest}", named.first().copied().unwrap_or_default());
     }
     crate::project::previews_of(folder).join(format!("{slug}.jsonl"))
 }
 
 // Write the stage of `areas` of the project at `at` to `stage`, with what they
 // reference in the application in the file `app`, or in any when it names none.
-fn write(at: &Layout, app: Option<&str>, stage: &Path, areas: &[&str]) -> io::Result<()> {
+fn write(at: &Layout, app: Option<&str>, stage: &Path, areas: &BTreeSet<String>) -> io::Result<()> {
     let root = at.root();
     let indexes: Vec<PathBuf> = areas
         .iter()
@@ -160,7 +150,7 @@ fn text(
     at: &Layout,
     there: &HashSet<RegisteredType>,
     deps: Vec<Value>,
-    areas: &[&str],
+    areas: &BTreeSet<String>,
 ) -> io::Result<String> {
     let grounded = [
         RegisteredType::Planet,
@@ -215,17 +205,22 @@ fn text(
 }
 
 // The whole application, the one in the file `chosen` or the project's only
-// one, with what `claim`'s files and areas declare in it.
-fn application(at: &Layout, chosen: Option<&str>, claim: &Claim) -> Result<Stage, String> {
+// one, with what `files` and the areas `areas` declare in it.
+fn application(
+    at: &Layout,
+    chosen: Option<&str>,
+    files: &BTreeSet<String>,
+    areas: &BTreeSet<String>,
+) -> Result<Stage, String> {
     let root = at.root();
     let app = area::application(root, chosen)?.path;
-    let indexes: Vec<PathBuf> = areas(at, claim)
+    let indexes: Vec<PathBuf> = areas
         .iter()
         .map(|a| root.join(area::index_of(at, a)))
         .collect();
     let held = &at.held(at.seen());
     let mut own = sources(held, &indexes);
-    own.extend(claim.files.iter().map(|f| real(&root.join(f))));
+    own.extend(files.iter().map(|f| real(&root.join(f))));
     let names = names(held, &app, |path| own.contains(path));
     let camera = entries(held, &app)
         .unwrap_or_default()

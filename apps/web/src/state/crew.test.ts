@@ -16,7 +16,6 @@ const task = (id: string, state: RunState, plan = 1): TaskView => ({
   decisions: [],
   files: [],
   error: null,
-  claim: { areas: [], files: [] },
   elsewhere: [],
   elsewhere_count: 0,
 });

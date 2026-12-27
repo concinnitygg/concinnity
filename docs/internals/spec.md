@@ -3169,7 +3169,7 @@ the project's application as `cn add` would, and `/agent` serves MCP over HTTP
 to the agents a prompt from the page runs, each with only its role's tools: a
 coordinator that reads the prompt first and replies, sends a small fix to one
 worker or passes it on, a planner that plans the prompt's tasks, and a worker
-per task that writes only what its task holds. [Page agent](agent.md) describes how a prompt runs.
+per task. [Page agent](agent.md) describes how a prompt runs.
 `cn mcp` speaks
 MCP over stdio to a client that spawns it, and carries each message to the
 running server, so every client shares its sessions; when none is running it

@@ -160,7 +160,7 @@ mod tests {
 
         // Note a task of a prompt about `app` that wrote each of `files`.
         fn task(&self, app: &str, files: &[(&str, &str)]) {
-            let mut writes = writes(self.project.path());
+            let writes = writes(self.project.path());
             for (path, text) in files {
                 if self.project.join(path).exists() {
                     writes.rewrite("1", path, |_| (*text).to_string()).unwrap();

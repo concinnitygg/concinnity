@@ -1,10 +1,10 @@
 //! The tools a prompt's agents are offered, and only they, by role: the
 //! coordinator answers, sends a small fix to one worker or passes the request
 //! to the planner; the planner plans; a task's worker reads the reference,
-//! widens its claim, checks, looks at its work, asks and says it is done, and
-//! a small fix's worker can hand its task to the planner. Each also reads the
-//! project's files with them, and a worker writes them. None waits on a person:
-//! `ask` ends the agent's turn, and the answer comes as its next message.
+//! checks, looks at its work, asks and says it is done, and a small fix's worker
+//! can hand its task to the planner. Each also reads the project's files with
+//! them, and a worker writes them. None waits on a person: `ask` ends the
+//! agent's turn, and the answer comes as its next message.
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -12,8 +12,7 @@ use std::sync::{Arc, OnceLock};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::check::{Judged, Routing, check, route};
-use super::claim::{Ask, Claim};
+use super::check::{Routing, settled};
 use super::files;
 use super::look::{Look, Play, View};
 use super::plan::{self, Plan, Route, Task};
@@ -38,7 +37,6 @@ pub(crate) enum AgentCall {
     ToPlanner,
     Plan,
     HandBack,
-    Claim,
     Check,
     Look,
     Play,
@@ -97,12 +95,11 @@ impl Role {
             ],
             Self::Planner => &["docs", "plan", "ask", "read", "find", "search"],
             Self::Worker => &[
-                "docs", "claim", "check", "look", "play", "ask", "done", "read", "find", "search",
-                "write", "edit",
+                "docs", "check", "look", "play", "ask", "done", "read", "find", "search", "write",
+                "edit",
             ],
             Self::Fixer => &[
                 "docs",
-                "claim",
                 "check",
                 "look",
                 "play",
@@ -131,15 +128,10 @@ const FIX_FIELDS: &[Param] = &[
         Kind::Name,
         "What the worker changes, in full: what the user asked for and what you know of where it is. The user never sees it.",
     ),
-    optional(
-        "areas",
-        Kind::TextList,
-        "Areas already in `assets/areas/` the fix changes, by name.",
-    ),
-    optional(
+    required(
         "files",
         Kind::TextList,
-        "Files already there outside `assets/areas/` the fix changes, such as the application's own file, `arena.jsonl`.",
+        "The files the fix changes, which are there already, named from the project's folder, such as `arena.jsonl`; or the folder they are in, such as `assets/areas/market`.",
     ),
     optional(
         "docs",
@@ -161,19 +153,9 @@ const TASK_FIELDS: &[Param] = &[
         "What the worker builds, in full. The user never sees it.",
     ),
     optional(
-        "new_areas",
-        Kind::TextList,
-        "Areas the task makes, each named for what it holds, such as `market`.",
-    ),
-    optional(
-        "areas",
-        Kind::TextList,
-        "Areas already in `assets/areas/` the task changes, by name.",
-    ),
-    optional(
         "files",
         Kind::TextList,
-        "Files outside `assets/areas/` the task changes, such as the application's own file, `arena.jsonl`.",
+        "The files you expect the task to make or change, named from the project's folder, such as `assets/areas/market/market.jsonl`. The workers of the other tasks are told them; none is reserved.",
     ),
     optional(
         "docs",
@@ -217,7 +199,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "fix",
         topic: Topic::Agent,
-        description: "Coordinator only. Send a small fix straight to one worker: a change to something the application already has, which needs no new part and leaves its overall look alone, such as a jump that is too low or a lamp's color. Name the areas and files it changes, which must be there already. A worker that finds it needs more hands it to the planner.",
+        description: "Coordinator only. Send a small fix straight to one worker: a change to something the application already has, which needs no new part and leaves its overall look alone, such as a jump that is too low or a lamp's color. Name the files it changes, which must be there already. A worker that finds it needs more hands it to the planner.",
         access: Access::Mutating,
         params: FIX_FIELDS,
         run: AgentCall::Fix,
@@ -237,7 +219,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "plan",
         topic: Topic::Agent,
-        description: "Planner only. Plan the request in one call: the tasks workers carry out, each writing only what it names, and no area or file given to two tasks. Tasks run at once unless `after` says one waits for another. `direction` is the look every task keeps to, and `polish` adds a last task that looks at the whole application and improves what it sees. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.",
+        description: "Planner only. Plan the request in one call: the tasks workers carry out. Tasks run at once unless `after` says one waits for another. `direction` is the look every task keeps to, and `polish` adds a last task that looks at the whole application and improves what it sees. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.",
         access: Access::Mutating,
         params: &[
             optional(
@@ -281,33 +263,9 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
         run: AgentCall::HandBack,
     },
     Tool {
-        name: "claim",
-        topic: Topic::Agent,
-        description: "Worker only. Claim more than your task holds, in one call: areas to make (`new_areas`), areas already there (`areas`), and files outside `assets/areas/` (`files`), such as the application's file. All of it is granted or none; a part a later task of the request writes, or another task holds, is refused, naming it. A new area is the folder `assets/areas/NAME/` with the index file `assets/areas/NAME/NAME.jsonl`, which the server makes and includes from the application. Each call adds to what you hold.",
-        access: Access::Mutating,
-        params: &[
-            optional(
-                "new_areas",
-                Kind::TextList,
-                "Areas to make, each named for what it holds in lowercase words joined by dashes, such as `market`.",
-            ),
-            optional(
-                "areas",
-                Kind::TextList,
-                "Areas already in `assets/areas/` to change, by name.",
-            ),
-            optional(
-                "files",
-                Kind::TextList,
-                "Files outside `assets/areas/` to change or make, named from the project's folder, such as `arena.jsonl` or `assets/sky.jsonl`. A new one goes in `assets/`.",
-            ),
-        ],
-        run: AgentCall::Claim,
-    },
-    Tool {
         name: "check",
         topic: Topic::Agent,
-        description: "Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line, one found in many assets of a file as one line with all their lines: `problems` are yours to fix, `appeared_elsewhere` are new in files you have not written, `other_tasks` are for another task of the request that is running, `not_yours` were there before the request began, in files you have not written, or are for a task still to come, and `unused` names the areas and files no application includes, whose problems are left out unless this request wrote there. `no_longer_included` lists files an application included until your task began.",
+        description: "Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line, one found in many assets of a file as one line with all their lines: `problems` are in lines you wrote, or a file you made that no application includes, and yours to fix, `appeared_elsewhere` are new in lines you have not written, `other_tasks` are in lines another running task of the request wrote, `not_yours` were there before the request began, in lines you have not written, or were left by a task that failed, and `unused` names the areas and files no application includes, whose problems are left out unless this request wrote there. `no_longer_included` lists files an application included when your task began or since, and none does now.",
         access: Access::ReadOnly,
         params: &[],
         run: AgentCall::Check,
@@ -315,7 +273,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "look",
         topic: Topic::Agent,
-        description: "Worker only. Draw what your task has made and see it: its areas alone on a stage with a floor and a sky, framed from each view in `views`. With the view `opening`, or when you hold only files outside `assets/areas/`, it is the whole application instead, as far as every task has built it: `opening` is what the user first sees, through the application's own camera, and the other views frame what you hold within it, drawn without its HUD and screens. Answers with a picture for each. A task gets three looks, and one waits up to a minute while the user plays.",
+        description: "Worker only. Draw what your task has made and see it: its areas alone on a stage with a floor and a sky, framed from each view in `views`. With the view `opening`, or when you wrote nothing in `assets/areas/`, it is the whole application instead, as far as every task has built it: `opening` is what the user first sees, through the application's own camera, and the other views frame what you wrote within it, drawn without its HUD and screens. Answers with a picture for each. A task gets three looks, and one waits up to a minute while the user plays.",
         access: Access::ReadOnly,
         params: &[optional(
             "views",
@@ -386,7 +344,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
             optional(
                 "unsolved",
                 Kind::TextList,
-                "Problems you saw and did not fix, such as one in another task's area, each a short sentence that names the file or the id. Later tasks are told of them; say in the summary what the user should know.",
+                "Problems you saw and did not fix, such as one in another task's part, each a short sentence that names the file or the id. Later tasks are told of them; say in the summary what the user should know.",
             ),
         ],
         run: AgentCall::Done,
@@ -441,7 +399,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "write",
         topic: Topic::Agent,
-        description: "Worker only. Write a whole file, making it and its folders if need be. Only a file your task holds may be written: one in your areas, or a file you hold outside them. Read a file that is there already first: a write over one you have not read, or that has changed since, is refused. A refusal says why; `claim` holds more.",
+        description: "Worker only. Write a whole file, making it and its folders if need be. Only `.jsonl` files, `.hlsl` shaders and the story files an application names may be written, in `assets/`, and the applications' own files. Read a file that is there already first: a write over one you have not read, or that has changed since, by the user or by another task, is refused. Then read it again and make your change to what it holds now.",
         access: Access::Mutating,
         params: &[
             required(
@@ -456,7 +414,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "edit",
         topic: Topic::Agent,
-        description: "Worker only. Replace `old` with `new` in a file your task holds: the one place `old` is, or every place with `all`. Copy `old` exactly from a read, with enough of the lines around it to be found once. Read the file first: an edit of one you have not read, or that has changed since, is refused.",
+        description: "Worker only. Replace `old` with `new` in a file: the one place `old` is, or every place with `all`. Copy `old` exactly from a read, with enough of the lines around it to be found once. Read the file first: an edit of one you have not read, or that has changed since, by the user or by another task, is refused. Then read it again and edit what it holds now.",
         access: Access::Mutating,
         params: &[
             required(
@@ -507,11 +465,15 @@ pub(in crate::api) enum Told {
     HandedBack(String),
     /// A worker's own check found these problems of its task's.
     CheckFailed(String),
+    /// A worker's write was refused, for this.
+    Refused(String),
+    /// A worker wrote a file.
+    Wrote,
 }
 
 /// Where the agent tools reach the live prompt: the project its agents work in,
-/// where what an agent tells goes, and the claim of the task of the agent `pass`
-/// names. `None` when no prompt is live.
+/// where what an agent tells goes, and the task of the agent `pass` names. `None`
+/// when no prompt is live.
 pub(in crate::api) trait Runs: Send + Sync {
     fn layout(&self) -> Option<Layout>;
     /// The file of the application the live prompt is about, when it names one.
@@ -524,8 +486,6 @@ pub(in crate::api) trait Runs: Send + Sync {
     fn route(&self, pass: &Pass, route: Route) -> Result<(), String>;
     /// Take the planner's plan, checked whole, or say why not.
     fn plan(&self, pass: &Pass, plan: Plan) -> Result<(), String>;
-    /// Grant `ask` to the agent's task: all it now holds, or why not.
-    fn claim(&self, pass: &Pass, ask: &Ask) -> Result<Claim, String>;
     /// What the agent's task's problems are told apart by.
     fn routing(&self, pass: &Pass) -> Option<Routing>;
     /// Draw what the agent's task has made from `views`, the usual ones when
@@ -603,13 +563,9 @@ impl<R: Runs> AgentCalls<R> {
                 if self.runs.unnamed() {
                     return Err("the application is not made yet: call `to_planner`".to_string());
                 }
-                let app = self.runs.app();
-                plan::check_fix(
-                    app.as_deref(),
-                    &task,
-                    &Scope::of(at.clone()).with_apps(app.clone()),
-                    |page: &str| crate::docs::topic_page(page).is_ok(),
-                )?;
+                plan::check_fix(&task, &seen(), |page: &str| {
+                    crate::docs::topic_page(page).is_ok()
+                })?;
                 self.runs.route(&self.pass, Route::Fix(task))?;
                 Ok(json!({
                     "sent": true,
@@ -637,26 +593,13 @@ impl<R: Runs> AgentCalls<R> {
             }
             AgentCall::Plan => {
                 let planned: Plan = args.parse()?;
-                let topic = |page: &str| crate::docs::topic_page(page).is_ok();
-                let app = self.runs.app();
-                plan::check(
-                    app.as_deref(),
-                    self.runs.unnamed(),
-                    &planned,
-                    &Scope::of(at.clone()).with_apps(app.clone()),
-                    topic,
-                )?;
+                plan::check(&planned, |page| crate::docs::topic_page(page).is_ok())?;
                 let tasks = planned.tasks.len();
                 self.runs.plan(&self.pass, planned)?;
                 Ok(json!({
                     "planned": tasks,
                     "next": "End your turn now; the server runs the tasks and tells you if one fails.",
                 }))
-            }
-            AgentCall::Claim => {
-                let ask: Ask = args.parse()?;
-                let claim = self.runs.claim(&self.pass, &ask)?;
-                Ok(json!({ "granted": true, "holding": claim }))
             }
             AgentCall::Check => Ok(self.check(&at)),
             AgentCall::Ask => {
@@ -726,63 +669,61 @@ impl<R: Runs> AgentCalls<R> {
 
     // The check of the project at `at`, by whose each problem is.
     fn check(&self, at: &Layout) -> Value {
-        let checked = check(at);
+        let (checked, routing) = settled(at, || self.runs.routing(&self.pass));
         let files = checked.files;
-        let Some(routing) = self.runs.routing(&self.pass) else {
+        let Some(routing) = routing else {
             let found = checked.known().problems;
             if found.is_empty() {
                 return json!({ "passed": true, "files": files });
             }
             return json!({ "passed": false, "problems": listed(&found) });
         };
-        let Judged {
-            problems,
-            unused,
-            dropped,
-        } = checked.judged(&routing);
-        let routed = route(&problems, &routing);
+        let routed = checked.routed(&routing);
         let mine = listed(&routed.mine);
         if !mine.is_empty() {
             // Only kept for the record, so an ended run loses nothing by it.
             self.runs
                 .tell(&self.pass, Told::CheckFailed(mine.join("\n")));
         }
-        let mut answer = if problems.is_empty() {
+        let mut answer = if routed.is_clean() {
             json!({ "passed": true, "files": files })
         } else {
             json!({ "passed": mine.is_empty(), "problems": mine })
         };
-        if !unused.is_empty() {
-            answer["unused"] = json!(capped(&unused));
+        if !routed.unused.is_empty() {
+            answer["unused"] = json!(capped(&routed.unused));
             answer["about_unused"] = json!(
                 "No application includes these, so they are not cooked. Include what you \
                  made for this task; leave the rest, but for any in `no_longer_included`."
             );
         }
-        if !dropped.is_empty() {
-            answer["no_longer_included"] = json!(capped(&dropped));
+        if !routed.dropped.is_empty() {
+            answer["no_longer_included"] = json!(capped(&routed.dropped));
             answer["about_no_longer_included"] = json!(
-                "An application included these when your task began. If your change took \
+                "An application included these when your task began or since. If your change took \
                  them out, put the `Include` back unless the request was to remove them."
             );
         }
         if !routed.appeared.is_empty() {
             answer["appeared_elsewhere"] = json!(listed(&routed.appeared));
             answer["about_appeared_elsewhere"] = json!(
-                "New since this request began, in files you have not written. If your \
-                 change or an earlier task's caused them, claim those files and fix them."
+                "New since this request began, in lines you have not written. If your \
+                 change or an earlier task's caused them, fix them. Leave those lines \
+                 as they are otherwise."
             );
         }
         if !routed.theirs.is_empty() {
             answer["other_tasks"] = json!(listed(&routed.theirs));
-            answer["about_other_tasks"] =
-                json!("For another task of this request, which is running. Leave them to it.");
+            answer["about_other_tasks"] = json!(
+                "In lines another task of this request wrote, which is running. Leave them \
+                 to it, and do not take its lines out."
+            );
         }
         if !routed.noted.is_empty() {
             answer["not_yours"] = json!(listed(&routed.noted));
             answer["about_not_yours"] = json!(
-                "There before this request began, or for a task of it still to come. Leave \
-                 them unless the user asked."
+                "There before this request began, or left by a task that failed. Leave them \
+                 unless the user asked."
             );
         }
         answer
@@ -905,14 +846,15 @@ pub(super) fn pages(topics: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::path::PathBuf;
     use std::sync::Mutex;
 
     use concinnity_testing::TempTree;
 
-    use super::super::writes::Writes;
+    use super::super::lines::{Authored, Lines};
     use super::super::writes::tests::writes as writes_in;
+    use super::super::writes::{Standing, Writes};
     use super::*;
 
     #[derive(Default)]
@@ -952,6 +894,8 @@ mod tests {
                 ),
                 Told::CheckFailed(problems) => format!("check failed {problems}"),
                 Told::HandedBack(why) => format!("handed back {why}"),
+                Told::Refused(why) => format!("refused {why}"),
+                Told::Wrote => "wrote".to_string(),
             };
             self.told.lock().unwrap().push(line);
             true
@@ -960,7 +904,7 @@ mod tests {
         fn route(&self, _: &Pass, route: Route) -> Result<(), String> {
             let line = match route {
                 Route::Reply(text) => format!("replied {text}"),
-                Route::Fix(task) => format!("fix {} {:?} {:?}", task.title, task.areas, task.files),
+                Route::Fix(task) => format!("fix {} {:?}", task.title, task.files),
                 Route::Planner(note) => format!("to the planner {note:?}"),
             };
             self.told.lock().unwrap().push(line);
@@ -974,17 +918,6 @@ mod tests {
                 pass.role, plan.answer
             ));
             Ok(())
-        }
-
-        fn claim(&self, _: &Pass, ask: &Ask) -> Result<Claim, String> {
-            self.told.lock().unwrap().push(format!(
-                "claimed {:?} {:?} {:?}",
-                ask.new_areas, ask.areas, ask.files
-            ));
-            Ok(Claim {
-                areas: ask.new_areas.iter().cloned().collect(),
-                files: ask.files.iter().cloned().collect(),
-            })
         }
 
         fn look(&self, _: &Pass, views: &[View]) -> Result<Look, String> {
@@ -1006,7 +939,7 @@ mod tests {
         }
 
         fn saw(&self, pass: &Pass, path: String, hash: String) {
-            if let Some(writes) = self.writes.lock().unwrap().as_mut() {
+            if let Some(writes) = self.writes.lock().unwrap().as_ref() {
                 writes.saw(pass.agent, &path, hash);
             }
         }
@@ -1024,7 +957,7 @@ mod tests {
             ));
             let mut writes = self.writes.lock().unwrap();
             let writes = writes.get_or_insert_with(|| writes_in(folder));
-            writes.change(pass.agent, "7.1", &named, change)
+            writes.change(pass.agent, full, change)
         }
     }
 
@@ -1171,11 +1104,21 @@ mod tests {
         tree.write("assets/scenes/theirs.jsonl", "");
         tree.write("assets/scenes/old.jsonl", "[\"NotARealAssetType\",{}]\n");
         tree.write("assets/scenes/left.jsonl", "[\"NotARealAssetType\",{}]\n");
-        let before = check(&Layout::of(tree.path()).unwrap()).known();
+        let before = super::super::check::check(&Layout::of(tree.path()).unwrap()).known();
         tree.write("assets/scenes/mine.jsonl", "[\"Lampp\",{}]\n");
         tree.write("assets/scenes/theirs.jsonl", "[\"Lamppp\",{}]\n");
+        let mut lines = Lines::default();
+        let text = "[\"Lampp\",{}]\n".to_string();
+        lines.change("1.1", "", &text);
+        let authored = Authored { text, lines };
+        let standing = Standing {
+            authored: BTreeMap::from([("assets/scenes/mine.jsonl".to_string(), authored)]),
+            ..Standing::default()
+        };
         let fake = Fake {
             routing: Some(Routing {
+                task: "1.1".to_string(),
+                standing,
                 wrote: BTreeSet::from(["assets/scenes/mine.jsonl".to_string()]),
                 outset: before.problems.clone(),
                 before,
@@ -1206,34 +1149,16 @@ mod tests {
     }
 
     #[test]
-    fn a_claim_goes_to_the_run_and_answers_what_it_holds() {
-        let tree = TempTree::new();
-        let fake = live(&tree);
-        let granted = call(
-            &fake,
-            "claim",
-            json!({ "new_areas": ["market"], "files": ["app.jsonl"] }),
-        )
-        .unwrap();
-        assert_eq!(granted["holding"]["areas"], json!(["market"]));
-        assert_eq!(granted["holding"]["files"], json!(["app.jsonl"]));
-        assert_eq!(
-            *fake.told.lock().unwrap(),
-            [r#"claimed ["market"] [] ["app.jsonl"]"#]
-        );
-    }
-
-    #[test]
     fn a_plan_is_checked_whole_before_it_goes_to_the_prompt() {
         let tree = TempTree::new();
         tree.write("app.jsonl", "[\"AppConfig\",{\"name\":\"arena\"}]\n");
         let fake = live(&tree);
-        let task = |title: &str, area: &str| json!({ "title": title, "brief": "build it", "new_areas": [area], "docs": ["Prop"] });
+        let task = |title: &str| json!({ "title": title, "brief": "build it", "docs": ["Prop"] });
         let refused = called(
             &fake,
             Role::Planner,
             "plan",
-            json!({ "tasks": [task("Market", "market"), task("Stalls", "market")] }),
+            json!({ "tasks": [task("Market"), json!({ "title": "Stalls", "brief": "" })] }),
         )
         .unwrap_err();
         assert!(refused.contains("task 2 ('Stalls')"), "{refused}");
@@ -1242,23 +1167,10 @@ mod tests {
             &fake,
             Role::Planner,
             "plan",
-            json!({ "tasks": [task("Market", "market"), task("Lamps", "lamps")] }),
+            json!({ "tasks": [task("Market"), task("Lamps")] }),
         )
         .unwrap();
         assert_eq!(planned["planned"], 2);
-        // Among several applications, a new area needs the one the live
-        // prompt is about.
-        tree.write("bench.jsonl", "[\"AppConfig\",{\"name\":\"bench\"}]\n");
-        let lamps = json!({ "tasks": [task("Lamps", "lamps")] });
-        let refused = called(&fake, Role::Planner, "plan", lamps.clone()).unwrap_err();
-        assert!(refused.contains("several applications"), "{refused}");
-        let about = Fake {
-            app: Some("bench.jsonl".into()),
-            ..live(&tree)
-        };
-        let planned = called(&about, Role::Planner, "plan", lamps).unwrap();
-        assert_eq!(planned["planned"], 1);
-        std::fs::remove_file(tree.join("bench.jsonl")).unwrap();
         let answered = called(
             &fake,
             Role::Planner,
@@ -1295,7 +1207,7 @@ mod tests {
         );
         let leads = [Role::Coordinator, Role::Planner];
         for (role, tool) in leads.iter().flat_map(|role| {
-            ["claim", "check", "look", "play", "done", "write", "edit"].map(|tool| (*role, tool))
+            ["check", "look", "play", "done", "write", "edit"].map(|tool| (*role, tool))
         }) {
             let refused = called(&fake, role, tool, json!({})).unwrap_err();
             assert_eq!(refused, format!("unknown tool: {tool}"));
@@ -1324,12 +1236,11 @@ mod tests {
                 .extend(parts.as_object().unwrap().clone());
             coordinator("fix", fix)
         };
-        fix(json!({ "areas": ["hero"], "files": ["app.jsonl"] })).unwrap();
+        fix(json!({ "files": ["assets/areas/hero", "app.jsonl"] })).unwrap();
         for wrong in [
             json!({}),
-            json!({ "areas": ["villain"] }),
+            json!({ "files": ["assets/areas/villain"] }),
             json!({ "files": ["assets/new.jsonl"] }),
-            json!({ "new_areas": ["villain"] }),
         ] {
             assert!(fix(wrong.clone()).is_err(), "{wrong}");
         }
@@ -1338,7 +1249,7 @@ mod tests {
             [
                 "replied Space jumps.",
                 r#"to the planner Some("a new level")"#,
-                r#"fix Higher jump ["hero"] ["app.jsonl"]"#,
+                r#"fix Higher jump ["assets/areas/hero", "app.jsonl"]"#,
             ]
         );
     }
@@ -1351,7 +1262,6 @@ mod tests {
             names(Role::Worker),
             [
                 json!("docs"),
-                json!("claim"),
                 json!("check"),
                 json!("look"),
                 json!("play"),
@@ -1392,7 +1302,7 @@ mod tests {
         assert_eq!(fixer.len(), names(Role::Worker).len() + 1);
         assert!(fixer.contains(&json!("hand_back")));
         assert_eq!(
-            list(Role::Worker)[5]["inputSchema"]["required"],
+            list(Role::Worker)[4]["inputSchema"]["required"],
             json!(["question"])
         );
         let tasks = &list(Role::Planner)[1]["inputSchema"]["properties"]["tasks"];
