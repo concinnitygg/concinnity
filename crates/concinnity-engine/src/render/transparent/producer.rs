@@ -106,6 +106,12 @@ pub enum TraceBuild {
 }
 
 impl TraceBuild {
+    /// How a pass builds its variants at init: `Try` when it `can_trace`, else
+    /// `Skip`.
+    pub fn at_init(can_trace: bool) -> Self {
+        if can_trace { Self::Try } else { Self::Skip }
+    }
+
     /// The build that reproduces what is live: `Require` when the variant was
     /// built, `Skip` when it was not.
     pub fn matching(live: bool) -> Self {
@@ -417,6 +423,8 @@ mod tests {
     fn a_trace_build_rebuilds_exactly_what_is_live() {
         use crate::render::backend::error::RenderError;
         let fails = || -> RenderResult<u8> { Err(RenderError::Other("no".into())) };
+        assert_eq!(TraceBuild::at_init(true), TraceBuild::Try);
+        assert_eq!(TraceBuild::at_init(false), TraceBuild::Skip);
         assert_eq!(TraceBuild::matching(true), TraceBuild::Require);
         assert_eq!(TraceBuild::matching(false), TraceBuild::Skip);
         assert_eq!(TraceBuild::Skip.run("t", || Ok(1)).unwrap(), None);

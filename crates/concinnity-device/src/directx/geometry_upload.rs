@@ -13,38 +13,23 @@
 //! larger ring replaced outlives the submits that still name it.
 
 use concinnity_core::math::SaturatingFrom;
-use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::backend::error::RenderResult;
+use concinnity_engine::render::buffers::geometry_queue::{GeometryQueue, StagedCopy};
 use concinnity_engine::render::buffers::retire_pool::RetirePool;
+use concinnity_engine::render::buffers::upload_ring::UploadBuffer;
+use concinnity_engine::render::scene_state::{GeometryBuffer, GeometryWriter};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::Interface;
 
 use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::error::map_hresult;
 use super::texture::transition_barrier;
-use concinnity_engine::render::buffers::staging_uploads::{StageError, StagingUploads};
-use concinnity_engine::render::buffers::upload_ring::UploadBuffer;
 
-// Which shared buffer a staged write lands in.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(in crate::directx) enum GeometryTarget {
-    Vertex,
-    Index,
-}
-
-impl GeometryTarget {
-    // The state the buffer rests in between command lists.
-    fn resting_state(self) -> D3D12_RESOURCE_STATES {
-        match self {
-            Self::Vertex => D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
-            Self::Index => D3D12_RESOURCE_STATE_INDEX_BUFFER,
-        }
-    }
-
-    fn pick<'a>(self, dest: &GeometryDest<'a>) -> &'a ID3D12Resource {
-        match self {
-            Self::Vertex => dest.vertex,
-            Self::Index => dest.index,
-        }
+// The state a shared buffer rests in between command lists.
+fn resting_state(buffer: GeometryBuffer) -> D3D12_RESOURCE_STATES {
+    match buffer {
+        GeometryBuffer::Vertex => D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+        GeometryBuffer::Index => D3D12_RESOURCE_STATE_INDEX_BUFFER,
     }
 }
 
@@ -54,17 +39,17 @@ pub(in crate::directx) struct GeometryDest<'a> {
     pub index: &'a ID3D12Resource,
 }
 
-// One queued region copy out of the ring. `src` is the ring buffer the bytes
-// were placed in, which a later growth may have replaced.
-struct StagedCopy {
-    target: GeometryTarget,
-    src: PooledBuffer,
-    src_offset: u64,
-    dst_offset: u64,
-    size: u64,
+impl<'a> GeometryDest<'a> {
+    fn pick(&self, buffer: GeometryBuffer) -> &'a ID3D12Resource {
+        match buffer {
+            GeometryBuffer::Vertex => self.vertex,
+            GeometryBuffer::Index => self.index,
+        }
+    }
 }
 
 // The ring's UPLOAD-heap buffer and its persistent map.
+#[derive(Clone)]
 struct StagingBuffer {
     buffer: PooledBuffer,
     base: *mut u8,
@@ -90,16 +75,14 @@ struct CopyList {
 }
 
 pub(in crate::directx) struct GeometryUploads {
-    staging: StagingUploads<StagingBuffer>,
-    queued: Vec<StagedCopy>,
+    queue: GeometryQueue<StagingBuffer>,
     lists: RetirePool<CopyList>,
 }
 
 impl GeometryUploads {
     pub(in crate::directx) fn new(frames_in_flight: usize) -> Self {
         Self {
-            staging: StagingUploads::new(frames_in_flight),
-            queued: Vec::new(),
+            queue: GeometryQueue::new(frames_in_flight),
             lists: RetirePool::new(),
         }
     }
@@ -107,52 +90,27 @@ impl GeometryUploads {
     // Advance the frame tick. Called after the frame-slot fence wait, which is
     // what proves a submit `depth` ticks old has retired.
     pub(in crate::directx) fn begin_frame(&mut self) {
-        self.staging.begin_frame();
+        self.queue.begin_frame();
     }
 
-    // Create the ring at load, sized for a stream that may stage up to
-    // `expected` bytes in one frame, so its first burst does not pay for a
-    // heap mid-frame. Never shrinks a ring.
+    // Size the staging ring at load for a stream that may stage up to `expected`
+    // bytes in one frame.
     pub(in crate::directx) fn reserve(
         &mut self,
         alloc: &DeviceAllocator,
         expected: u64,
     ) -> RenderResult<()> {
-        self.staging
-            .reserve(expected, |capacity| staging_buffer(alloc, capacity))?;
-        Ok(())
+        self.queue
+            .reserve(expected, |capacity| staging_buffer(alloc, capacity))
     }
 
-    // Queue a write of `bytes` at `dst_offset` in `target`'s buffer.
-    pub(in crate::directx) fn stage(
-        &mut self,
-        alloc: &DeviceAllocator,
-        target: GeometryTarget,
-        dst_offset: u64,
-        bytes: &[u8],
-    ) -> RenderResult<()> {
-        let staged = self
-            .staging
-            .stage(bytes, |capacity| staging_buffer(alloc, capacity))
-            .map_err(|e| match e {
-                StageError::Create(e) => e,
-                StageError::Refused => {
-                    RenderError::Other("geometry staging: grown ring refused a write".into())
-                }
-            })?;
-        let Some(staged) = staged else {
-            return Ok(());
-        };
-        // A replaced ring's buffer stays alive through the queued copies and the
-        // held submits that name it.
-        self.queued.push(StagedCopy {
-            target,
-            src: staged.buffer.buffer.clone(),
-            src_offset: staged.src_offset,
-            dst_offset,
-            size: bytes.len() as u64,
-        });
-        Ok(())
+    // The writer streamed geometry is staged through for the next `flush`.
+    pub(in crate::directx) fn writer<'a>(
+        &'a mut self,
+        alloc: &'a DeviceAllocator,
+    ) -> impl GeometryWriter + 'a {
+        self.queue
+            .writer(|capacity| staging_buffer(alloc, capacity))
     }
 
     // Record and submit every queued copy. A no-op when nothing is queued.
@@ -162,12 +120,12 @@ impl GeometryUploads {
         queue: &ID3D12CommandQueue,
         dest: &GeometryDest<'_>,
     ) -> RenderResult<()> {
-        if self.queued.is_empty() {
+        if self.queue.queued().is_empty() {
             return Ok(());
         }
         let mut list = match self
             .lists
-            .pop_due(self.staging.tick(), self.staging.depth())
+            .pop_due(self.queue.staging().tick(), self.queue.staging().depth())
         {
             Some(list) => list,
             None => new_copy_list(device)?,
@@ -181,13 +139,13 @@ impl GeometryUploads {
         // SAFETY: the list is closed from its last submit, and `allocator` was just reset.
         unsafe { cmd.Reset(allocator, None) }
             .map_err(|e| map_hresult(e.code(), "geometry copy list reset"))?;
-        let targets = touched_targets(&self.queued);
+        let targets = touched_targets(self.queue.queued());
         let to_copy: Vec<_> = targets
             .iter()
             .map(|t| {
                 transition_barrier(
-                    t.pick(dest),
-                    t.resting_state(),
+                    dest.pick(*t),
+                    resting_state(*t),
                     D3D12_RESOURCE_STATE_COPY_DEST,
                 )
             })
@@ -196,23 +154,23 @@ impl GeometryUploads {
             .iter()
             .map(|t| {
                 transition_barrier(
-                    t.pick(dest),
+                    dest.pick(*t),
                     D3D12_RESOURCE_STATE_COPY_DEST,
-                    t.resting_state(),
+                    resting_state(*t),
                 )
             })
             .collect();
         // SAFETY: the list was reset into the recording state above, and the shared buffers
         // `dest` names are live and rest in the states the barriers leave from.
         unsafe { cmd.ResourceBarrier(&to_copy) };
-        for copy in &self.queued {
+        for copy in self.queue.queued() {
             // SAFETY: the target buffer is in COPY_DEST from the barrier above, and the source
             // ring is kept alive by its queued copy until this list's submit retires.
             unsafe {
                 cmd.CopyBufferRegion(
-                    copy.target.pick(dest),
+                    dest.pick(copy.target),
                     copy.dst_offset,
-                    &*copy.src,
+                    &*copy.src.buffer,
                     copy.src_offset,
                     copy.size,
                 );
@@ -229,16 +187,16 @@ impl GeometryUploads {
         // SAFETY: the list is live and closed, and the slice outlives the call.
         unsafe { queue.ExecuteCommandLists(&[Some(submit)]) };
 
-        self.staging.seal();
-        list.sources.extend(self.queued.drain(..).map(|c| c.src));
+        list.sources
+            .extend(self.queue.submitted().map(|c| c.src.buffer));
         list.sources.dedup_by(|a, b| **a == **b);
-        self.lists.push(self.staging.tick(), list);
+        self.lists.push(self.queue.staging().tick(), list);
         Ok(())
     }
 }
 
 // The distinct targets `queued` writes, each once, in first-seen order.
-fn touched_targets(queued: &[StagedCopy]) -> Vec<GeometryTarget> {
+fn touched_targets(queued: &[StagedCopy<StagingBuffer>]) -> Vec<GeometryBuffer> {
     let mut targets = Vec::with_capacity(2);
     for copy in queued {
         if !targets.contains(&copy.target) {
@@ -322,8 +280,8 @@ mod tests {
                 .expect("destination places")
         };
         (
-            make(GeometryTarget::Vertex.resting_state()),
-            make(GeometryTarget::Index.resting_state()),
+            make(resting_state(GeometryBuffer::Vertex)),
+            make(resting_state(GeometryBuffer::Index)),
         )
     }
 
@@ -341,7 +299,7 @@ mod tests {
     // READBACK buffer after everything queued so far has run.
     fn read(
         (device, queue, alloc): &(ID3D12Device, ID3D12CommandQueue, DeviceAllocator),
-        target: GeometryTarget,
+        target: GeometryBuffer,
         buffer: &PooledBuffer,
         offset: u64,
         len: usize,
@@ -354,7 +312,7 @@ mod tests {
             )
             .expect("readback places");
         one_shot_submit(device, queue, |cmd| {
-            let rest = target.resting_state();
+            let rest = resting_state(target);
             let to_src = transition_barrier(buffer, rest, D3D12_RESOURCE_STATE_COPY_SOURCE);
             // SAFETY: the command list is recording, and `buffer` is live in its resting state.
             unsafe { cmd.ResourceBarrier(&[to_src]) };
@@ -390,18 +348,20 @@ mod tests {
         let mut uploads = GeometryUploads::new(3);
         let (verts, idxs) = (pattern(300, 7), pattern(120, 99));
         uploads
-            .stage(alloc, GeometryTarget::Vertex, 1024, &verts)
+            .writer(alloc)
+            .write(GeometryBuffer::Vertex, 1024, &verts)
             .expect("stage vertices");
         uploads
-            .stage(alloc, GeometryTarget::Index, 64, &idxs)
+            .writer(alloc)
+            .write(GeometryBuffer::Index, 64, &idxs)
             .expect("stage indices");
         flush(device, queue, &mut uploads, &dest);
-        assert!(uploads.queued.is_empty());
+        assert!(uploads.queue.queued().is_empty());
         assert_eq!(
-            read(&gpu, GeometryTarget::Vertex, &dest.0, 1024, 300),
+            read(&gpu, GeometryBuffer::Vertex, &dest.0, 1024, 300),
             verts
         );
-        assert_eq!(read(&gpu, GeometryTarget::Index, &dest.1, 64, 120), idxs);
+        assert_eq!(read(&gpu, GeometryBuffer::Index, &dest.1, 64, 120), idxs);
     }
 
     #[test]
@@ -412,17 +372,27 @@ mod tests {
         let (device, queue, alloc) = &*gpu;
         let dest = destinations(alloc, 4096);
         let mut uploads = GeometryUploads::new(3);
-        uploads.reserve(alloc, 0).expect("reserve");
-        let ring = uploads.staging.buffer().expect("ring").buffer.clone();
-        assert_eq!(uploads.staging.capacity(), STAGING_MIN_CAPACITY);
-        uploads.reserve(alloc, 0).expect("reserve again");
+        uploads.writer(alloc).reserve(0);
+        let ring = uploads
+            .queue
+            .staging()
+            .buffer()
+            .expect("ring")
+            .buffer
+            .clone();
+        assert_eq!(uploads.queue.staging().capacity(), STAGING_MIN_CAPACITY);
+        uploads.writer(alloc).reserve(0);
         uploads
-            .stage(alloc, GeometryTarget::Vertex, 0, &pattern(64, 1))
+            .writer(alloc)
+            .write(GeometryBuffer::Vertex, 0, &pattern(64, 1))
             .expect("stage");
-        assert_eq!(*uploads.staging.buffer().expect("ring").buffer, *ring);
+        assert_eq!(
+            *uploads.queue.staging().buffer().expect("ring").buffer,
+            *ring
+        );
         flush(device, queue, &mut uploads, &dest);
         assert_eq!(
-            read(&gpu, GeometryTarget::Vertex, &dest.0, 0, 64),
+            read(&gpu, GeometryBuffer::Vertex, &dest.0, 0, 64),
             pattern(64, 1)
         );
     }
@@ -438,24 +408,32 @@ mod tests {
         let mut uploads = GeometryUploads::new(3);
         let small = pattern(256, 3);
         uploads
-            .stage(alloc, GeometryTarget::Vertex, 0, &small)
+            .writer(alloc)
+            .write(GeometryBuffer::Vertex, 0, &small)
             .expect("stage small");
-        let first_ring = uploads.staging.buffer().expect("ring").buffer.clone();
+        let first_ring = uploads
+            .queue
+            .staging()
+            .buffer()
+            .expect("ring")
+            .buffer
+            .clone();
         let large = pattern(big, 11);
         uploads
-            .stage(alloc, GeometryTarget::Vertex, 4096, &large)
+            .writer(alloc)
+            .write(GeometryBuffer::Vertex, 4096, &large)
             .expect("stage large");
-        let grown = uploads.staging.buffer().expect("ring");
+        let grown = uploads.queue.staging().buffer().expect("ring");
         assert!(
             *grown.buffer != *first_ring,
             "the large write grew the ring"
         );
-        assert!(uploads.staging.capacity() >= big as u64);
+        assert!(uploads.queue.staging().capacity() >= big as u64);
         drop(first_ring);
         flush(device, queue, &mut uploads, &dest);
-        assert_eq!(read(&gpu, GeometryTarget::Vertex, &dest.0, 0, 256), small);
+        assert_eq!(read(&gpu, GeometryBuffer::Vertex, &dest.0, 0, 256), small);
         assert_eq!(
-            read(&gpu, GeometryTarget::Vertex, &dest.0, 4096, big),
+            read(&gpu, GeometryBuffer::Vertex, &dest.0, 4096, big),
             large
         );
     }
@@ -470,38 +448,44 @@ mod tests {
         let mut uploads = GeometryUploads::new(3);
         let half = usize::saturating_from(STAGING_MIN_CAPACITY) / 2;
         uploads
-            .stage(alloc, GeometryTarget::Vertex, 0, &pattern(half, 5))
+            .writer(alloc)
+            .write(GeometryBuffer::Vertex, 0, &pattern(half, 5))
             .expect("stage");
         flush(device, queue, &mut uploads, &dest);
-        let ring = uploads.staging.buffer().expect("ring").buffer.clone();
+        let ring = uploads
+            .queue
+            .staging()
+            .buffer()
+            .expect("ring")
+            .buffer
+            .clone();
         let first = uploads.lists.pop_due(u64::MAX, 0).expect("held");
         let first_cmd = first.cmd.clone();
         assert_eq!(first.sources.len(), 1, "one ring read, held once");
-        uploads.lists.push(uploads.staging.tick(), first);
-        for _ in 0..uploads.staging.depth() {
+        uploads.lists.push(uploads.queue.staging().tick(), first);
+        for _ in 0..uploads.queue.staging().depth() {
             uploads.begin_frame();
         }
         // Two more halves fit only because the first one's batch retired.
         for (offset, seed) in [(0, 6), (half, 7)] {
             uploads
-                .stage(
-                    alloc,
-                    GeometryTarget::Index,
-                    offset as u64,
-                    &pattern(half, seed),
-                )
+                .writer(alloc)
+                .write(GeometryBuffer::Index, offset, &pattern(half, seed))
                 .expect("stage");
         }
-        assert_eq!(*uploads.staging.buffer().expect("ring").buffer, *ring);
+        assert_eq!(
+            *uploads.queue.staging().buffer().expect("ring").buffer,
+            *ring
+        );
         flush(device, queue, &mut uploads, &dest);
         let reused = uploads.lists.pop_due(u64::MAX, 0).expect("held");
         assert!(reused.cmd == first_cmd, "the retired copy list was reused");
         assert_eq!(
-            read(&gpu, GeometryTarget::Index, &dest.1, 0, half),
+            read(&gpu, GeometryBuffer::Index, &dest.1, 0, half),
             pattern(half, 6)
         );
         assert_eq!(
-            read(&gpu, GeometryTarget::Index, &dest.1, half as u64, half),
+            read(&gpu, GeometryBuffer::Index, &dest.1, half as u64, half),
             pattern(half, 7)
         );
     }

@@ -19,6 +19,7 @@ use concinnity_engine::render::environment::water::host::{OceanFacts, WaterHost}
 use concinnity_engine::render::environment::water::wake::WakeHistory;
 use concinnity_engine::render::shader::programs::ShaderProgram;
 use concinnity_engine::render::transparent::producer::TraceBuild;
+use concinnity_engine::render::transparent::water_pipelines::{WaterShape, WaterTraces};
 use windows::Win32::Graphics::Direct3D12::*;
 
 use super::allocator::DeviceAllocator;
@@ -60,6 +61,14 @@ const SEA_DAYLIGHT: WaterPrograms = WaterPrograms {
     frag_rt: &builtin_shaders::WATER_SEA_DAYLIGHT_FRAG_RT,
     frag_rt_textured: &builtin_shaders::WATER_SEA_DAYLIGHT_FRAG_RT_TEXTURED,
 };
+
+fn programs(shape: WaterShape) -> &'static WaterPrograms {
+    match shape {
+        WaterShape::Rectangle => &RECTANGLE,
+        WaterShape::Sea => &SEA,
+        WaterShape::SeaDaylight => &SEA_DAYLIGHT,
+    }
+}
 
 // Compile a shape's vertex + fragment shaders. The fragment comes in an MSAA
 // pair, which keeps its depth SRV declaration in sync with the resource's sample
@@ -113,25 +122,6 @@ pub(in crate::directx) struct WaterBuild<'a> {
     pub hot_reload: bool,
 }
 
-// How each water shape's trace variants build: the rectangle's, and a planet
-// sea's pair when a surface is one.
-#[derive(Clone, Copy)]
-pub(in crate::directx) struct WaterTraces {
-    rectangle: TraceBuild,
-    sea: Option<[TraceBuild; 2]>,
-}
-
-impl WaterTraces {
-    // Exactly the variants `live` built.
-    pub(in crate::directx) fn matching(live: &ProducerPipelines) -> Self {
-        let traced = |shape: &ShapePsos| TraceBuild::matching(shape.flat_rt.is_some());
-        Self {
-            rectangle: traced(&live.shape),
-            sea: live.sea.as_ref().map(|pair| pair.each_ref().map(traced)),
-        }
-    }
-}
-
 // Build the water pipelines and one record per surface. The RT pair builds
 // whenever the RT root signature exists, so a live toggle needs no rebuild.
 pub(in crate::directx) fn build_water_producer(
@@ -142,18 +132,7 @@ pub(in crate::directx) fn build_water_producer(
     planar_slots: &[Option<usize>],
 ) -> RenderResult<TransparentProducer> {
     let alloc = build.alloc;
-    let trace = if build.rt_root_sig.is_some() {
-        TraceBuild::Try
-    } else {
-        TraceBuild::Skip
-    };
-    let traces = WaterTraces {
-        rectangle: trace,
-        sea: surfaces
-            .iter()
-            .any(|b| b.sea.is_some())
-            .then_some([trace; 2]),
-    };
+    let traces = WaterTraces::at_init(build.rt_root_sig.is_some(), surfaces);
     let pipelines = build_water_pipelines(
         build.env,
         build.root_sig,
@@ -200,18 +179,15 @@ pub(in crate::directx) fn build_water_pipelines(
     traces: WaterTraces,
     hot_reload: bool,
 ) -> RenderResult<ProducerPipelines> {
-    let shape =
-        |programs, trace| build_shape_psos(env, root_sig, rt_root_sig, programs, trace, hot_reload);
-    Ok(ProducerPipelines {
-        shape: shape(&RECTANGLE, traces.rectangle)?,
-        reflection_flat: None,
-        reflection_textured: None,
-        sea: traces
-            .sea
-            .map(|[lean, daylight]| -> RenderResult<_> {
-                Ok([shape(&SEA, lean)?, shape(&SEA_DAYLIGHT, daylight)?])
-            })
-            .transpose()?,
+    traces.build(|shape, trace| {
+        build_shape_psos(
+            env,
+            root_sig,
+            rt_root_sig,
+            programs(shape),
+            trace,
+            hot_reload,
+        )
     })
 }
 

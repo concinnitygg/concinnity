@@ -148,11 +148,7 @@ pub(in crate::vulkan) fn build_glass_producer(
     // probe/sky reflection. From `assign_planar_slots`.
     planar_slots: &[Option<usize>],
 ) -> RenderResult<TransparentProducer> {
-    let trace = if ctx.layouts.rt_flat.is_some() {
-        TraceBuild::Try
-    } else {
-        TraceBuild::Skip
-    };
+    let trace = TraceBuild::at_init(ctx.layouts.rt_flat.is_some());
     let pipelines = build_glass_pipelines(ctx.env, ctx.layouts, trace, ctx.hot_reload)?;
     let mut records = Vec::with_capacity(panels.len());
     for (i, panel) in panels.iter().enumerate() {

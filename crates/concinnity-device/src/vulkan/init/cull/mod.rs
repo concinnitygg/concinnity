@@ -8,6 +8,7 @@ use concinnity_engine::bake::texture::TextureImage;
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::backend::init::{SceneData, WorldShader};
 use concinnity_engine::render::material_params::MaterialParamTable;
+use concinnity_engine::render::shader::live_buckets::LiveBuckets;
 
 use super::InitGpu;
 use crate::vulkan::context::{CullState, Descriptors, SceneAssets, ShadowState, Targets};
@@ -196,9 +197,7 @@ pub(super) fn build_cull(
         bucket_stride: plan.n_cull,
         variants,
         variant_buffers: compute.variant_buffers,
-        live_buckets: (0..gpu.frames)
-            .map(|_| std::sync::atomic::AtomicU64::new(u64::MAX))
-            .collect(),
+        live_buckets: LiveBuckets::new(gpu.frames),
         bindless_main_spv: bindless.main_spv,
         prepass_layout: bindless.prepass_layout,
         prepass_pipeline: bindless.prepass_pipeline,

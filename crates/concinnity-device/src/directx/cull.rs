@@ -24,6 +24,7 @@ use concinnity_engine::gfx::render_types::{
     GpuCompactParams, MAX_SHADOWED_SPOTS, StreamLayout, culled_records,
 };
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::shader::live_buckets::LiveBuckets;
 use concinnity_engine::render::shader::programs::ShaderProgram;
 use concinnity_engine::render::shader::programs::abi::cull::CULL_GROUP;
 use concinnity_engine::render::shadow::far::far_caster_radius;
@@ -112,7 +113,7 @@ pub(in crate::directx) struct CullState {
     pub variant_ptrs: Vec<*mut u8>,
     // Per slot, the buckets its view can pick, a bit each (see
     // `GpuCullVariants::live_buckets`); the others' regions skip executing.
-    pub live_buckets: Vec<std::sync::atomic::AtomicU64>,
+    pub live_buckets: LiveBuckets,
     // The engine's compiled bindless main-pass stages, retained so a shader
     // bucket warmed mid-session can build its pipeline without recompiling the
     // HLSL. See [`super::init::pipelines::BindlessMainShaders`].
@@ -352,15 +353,11 @@ impl DxContext {
             self.grass_lod.get().map_or(0.0, |l| l.fade_start()),
             &self.state.view.daylight.variant_sky(),
         );
-        if let Some(live) = self.cull.live_buckets.get(slot) {
-            live.store(
-                variants.live_buckets(
-                    self.shader_bucket_count(),
-                    &self.state.view.daylight.variant_sky(),
-                ),
-                std::sync::atomic::Ordering::Relaxed,
-            );
-        }
+        let live = variants.live_buckets(
+            self.shader_bucket_count(),
+            &self.state.view.daylight.variant_sky(),
+        );
+        self.cull.live_buckets.note(slot, live);
         let bytes = bytemuck::bytes_of(&variants);
         // SAFETY: the slot's buffer was mapped at init with room for one block, and its
         // fence has signaled (or it is the probe bake's reserved slot before its capture is

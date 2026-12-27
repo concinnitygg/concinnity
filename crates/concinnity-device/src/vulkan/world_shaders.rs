@@ -6,12 +6,9 @@
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::ShaderPrograms;
-use concinnity_engine::render::backend::WorldShaders;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
-use concinnity_engine::render::backend::{PipelineBuilder, PipelineSwap, PreparedPipelines};
-use concinnity_engine::render::shader::bucket_host::{
-    BucketHost, BucketPair, evict_shader, install_shader, rebuild_installed, update_shader,
-};
+use concinnity_engine::render::backend::{PipelineBuilder, PreparedPipelines};
+use concinnity_engine::render::shader::bucket_host::{BucketHost, BucketPair, rebuild_installed};
 use concinnity_engine::render::shader::programs::surface::SurfaceVariant;
 use concinnity_engine::render::shader::world_pipelines::{BucketSource, WorldPipelines};
 
@@ -74,17 +71,9 @@ impl VkContext {
             let fresh = build(0, self.world_shader.as_ref());
             self.cull.prepass_pipeline = fresh;
         }
-        let buckets: Vec<usize> = self.cull.world_pipelines.resident_buckets().collect();
-        for bucket in buckets {
-            let Some(pipelines) = self.cull.world_pipelines.get(bucket) else {
-                continue;
-            };
-            if pipelines.prepass.is_some() {
-                continue;
-            }
-            let fresh = build(bucket, pipelines.programs.as_ref());
-            if let Some(pipelines) = self.cull.world_pipelines.get_mut(bucket) {
-                pipelines.prepass = fresh;
+        for (bucket, pipelines) in self.cull.world_pipelines.resident_mut() {
+            if pipelines.prepass.is_none() {
+                pipelines.prepass = build(bucket, pipelines.programs.as_ref());
             }
         }
     }
@@ -124,7 +113,11 @@ impl VkContext {
         frame_idx: usize,
     ) -> u32 {
         let mut issued = 0;
-        for bucket in self.drawn_buckets(frame_idx) {
+        for bucket in
+            self.cull
+                .live_buckets
+                .drawn(frame_idx, &self.cull.variants, &self.cull.world_pipelines)
+        {
             let Some(pipelines) = self.cull.world_pipelines.get(bucket) else {
                 continue;
             };
@@ -148,7 +141,11 @@ impl VkContext {
         frame_idx: usize,
     ) -> u32 {
         let mut issued = 0;
-        for bucket in self.drawn_buckets(frame_idx) {
+        for bucket in
+            self.cull
+                .live_buckets
+                .drawn(frame_idx, &self.cull.variants, &self.cull.world_pipelines)
+        {
             let Some(prepass) = self
                 .cull
                 .world_pipelines
@@ -162,19 +159,6 @@ impl VkContext {
             issued += 1;
         }
         issued
-    }
-
-    // The buckets past the default whose regions draw in frame `frame_idx`:
-    // resident, holding records, and pickable in that frame's view.
-    fn drawn_buckets(&self, frame_idx: usize) -> impl Iterator<Item = usize> + '_ {
-        let live = self
-            .cull
-            .live_buckets
-            .get(frame_idx)
-            .map_or(u64::MAX, |l| l.load(std::sync::atomic::Ordering::Relaxed));
-        self.cull
-            .variants
-            .drawn_buckets(live, self.cull.world_pipelines.resident_buckets())
     }
 
     // Draw stream `stream`'s list of `indirect`, one of the main view's
@@ -248,40 +232,14 @@ impl BucketHost for VkContext {
     fn retire_pair(&self, displaced: BucketPipelines) {
         drop(displaced);
     }
-}
 
-impl WorldShaders for VkContext {
-    fn install_world_shader(
-        &mut self,
-        bucket: u32,
-        programs: &ShaderPrograms,
-        prepared: Option<PreparedPipelines>,
-    ) -> RenderResult<()> {
-        install_shader(self, bucket, programs, prepared)
-    }
-
-    fn evict_world_shader(&mut self, bucket: u32) {
-        evict_shader(self, bucket);
-    }
-
-    fn update_world_shader(
-        &mut self,
-        bucket: u32,
-        programs: &ShaderPrograms,
-        prepared: Option<PreparedPipelines>,
-    ) -> RenderResult<PipelineSwap> {
-        update_shader(self, bucket, programs, prepared)
-    }
-
-    // A builder for this context's world Shader and volume pipelines, for a
-    // streaming or hot-reload worker.
-    fn pipeline_builder(&self) -> Option<Arc<dyn PipelineBuilder>> {
-        Some(Arc::new(VkPipelineBuilder {
+    fn worker_builder(&self) -> Arc<dyn PipelineBuilder> {
+        Arc::new(VkPipelineBuilder {
             device: self.hw.device.clone(),
             gate: self.pipeline_gate.clone(),
             world: self.bucket_pipeline_targets(),
             volumes: self.volume_pipeline_targets(),
             variants: self.cull.world_pipelines.variants(),
-        }))
+        })
     }
 }

@@ -27,6 +27,7 @@ pub(crate) mod glass_panel;
 mod mesh_history;
 mod plan;
 pub mod producer;
+pub mod water_pipelines;
 pub use mesh_history::SeeThroughHistory;
 pub use plan::TransparentFramePlan;
 

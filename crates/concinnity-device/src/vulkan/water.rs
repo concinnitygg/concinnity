@@ -19,6 +19,7 @@ use concinnity_engine::render::environment::water::host::{OceanFacts, WaterHost}
 use concinnity_engine::render::environment::water::wake::WakeHistory;
 use concinnity_engine::render::shader::programs::ShaderProgram;
 use concinnity_engine::render::transparent::producer::TraceBuild;
+use concinnity_engine::render::transparent::water_pipelines::{WaterShape, WaterTraces};
 
 use crate::vulkan::builtin_shaders::CompileProgram;
 use crate::vulkan::context::VkContext;
@@ -58,6 +59,14 @@ const SEA_DAYLIGHT: WaterPrograms = WaterPrograms {
     frag_rt: &super::builtin_shaders::WATER_SEA_DAYLIGHT_FRAG_RT,
     frag_rt_textured: &super::builtin_shaders::WATER_SEA_DAYLIGHT_FRAG_RT_TEXTURED,
 };
+
+fn programs(shape: WaterShape) -> &'static WaterPrograms {
+    match shape {
+        WaterShape::Rectangle => &RECTANGLE,
+        WaterShape::Sea => &SEA,
+        WaterShape::SeaDaylight => &SEA_DAYLIGHT,
+    }
+}
 
 // Compile a shape's vertex + fragment shaders, injecting the MSAA define so
 // the depth sampler type matches the main-depth resource's sample count.
@@ -130,25 +139,6 @@ fn build_surface_record(
     Ok((record, motion))
 }
 
-// How each water shape's trace variants build: the rectangle's, and a planet
-// sea's pair when a surface is one.
-#[derive(Clone, Copy)]
-pub(in crate::vulkan) struct WaterTraces {
-    rectangle: TraceBuild,
-    sea: Option<[TraceBuild; 2]>,
-}
-
-impl WaterTraces {
-    // Exactly the variants `live` built.
-    pub(in crate::vulkan) fn matching(live: &ProducerPipelines) -> Self {
-        let traced = |shape: &ShapePipelines| TraceBuild::matching(shape.flat_rt.is_some());
-        Self {
-            rectangle: traced(&live.shape),
-            sea: live.sea.as_ref().map(|pair| pair.each_ref().map(traced)),
-        }
-    }
-}
-
 // Build the water pipelines and one record per surface. The RT pair is built
 // whenever RT layouts exist, so a live toggle needs no rebuild.
 pub(in crate::vulkan) fn build_water_producer(
@@ -158,18 +148,7 @@ pub(in crate::vulkan) fn build_water_producer(
     // keep the probe/sky reflection. From `assign_planar_slots`.
     planar_slots: &[Option<usize>],
 ) -> RenderResult<TransparentProducer> {
-    let trace = if ctx.layouts.rt_flat.is_some() {
-        TraceBuild::Try
-    } else {
-        TraceBuild::Skip
-    };
-    let traces = WaterTraces {
-        rectangle: trace,
-        sea: surfaces
-            .iter()
-            .any(|b| b.sea.is_some())
-            .then_some([trace; 2]),
-    };
+    let traces = WaterTraces::at_init(ctx.layouts.rt_flat.is_some(), surfaces);
     let pipelines = build_water_pipelines(ctx.env, ctx.layouts, traces, ctx.hot_reload)?;
 
     let mut records = Vec::with_capacity(surfaces.len());
@@ -198,17 +177,8 @@ pub(in crate::vulkan) fn build_water_pipelines(
     traces: WaterTraces,
     hot_reload: bool,
 ) -> RenderResult<ProducerPipelines> {
-    let shape = |programs, trace| build_shape_pipelines(env, layouts, programs, trace, hot_reload);
-    Ok(ProducerPipelines {
-        shape: shape(&RECTANGLE, traces.rectangle)?,
-        reflection_flat: None,
-        reflection_textured: None,
-        sea: traces
-            .sea
-            .map(|[lean, daylight]| -> RenderResult<_> {
-                Ok([shape(&SEA, lean)?, shape(&SEA_DAYLIGHT, daylight)?])
-            })
-            .transpose()?,
+    traces.build(|shape, trace| {
+        build_shape_pipelines(env, layouts, programs(shape), trace, hot_reload)
     })
 }
 

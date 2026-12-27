@@ -79,6 +79,7 @@ const RT_PARAMS_UBO_SIZE: u64 = size_of::<RtParams>() as u64;
 use concinnity_engine::render::transparent::producer::{
     self, TraceBuild, TransparentProducers, WaterParamsSink,
 };
+use concinnity_engine::render::transparent::water_pipelines::WaterTraces;
 use concinnity_engine::render::transparent::{SeeThroughMesh, TransparentFramePlan};
 pub(in crate::directx) use concinnity_engine::render::uniforms::TransparentView;
 use concinnity_engine::render::uniforms::{GlassMeshParams, WaterParams};
@@ -1124,7 +1125,7 @@ impl TransparentResources {
             .water
             .as_ref()
             .map(|p| {
-                let traces = super::water::WaterTraces::matching(&p.pipelines);
+                let traces = WaterTraces::matching(&p.pipelines);
                 super::water::build_water_pipelines(
                     env,
                     &self.root_sig,

@@ -45,6 +45,7 @@ use concinnity_engine::render::environment::atmosphere::AtmosphereParams;
 use concinnity_engine::render::transparent::producer::{
     self, TraceBuild, TransparentProducers, WaterParamsSink,
 };
+use concinnity_engine::render::transparent::water_pipelines::WaterTraces;
 use concinnity_engine::render::transparent::{SeeThroughMesh, TransparentFramePlan};
 use concinnity_engine::render::uniforms::{GlassMeshParams, WaterParams};
 use std::sync::Mutex;
@@ -1567,7 +1568,7 @@ impl TransparentResources {
             .water
             .as_ref()
             .map(|p| {
-                let traces = super::water::WaterTraces::matching(&p.pipelines);
+                let traces = WaterTraces::matching(&p.pipelines);
                 super::water::build_water_pipelines(env, layouts, traces, hot_reload)
             })
             .transpose()?;

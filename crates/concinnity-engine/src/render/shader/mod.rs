@@ -7,6 +7,7 @@ pub mod compiled;
 #[cfg(test)]
 pub(crate) mod consts;
 pub mod embedded;
+pub mod live_buckets;
 pub mod params;
 pub mod pipeline_set;
 pub mod programs;

@@ -8,11 +8,12 @@
 //! pipeline a change needs is built before any is installed, so a failed build
 //! keeps the live ones whole.
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::components::ShaderPrograms;
 use crate::render::backend::error::RenderResult;
-use crate::render::backend::{PipelineSwap, PreparedPipelines};
+use crate::render::backend::{PipelineBuilder, PipelineSwap, PreparedPipelines, WorldShaders};
 use crate::render::shader::programs::surface::SurfaceVariant;
 use crate::render::shader::world_pipelines::{WorldPipelines, check_rebuild, replace_bucket};
 
@@ -26,7 +27,8 @@ pub trait BucketPair {
     fn variant(&self) -> SurfaceVariant;
 }
 
-/// A backend that draws a world's shader buckets.
+/// A backend that draws a world's shader buckets, which gives it
+/// [`WorldShaders`].
 pub trait BucketHost {
     /// What the backend builds for one bucket.
     type Pair: BucketPair;
@@ -71,17 +73,44 @@ pub trait BucketHost {
     /// Let go of a pair the table no longer holds, which frames in flight may
     /// still draw with.
     fn retire_pair(&self, displaced: Self::Pair);
+
+    /// A builder of world Shader and volume pipelines against what the backend
+    /// draws into now, for a streaming or hot-reload worker.
+    fn worker_builder(&self) -> Arc<dyn PipelineBuilder>;
 }
 
-/// Install Shader `shader`'s bucket and its grass variants, replacing whatever
-/// they hold. The Shader's own pair is `prepared` when the backend can still
-/// draw with it.
-///
-/// # Errors
-///
-/// Returns an error, installing nothing, if `shader` has no slot or a pair
-/// fails to build.
-pub fn install_shader<H: BucketHost>(
+impl<H: BucketHost> WorldShaders for H {
+    fn install_world_shader(
+        &mut self,
+        bucket: u32,
+        programs: &ShaderPrograms,
+        prepared: Option<PreparedPipelines>,
+    ) -> RenderResult<()> {
+        install_shader(self, bucket, programs, prepared)
+    }
+
+    fn evict_world_shader(&mut self, bucket: u32) {
+        evict_shader(self, bucket);
+    }
+
+    fn update_world_shader(
+        &mut self,
+        bucket: u32,
+        programs: &ShaderPrograms,
+        prepared: Option<PreparedPipelines>,
+    ) -> RenderResult<PipelineSwap> {
+        update_shader(self, bucket, programs, prepared)
+    }
+
+    fn pipeline_builder(&self) -> Option<Arc<dyn PipelineBuilder>> {
+        Some(self.worker_builder())
+    }
+}
+
+// Install Shader `shader`'s bucket and its grass variants, replacing whatever
+// they hold. The Shader's own pair is `prepared` when the backend can still
+// draw with it.
+fn install_shader<H: BucketHost>(
     host: &mut H,
     shader: u32,
     programs: &ShaderPrograms,
@@ -93,8 +122,8 @@ pub fn install_shader<H: BucketHost>(
     install_family(host, family)
 }
 
-/// Empty Shader `shader`'s bucket and its grass variants'.
-pub fn evict_shader<H: BucketHost>(host: &mut H, shader: u32) {
+// Empty Shader `shader`'s bucket and its grass variants'.
+fn evict_shader<H: BucketHost>(host: &mut H, shader: u32) {
     let family = host.buckets().family(shader);
     for bucket in family.chain([shader]) {
         if let Some(displaced) = host.buckets_mut().evict(bucket) {
@@ -103,15 +132,10 @@ pub fn evict_shader<H: BucketHost>(host: &mut H, shader: u32) {
     }
 }
 
-/// Replace Shader `shader`'s installed pairs with ones from fresh `programs`,
-/// its own with `prepared` when the backend can still draw with it. A bucket
-/// that holds nothing stays empty.
-///
-/// # Errors
-///
-/// Returns an error, keeping every live pair, if `shader` has no slot, a pair
-/// fails to build or one would drop a live pre-pass.
-pub fn update_shader<H: BucketHost>(
+// Replace Shader `shader`'s installed pairs with ones from fresh `programs`,
+// its own with `prepared` when the backend can still draw with it. A bucket
+// that holds nothing stays empty.
+fn update_shader<H: BucketHost>(
     host: &mut H,
     shader: u32,
     programs: &ShaderPrograms,

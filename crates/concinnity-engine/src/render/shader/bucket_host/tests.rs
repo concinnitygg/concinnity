@@ -81,6 +81,10 @@ impl BucketHost for Host {
     fn retire_pair(&self, displaced: Pair) {
         self.retired.borrow_mut().push(displaced);
     }
+
+    fn worker_builder(&self) -> Arc<dyn PipelineBuilder> {
+        unreachable!("no test builds on a worker")
+    }
 }
 
 fn pair(programs: &str, variant: SurfaceVariant) -> Pair {

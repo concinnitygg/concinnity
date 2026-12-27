@@ -6,6 +6,7 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::backend::init::{SceneData, ShadowMapSizes, WorldShader};
 use concinnity_engine::render::material_params::MaterialParamTable;
+use concinnity_engine::render::shader::live_buckets::LiveBuckets;
 
 use super::InitGpu;
 use crate::directx::context::{Descriptors, Targets};
@@ -119,9 +120,7 @@ pub(super) fn build_cull(gpu: &InitGpu<'_>, inputs: CullInputs<'_>) -> RenderRes
         variants: compute.variants,
         variant_buffers: compute.variant_buffers,
         variant_ptrs: compute.variant_ptrs,
-        live_buckets: (0..=gpu.hw.frames())
-            .map(|_| std::sync::atomic::AtomicU64::new(u64::MAX))
-            .collect(),
+        live_buckets: LiveBuckets::new(gpu.hw.frames() + 1),
         bindless_main_shaders: bindless.shaders,
         object_buffer_resources: bindless.object_buffers,
         object_buffer_ptrs: bindless.object_ptrs,
