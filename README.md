@@ -6,22 +6,20 @@
 
 <div align="center">
 
+A 3D engine where AI agents build what you describe.
+
 [![crates.io][crates-img]][crates-link]
 [![docs.rs][docs-img]][docs-link]
-[![Build Status][gh-img]][gh-checks]
 
 </div>
 
-Build real-time 3D apps and games by describing them as assets, with no code.
-An asset-driven app engine made for AI agents.
-
 ## Features
 
-### Client engine
-
-- Command-line and MCP interfaces
-- DirectX 12, Metal, and Vulkan rendering
-- DLSS, FSR, XeSS, and MetalFX upscaling
+- **Your own agents.** Use the Claude Code or Codex account you already have.
+- **All in your browser.** Create, play, change and undo from one page.
+- **A full 3D engine.** Realistic graphics, physics, animation and sound are built in.
+- **Yours to share.** Export a standalone app for macOS, Windows or Linux.
+- **Open source.** MIT licensed.
 
 ## Quick start
 
@@ -39,18 +37,22 @@ irm https://concinnity.gg/install.ps1 | iex
 
 Then run `cn` to start the server and open the web app in your browser.
 
-Where to go next:
+## Documentation
 
-- [Tutorials][tutorials]
-- [CLI reference][cli-reference]
-- [Contributing][contributing]
+The [user documentation][docs] covers installing `cn`, tutorials, settings and every asset and command.
+
+## Contributing
+
+Bug reports, ideas, docs fixes and code are all welcome. See [Contributing][contributing] to get started.
+
+## License
+
+Concinnity is released under the [MIT license][license].
 
 [crates-img]: https://img.shields.io/crates/v/concinnity.svg?logo=rust&labelColor=30363d&color=145840
 [crates-link]: https://crates.io/crates/concinnity
 [docs-img]: https://img.shields.io/docsrs/concinnity?logo=docsdotrs&labelColor=30363d&color=145840
 [docs-link]: https://docs.rs/concinnity
-[gh-img]: https://img.shields.io/github/actions/workflow/status/concinnitygg/concinnity/ci.yml?branch=main&logo=github&labelColor=30363d
-[gh-checks]: https://github.com/concinnitygg/concinnity/actions/workflows/ci.yml?query=branch%3Amain
-[cli-reference]: docs/user/cli.md
-[tutorials]: docs/user/tutorials/index.md
+[docs]: docs/user/index.md
 [contributing]: CONTRIBUTING.md
+[license]: LICENSE
