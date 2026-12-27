@@ -1,8 +1,7 @@
 //! One prompt on a thread of its own: start the coordinator with the prompt,
 //! which answers it, sends a small fix to one worker, or passes it to the
-//! planner; make the areas the plan names, run each task once the tasks it waits for
-//! are done, several at once, each with a worker of its own whose writes are
-//! answered from its task's claim, check and cook each task's work one task at
+//! planner; run each task once the tasks it waits for are done, several at once,
+//! each with a worker of its own, check and cook each task's work one task at
 //! a time on a thread of its own, start the planner to plan again once a task
 //! has failed and the tasks running have ended, and keep what the prompt
 //! changed after each task and once it has ended. What a task changed stays,
@@ -16,7 +15,6 @@
 
 mod agents;
 mod checks;
-mod claims;
 mod schedule;
 mod settle;
 #[cfg(test)]
@@ -31,17 +29,16 @@ use std::time::Duration;
 
 use super::area;
 use super::check::{CookFailed, Known, Routed, Routing, Verdict};
-use super::claim::{Ask, Claim, Granted};
 use super::generated::Generated;
 use super::history::History;
 use super::plan::{Plan, Route};
 use super::problem::Problem;
 use super::process::Output;
 use super::prompt::{Prompt, RunView, Who};
-use super::provider::{Choice, Provider};
-use super::scope::Scope;
+use super::provider::{Activity, Choice, Provider};
 use super::tools::Told;
-use super::writes::{Change, Writes, Written};
+use super::writes::Writes;
+use crate::project::Layout;
 use agents::Live;
 
 pub(in crate::api) use agents::{Pass, Passes};
@@ -70,28 +67,6 @@ pub(super) enum RunEvent {
         plan: Plan,
         reply: Sender<Result<(), String>>,
     },
-    /// A worker asks to hold more: the answer goes back on `reply`, all its
-    /// task holds, or why nothing was granted.
-    Claim {
-        agent: u32,
-        ask: Ask,
-        reply: Sender<Result<Claim, String>>,
-    },
-    /// One of its agents read the file the project names `path`, which held
-    /// what hashes to `hash`.
-    Saw {
-        agent: u32,
-        path: String,
-        hash: String,
-    },
-    /// A worker asks to make `change` to the file at `full`: what was written,
-    /// or why it was not, goes back on `reply`.
-    Write {
-        agent: u32,
-        full: PathBuf,
-        change: Change,
-        reply: Sender<Result<Written, String>>,
-    },
     /// A worker's own check asks whose each problem is: the answer goes back
     /// on `reply`.
     Routing { agent: u32, reply: Sender<Routing> },
@@ -114,17 +89,18 @@ pub(super) struct Context {
     pub(super) program: PathBuf,
     /// Whose program it is, which says how its agents are driven.
     pub(super) provider: &'static Provider,
-    /// The file of the application the prompt is about, when it names one: new
-    /// areas join it.
+    /// The file of the application the prompt is about, when it names one.
     pub(super) app: Option<String>,
     /// Starts the new application the prompt asks for, when it does and until
     /// its first plan names it.
     pub(super) make: Option<Make>,
+    /// Starts the application of a project that has none, for its first task.
+    pub(super) first: First,
     /// That application once it is started, which goes when the prompt ends
     /// with nothing kept.
     pub(super) started: Option<area::NewApp>,
-    /// What its agents may see and write, and where the project is.
-    pub(super) scope: Scope,
+    /// Where the project's files are.
+    pub(super) layout: Layout,
     /// Where its agents reach their tools, and the token each live one
     /// presents.
     pub(super) tools_url: String,
@@ -146,7 +122,7 @@ pub(super) struct Context {
     pub(super) planner_system: System,
     pub(super) worker_system: System,
     /// Makes every write to the project, and notes each for the undo.
-    pub(super) writes: Writes,
+    pub(super) writes: Arc<Writes>,
     /// Where the files its agents make are listed.
     pub(super) generated: Generated,
     pub(super) history: History,
@@ -154,9 +130,7 @@ pub(super) struct Context {
     pub(super) files: PathBuf,
     /// Cooks the project at a folder once its check is clean.
     pub(super) cook: Cook,
-    /// Grants a task what it asks to hold.
-    pub(super) grant: Grant,
-    /// Lets go of what a task holds, and of what it opened.
+    /// Lets go of what a task opened.
     pub(super) release: Box<dyn Fn(&str) + Send>,
     /// The reference pages a plan names, one after another.
     pub(super) pages: fn(&[String]) -> String,
@@ -169,7 +143,7 @@ impl Context {
     // The project's folder, which its runs are kept for, its cooks run in and
     // its agents work in.
     fn root(&self) -> &Path {
-        self.scope.layout().root()
+        self.layout.root()
     }
 }
 
@@ -178,17 +152,15 @@ impl Context {
 pub(super) type System = Box<dyn Fn(Option<&str>) -> String + Send>;
 
 /// Starts an application by the title given, for the task or prompt numbered.
-pub(super) type Make = Box<dyn Fn(&str, &mut Writes, &str) -> Result<area::NewApp, String> + Send>;
+pub(super) type Make = Box<dyn Fn(&str, &Writes, &str) -> Result<area::NewApp, String> + Send>;
+
+/// Starts the application of a project that has none, for the task numbered:
+/// it, or none when the project has one.
+pub(super) type First = Box<dyn Fn(&Writes, &str) -> Result<Option<area::NewApp>, String> + Send>;
 
 /// Cooks the project at a folder until the flag is set: nothing, or why it
 /// failed. Shared with the thread a check runs on.
 pub(super) type Cook = Arc<dyn Fn(&Path, &AtomicBool) -> Result<(), CookFailed> + Send + Sync>;
-
-/// Grants a task what it asks to hold within a scope, making any new areas in
-/// the application whose file is given, when the prompt is about one: all it
-/// now holds and the files written for it, or why nothing was granted.
-pub(super) type Grant =
-    Box<dyn Fn(&str, Option<&str>, &Ask, &Scope, &mut Writes) -> Result<Granted, String> + Send>;
 
 /// Drive `prompt` to its end, telling `publish` each change. `events` is the
 /// prompt's, and `sender` its other end, which its agents' output is sent on.
@@ -285,6 +257,7 @@ impl Drive<'_> {
     // Publish the prompt if it changed since it last was.
     fn show(&mut self) {
         self.prompt.looking = self.prompt.is_over() && self.is_unlooked();
+        self.prompt.changing = self.context.writes.changing();
         let view = self.prompt.view();
         if view != self.last {
             self.prompt.raise();
@@ -368,30 +341,6 @@ impl Drive<'_> {
                 };
                 drop(reply.send(taken));
             }
-            // The claim is granted here, between the prompt's other events, as
-            // it writes to the project too.
-            RunEvent::Claim { agent, ask, reply } => {
-                let granted = match self.who(agent) {
-                    Some(Who::Worker(id)) => self.widen(&id, &ask),
-                    _ => Err("no task is running".to_string()),
-                };
-                drop(reply.send(granted));
-            }
-            RunEvent::Saw { agent, path, hash } => self.context.writes.saw(agent, &path, hash),
-            // Written here too, one at a time, so a task that is over never
-            // writes.
-            RunEvent::Write {
-                agent,
-                full,
-                change,
-                reply,
-            } => {
-                let written = match self.who(agent) {
-                    Some(Who::Worker(id)) => self.write(agent, &id, &full, change),
-                    _ => Err("no task is running".to_string()),
-                };
-                drop(reply.send(written));
-            }
             RunEvent::Routing { agent, reply } => {
                 if let Some(Who::Worker(id)) = self.who(agent)
                     && let Some(routing) = self.routing(&id)
@@ -435,6 +384,11 @@ impl Drive<'_> {
                     .is_some_and(|run| run.hand_back(&why))
                 {
                     self.close(&Who::Worker(id));
+                }
+            }
+            (who @ Who::Worker(_), Told::Refused(why)) => {
+                if let Some(run) = self.prompt.run_of(&who) {
+                    run.fold(Activity::Step(format!("Refused: {why}")));
                 }
             }
             (Who::Worker(id), Told::CheckFailed(problems)) => {

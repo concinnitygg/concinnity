@@ -1,15 +1,27 @@
 //! The scenarios. A new one is a function here, listed in `all`.
 
-use serde_json::json;
-
 use super::scenario::{
-    APP, Edit, End, Event, Files, Kill, Scenario, Sight, Step, Task, Undo, app, area, include,
-    index, joined, light,
+    APP, Edit, End, Event, Files, Kill, Raced, Scenario, Sight, Step, Task, Undo, app, area,
+    include, joined, light,
 };
 
 const KIT: &str = "assets/kit.jsonl";
-/// A line no project may have.
+/// A line no project may have. Another with its type is the same mistake.
 pub(crate) const BROKEN: &str = "[\"NotARealAssetType\",{}]\n";
+/// A line that is no entry.
+pub(crate) const UNREAD: &str = "nonsense\n";
+
+// The mistake of `BROKEN` in an asset of its own.
+macro_rules! broken {
+    ($id:literal) => {
+        concat!("[\"NotARealAssetType\",{\"$id\":\"", $id, "\"}]\n")
+    };
+}
+
+// Another application's file.
+const GARDEN: &str = "garden.jsonl";
+
+const NOT_INCLUDED: &str = "no application includes this file";
 
 // What the cook says of a picture that is none.
 const NOT_A_PNG: &str = "Invalid PNG signature";
@@ -29,6 +41,22 @@ pub(crate) fn all() -> Vec<Scenario> {
         a_failed_task_is_mended(),
         a_fix_handed_back_is_mended(),
         one_of_two_fails(),
+        one_of_two_on_a_file_fails(),
+        a_shared_file_a_dead_task_broke_is_mended(),
+        beside_a_half_done_area("beside_a_half_done_area", false),
+        beside_a_half_done_area("beside_a_half_done_area_begun_last", true),
+        after_a_done_area(),
+        beside_a_picture_that_does_not_cook(),
+        a_done_areas_include_is_taken_out(),
+        a_running_areas_include_is_taken_out(),
+        three_areas_beside_an_old_error("three_areas_beside_an_old_error", BROKEN),
+        three_areas_beside_an_old_error("three_areas_beside_a_line_that_does_not_parse", UNREAD),
+        an_area_is_included_once_told("an_area_is_included_once_told", APP),
+        an_area_is_included_once_told("an_area_is_included_in_one_of_several", GARDEN),
+        an_area_never_included(),
+        two_on_a_file_that_keep_breaking_it(),
+        two_race_on_a_file(),
+        two_on_a_file_with_an_edit_between(),
         an_old_problem_is_mended(),
         a_polish_breaks("polish_fails", End::Fails("NotARealAssetType"), None),
         a_polish_breaks(
@@ -57,6 +85,7 @@ pub(crate) fn all() -> Vec<Scenario> {
         edited_during_the_undo(),
     ];
     all.extend(writes_cut_short());
+    all.extend(races_cut_short());
     all.extend(areas_cut_short());
     all.extend(applications_cut_short());
     all
@@ -88,8 +117,8 @@ fn two_tasks() -> Scenario {
     other[0].1 = app(&[joined("two"), joined("one")]);
     Scenario {
         tasks: vec![
-            Task::makes_area("one", vec![], End::Cut),
-            Task::makes_area("two", vec![], End::Cut),
+            Task::makes_area(APP, "one", vec![], End::Cut),
+            Task::makes_area(APP, "two", vec![], End::Cut),
         ],
         left: vec![left, other],
         ..Scenario::of("two_tasks")
@@ -117,10 +146,7 @@ fn edited_between_tasks() -> Scenario {
         ..Task::writes(
             "last",
             &["assets/last.jsonl"],
-            vec![
-                Step::Claim(json!({ "areas": ["first"] })),
-                Step::Append(first, extra.clone()),
-            ],
+            vec![Step::Append(first, extra.clone())],
             End::Cut,
         )
     };
@@ -136,7 +162,11 @@ fn edited_between_tasks() -> Scenario {
         }
     }
     Scenario {
-        tasks: vec![Task::makes_area("first", vec![], End::Done), gate, last],
+        tasks: vec![
+            Task::makes_area(APP, "first", vec![], End::Done),
+            gate,
+            last,
+        ],
         edit: Some(Edit {
             once: Event::Over("first"),
             file: first,
@@ -289,11 +319,14 @@ fn a_fix_handed_back_is_mended() -> Scenario {
     }
 }
 
-// The project had an error before the prompt. A task that writes the file and
-// leaves it there is told of it.
+// The project had an error before the prompt. A task that writes its line anew
+// and leaves the error there is told of it.
 fn an_old_problem_is_mended() -> Scenario {
     let steps = vec![
-        Step::Rewrite(KIT.to_string(), format!("{BROKEN}{}", light("lamp"))),
+        Step::Rewrite(
+            KIT.to_string(),
+            light("lamp") + "[\"NotARealAssetType\", {}]\n",
+        ),
         Step::Told("NotARealAssetType"),
         Step::Write(KIT.to_string(), light("lamp")),
     ];
@@ -368,13 +401,11 @@ fn edited_during_the_undo() -> Scenario {
             .chain(many)
             .collect()
     };
-    let paths: Vec<String> = files("lamp").into_iter().skip(1).map(|f| f.0).collect();
-    let mut steps = vec![Step::Claim(json!({ "files": paths }))];
     let texts = files("lantern").into_iter().skip(1);
-    steps.extend(texts.map(|(path, text)| Step::Rewrite(path, text)));
+    let steps = texts.map(|(path, text)| Step::Rewrite(path, text));
     Scenario {
         start: files("lamp"),
-        tasks: vec![Task::writes("one", &[FIRST], steps, End::Cut)],
+        tasks: vec![Task::writes("one", &[FIRST], steps.collect(), End::Cut)],
         left: vec![files("lantern")],
         undo: Undo::Overtaken(FIRST, LAST),
         ..Scenario::of("edited_during_the_undo")
@@ -383,7 +414,12 @@ fn edited_during_the_undo() -> Scenario {
 
 // Two tasks run at once, and one fails: the other is done all the same.
 fn one_of_two_fails() -> Scenario {
-    let one = Task::makes_area("one", vec![Step::Await(Event::Began("break"))], End::Done);
+    let one = Task::makes_area(
+        APP,
+        "one",
+        vec![Step::Await(Event::Began("break"))],
+        End::Done,
+    );
     let mut left = vec![
         (APP.to_string(), app(&[include(KIT), joined("one")])),
         (KIT.to_string(), light("mended")),
@@ -450,33 +486,31 @@ fn writes_cut_short() -> Vec<Scenario> {
     ]
 }
 
-// The project in each state of making the area `one` of the application in
+// The project in each state of making the area `one` for the application in
 // `file`, whose text is `text`.
 fn making_an_area(before: &Files, file: &str, text: &str) -> Vec<Files> {
-    let mut made = before.clone();
-    made.push((index("one"), String::new()));
-    let mut joins = made.clone();
+    let mut states = vec![before.clone()];
+    // The file an index includes comes before it.
+    for made in area("one").into_iter().rev() {
+        let mut state = states[states.len() - 1].clone();
+        state.push(made);
+        states.push(state);
+    }
+    let mut joins = states[states.len() - 1].clone();
     for (path, held) in &mut joins {
         if path == file {
             *held = format!("{text}{}", joined("one"));
         }
     }
-    vec![before.clone(), made, joins]
-}
-
-// A task whose agent does nothing in the area made for it.
-fn idles() -> Task {
-    Task {
-        new_areas: vec!["one"],
-        ..Task::writes("one", &[], vec![], End::Cut)
-    }
+    states.push(joins);
+    states
 }
 
 fn areas_cut_short() -> Vec<Scenario> {
     let at = |name, sight| {
         let of = Scenario::of(name);
         Scenario {
-            tasks: vec![idles()],
+            tasks: vec![Task::makes_area(APP, "one", vec![], End::Cut)],
             kill: Kill::Seen(sight),
             left: making_an_area(&of.start, APP, &app(&[])),
             ..of
@@ -500,7 +534,7 @@ fn applications_cut_short() -> Vec<Scenario> {
         left.push(of.start.clone());
         Scenario {
             title: Some("Night"),
-            tasks: vec![idles()],
+            tasks: vec![Task::makes_area(NIGHT, "one", vec![], End::Cut)],
             kill: Kill::Seen(sight),
             left,
             ..of
@@ -514,4 +548,401 @@ fn applications_cut_short() -> Vec<Scenario> {
             Sight::Written("assets/areas/one/one.jsonl"),
         ),
     ]
+}
+
+// Two tasks that add lines to `KIT` at once, so many each.
+fn racers(lines: usize, end: End) -> Vec<Task> {
+    let racer = |title, other| {
+        let steps = vec![Step::Await(Event::Began(other)), Step::Race(KIT, lines)];
+        Task::writes(title, &[KIT], steps, end)
+    };
+    vec![racer("one", "two"), racer("two", "one")]
+}
+
+// Every line of both is there in the end, and both tasks are done.
+fn two_race_on_a_file() -> Scenario {
+    const LINES: usize = 60;
+    let start = with_kit(light("lamp"));
+    Scenario {
+        tasks: racers(LINES, End::Done),
+        kill: Kill::Ended,
+        left: vec![start.clone()],
+        raced: Some(Raced {
+            file: KIT,
+            lines: Some(LINES),
+        }),
+        start,
+        ..Scenario::of("two_race_on_a_file")
+    }
+}
+
+// The server is killed while two agents write one file, which holds whole lines
+// of both. The user then edits it, or not.
+fn races_cut_short() -> Vec<Scenario> {
+    let at = |name, ms| Scenario {
+        start: with_kit(light("lamp")),
+        // Far more than are added before the server is killed.
+        tasks: racers(100_000, End::Cut),
+        kill: Kill::After(Sight::Written(KIT), ms),
+        left: vec![with_kit(light("lamp"))],
+        raced: Some(Raced {
+            file: KIT,
+            lines: None,
+        }),
+        ..Scenario::of(name)
+    };
+    let mine = light("mine");
+    let edited = Scenario {
+        left: vec![with_kit(light("lamp") + &mine)],
+        edit: Some(Edit {
+            once: Event::Killed,
+            file: KIT,
+            line: mine,
+        }),
+        undo: Undo::Refused(KIT),
+        ..at("race_after_60_ms_then_edited", 60)
+    };
+    vec![
+        at("race_after_0_ms", 0),
+        at("race_after_10_ms", 10),
+        at("race_after_35_ms", 35),
+        at("race_after_120_ms", 120),
+        edited,
+    ]
+}
+
+// One agent has read the file when the other writes it, and then the user edits
+// it: the first is refused until it has read all of that, which stays.
+fn two_on_a_file_with_an_edit_between() -> Scenario {
+    let mine = light("mine");
+    let one = vec![
+        Step::Read(KIT),
+        Step::Mark(Event::Wrote("one")),
+        Step::Await(Event::Edited),
+        Step::Refused(KIT, light("one_lamp"), "read it again"),
+        Step::Add(KIT, light("one_lamp")),
+    ];
+    let two = vec![
+        Step::Await(Event::Wrote("one")),
+        Step::Add(KIT, light("two_lamp")),
+        Step::Mark(Event::Wrote("two")),
+        Step::Await(Event::Edited),
+    ];
+    let kit = [
+        &light("lamp"),
+        &light("two_lamp"),
+        &mine,
+        &light("one_lamp"),
+    ];
+    Scenario {
+        start: with_kit(light("lamp")),
+        tasks: vec![
+            Task::writes("one", &[KIT], one, End::Done),
+            Task::writes("two", &[KIT], two, End::Done),
+        ],
+        left: vec![with_kit(kit.map(String::as_str).concat())],
+        edit: Some(Edit {
+            once: Event::Wrote("two"),
+            file: KIT,
+            line: mine,
+        }),
+        kill: Kill::Ended,
+        undo: Undo::Refused(KIT),
+        ..Scenario::of("two_on_a_file_with_an_edit_between")
+    }
+}
+
+// One task is done with a file another then breaks: what both changed stays, the
+// next planner is told of it, and the task that mends it is cooked.
+fn one_of_two_on_a_file_fails() -> Scenario {
+    let one = vec![Step::Add(KIT, light("one_lamp"))];
+    let breaks = vec![
+        Step::Await(Event::Over("one")),
+        Step::Add(KIT, BROKEN.to_string()),
+    ];
+    Scenario {
+        start: with_kit(light("lamp")),
+        tasks: vec![
+            Task::writes("one", &[KIT], one, End::Done),
+            Task::writes("break", &[KIT], breaks, End::Fails("NotARealAssetType")),
+        ],
+        again: vec![mends(KIT)],
+        told: vec![format!("Changed: {KIT}."), format!("{KIT}:3: ")],
+        kill: Kill::Ended,
+        left: vec![with_kit(light("mended"))],
+        ..Scenario::of("one_of_two_on_a_file_fails")
+    }
+}
+
+// The agent that broke the file both write is gone: its line is not the other
+// task's to mend, which is done, and the next plan mends it.
+fn a_shared_file_a_dead_task_broke_is_mended() -> Scenario {
+    let one = vec![
+        Step::Add(KIT, light("one_lamp")),
+        Step::Mark(Event::Wrote("one")),
+        Step::Await(Event::Wrote("break")),
+    ];
+    let breaks = vec![
+        Step::Await(Event::Wrote("one")),
+        Step::Add(KIT, BROKEN.to_string()),
+        Step::Mark(Event::Wrote("break")),
+    ];
+    Scenario {
+        start: with_kit(light("lamp")),
+        tasks: vec![
+            Task::writes("one", &[KIT], one, End::Done),
+            Task::writes("break", &[KIT], breaks, End::Dies),
+        ],
+        again: vec![mends(KIT)],
+        told: vec![format!("Changed: {KIT}.")],
+        kill: Kill::Ended,
+        left: vec![with_kit(light("mended"))],
+        ..Scenario::of("a_shared_file_a_dead_task_broke_is_mended")
+    }
+}
+
+// Two tasks write one file, and each breaks it again, in a line of its own,
+// whenever it is sent what is wrong there, in every plan: the retries and the
+// plans run out.
+fn two_on_a_file_that_keep_breaking_it() -> Scenario {
+    const TEXTS: [&str; 4] = [
+        broken!("one"),
+        broken!("two"),
+        broken!("three"),
+        broken!("four"),
+    ];
+    let breaker = |title, other, text: &'static str| {
+        let steps = vec![
+            Step::Await(Event::Began(other)),
+            Step::Add(KIT, text.to_string()),
+        ];
+        let end = End::Breaks(KIT, text, "NotARealAssetType");
+        Task::writes(title, &[KIT], steps, end)
+    };
+    let [one, two, three, four] = TEXTS;
+    Scenario {
+        start: with_kit(light("lamp")),
+        tasks: vec![breaker("one", "two", one), breaker("two", "one", two)],
+        again: vec![
+            breaker("three", "four", three),
+            breaker("four", "three", four),
+        ],
+        shows: Some("NotARealAssetType"),
+        fails: true,
+        kill: Kill::Ended,
+        left: TEXTS.map(|text| with_kit(text.to_string())).to_vec(),
+        ..Scenario::of("two_on_a_file_that_keep_breaking_it")
+    }
+}
+
+// The application in `APP`, after `lines`, with the areas `names` in it, in
+// each order their tasks may have joined them.
+fn with_areas(lines: &str, names: &[&str]) -> Vec<Files> {
+    let mut orders: Vec<Vec<&str>> = vec![Vec::new()];
+    for name in names {
+        let places = orders.iter().flat_map(|order| {
+            (0..=order.len()).map(|at| {
+                let mut longer = order.clone();
+                longer.insert(at, name);
+                longer
+            })
+        });
+        orders = places.collect();
+    }
+    let joins = |order: &[&str]| -> String { order.iter().map(|name| joined(name)).collect() };
+    let files = |order: Vec<&str>| {
+        let mut files = vec![(APP.to_string(), app(&[lines.to_string(), joins(&order)]))];
+        files.extend(names.iter().flat_map(|name| area(name)));
+        files
+    };
+    orders.into_iter().map(files).collect()
+}
+
+// One task's `Include` comes before the file it names, and the other task ends
+// meanwhile: that line is not the other's to mend, which waits, and both are
+// done. `last` is whether the task with it is the last of the two.
+fn beside_a_half_done_area(name: &'static str, last: bool) -> Scenario {
+    let mut market = Task::makes_area(APP, "market", vec![], End::Done);
+    market.steps.rotate_right(1);
+    market.steps.insert(1, Step::Mark(Event::Wrote("market")));
+    market.steps.insert(2, Step::Await(Event::Waits("lamps")));
+    let mut lamps = Task::makes_area(APP, "lamps", vec![], End::Done);
+    lamps.steps.insert(0, Step::Await(Event::Wrote("market")));
+    lamps.steps.push(Step::Checks("other_tasks"));
+    let tasks = if last {
+        vec![lamps, market]
+    } else {
+        vec![market, lamps]
+    };
+    Scenario {
+        tasks,
+        kill: Kill::Ended,
+        left: with_areas("", &["market", "lamps"]),
+        ..Scenario::of(name)
+    }
+}
+
+// A task adds a picture that is none to a file both write, and the other ends
+// while it runs. The cook names only the picture's path: the other waits and is
+// never sent that, and the one that added it is, and takes it out.
+fn beside_a_picture_that_does_not_cook() -> Scenario {
+    const PICTURE: &str = "assets/bad.png";
+    let texture = format!("[\"Texture\",{{\"$id\":\"tex\",\"source\":\"{PICTURE}\"}}]\n");
+    let mut start = with_kit(light("lamp"));
+    start.push((PICTURE.to_string(), "no picture\n".to_string()));
+    let mut left = with_kit(light("lamp") + &light("other"));
+    left.push(start[2].clone());
+    let pic = vec![
+        Step::Add(KIT, texture.clone()),
+        Step::Mark(Event::Wrote("pic")),
+        Step::Await(Event::Waits("other")),
+        Step::Told("assets/bad.png': failed to read PNG info"),
+        Step::Drop(KIT, texture),
+    ];
+    let other = vec![
+        Step::Await(Event::Wrote("pic")),
+        Step::Add(KIT, light("other")),
+    ];
+    Scenario {
+        start,
+        tasks: vec![
+            Task::writes("pic", &[KIT], pic, End::Done),
+            Task::writes("other", &[KIT], other, End::Done),
+        ],
+        kill: Kill::Ended,
+        left: vec![left],
+        ..Scenario::of("beside_a_picture_that_does_not_cook")
+    }
+}
+
+// The task with the half-done part ends first.
+fn after_a_done_area() -> Scenario {
+    let mut market = Task::makes_area(APP, "market", vec![], End::Done);
+    market.steps.rotate_right(1);
+    let mut lamps = Task::makes_area(APP, "lamps", vec![], End::Done);
+    lamps.steps.push(Step::Await(Event::Over("market")));
+    Scenario {
+        tasks: vec![market, lamps],
+        kill: Kill::Ended,
+        left: with_areas("", &["market", "lamps"]),
+        ..Scenario::of("after_a_done_area")
+    }
+}
+
+// A task takes out the `Include` of an area whose task is done: it is told, and
+// puts it back.
+fn a_done_areas_include_is_taken_out() -> Scenario {
+    let market = Task::makes_area(APP, "market", vec![], End::Done);
+    let mut lamps = Task::makes_area(APP, "lamps", vec![], End::Done);
+    lamps.steps.extend([
+        Step::Await(Event::Over("market")),
+        Step::Drop(APP, joined("market")),
+        Step::Told("assets/areas/market/market.jsonl"),
+        Step::Add(APP, joined("market")),
+    ]);
+    Scenario {
+        tasks: vec![market, lamps],
+        kill: Kill::Ended,
+        left: with_areas("", &["market", "lamps"]),
+        ..Scenario::of("a_done_areas_include_is_taken_out")
+    }
+}
+
+// A task takes out the `Include` of an area whose task still runs: that one is
+// told as it ends, and puts it back.
+fn a_running_areas_include_is_taken_out() -> Scenario {
+    let mut market = Task::makes_area(APP, "market", vec![], End::Done);
+    market.steps.extend([
+        Step::Mark(Event::Wrote("market")),
+        Step::Await(Event::Wrote("lamps")),
+        Step::Told(NOT_INCLUDED),
+        Step::Add(APP, joined("market")),
+    ]);
+    let mut lamps = Task::makes_area(APP, "lamps", vec![], End::Done);
+    lamps.steps.extend([
+        Step::Await(Event::Wrote("market")),
+        Step::Drop(APP, joined("market")),
+        Step::Mark(Event::Wrote("lamps")),
+    ]);
+    Scenario {
+        tasks: vec![market, lamps],
+        kill: Kill::Ended,
+        left: with_areas("", &["market", "lamps"]),
+        ..Scenario::of("a_running_areas_include_is_taken_out")
+    }
+}
+
+// The user's own line of the application's file was wrong before the prompt,
+// and three tasks add to the file: none is failed for the line or sent it, and
+// it stays.
+fn three_areas_beside_an_old_error(name: &'static str, line: &'static str) -> Scenario {
+    let names = ["market", "lamps", "hall"];
+    let makes = |title| Task::makes_area(APP, title, vec![Step::Checks("not_yours")], End::Done);
+    Scenario {
+        start: vec![(APP.to_string(), app(&[line.to_string()]))],
+        tasks: names.map(makes).into(),
+        shows: Some(if line == UNREAD {
+            "expected ident"
+        } else {
+            "NotARealAssetType"
+        }),
+        kill: Kill::Ended,
+        left: with_areas(line, &names),
+        ..Scenario::of(name)
+    }
+}
+
+// The project's application, and beside it another.
+fn with_garden() -> Files {
+    let garden = "[\"AppConfig\",{\"name\":\"garden\"}]\n";
+    vec![
+        (APP.to_string(), app(&[])),
+        (GARDEN.to_string(), garden.to_string()),
+    ]
+}
+
+// A task that makes an area, and joins it to no application.
+fn leaves_out(then: Vec<Step>, end: End) -> Task {
+    let mut task = Task::makes_area(APP, "market", vec![], end);
+    task.steps.pop();
+    task.steps.extend(then);
+    task
+}
+
+// A task leaves its area out: it is told which application's file it may go in,
+// and is done once it is in the one in `file`.
+fn an_area_is_included_once_told(name: &'static str, file: &'static str) -> Scenario {
+    let start = if file == APP {
+        Scenario::of(name).start
+    } else {
+        with_garden()
+    };
+    let mut left = start.clone();
+    for (path, text) in &mut left {
+        if path == file {
+            text.push_str(&joined("market"));
+        }
+    }
+    left.extend(area("market"));
+    let then = vec![Step::Told(file), Step::Add(file, joined("market"))];
+    Scenario {
+        start,
+        tasks: vec![leaves_out(then, End::Done)],
+        kill: Kill::Ended,
+        left: vec![left],
+        ..Scenario::of(name)
+    }
+}
+
+// A task never includes its area: it fails, and the next plan's task does.
+fn an_area_never_included() -> Scenario {
+    let then = vec![Step::Add(APP, joined("market"))];
+    Scenario {
+        tasks: vec![leaves_out(vec![], End::Fails(NOT_INCLUDED))],
+        again: vec![Task::writes("mend", &[APP], then, End::Done)],
+        told: vec![NOT_INCLUDED.to_string()],
+        kill: Kill::Ended,
+        left: with_areas("", &["market"]),
+        ..Scenario::of("an_area_never_included")
+    }
 }

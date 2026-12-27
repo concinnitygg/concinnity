@@ -1,5 +1,5 @@
 //! The server's check of a run's work: validate the project, send each problem
-//! to whoever owns the file it is in, and cook the application once nothing
+//! to whoever wrote the line it is in, and cook the application once nothing
 //! is left that is the run's to fix.
 
 use concinnity_host::store::source::Root;
@@ -10,12 +10,15 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use serde_json::Value;
+
 use concinnity_cook::Diagnostic;
+use concinnity_cook::authoring::world::{ParseError, entry_id, parse_entry, parse_world_lines};
 
 use super::area;
-use super::claim::Claim;
 use super::problem::{Problem, cut, listed};
-use super::used::Used;
+use super::used::{Apart, Used};
+use super::writes::{Other, Standing};
 use crate::api::host::group::{Cut, end_group, read_all, start_group, wait_group};
 use crate::api::host::{Exit, Spawned};
 use crate::authoring::named;
@@ -37,6 +40,10 @@ pub(super) struct Checked {
     pub(super) used: BTreeSet<String>,
     /// The files no application uses.
     pub(super) unused: Vec<Unused>,
+    /// The files in areas that no application includes, as far as can be told.
+    apart: Vec<Apart>,
+    /// The applications' own files.
+    apps: Vec<String>,
 }
 
 /// Files no application uses, checked apart from those that are.
@@ -49,27 +56,63 @@ pub(super) struct Unused {
 }
 
 /// What a task's problems are told apart by.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::api) struct Routing {
+    /// Its number.
+    pub(super) task: String,
     /// The files it wrote.
     pub(super) wrote: BTreeSet<String>,
     /// The files the prompt's earlier tasks wrote.
     pub(super) earlier: BTreeSet<String>,
-    /// What it holds.
-    pub(super) holds: Claim,
+    /// The prompt's tasks that are done.
+    pub(super) done: BTreeSet<String>,
     /// The project before it began.
     pub(super) before: Known,
     /// The problems there before the prompt's first task began.
     pub(super) outset: Vec<Problem>,
-    /// The prompt's other running tasks.
-    pub(super) others: Vec<Other>,
-    /// What tasks still to come see to: the plan's that have not run, and,
-    /// once a task has failed, what it changed.
-    pub(super) later: Claim,
+    /// The prompt's other running tasks, and who wrote what.
+    pub(super) standing: Standing,
+    /// Once a task has failed, what it changed, which the next plan sees to.
+    pub(super) later: BTreeSet<String>,
+}
+
+impl Routing {
+    // The other running task numbered `id`, if it is one.
+    fn other(&self, id: &str) -> Option<&Other> {
+        self.standing.others.iter().find(|other| other.id == id)
+    }
+
+    // The task that wrote the line `problem` is in. One in a file and no line of
+    // it is the last task's to change the file, unless it is `old`: there before
+    // the prompt.
+    fn author(&self, problem: &Problem, old: bool) -> Option<&str> {
+        let file = self.standing.authored.get(problem.file.as_ref()?)?;
+        match problem.line {
+            Some(line) => file.wrote(line),
+            None => file.last().filter(|_| !old),
+        }
+    }
+
+    // Whether a task that is done made the file `apart` begins with, which an
+    // application included then.
+    fn taken_out(&self, apart: &Apart) -> bool {
+        let maker = self.standing.made.get(&apart.top);
+        maker.is_some_and(|maker| self.done.contains(maker) && !self.left_out(apart))
+    }
+
+    // Whether including what is `apart` is the task's to do: it made the file,
+    // or wrote there and the task that made it runs no more.
+    fn left_out(&self, apart: &Apart) -> bool {
+        self.standing.made.get(&apart.top).is_some_and(|maker| {
+            *maker == self.task
+                || self.other(maker).is_none()
+                    && apart.files.iter().any(|file| self.wrote.contains(file))
+        })
+    }
 }
 
 /// What a check found, kept to tell a later one's findings apart by.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Known {
     /// Every problem, in what an application used or not.
     pub(super) problems: Vec<Problem>,
@@ -77,10 +120,11 @@ pub(super) struct Known {
     pub(super) used: BTreeSet<String>,
 }
 
-/// What of a check a task has to do with.
+// What of a check a task has to do with.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Judged {
-    /// The problems in what the applications use and in what the task wrote.
+struct Judged {
+    /// The problems in what the applications use, and those the prompt has a
+    /// part in elsewhere.
     pub(super) problems: Vec<Problem>,
     /// What no application uses, each once.
     pub(super) unused: Vec<String>,
@@ -99,23 +143,62 @@ impl Checked {
         }
     }
 
-    /// This check for the task of `routing`. Files no application uses may
-    /// lack what they need from ones that are gone, and are never cooked, so
-    /// their problems count only once the prompt writes there. What another
-    /// task holds is that one's to include.
-    pub(super) fn judged(self, routing: &Routing) -> Judged {
+    /// What it found, by whose each is, for the task of `routing`. A file in an
+    /// area it made that no application includes is a problem of its own.
+    pub(super) fn routed(self, routing: &Routing) -> Routed {
+        let apps = self.apps.join(" or ");
+        let left_out = |apart: &&Apart| routing.left_out(apart);
+        let left_out: Vec<Problem> = self
+            .apart
+            .iter()
+            .filter(left_out)
+            .map(|apart| not_included(&apart.top, &apps))
+            .collect();
+        let taken_out = self.apart.iter().filter(|apart| routing.taken_out(apart));
+        let taken_out: Vec<String> = taken_out.map(|apart| apart.top.clone()).collect();
+        let Judged {
+            problems,
+            unused,
+            dropped,
+        } = self.judged(routing);
+        let mut routed = Routed {
+            unused,
+            dropped,
+            ..route(&problems, routing)
+        };
+        routed.mine.extend(left_out);
+        for file in taken_out {
+            if !routed.dropped.contains(&file) {
+                routed.dropped.push(file);
+            }
+        }
+        routed
+    }
+
+    // This check for the task of `routing`. Files no application uses may
+    // lack what they need from ones that are gone, and are never cooked, so
+    // their problems count only once the prompt writes there, and then not what
+    // was there before in lines it did not write. What another running task
+    // wrote is that one's to include.
+    fn judged(self, routing: &Routing) -> Judged {
         let wrote = |file: &String| routing.wrote.contains(file);
-        let held = |file: &String| holder(&routing.others, file).is_some();
+        let others = |file: &String| writer(&routing.standing.others, file).is_some();
         let mut judged = Judged {
             problems: self.problems,
             unused: Vec::new(),
             dropped: Vec::new(),
         };
+        // An area another running task wrote in is its to include, all of it.
+        let theirs: BTreeSet<String> = self
+            .unused
+            .iter()
+            .filter(|unused| unused.files.iter().any(others))
+            .map(|unused| unused.name.clone())
+            .collect();
         for unused in self.unused {
-            let dropped = unused
-                .files
-                .iter()
-                .filter(|file| routing.before.used.contains(*file) && !wrote(file) && !held(file));
+            let dropped = unused.files.iter().filter(|file| {
+                routing.before.used.contains(*file) && !wrote(file) && !others(file)
+            });
             for file in dropped {
                 if !judged.dropped.contains(file) {
                     judged.dropped.push(file.clone());
@@ -123,8 +206,14 @@ impl Checked {
             }
             let own = |file: &String| wrote(file) || routing.earlier.contains(file);
             if unused.files.iter().any(own) {
-                judged.problems.extend(unused.problems);
-            } else if unused.files.iter().any(held) {
+                let counts = |problem: &Problem| {
+                    let old = routing.outset.iter().any(|known| known.same(problem));
+                    !old || routing.author(problem, old).is_some()
+                };
+                judged
+                    .problems
+                    .extend(unused.problems.into_iter().filter(counts));
+            } else if theirs.contains(&unused.name) {
                 continue;
             }
             if !judged.unused.contains(&unused.name) {
@@ -132,6 +221,20 @@ impl Checked {
             }
         }
         judged
+    }
+}
+
+// The file at `file`, in an area, is in no application, of which `apps` are the
+// files.
+fn not_included(file: &str, apps: &str) -> Problem {
+    Problem {
+        file: Some(file.to_string()),
+        line: None,
+        diagnostic: Diagnostic::world(format!(
+            "no application includes this file, so nothing in it is ever loaded. Add \
+             [\"Include\",{{\"path\":\"{file}\"}}] to the file of the application it is for \
+             ({apps}), or to a file that one includes"
+        )),
     }
 }
 
@@ -150,13 +253,25 @@ pub(super) fn check(at: &Layout) -> Checked {
         .collect();
     let used = Used::of(&found.files, at);
     let root = &at.held(at.seen());
+    let unread: Vec<Unread> = found
+        .files
+        .iter()
+        .filter_map(|file| {
+            let text = std::fs::read_to_string(file).ok()?;
+            let error = parse_world_lines(&text).err()?;
+            Some(Unread {
+                file: name(file),
+                error,
+            })
+        })
+        .collect();
     for top in &used.tops {
-        add(&mut problems, whole(top, root));
+        add(&mut problems, whole(top, root, &unread));
     }
     let mut unused: Vec<Unused> = Vec::new();
     for tree in used.unused {
         let mut own = Vec::new();
-        add(&mut own, whole(&tree.top, root));
+        add(&mut own, whole(&tree.top, root, &unread));
         own.retain(|p| !problems.contains(p) && !unused.iter().any(|u| u.problems.contains(p)));
         unused.push(Unused {
             name: tree.name,
@@ -182,6 +297,40 @@ pub(super) fn check(at: &Layout) -> Checked {
         problems,
         used: used.included,
         unused,
+        apart: used
+            .apart
+            .into_iter()
+            .filter(|apart| area::area_of(at, &apart.top).is_some())
+            .collect(),
+        apps: apps_under(at.root())
+            .iter()
+            .map(|app| named(at.root(), &app.path))
+            .collect(),
+    }
+}
+
+// A file with lines that are no entry.
+struct Unread {
+    file: String,
+    error: ParseError,
+}
+
+impl Unread {
+    // Whether `message`, an error of a file that includes it, says what is wrong
+    // in it. A path in it may be written with either separator.
+    fn is_quoted(&self, message: &str) -> bool {
+        let mut lines = self.error.0.iter();
+        let slashed = message.replace('\\', "/");
+        slashed.contains(&self.file) && lines.all(|line| message.contains(&line.to_string()))
+    }
+
+    // A problem for each such line, where it is.
+    fn problems(&self) -> impl Iterator<Item = Problem> {
+        self.error.0.iter().map(|line| Problem {
+            file: Some(self.file.clone()),
+            line: Some(line.line),
+            diagnostic: Diagnostic::world(&line.message),
+        })
     }
 }
 
@@ -195,10 +344,14 @@ fn add(problems: &mut Vec<Problem>, more: impl IntoIterator<Item = Problem>) {
 }
 
 // The problems of the file `top` in the project an agent reads from `held` and
-// of those it includes, checked as a whole.
-fn whole(top: &Path, held: &Root) -> Vec<Problem> {
+// of those it includes, checked as a whole. The lines of an `unread` one are
+// problems of their own, not of the line that includes it.
+fn whole(top: &Path, held: &Root, unread: &[Unread]) -> Vec<Problem> {
     let root = held.dir();
     let label = named(root, top);
+    if let Some(unread) = unread.iter().find(|unread| unread.file == label) {
+        return unread.problems().collect();
+    }
     let errors = match validate(top, Some(held)) {
         Ok(Ok(_)) => return Vec::new(),
         Ok(Err(errors)) => errors,
@@ -212,13 +365,19 @@ fn whole(top: &Path, held: &Root) -> Vec<Problem> {
     };
     locate(top, Some(held), errors)
         .into_iter()
-        .map(|error| match &error.file {
-            Some(at) => Problem {
-                file: Some(named(root, at)),
-                line: error.line,
-                diagnostic: error.diagnostic,
-            },
-            None => Problem::unplaced(format!("{label}: {}", error.diagnostic)),
+        .flat_map(|error| {
+            let said = error.diagnostic.message();
+            if let Some(unread) = unread.iter().find(|unread| unread.is_quoted(said)) {
+                return unread.problems().collect();
+            }
+            vec![match &error.file {
+                Some(at) => Problem {
+                    file: Some(named(root, at)),
+                    line: error.line,
+                    diagnostic: error.diagnostic,
+                },
+                None => Problem::unplaced(format!("{label}: {}", error.diagnostic)),
+            }]
         })
         .collect()
 }
@@ -226,42 +385,37 @@ fn whole(top: &Path, held: &Root) -> Vec<Problem> {
 /// The problems a check found, by whose they are.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Routed {
-    /// The prompt's, in a file the run wrote, or there before it in one it
-    /// holds: the run's to fix.
+    /// In lines the run wrote: the run's to fix.
     pub(super) mine: Vec<Problem>,
-    /// The prompt's, in a file the run did not write: its doing, maybe, or an
+    /// The prompt's, in lines no running task wrote: its doing, maybe, or an
     /// earlier task's.
     pub(super) appeared: Vec<Problem>,
-    /// There before the prompt's first task began, or the prompt's and for a
-    /// task still to come: never sent.
+    /// There before the prompt's first task began, or left by a task that
+    /// failed, for the next plan: never sent.
     pub(super) noted: Vec<Problem>,
-    /// In files another live task of the prompt holds: that task's, so
-    /// neither sent nor noted here.
+    /// In lines another running task of the prompt wrote: that task's, so neither
+    /// sent nor noted here.
     pub(super) theirs: Vec<Problem>,
     /// The number of the first task `theirs` waits on.
     pub(super) waits_for: Option<String>,
     /// What no application uses, whose problems are left out.
     pub(super) unused: Vec<String>,
-    /// The files an application used until the run began, which it did not
-    /// write: its change may have taken them out.
+    /// The files an application used when the run began or a task before it was
+    /// done, which it did not write: its change may have taken them out.
     pub(super) dropped: Vec<String>,
 }
 
-/// Another task of the prompt that is running: its number, its title and
-/// what it holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Other {
-    pub(super) id: String,
-    pub(super) title: String,
-    pub(super) claim: Claim,
-}
-
-// The task of `others` that holds `file`.
-fn holder<'a>(others: &'a [Other], file: &str) -> Option<&'a Other> {
-    others.iter().find(|other| other.claim.covers(file))
+// The first task of `others` that wrote `file`.
+fn writer<'a>(others: &'a [Other], file: &str) -> Option<&'a Other> {
+    others.iter().find(|other| other.files.contains(file))
 }
 
 impl Routed {
+    /// Whether nothing is wrong, whoever it would be to fix.
+    pub(super) fn is_clean(&self) -> bool {
+        self.mine.is_empty() && self.theirs.is_empty() && self.elsewhere().is_empty()
+    }
+
     /// Every problem that is not the run's to fix.
     pub(super) fn elsewhere(&self) -> Vec<Problem> {
         self.appeared.iter().chain(&self.noted).cloned().collect()
@@ -269,17 +423,18 @@ impl Routed {
 }
 
 /// `found` split by whose each problem is, for the task of `routing`. One in a
-/// file its agent wrote is the task's, however old. Of the others, one there
-/// before the prompt's first task began is only noted, and the rest are the
-/// prompt's own, one an earlier task of it left among them. One in a file
-/// another running task holds is that task's.
+/// line a running task wrote is that task's, however old, whoever else wrote in
+/// the file. Of the others, one there before the prompt's first task began, in a
+/// line no task wrote, is only noted, and the rest are the prompt's own, one an
+/// earlier task of it left among them. So no task is failed for a line another
+/// wrote, or sent to change it.
 ///
 /// A problem is the same one as an earlier one when its file and what it says
 /// are, whatever line it moved to, and each earlier one matches one found. A
 /// new one no file is named for is the run's when it wrote anything and no
 /// other task runs; while one does, it may be either's, so it is not the run's,
 /// which keeps the cook from running.
-pub(super) fn route(found: &[Problem], routing: &Routing) -> Routed {
+fn route(found: &[Problem], routing: &Routing) -> Routed {
     let mut outset: Vec<&Problem> = routing.outset.iter().collect();
     let mut before: Vec<&Problem> = routing.before.problems.iter().collect();
     let mut routed = Routed::default();
@@ -288,28 +443,21 @@ pub(super) fn route(found: &[Problem], routing: &Routing) -> Routed {
         let file = problem.file.as_deref();
         let there = taken(&mut before, problem);
         let old = taken(&mut outset, problem);
-        let other = file.and_then(|file| holder(&routing.others, file));
-        // The server writes the application's file for a task that may not
-        // touch it, so what is old there is not the task's.
+        let author = routing.author(problem, old);
         let mine = file.map_or(
-            !old && !there && !routing.wrote.is_empty() && routing.others.is_empty(),
-            |file| {
-                let wrote = routing.wrote.contains(file);
-                let holds = routing.holds.covers(file);
-                (wrote && (holds || !old)) || (holds && there && !old)
-            },
+            !old && !there && !routing.wrote.is_empty() && routing.standing.others.is_empty(),
+            |_| author == Some(routing.task.as_str()),
         );
         let later = file.map_or_else(
-            || there && routing.later != Claim::default(),
-            |file| routing.later.covers(file),
+            || there && !routing.later.is_empty(),
+            |file| routing.later.contains(file),
         );
-        // One that was there before the prompt never makes the task wait.
-        if let Some(other) = other.filter(|_| !old) {
+        if mine {
+            routed.mine.push(own);
+        } else if let Some(other) = author.and_then(|author| routing.other(author)) {
             routed.waits_for.get_or_insert_with(|| other.id.clone());
             routed.theirs.push(own);
-        } else if mine {
-            routed.mine.push(own);
-        } else if old || later {
+        } else if old && author.is_none() || later {
             routed.noted.push(own);
         } else {
             routed.appeared.push(own);
@@ -332,7 +480,7 @@ pub(super) fn left_by(at: &Layout, wrote: BTreeSet<String>, outset: &[Problem]) 
         outset: outset.to_vec(),
         ..Routing::default()
     };
-    route(&check(at).judged(&routing).problems, &routing).appeared
+    check(at).routed(&routing).appeared
 }
 
 /// What follows a run's check.
@@ -345,12 +493,12 @@ pub(super) enum Verdict {
     Fix(String),
     /// The run cannot go on, for this.
     Fail(String),
-    /// Nothing is the run's, but the running task with this number holds
+    /// Nothing is the run's, but the running task with this number left
     /// problems that keep the application from cooking: check again once
     /// that one checks or ends.
     Wait(String),
-    /// The cook failed on an id in an area the running task `id` holds: it
-    /// is that one's to fix, and this run waits.
+    /// The cook failed on an asset the running task `id` wrote: it is that one's
+    /// to fix, and this run waits.
     Theirs { id: String, why: String },
 }
 
@@ -364,23 +512,19 @@ pub(super) enum CookFailed {
 }
 
 /// Check the project at `at` for the run of `routing`, and cook it with `cook`
-/// once nothing is left to fix. The problems come back beside the
-/// verdict, by whose they are; while any is left, nothing is cooked.
+/// once nothing is left to fix. `standing` says who wrote what as things then
+/// are. The problems come back beside the verdict, by whose they are; while any
+/// is left, nothing is cooked.
 pub(super) fn verify(
     at: &Layout,
-    routing: &Routing,
+    mut routing: Routing,
+    standing: &dyn Fn() -> Standing,
     cook: &dyn Fn(&Path) -> Result<(), CookFailed>,
 ) -> (Verdict, Routed) {
-    let Judged {
-        problems,
-        unused,
-        dropped,
-    } = check(at).judged(routing);
-    let mut routed = Routed {
-        unused,
-        dropped,
-        ..route(&problems, routing)
-    };
+    let (checked, now) = settled(at, standing);
+    routing.standing = now;
+    let routing = &routing;
+    let mut routed = checked.routed(routing);
     if !routed.mine.is_empty() {
         return (Verdict::Fix(listed(&routed.mine).join("\n")), routed);
     }
@@ -395,13 +539,23 @@ pub(super) fn verify(
     let verdict = match cook(at.root()) {
         Ok(()) => Verdict::Clean,
         Err(CookFailed::Broken(e)) => {
-            let other = routing.others.iter().find(|other| names(&other.claim, &e));
-            if let Some(other) = other {
+            let names = |files: &BTreeSet<String>| names(at, files, &e);
+            // The task that wrote the asset or the source file it names, else one
+            // that wrote in the area it names.
+            let author = asset_author(&routing.standing, &e);
+            let mine = author.map_or_else(|| names(&routing.wrote), |id| id == routing.task);
+            let other = match author {
+                Some(id) => routing.other(id),
+                None => routing.standing.others.iter().find(|o| names(&o.files)),
+            };
+            if mine {
+                Verdict::Fix(format!("The cook failed: {e}"))
+            } else if let Some(other) = other {
                 Verdict::Theirs {
                     id: other.id.clone(),
                     why: e,
                 }
-            } else if names(&routing.later, &e) && !names(&routing.holds, &e) {
+            } else if names(&routing.later) {
                 routed
                     .noted
                     .push(Problem::unplaced(format!("The cook failed: {e}")));
@@ -415,21 +569,104 @@ pub(super) fn verify(
     (verdict, routed)
 }
 
-// Whether `error` names an id in an area `claim` holds: such an id starts with
-// the area's name and a dot. Only the first line names an asset; those under it
-// may quote a shader, where `lamps.x` is no id.
-fn names(claim: &Claim, error: &str) -> bool {
+// How many times a check is made over while files change under it.
+const TRIES: usize = 5;
+
+/// A check of the project at `at`, and who wrote what of it by `now`: made again
+/// while that changes as the check reads, so a line it names is the one there.
+/// An agent writes far less often than a check takes, so a few times are enough.
+pub(super) fn settled<T: PartialEq>(at: &Layout, now: impl Fn() -> T) -> (Checked, T) {
+    let mut before = now();
+    let mut tries = 1;
+    loop {
+        let checked = check(at);
+        let after = now();
+        if before == after || tries == TRIES {
+            return (checked, after);
+        }
+        before = after;
+        tries += 1;
+    }
+}
+
+// Whether the first line of `error` names `id`, whole. Only that line names an
+// asset; those under it may quote a shader, where `lamps.x` is no id. An id of
+// one plain word counts only in quotes.
+fn names_id(error: &str, id: &str) -> bool {
     let error = error.lines().next().unwrap_or_default();
-    claim.areas.iter().any(|area| {
-        error
-            .match_indices(&area::id_prefix(area::name_of(area)))
-            .any(|(at, _)| {
-                // The name starts there, not inside a longer one.
-                error[..at]
-                    .chars()
-                    .next_back()
-                    .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
-            })
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    !id.is_empty()
+        && error.match_indices(id).any(|(at, _)| {
+            let (before, after) = (&error[..at], &error[at + id.len()..]);
+            let quoted = before.ends_with('\'') && after.starts_with('\'');
+            let whole = !before.ends_with(part) && !after.starts_with(part);
+            quoted || whole && id.contains('.')
+        })
+}
+
+// The length of the longest path in `value`, the args of an entry, that the first
+// line of `error` names, or 0. A cook quotes a source file as the entry has it,
+// or with the project's folder before it.
+fn names_file(error: &str, value: &Value) -> usize {
+    match value {
+        Value::String(path) if path.contains('.') => {
+            let error = error.lines().next().unwrap_or_default();
+            let named = error.match_indices(path.as_str()).any(|(at, _)| {
+                let (before, after) = (&error[..at], &error[at + path.len()..]);
+                before.ends_with(['\'', '/', '\\']) && after.starts_with('\'')
+            });
+            if named { path.len() } else { 0 }
+        }
+        Value::Array(values) => longest(error, values.iter()),
+        Value::Object(fields) => longest(error, fields.values()),
+        _ => 0,
+    }
+}
+
+fn longest<'a>(error: &str, values: impl Iterator<Item = &'a Value>) -> usize {
+    values.map(|v| names_file(error, v)).max().unwrap_or(0)
+}
+
+// The task that wrote the line declaring an asset that `error` names, or else a
+// line with the source file it names: many errors of one give no asset.
+fn asset_author<'a>(standing: &'a Standing, error: &str) -> Option<&'a str> {
+    let mut of_file = None;
+    let mut most = 0;
+    for file in standing.authored.values() {
+        for (at, line) in file.text.lines().enumerate() {
+            let Some(author) = file.wrote(at + 1) else {
+                continue;
+            };
+            let Ok(entry) = parse_entry(line.trim()) else {
+                continue;
+            };
+            if entry_id(&entry).is_some_and(|id| names_id(error, id)) {
+                return Some(author);
+            }
+            let named = entry.get("args").map_or(0, |args| names_file(error, args));
+            if named > most {
+                (of_file, most) = (Some(author), named);
+            }
+        }
+    }
+    of_file
+}
+
+// Whether `error` names an id in an area of the project at `at` that one of
+// `files` is in: such an id starts with the area's name and a dot. Only the
+// first line names an asset; those under it may quote a shader, where `lamps.x`
+// is no id.
+fn names(at: &Layout, files: &BTreeSet<String>, error: &str) -> bool {
+    let error = error.lines().next().unwrap_or_default();
+    let areas = files.iter().filter_map(|file| area::area_of(at, file));
+    areas.collect::<BTreeSet<_>>().iter().any(|area| {
+        error.match_indices(&area::id_prefix(area)).any(|(at, _)| {
+            // The name starts there, not inside a longer one.
+            error[..at]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        })
     })
 }
 
@@ -525,7 +762,7 @@ fn reason(stderr: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     #[cfg(unix)]
     use std::sync::atomic::Ordering;
     #[cfg(unix)]
@@ -534,6 +771,7 @@ mod tests {
     use concinnity_testing::TempTree;
 
     use super::*;
+    use crate::api::agent::lines::{Authored, Lines};
     use crate::api::agent::scope::tests::layout;
 
     const APP: &str = concat!(
@@ -554,21 +792,43 @@ mod tests {
         BTreeSet::from([INDEX.to_string()])
     }
 
+    // The number of the task a check is for.
+    const ME: &str = "7.1";
+
+    // How things stand in the project at `root` with every line of `wrote` the
+    // checked task's, and of what each of `others` wrote that one's. A file that
+    // is not there has nine lines.
+    fn standing(root: &Path, wrote: &BTreeSet<String>, others: &[Other]) -> Standing {
+        let mut standing = Standing {
+            others: others.to_vec(),
+            ..Standing::default()
+        };
+        let theirs = others.iter().map(|other| (other.id.as_str(), &other.files));
+        for (task, files) in theirs.chain([(ME, wrote)]) {
+            for file in files {
+                let text = std::fs::read_to_string(root.join(file))
+                    .unwrap_or_else(|_| "1\n2\n3\n4\n5\n6\n7\n8\n9\n".to_string());
+                let mut lines = Lines::default();
+                lines.change(task, "", &text);
+                let authored = Authored { text, lines };
+                standing.authored.insert(file.clone(), authored);
+            }
+        }
+        standing
+    }
+
     // The routing of the first task of a prompt, which wrote `wrote`, where no
     // file an application used before it is told of.
     fn routing(wrote: &BTreeSet<String>, before: &[Problem], others: &[Other]) -> Routing {
         Routing {
+            task: ME.to_string(),
             wrote: wrote.clone(),
             before: Known {
                 problems: before.to_vec(),
                 used: BTreeSet::new(),
             },
             outset: before.to_vec(),
-            holds: Claim {
-                areas: BTreeSet::new(),
-                files: wrote.clone(),
-            },
-            others: others.to_vec(),
+            standing: standing(Path::new("nowhere"), wrote, others),
             ..Routing::default()
         }
     }
@@ -581,7 +841,13 @@ mod tests {
         others: &[Other],
         cook: &dyn Fn(&Path) -> Result<(), CookFailed>,
     ) -> (Verdict, Routed) {
-        verify(&layout(tree.path()), &routing(wrote, before, others), cook)
+        let now = || standing(tree.path(), wrote, others);
+        verify(
+            &layout(tree.path()),
+            routing(wrote, before, &[]),
+            &now,
+            cook,
+        )
     }
 
     fn problem(file: Option<&str>, line: usize, what: &str) -> Problem {
@@ -613,15 +879,6 @@ mod tests {
         assert_eq!(routed.mine, of(&[0, 1, 4]));
         assert_eq!(routed.appeared, of(&[2]));
         assert_eq!(routed.noted, of(&[3]));
-        // Not where only the server wrote, as an area's line in the
-        // application's file, which the run may not touch.
-        let server = Routing {
-            holds: Claim::default(),
-            ..routing(&market(), &before, &[])
-        };
-        let routed = route(&found, &server);
-        assert_eq!(routed.mine, of(&[0, 4]));
-        assert_eq!(routed.noted, of(&[1, 3]));
         let routed = route(&found, &routing(&BTreeSet::new(), &before, &[]));
         assert!(
             routed.mine.is_empty(),
@@ -630,19 +887,17 @@ mod tests {
         assert_eq!(routed.elsewhere().len(), found.len());
     }
 
+    const LAMPS: &str = "assets/areas/lamps/lamps.jsonl";
+
     fn lamps() -> Other {
         Other {
             id: "7.2".into(),
-            title: "Lamps".into(),
-            claim: Claim {
-                areas: BTreeSet::from(["assets/areas/lamps".to_string()]),
-                files: BTreeSet::new(),
-            },
+            files: BTreeSet::from([LAMPS.to_string()]),
         }
     }
 
     #[test]
-    fn a_problem_in_what_another_running_task_holds_is_that_ones() {
+    fn a_problem_in_what_only_another_running_task_wrote_is_that_ones() {
         let found = [
             problem(Some(INDEX), 1, "mine"),
             problem(Some("assets/areas/lamps/lamps.jsonl"), 2, "half done"),
@@ -665,12 +920,44 @@ mod tests {
             1,
             "with no other running, it is the run's"
         );
+        // In a file both wrote it is the one's that wrote the line, and the
+        // other waits for it, however old it is.
+        let mut shared = routing(&market(), &[], &[lamps()]);
+        let text = "user\nlamps\nmarket\n";
+        let mut lines = Lines::default();
+        lines.change("7.2", "user\n", "user\nlamps\n");
+        lines.change(ME, "user\nlamps\n", text);
+        let file = Authored {
+            text: text.to_string(),
+            lines,
+        };
+        shared.standing.authored.insert(INDEX.to_string(), file);
+        let whole = Problem {
+            line: None,
+            ..problem(Some(INDEX), 0, "whole")
+        };
+        let found = [
+            problem(Some(INDEX), 1, "user's, old"),
+            problem(Some(INDEX), 1, "user's, new"),
+            problem(Some(INDEX), 2, "lamps, old"),
+            problem(Some(INDEX), 3, "market's"),
+            whole.clone(),
+        ];
+        shared.outset = vec![found[0].clone(), found[2].clone()];
+        let routed = route(&found, &shared);
+        assert_eq!(routed.noted, found[0..=0]);
+        assert_eq!(routed.appeared, found[1..=1]);
+        assert_eq!(routed.theirs, found[2..=2]);
+        // One in no line is the last to change the file's, unless it is old.
+        assert_eq!(routed.mine, found[3..]);
+        shared.outset = vec![whole];
+        assert_eq!(route(&found[4..], &shared).noted, found[4..]);
     }
 
     // What an earlier task of the prompt left is the prompt's own, and stays
     // apart from what was there before it.
     #[test]
-    fn a_problem_an_earlier_task_left_goes_to_the_task_that_takes_its_file() {
+    fn a_problem_an_earlier_task_left_goes_to_the_task_that_writes_its_line() {
         let hall = "assets/areas/hall/hall.jsonl";
         let found = [
             problem(Some(INDEX), 1, "left"),
@@ -681,29 +968,23 @@ mod tests {
             outset: found[1..=1].to_vec(),
             ..routing(&BTreeSet::new(), &found, &[])
         };
-        let holding = |area: &str| Claim {
-            areas: BTreeSet::from([format!("assets/areas/{area}")]),
-            files: BTreeSet::new(),
-        };
-        // Nobody takes it: the task is told of it.
+        // The task did not write there: it is told of it.
         let routed = route(&found, &there);
         assert_eq!(routed.noted, found[1..=1]);
         assert_eq!(routed.appeared, [found[0].clone(), found[2].clone()]);
-        // The task that holds the file fixes it, though it wrote nothing yet.
-        let routed = route(
-            &found,
-            &Routing {
-                holds: holding("market"),
-                ..there.clone()
-            },
-        );
+        // The task that writes the line fixes it.
+        let writes = Routing {
+            outset: there.outset.clone(),
+            ..routing(&market(), &found, &[])
+        };
+        let routed = route(&found, &writes);
         assert_eq!(routed.mine, found[0..=0]);
-        // One a task to come will hold is left to it, and still keeps the
-        // application from cooking.
+        // One a failed task left is the next plan's to see to, and still keeps
+        // the application from cooking.
         let routed = route(
             &found,
             &Routing {
-                later: holding("market"),
+                later: market(),
                 ..there
             },
         );
@@ -757,7 +1038,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clean_task_waits_while_another_holds_problems_and_is_not_cooked() {
+    fn a_clean_task_waits_while_another_left_problems_and_is_not_cooked() {
         let tree = TempTree::new();
         let app = format!("{APP}[\"Include\",{{\"path\":\"assets/areas/lamps/lamps.jsonl\"}}]\n");
         tree.write("app.jsonl", &app);
@@ -774,10 +1055,14 @@ mod tests {
         let (verdict, routed) = judge(&tree, &market(), &[], &[lamps()], &cook);
         assert_eq!(verdict, Verdict::Wait("7.2".into()), "{routed:?}");
         assert_eq!(cooked.get(), 0);
-        // A problem there before the task began is old, wherever it is, so
-        // it never makes the task wait.
+        // One there before the prompt, in a line no task wrote, never makes the
+        // task wait.
         let before = check(&layout(tree.path())).known().problems;
-        let (verdict, routed) = judge(&tree, &market(), &before, &[lamps()], &cook);
+        let idle = Other {
+            files: BTreeSet::new(),
+            ..lamps()
+        };
+        let (verdict, routed) = judge(&tree, &market(), &before, &[idle], &cook);
         assert_eq!(verdict, Verdict::Clean, "{routed:?}");
         assert_eq!(routed.noted.len(), 1);
         assert_eq!(cooked.get(), 0);
@@ -785,16 +1070,110 @@ mod tests {
 
     #[test]
     fn a_cook_error_naming_another_tasks_id_is_that_ones() {
-        let others = [lamps()];
+        let tree = TempTree::new();
+        let (at, others) = (layout(tree.path()), [lamps()]);
         let named = |e: &str| {
             others
                 .iter()
-                .find(|o| names(&o.claim, e))
+                .find(|o| names(&at, &o.files, e))
                 .map(|o| o.id.clone())
         };
         assert_eq!(named("mesh for 'lamps.post' not found"), Some("7.2".into()));
         assert_eq!(named("streetlamps.post is missing"), None, "a longer name");
         assert_eq!(named("market.stall is missing"), None);
+        // One in an area the task wrote in too is its own to fix.
+        tree.write("app.jsonl", "[\"AppConfig\",{\"name\":\"arena\"}]\n");
+        let broken = |_: &Path| Err(CookFailed::Broken("lamps.post is missing".into()));
+        let of = |wrote| judge(&tree, &wrote, &[], &others, &broken).0;
+        assert!(matches!(of(market()), Verdict::Theirs { .. }));
+        let both = BTreeSet::from([INDEX.to_string(), LAMPS.to_string()]);
+        assert!(matches!(of(both), Verdict::Fix(_)));
+        // Where each wrote a line of one file, it is the one's whose asset it is.
+        let text = "[\"Texture\",{\"$id\":\"tex\"}]\n[\"Prop\",{\"$id\":\"lamps.post\"}]\n";
+        let mut lines = Lines::default();
+        lines.change("7.2", "", "[\"Texture\",{\"$id\":\"tex\"}]\n");
+        lines.change(ME, "[\"Texture\",{\"$id\":\"tex\"}]\n", text);
+        let text = text.to_string();
+        let shared = Standing {
+            authored: BTreeMap::from([(LAMPS.to_string(), Authored { text, lines })]),
+            ..Standing::default()
+        };
+        for (error, author) in [
+            ("Texture 'tex': Invalid PNG signature", Some("7.2")),
+            ("lamps.post is missing", Some(ME)),
+            ("a tex is missing", None),
+            ("streetlamps.post.x is missing", None),
+        ] {
+            assert_eq!(asset_author(&shared, error), author, "{error}");
+        }
+        // Many errors of a source file name only its path, as the cook does here.
+        let files = [
+            r#"["Texture",{"$id":"tex","source":"assets/bad.png"}]"#,
+            r#"["AudioClip",{"$id":"clip","source":"assets/bad.wav"}]"#,
+            r#"["Mesh",{"$id":"mesh","source":"assets/bad.glb"}]"#,
+            r#"["EnvironmentMap",{"$id":"env","source":"./assets/bad.hdr"}]"#,
+        ];
+        let theirs = files.map(|line| format!("{line}\n")).concat();
+        let text = theirs.clone() + "[\"Texture\",{\"$id\":\"mine\",\"source\":\"bad.png\"}]\n";
+        let mut lines = Lines::default();
+        lines.change("7.2", "", &theirs);
+        lines.change(ME, &theirs, &text);
+        let sources = Standing {
+            others: vec![lamps()],
+            authored: BTreeMap::from([(LAMPS.to_string(), Authored { text, lines })]),
+            ..Standing::default()
+        };
+        const PNG: &str = "arena: '/work/it's/assets/bad.png': failed to read PNG info: Invalid \
+                           PNG signature.";
+        for (error, author) in [
+            (PNG, Some("7.2")),
+            (
+                "arena: AudioClip: 'assets/bad.wav' is not a decodable audio file: unsupported \
+                 feature: core (probe): no suitable format reader found",
+                Some("7.2"),
+            ),
+            (
+                "arena: Asset 'mesh': glTF import failed: '/work/assets/bad.glb': not a valid \
+                 glTF/GLB file: expected value at line 1 column 1",
+                Some("7.2"),
+            ),
+            (
+                "arena: '/work/assets/bad.glb': not a valid glTF/GLB file: expected value at \
+                 line 1 column 1",
+                Some("7.2"),
+            ),
+            (
+                "arena: failed to decode HDR '/work/./assets/bad.hdr': missing Radiance magic \
+                 header, got \"junk\"",
+                Some("7.2"),
+            ),
+            (
+                "arena: '/work/bad.png': failed to read PNG info: Invalid PNG signature.",
+                Some(ME),
+            ),
+            (
+                "arena: failed to open texture source '/work/assets/none.png': No such file or \
+                 directory (os error 2)",
+                None,
+            ),
+            ("arena: '/work/assets/worse-bad.png': unreadable", None),
+        ] {
+            assert_eq!(asset_author(&sources, error), author, "{error}");
+        }
+        // Though this task wrote in the file, and in the area, too.
+        tree.write(LAMPS, "");
+        let now = || Standing {
+            others: vec![lamps()],
+            ..shared.clone()
+        };
+        let cook = |_: &Path| Err(CookFailed::Broken("Texture 'tex': no picture".into()));
+        let both = routing(&BTreeSet::from([LAMPS.to_string()]), &[], &[]);
+        let (verdict, _) = verify(&at, both, &now, &cook);
+        assert!(matches!(verdict, Verdict::Theirs { .. }), "{verdict:?}");
+        let cook = |_: &Path| Err(CookFailed::Broken(PNG.into()));
+        let both = routing(&BTreeSet::from([LAMPS.to_string()]), &[], &[]);
+        let (verdict, _) = verify(&at, both, &|| sources.clone(), &cook);
+        assert!(matches!(verdict, Verdict::Theirs { .. }), "{verdict:?}");
         let quoted = "Shader 'market.neon': compiling 'f':\nneon.hlsl:3:1: error: lamps.x";
         assert_eq!(named(quoted), None, "a shader's own line names no id");
     }
@@ -974,8 +1353,8 @@ mod tests {
             ..Routed::default()
         };
         assert_eq!(routed, left);
-        // Written in, its problems count again, the old one too: they are the
-        // task's, and keep the application from cooking.
+        // Written in, its problems count again, an old one in a line the task
+        // wrote too, and keep the application from cooking.
         let coins = "assets/areas/coins/coins.jsonl".to_string();
         let wrote = BTreeSet::from([coins.clone()]);
         let (verdict, routed) = judge(&tree, &wrote, &before, &[], &cook);
@@ -985,12 +1364,9 @@ mod tests {
         let (verdict, routed) = judge(&tree, &wrote, &before, &[], &cook);
         assert!(matches!(verdict, Verdict::Fix(_)), "{routed:?}");
         assert_eq!(cooked.get(), 1);
-        // While another task holds it, it is that one's to include.
+        // Written by another running task, it is that one's to include.
         let other = Other {
-            claim: Claim {
-                areas: BTreeSet::from(["assets/areas/coins".to_string()]),
-                files: BTreeSet::new(),
-            },
+            files: wrote,
             ..lamps()
         };
         let (verdict, routed) = judge(&tree, &market(), &before, &[other], &cook);
@@ -1019,22 +1395,24 @@ mod tests {
             before: before.clone(),
             ..Routing::default()
         };
+        let alone = Standing::default;
         let cook = |_: &Path| Ok(());
         tree.write(INDEX, "");
-        let (verdict, routed) = verify(&layout(tree.path()), &wrote(&[INDEX]), &cook);
+        let (verdict, routed) = verify(&layout(tree.path()), wrote(&[INDEX]), &alone, &cook);
         assert_eq!(verdict, Verdict::Clean, "{routed:?}");
         assert_eq!(routed.dropped, [stalls]);
-        let (_, routed) = verify(&layout(tree.path()), &wrote(&[INDEX, stalls]), &cook);
+        let (_, routed) = verify(&layout(tree.path()), wrote(&[INDEX, stalls]), &alone, &cook);
         assert_eq!(routed.dropped, [""; 0], "its own");
         tree.write(INDEX, include(stalls));
         tree.write("app.jsonl", APP);
-        let (_, routed) = verify(&layout(tree.path()), &wrote(&["app.jsonl"]), &cook);
+        let (_, routed) = verify(&layout(tree.path()), wrote(&["app.jsonl"]), &alone, &cook);
         assert_eq!(routed.dropped, [lamps_file]);
-        let held = Routing {
+        let others = || Standing {
             others: vec![lamps()],
-            ..wrote(&["app.jsonl"])
+            ..Standing::default()
         };
-        let (_, routed) = verify(&layout(tree.path()), &held, &cook);
+        let app = wrote(&["app.jsonl"]);
+        let (_, routed) = verify(&layout(tree.path()), app, &others, &cook);
         assert_eq!(routed.dropped, [""; 0], "the running task's to include");
     }
 
@@ -1053,8 +1431,97 @@ mod tests {
             ..Routing::default()
         };
         let cook = |_: &Path| -> Result<(), CookFailed> { panic!("a problem is left") };
-        let (_, routed) = verify(&layout(tree.path()), &routing, &cook);
+        let (_, routed) = verify(&layout(tree.path()), routing, &Standing::default, &cook);
         assert_eq!(routed.appeared.len(), 1, "{routed:?}");
+    }
+
+    // A file in an area is its maker's to include, and names the applications it
+    // may go in; one that was there before the prompt is no task's.
+    #[test]
+    fn an_area_no_application_includes_goes_back_to_the_task_that_made_it() {
+        let tree = TempTree::new();
+        tree.write("app.jsonl", "[\"AppConfig\",{\"name\":\"arena\"}]\n");
+        tree.write("garden.jsonl", "[\"AppConfig\",{\"name\":\"garden\"}]\n");
+        tree.write(INDEX, "[\"Material\",{\"$id\":\"market.warm\"}]\n");
+        let at = layout(tree.path());
+        let left_out = |maker: Option<&str>, others: &[Other], wrote: &BTreeSet<String>| {
+            let mut routing = routing(wrote, &[], others);
+            let made = maker.map(|maker| (INDEX.to_string(), maker.to_string()));
+            routing.standing.made = made.into_iter().collect();
+            listed(&check(&at).routed(&routing).mine)
+        };
+        let mine = left_out(Some(ME), &[], &market());
+        assert_eq!(mine.len(), 1, "{mine:?}");
+        assert!(mine[0].starts_with(&format!("{INDEX}: no application includes")));
+        assert!(mine[0].contains("(app.jsonl or garden.jsonl)"), "{mine:?}");
+        assert!(left_out(None, &[], &market()).is_empty());
+        // Another's is that one's while it runs, and then the next to write
+        // there.
+        assert!(left_out(Some("7.2"), &[lamps()], &market()).is_empty());
+        assert_eq!(left_out(Some("7.2"), &[], &market()).len(), 1);
+        assert!(left_out(Some("7.2"), &[], &BTreeSet::new()).is_empty());
+        // One a done task made was included then: the task that is checked may
+        // have taken it out.
+        let mut after = routing(&BTreeSet::new(), &[], &[]);
+        after.standing.made = BTreeMap::from([(INDEX.to_string(), "7.2".to_string())]);
+        assert!(check(&at).routed(&after).dropped.is_empty());
+        after.done = BTreeSet::from(["7.2".to_string()]);
+        assert_eq!(check(&at).routed(&after).dropped, [INDEX]);
+        // An `Include` of another's that names nothing yet hides none of it, but
+        // a line that does not parse may be the one that includes it.
+        let app = "[\"AppConfig\",{\"name\":\"arena\"}]\n";
+        tree.write(
+            "app.jsonl",
+            format!("{app}[\"Include\",{{\"path\":\"{LAMPS}\"}}]\n"),
+        );
+        assert_eq!(left_out(Some(ME), &[], &market()).len(), 1);
+        tree.write("app.jsonl", format!("{app}[\"Include\"\n"));
+        assert!(left_out(Some(ME), &[], &market()).is_empty());
+        tree.write(
+            "app.jsonl",
+            format!("{app}[\"Include\",{{\"path\":\"{INDEX}\"}}]\n"),
+        );
+        assert!(left_out(Some(ME), &[], &market()).is_empty());
+    }
+
+    // Lines that are no entry are each a problem where they are, in the file
+    // they are in, not in the line that includes it.
+    #[test]
+    fn each_line_that_does_not_parse_is_a_problem_of_its_own() {
+        let tree = TempTree::new();
+        tree.write("app.jsonl", APP);
+        tree.write(
+            INDEX,
+            "[\"Material\"\n[\"Material\",{\"$id\":\"market.a\"}]\n7\n",
+        );
+        let places = || -> Vec<(Option<String>, Option<usize>)> {
+            let found = check(&layout(tree.path())).problems.into_iter();
+            found.map(|p| (p.file, p.line)).collect()
+        };
+        let index = |line| (Some(INDEX.to_string()), Some(line));
+        assert_eq!(places(), [index(1), index(3)]);
+        tree.write("app.jsonl", format!("{APP}nothing\n"));
+        assert!(places().contains(&(Some("app.jsonl".to_string()), Some(5))));
+    }
+
+    // A check that read a file as it changed is made again.
+    #[test]
+    fn a_check_is_made_again_while_what_it_reads_changes() {
+        let tree = TempTree::new();
+        tree.write("app.jsonl", APP);
+        let asked = Cell::new(0);
+        let settles = |after: u32| {
+            asked.set(0);
+            let now = || {
+                asked.set(asked.get() + 1);
+                asked.get().min(after)
+            };
+            settled(&layout(tree.path()), now).1
+        };
+        assert_eq!((settles(1), asked.get()), (1, 2));
+        assert_eq!((settles(3), asked.get()), (3, 4));
+        settles(u32::MAX);
+        assert_eq!(asked.get() as usize, TRIES + 1);
     }
 
     // A `cn` that cooks forever and starts a ticker of its own, which counts

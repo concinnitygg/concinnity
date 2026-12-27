@@ -475,8 +475,7 @@
 
 /* The lines keep their height, so a new step moves nothing. */
 .agent-now,
-.agent-prev,
-.agent-where {
+.agent-prev {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -506,8 +505,7 @@
 
 .agent-meta {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  justify-content: flex-end;
   min-height: 29px;
   margin-top: 4px;
   padding-top: 8px;
@@ -765,8 +763,7 @@
     padding: 10px 12px;
   }
 
-  .agent-prev,
-  .agent-where {
+  .agent-prev {
     display: none;
   }
 

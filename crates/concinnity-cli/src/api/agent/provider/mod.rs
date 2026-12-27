@@ -161,9 +161,6 @@ pub(super) enum Activity {
     Spend { tokens: u64 },
     /// A turn ended, with `error` when it failed.
     TurnEnded { error: Option<String> },
-    /// It was let write the project's file at this path, as the project names
-    /// it.
-    Wrote(String),
 }
 
 /// An agent program's protocol, for one agent.
@@ -208,7 +205,6 @@ pub(super) fn step(tool: &str, input: &Value, folder: &Path) -> String {
         "look" => "Looking at the result".to_string(),
         "play" => "Playing the app".to_string(),
         "plan" => "Planning the work".to_string(),
-        "claim" => "Claiming more".to_string(),
         "ask" => "Asking you".to_string(),
         "done" => "Wrapping up".to_string(),
         other => format!("Using {other}"),

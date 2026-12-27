@@ -1,15 +1,13 @@
 //! The server's check and cook of each task's work, one task at a time, and
 //! the tasks whose check waits on another.
 
-use std::fs;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::{Drive, RunEvent};
-use crate::api::agent::area;
-use crate::api::agent::check::{Other, Routed, Routing, Verdict, verify};
-use crate::api::agent::claim::Claim;
+use crate::api::agent::check::{Routed, Routing, Verdict, verify};
 use crate::api::agent::problem::Problem;
 use crate::api::agent::prompt::{Found, Who};
 use crate::api::agent::provider::Activity;
@@ -18,60 +16,26 @@ use crate::api::agent::run::{AfterCheck, Run, State, TurnEnd};
 impl Drive<'_> {
     // What task `id`'s problems are told apart by.
     pub(super) fn routing(&mut self, id: &str) -> Option<Routing> {
-        let others = self.others(id);
-        let later = self.later();
-        let before = self.worker(id)?.before.clone();
-        let run = self.prompt.worker(id)?;
-        let (wrote, holds) = (run.wrote().clone(), run.claim().clone());
+        let writes = &self.context.writes;
+        let (wrote, standing) = (writes.files_of(id), writes.standing(id));
+        // While a failed task waits to be planned again, what it changed is the
+        // next plan's to see to.
+        let later = if self.replan {
+            let failed = self.prompt.failures().iter();
+            failed.flat_map(|task| task.files.clone()).collect()
+        } else {
+            BTreeSet::new()
+        };
         Some(Routing {
+            task: id.to_string(),
             wrote,
             earlier: self.prompt.wrote_before(),
-            holds,
-            before,
+            done: self.prompt.done_tasks(),
+            before: self.worker(id)?.before.clone(),
             outset: self.outset.clone().unwrap_or_default(),
-            others,
+            standing,
             later,
         })
-    }
-
-    // What the prompt's tasks not run yet are to hold, and, while a failed one
-    // waits to be planned again, what the failed ones changed.
-    fn later(&self) -> Claim {
-        let at = self.context.scope.layout();
-        let mut later = Claim::default();
-        for task in self.prompt.later() {
-            let areas = task.new_areas.iter().chain(&task.areas);
-            later.take(Claim {
-                areas: areas.map(|name| area::folder_of(at, name)).collect(),
-                files: task.files.iter().cloned().collect(),
-            });
-        }
-        if self.replan {
-            for file in self.prompt.failures().iter().flat_map(|task| &task.files) {
-                later.areas.extend(area::area_of(at, file));
-                later.files.insert(file.clone());
-            }
-        }
-        later
-    }
-
-    // The prompt's running tasks other than `id`, and what each holds. A task
-    // whose run is over still counts until its worker is gone: what it wrote
-    // stays in the project until then, and is not another's to fix.
-    fn others(&mut self, id: &str) -> Vec<Other> {
-        let workers = &self.workers;
-        self.prompt
-            .workers()
-            .filter(|run| {
-                let other = &run.view().id;
-                other != id && (!run.state().is_over() || workers.iter().any(|w| &w.id == other))
-            })
-            .map(|run| Other {
-                id: run.view().id.clone(),
-                title: run.view().title.clone(),
-                claim: run.claim().clone(),
-            })
-            .collect()
     }
 
     // What follows the end of one of task `id`'s worker's turns.
@@ -89,21 +53,6 @@ impl Drive<'_> {
                 self.pump();
             }
         }
-    }
-
-    // The index files of the areas made for task `id` that hold nothing.
-    fn left_empty(&mut self, id: &str) -> Vec<String> {
-        let made = self
-            .prompt
-            .worker(id)
-            .map_or_else(Vec::new, |run| run.made().to_vec());
-        let at = self.context.scope.layout();
-        made.iter()
-            .map(|name| area::index_of(at, name))
-            .filter(|index| {
-                fs::read_to_string(at.root().join(index)).is_ok_and(|text| text.trim().is_empty())
-            })
-            .collect()
     }
 
     // Check the next task waiting for it, on a thread of its own, unless one
@@ -138,16 +87,18 @@ impl Drive<'_> {
     // Check the project, and cook it, on a thread of its own, for the task or
     // the prompt numbered `id`.
     fn verify(&mut self, id: &str, routing: Routing) -> Result<(), String> {
-        let at = self.context.scope.layout().clone();
+        let at = self.context.layout.clone();
         let cook = Arc::clone(&self.context.cook);
         let stopping = Arc::clone(&self.context.stopping);
+        let writes = Arc::clone(&self.context.writes);
         let sender = self.sender.clone();
         let task = id.to_string();
         std::thread::Builder::new()
             .name("agent-check".to_string())
             .spawn(move || {
                 let cook = |root: &Path| cook(root, &stopping);
-                let (verdict, routed) = verify(&at, &routing, &cook);
+                let standing = || writes.standing(&task);
+                let (verdict, routed) = verify(&at, routing, &standing, &cook);
                 drop(sender.send(RunEvent::Verified {
                     task,
                     verdict,
@@ -227,16 +178,6 @@ impl Drive<'_> {
             }
             return;
         }
-        // A task is not done while an area made for it holds nothing: the
-        // agent is told, as of any problem of its own.
-        let empty = self.left_empty(id);
-        let verdict = match verdict {
-            Verdict::Clean if !empty.is_empty() => Verdict::Fix(format!(
-                "These areas were made for the task and their index files are still empty: {}. Write each area's assets in its index file.",
-                empty.join(", ")
-            )),
-            verdict => verdict,
-        };
         // The running task this one's cook waits on, if any.
         let waits_on = match &verdict {
             Verdict::Wait(other) | Verdict::Theirs { id: other, .. } => Some(other.clone()),
@@ -306,8 +247,10 @@ impl Drive<'_> {
         self.pump();
     }
 
-    // The cook failed on an id in running task `other`'s area, for `why`: tell
-    // its worker, as a new turn.
+    // The cook failed on an asset running task `other` wrote, for
+    // `why`: tell its worker, as a new turn. One whose turn had ended is told as
+    // its own check tells it, within the same retries, so two tasks that undo
+    // each other's work never send each other back for ever.
     fn tell_cook_failed(&mut self, other: &str, why: &str) {
         let Some(run) = self.prompt.worker(other) else {
             return;
@@ -315,19 +258,25 @@ impl Drive<'_> {
         if run.state().is_over() || run.state() == State::Asking {
             return;
         }
-        run.check_failed(&format!("The cook failed: {why}"));
-        run.sent();
+        let why = format!("The cook failed: {why}");
+        let message = if run.state() == State::Checking {
+            run.checked(Err(why))
+        } else {
+            run.check_failed(&why);
+            run.sent();
+            AfterCheck::Retry(format!(
+                "The cook of the application failed on an asset you wrote. Fix it, \
+                 then call done again.\n\n{why}"
+            ))
+        };
         if let Some(worker) = self.worker(other) {
             worker.waiting = false;
         }
         self.checks.queue.retain(|queued| queued != other);
-        self.tell(
-            other,
-            &format!(
-                "The cook of the application failed on an id in your area. Fix it, then \
-                 call done again.\n\n{why}"
-            ),
-        );
+        match message {
+            AfterCheck::Retry(message) => self.tell(other, &message),
+            AfterCheck::Over => self.close(&Who::Worker(other.to_string())),
+        }
     }
 
     // Send task `id`'s worker `message` as its next turn.

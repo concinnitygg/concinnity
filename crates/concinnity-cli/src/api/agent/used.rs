@@ -20,6 +20,17 @@ pub(super) struct Used {
     pub(super) included: BTreeSet<String>,
     /// The files no application uses.
     pub(super) unused: Vec<Unused>,
+    /// The files that no application includes as far as can be told, which is
+    /// when each file directly in the project's folder parses.
+    pub(super) apart: Vec<Apart>,
+}
+
+/// A file no application includes, by its own name first, with those of the
+/// files it includes that none does either, as the project names them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Apart {
+    pub(super) top: String,
+    pub(super) files: Vec<String>,
 }
 
 /// A file no application uses, with those of the files it includes that none
@@ -51,25 +62,26 @@ impl Used {
             .partition(|file| canonical(file).is_none_or(|file| reach.contains(&file)));
         let names = used.iter().map(|file| named(root, file)).collect();
         // A top file that does not parse may be an application.
-        let known = apps.iter().all(|app| {
-            sourced_and_broken(app, Some(held)).is_ok_and(|(_, broken)| broken.is_empty())
-        }) && rest
-            .iter()
-            .filter(|file| file.parent() == Some(root))
-            .all(|file| parses(file));
-        if !known {
-            return Self {
-                tops: top_files(files, held),
-                included: names,
-                unused: Vec::new(),
-            };
-        }
+        let parsed = apps.iter().all(|app| parses(app))
+            && rest
+                .iter()
+                .filter(|file| file.parent() == Some(root))
+                .all(|file| parses(file));
+        let known = parsed
+            && apps.iter().all(|app| {
+                sourced_and_broken(app, Some(held)).is_ok_and(|(_, broken)| broken.is_empty())
+            });
         let used_areas: HashSet<String> = used
             .iter()
             .filter_map(|file| area::area_of(at, &named(root, file)))
             .collect();
         let rest: Vec<PathBuf> = rest.into_iter().cloned().collect();
-        let unused = top_files(&rest, held)
+        let tops = if parsed {
+            top_files(&rest, held)
+        } else {
+            Vec::new()
+        };
+        let unused: Vec<Unused> = tops
             .into_iter()
             .map(|top| {
                 let under = includes(&top, held);
@@ -87,10 +99,26 @@ impl Used {
                 Unused { top, files, name }
             })
             .collect();
+        let apart = unused
+            .iter()
+            .map(|unused| Apart {
+                top: named(root, &unused.top),
+                files: unused.files.clone(),
+            })
+            .collect();
+        if !known {
+            return Self {
+                tops: top_files(files, held),
+                included: names,
+                unused: Vec::new(),
+                apart,
+            };
+        }
         Self {
             tops: apps,
             included: names,
             unused,
+            apart,
         }
     }
 }

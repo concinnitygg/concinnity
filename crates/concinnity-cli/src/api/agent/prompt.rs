@@ -3,19 +3,16 @@
 //! to the planner, which plans the tasks; the server runs each once the tasks
 //! it waits for are done, several at once, and starts the planner again only
 //! when one fails. A plan that asks for it is followed by a polish task of the
-//! server's own, which holds what the others wrote.
+//! server's own, which looks at what the others wrote.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
-use super::area;
 use super::brief;
-use super::claim::Claim;
 use super::plan::{Plan, Route, Task};
 use super::problem::{Problem, capped, listed};
 use super::run::{FileChange, Fix, Question, Run, Spend, State, TaskView};
-use crate::project::Layout;
 
 /// How many times one prompt is planned again after a task fails.
 pub(super) const REPLANS: u32 = 2;
@@ -110,6 +107,9 @@ pub(in crate::api) struct RunView {
     /// first 50, then how many more.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) unused: Vec<String>,
+    /// The files its running tasks have written so far.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) changing: Vec<String>,
 }
 
 impl RunView {
@@ -138,6 +138,7 @@ impl RunView {
         self.elsewhere.clear();
         self.elsewhere_count = 0;
         self.unused.clear();
+        self.changing.clear();
         self.undoable = true;
         self
     }
@@ -192,7 +193,8 @@ pub(super) struct Earlier {
 /// Another task of the prompt that has not finished, which a worker is told.
 pub(super) struct Beside {
     pub(super) title: String,
-    pub(super) writes: Vec<String>,
+    /// The files its plan expects it to change.
+    pub(super) files: Vec<String>,
     pub(super) running: bool,
 }
 
@@ -271,6 +273,8 @@ pub(super) struct Prompt {
     pub(super) found: Found,
     /// Whether the project is checked once more, though its agents are done.
     pub(super) looking: bool,
+    /// The files its running tasks have written so far.
+    pub(super) changing: BTreeSet<String>,
     pub(super) coordinator: Run,
     // The planner, once it starts.
     pub(super) planner: Option<Run>,
@@ -329,6 +333,7 @@ impl Prompt {
             undoable: false,
             found: Found::default(),
             looking: false,
+            changing: BTreeSet::new(),
             past: Vec::new(),
             working: Vec::new(),
             pending: VecDeque::new(),
@@ -432,6 +437,7 @@ impl Prompt {
             elsewhere: listed(&self.found.problems),
             elsewhere_count: self.found.problems.len(),
             unused: capped(&self.found.unused),
+            changing: self.changing.iter().cloned().collect(),
             tasks,
         }
     }
@@ -490,6 +496,12 @@ impl Prompt {
             .chain(working)
             .map(|agent| agent.spend.tokens)
             .sum()
+    }
+
+    /// Its tasks that are done, by their numbers.
+    pub(super) fn done_tasks(&self) -> BTreeSet<String> {
+        let done = self.past.iter().filter(|task| task.state == State::Done);
+        done.map(|task| task.id.clone()).collect()
     }
 
     /// The project's files its tasks that ended changed.
@@ -646,10 +658,8 @@ impl Prompt {
     }
 
     /// With every planned task done, add the polish task a plan asked for,
-    /// once: it holds the areas the finished tasks held that `there` says are
-    /// still there, and their loose files. False when none is added, as when
-    /// no task changed anything.
-    pub(super) fn add_polish(&mut self, there: impl Fn(&str) -> bool) -> bool {
+    /// once. False when none is added, as when no task changed anything.
+    pub(super) fn add_polish(&mut self) -> bool {
         if !self.polish_wanted() || self.is_over() {
             return false;
         }
@@ -657,20 +667,9 @@ impl Prompt {
         if done().all(|task| task.files.is_empty()) {
             return false;
         }
-        let areas: BTreeSet<&str> = done()
-            .flat_map(|task| &task.claim.areas)
-            .map(|area| area::name_of(area))
-            .filter(|name| there(name))
-            .collect();
-        let files: BTreeSet<&String> = done().flat_map(|task| &task.claim.files).collect();
-        if areas.is_empty() && files.is_empty() {
-            return false;
-        }
         let task = Task {
             title: POLISH.to_string(),
             brief: brief::POLISH.to_string(),
-            areas: areas.into_iter().map(str::to_string).collect(),
-            files: files.into_iter().cloned().collect(),
             ..Task::default()
         };
         let after = done().map(|task| task.id.clone()).collect();
@@ -714,10 +713,9 @@ impl Prompt {
         }
     }
 
-    /// Start the first task not run yet whose tasks it waits for are done and
-    /// which `may` start now: its number and the task, `None` when no task is
-    /// ready.
-    pub(super) fn next_task(&mut self, may: impl Fn(&Task) -> bool) -> Option<(String, Task)> {
+    /// Start the first task not run yet whose tasks it waits for are done: its
+    /// number and the task, `None` when no task is ready.
+    pub(super) fn next_task(&mut self) -> Option<(String, Task)> {
         let done = |id: &String| {
             self.past
                 .iter()
@@ -726,9 +724,10 @@ impl Prompt {
         let ready = self
             .pending
             .iter()
-            .position(|waiting| waiting.after.iter().all(done) && may(&waiting.task))?;
+            .position(|waiting| waiting.after.iter().all(done))?;
         let Waiting { id, task, after } = self.pending.remove(ready)?;
-        let mut run = Run::new(id.clone(), task.title.clone(), self.plans).after(after);
+        let mut run =
+            Run::new(id.clone(), task.title.clone(), self.plans).planned(after, task.files.clone());
         if self.is_polish(&id) {
             run.polishes();
         }
@@ -766,11 +765,6 @@ impl Prompt {
             .chain(&self.past)
             .find(|task| task.id == id)
             .map(|task| task.title.clone())
-    }
-
-    /// What the tasks running now hold.
-    pub(super) fn claims(&self) -> impl Iterator<Item = &Claim> {
-        self.working.iter().map(|run| &run.view().claim)
     }
 
     /// Agent `who` asked the user `question`. An issue the coordinator or the
@@ -891,20 +885,19 @@ impl Prompt {
             .collect()
     }
 
-    /// The tasks other than `id` that are running or still to run, in the
-    /// project at `at`.
-    pub(super) fn beside(&self, id: &str, at: &Layout) -> Vec<Beside> {
-        let running = self.working.iter().map(Run::view);
-        running
-            .filter(|task| task.id != id)
-            .map(|task| Beside {
-                title: task.title.clone(),
-                writes: task.claim.parts(),
+    /// The tasks other than `id` that are running or still to run.
+    pub(super) fn beside(&self, id: &str) -> Vec<Beside> {
+        self.working
+            .iter()
+            .filter(|run| run.view().id != id)
+            .map(|run| Beside {
+                title: run.view().title.clone(),
+                files: run.expected().to_vec(),
                 running: true,
             })
             .chain(self.later().map(|task| Beside {
                 title: task.title.clone(),
-                writes: task.writes(at),
+                files: task.files.clone(),
                 running: false,
             }))
             .collect()
@@ -1034,7 +1027,6 @@ mod tests {
         Task {
             title: title.into(),
             brief: "build it".into(),
-            new_areas: vec![title.to_lowercase()],
             ..Task::default()
         }
     }
@@ -1052,7 +1044,7 @@ mod tests {
 
     // Run the next task to `state`, having changed `file`.
     fn run_next(prompt: &mut Prompt, state: State, file: &str) {
-        let (id, _) = prompt.next_task(|_| true).unwrap();
+        let (id, _) = prompt.next_task().unwrap();
         let run = prompt.worker(&id).unwrap();
         run.sent();
         run.done(Report {
@@ -1141,10 +1133,10 @@ mod tests {
         road.after = vec![1];
         prompt.take_tasks(vec![task("Market"), task("Lamps"), road]);
         prompt.coordinator.idle();
-        assert_eq!(prompt.next_task(|_| true).unwrap().0, "7.1");
-        assert_eq!(prompt.next_task(|_| true).unwrap().0, "7.2");
+        assert_eq!(prompt.next_task().unwrap().0, "7.1");
+        assert_eq!(prompt.next_task().unwrap().0, "7.2");
         assert!(
-            prompt.next_task(|_| true).is_none(),
+            prompt.next_task().is_none(),
             "the road waits for the market"
         );
         assert_eq!(running(&mut prompt), ["7.1", "7.2"]);
@@ -1160,7 +1152,7 @@ mod tests {
         run.finish(Vec::new());
         prompt.task_over("7.1");
         assert_eq!(prompt.view().state, State::Checking);
-        assert_eq!(prompt.next_task(|_| true).unwrap().0, "7.3");
+        assert_eq!(prompt.next_task().unwrap().0, "7.3");
         assert_eq!(running(&mut prompt), ["7.2", "7.3"]);
     }
 
@@ -1175,25 +1167,16 @@ mod tests {
         prompt.take_tasks(vec![task("Market"), task("Lamps"), road, gate]);
         run_next(&mut prompt, State::Done, "a.jsonl");
         run_next(&mut prompt, State::Done, "b.jsonl");
-        let (id, _) = prompt.next_task(|_| true).unwrap();
+        let (id, _) = prompt.next_task().unwrap();
         let earlier = prompt.earlier_for(&id);
         assert!(earlier[0].decisions.is_empty(), "it waited for the lamps");
         assert_eq!(earlier[1].decisions, ["warm light"]);
         assert_eq!(earlier[0].unsolved, ["a.jsonl is dim"]);
-        let tree = concinnity_testing::TempTree::new();
-        let at = Layout::of(tree.path()).unwrap();
         let beside = |id: &str| -> Vec<(String, Vec<String>, bool)> {
-            let tasks = prompt.beside(id, &at).into_iter();
-            tasks.map(|b| (b.title, b.writes, b.running)).collect()
+            let tasks = prompt.beside(id).into_iter();
+            tasks.map(|b| (b.title, b.files, b.running)).collect()
         };
-        let gate = (
-            "Gate".to_string(),
-            vec![
-                "assets/areas/gate (new)".to_string(),
-                "app.jsonl".to_string(),
-            ],
-            false,
-        );
+        let gate = ("Gate".to_string(), vec!["app.jsonl".to_string()], false);
         assert_eq!(beside(&id), [gate]);
         assert_eq!(beside("7.4")[0], ("Road".to_string(), Vec::new(), true));
     }
@@ -1206,7 +1189,7 @@ mod tests {
         run_next(&mut prompt, State::Failed, "b.jsonl");
         prompt.take_tasks(vec![task("Lamps"), task("Road")]);
         run_next(&mut prompt, State::Done, "c.jsonl");
-        let (id, _) = prompt.next_task(|_| true).unwrap();
+        let (id, _) = prompt.next_task().unwrap();
         let earlier = prompt.earlier_for(&id);
         assert_eq!(earlier.len(), 2, "the failed task is left out");
         assert_eq!(earlier[0].decisions, ["warm light"]);
@@ -1234,25 +1217,20 @@ mod tests {
         road.after = vec![1];
         prompt.take_tasks(vec![task("Market"), road]);
         run_next(&mut prompt, State::Failed, "a.jsonl");
-        assert!(prompt.next_task(|_| true).is_none());
+        assert!(prompt.next_task().is_none());
         let later: Vec<&str> = prompt.later().map(|task| task.title.as_str()).collect();
         assert_eq!(later, ["Road"]);
     }
 
     #[test]
-    fn a_polish_task_follows_the_plans_tasks_holding_what_they_held() {
+    fn a_polish_task_follows_the_plans_tasks() {
         let mut prompt = prompt();
         prompt.directed(Some("Warm dusk.".into()), true);
         prompt.take_tasks(vec![task("Market"), task("Lamps")]);
         assert!(!prompt.view().tasks.iter().any(|task| task.polish));
         for area in ["market", "lamps"] {
-            let (id, task) = prompt.next_task(|_| true).unwrap();
+            let (id, _) = prompt.next_task().unwrap();
             let run = prompt.worker(&id).unwrap();
-            let claim = Claim {
-                areas: task.new_areas.iter().cloned().collect(),
-                files: ["app.jsonl".to_string()].into(),
-            };
-            run.claimed(claim, Vec::new(), &[]);
             run.sent();
             run.done(Report {
                 summary: format!("made the {area}"),
@@ -1268,22 +1246,16 @@ mod tests {
             run.finish(vec![file]);
             prompt.task_over(&id);
         }
-        // The lamps' area has gone since.
-        assert!(prompt.add_polish(|area| area == "market"));
-        assert!(!prompt.add_polish(|_| true), "added once");
+        assert!(prompt.add_polish());
+        assert!(!prompt.add_polish(), "added once");
         assert_eq!(prompt.direction(), Some("Warm dusk."));
         let view = prompt.view();
         assert_eq!(
             (view.tasks[2].id.as_str(), view.tasks[2].polish),
             ("7.3", true)
         );
-        let (id, task) = prompt.next_task(|_| true).unwrap();
+        let (id, task) = prompt.next_task().unwrap();
         assert_eq!(task.title, "Polish");
-        assert_eq!(
-            (task.areas, task.files),
-            (vec!["market".to_string()], vec!["app.jsonl".to_string()])
-        );
-        assert!(task.new_areas.is_empty());
         let decided: Vec<String> = prompt
             .earlier_for(&id)
             .into_iter()
@@ -1313,32 +1285,23 @@ mod tests {
         let mut prompt = prompt();
         prompt.take_tasks(vec![task("Market")]);
         run_next(&mut prompt, State::Done, "a.jsonl");
-        assert!(!prompt.add_polish(|_| true), "the plan asked for none");
+        assert!(!prompt.add_polish(), "the plan asked for none");
         // A later plan's silence leaves what an earlier one asked for.
         prompt.directed(Some("Warm dusk.".into()), true);
         prompt.directed(Some(" ".into()), false);
         assert_eq!(prompt.direction(), Some("Warm dusk."));
         assert!(prompt.polish_wanted());
-        assert!(!prompt.add_polish(|_| true), "the task held nothing");
         let mut idle = self::prompt();
         idle.directed(None, true);
         idle.take_tasks(vec![task("Market")]);
-        let (id, _) = idle.next_task(|_| true).unwrap();
+        let (id, _) = idle.next_task().unwrap();
         let run = idle.worker(&id).unwrap();
-        run.claimed(
-            Claim {
-                areas: ["market".to_string()].into(),
-                ..Claim::default()
-            },
-            Vec::new(),
-            &[],
-        );
         run.sent();
         run.fold(Activity::TurnEnded { error: None });
         run.checked(Ok(()));
         run.finish(Vec::new());
         idle.task_over(&id);
-        assert!(!idle.add_polish(|_| true), "no task changed a file");
+        assert!(!idle.add_polish(), "no task changed a file");
     }
 
     #[test]
@@ -1358,7 +1321,7 @@ mod tests {
         prompt.take_fix(task("Brighter"));
         // Until it is handed back, it is the prompt's first plan.
         assert!(!prompt.first_plan() && !prompt.planner_first());
-        let (id, _) = prompt.next_task(|_| true).unwrap();
+        let (id, _) = prompt.next_task().unwrap();
         let run = prompt.worker(&id).unwrap();
         run.sent();
         match ends {
@@ -1450,7 +1413,7 @@ mod tests {
         assert!(prompt.coordinator.answered());
         prompt.coordinator.idle();
         prompt.take_tasks(vec![task("Market")]);
-        prompt.next_task(|_| true);
+        prompt.next_task();
         prompt.worker("7.1").unwrap().sent();
         assert_eq!(prompt.view().state, State::Working);
         prompt.ask(&Who::Worker("7.1".into()), question());
@@ -1551,7 +1514,7 @@ mod tests {
         let worker = |id: &str| Who::Worker(id.into());
         prompt.take_tasks(vec![task("Lamps"), task("Stalls")]);
         for id in ["7.1", "7.2"] {
-            prompt.next_task(|_| true);
+            prompt.next_task();
             prompt.worker(id).unwrap().sent();
         }
         prompt.ask(&worker("7.2"), question());
@@ -1575,7 +1538,7 @@ mod tests {
         let mut prompt = prompt();
         prompt.take_tasks(vec![task("Market"), task("Lamps"), task("Road")]);
         run_next(&mut prompt, State::Done, "a.jsonl");
-        prompt.next_task(|_| true);
+        prompt.next_task();
         prompt.stop();
         assert_eq!(prompt.worker("7.2").unwrap().state(), State::Stopped);
         prompt.task_over("7.2");
@@ -1591,7 +1554,7 @@ mod tests {
     fn a_failed_prompt_fails_its_running_task_and_skips_the_rest() {
         let mut prompt = prompt();
         prompt.take_tasks(vec![task("Market"), task("Lamps")]);
-        prompt.next_task(|_| true);
+        prompt.next_task();
         prompt.fail("the prompt reached its token limit".into());
         let view = prompt.view();
         assert_eq!(view.state, State::Failed);
@@ -1605,7 +1568,7 @@ mod tests {
         let mut prompt = prompt();
         prompt.coordinator.fold(Activity::Spend { tokens: 250 });
         prompt.take_tasks(vec![task("Market")]);
-        prompt.next_task(|_| true);
+        prompt.next_task();
         prompt
             .worker("7.1")
             .unwrap()
@@ -1619,7 +1582,7 @@ mod tests {
         let old = r#"{"id":"3","folder":"/p","prompt":"add","state":"done","rev":4,"started":1,
             "ended":2,"steps":["Writing a.jsonl"],"said":null,"asked":null,
             "spend":{"tokens":100},"summary":"Added.","decisions":[],
-            "files":[],"error":null,"undoable":true,"claim":{"areas":[],"files":[]}}"#;
+            "files":[],"error":null,"undoable":true}"#;
         let view: RunView = serde_json::from_str(old).unwrap();
         assert!(view.coordinator.is_none() && view.tasks.is_empty());
         assert_eq!(view.summary.as_deref(), Some("Added."));

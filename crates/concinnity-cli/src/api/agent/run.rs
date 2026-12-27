@@ -2,12 +2,10 @@
 //! is shown of it, and the steps it goes through from its first message to
 //! its end.
 
-use std::collections::BTreeSet;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use super::claim::Claim;
 use super::problem::{Problem, capped, cut, listed};
 use super::provider::Activity;
 
@@ -167,8 +165,6 @@ pub(in crate::api) struct TaskView {
     /// The files its agent changed.
     pub(super) files: Vec<FileChange>,
     pub(super) error: Option<String>,
-    /// What its task holds.
-    pub(super) claim: Claim,
     /// What its last check found that the task did not break, which is not
     /// its to fix: the first 50, then how many more. While any is left, the
     /// application is not cooked.
@@ -206,7 +202,6 @@ impl TaskView {
             unsolved: Vec::new(),
             files: Vec::new(),
             error: None,
-            claim: Claim::default(),
             elsewhere: Vec::new(),
             elsewhere_count: 0,
             unused: Vec::new(),
@@ -262,11 +257,6 @@ pub(super) struct Run {
     // Messages sent whose turn has not ended.
     owed: u32,
     retries: u32,
-    // The files its agent was let write, and those the server wrote for its
-    // task, such as a new area's, as the project names them.
-    wrote: BTreeSet<String>,
-    // The areas the server made for it.
-    made: Vec<String>,
     // Whether the agent was told of problems that appeared outside its files.
     told_elsewhere: bool,
     // Whether it was told of files its application no longer includes.
@@ -276,6 +266,8 @@ pub(super) struct Run {
     spent_before: u64,
     // The numbers of the tasks it waited for.
     after: Vec<String>,
+    // The files its plan expects it to change.
+    expected: Vec<String>,
     // Since when its agent works, while it does.
     since: Option<Instant>,
 }
@@ -290,8 +282,7 @@ impl Run {
             view,
             owed: 0,
             retries: 0,
-            wrote: BTreeSet::new(),
-            made: Vec::new(),
+            expected: Vec::new(),
             told_elsewhere: false,
             told_dropped: false,
             spent_before: 0,
@@ -300,10 +291,17 @@ impl Run {
         }
     }
 
-    /// This task, started once those numbered `after` were done.
-    pub(super) fn after(mut self, after: Vec<String>) -> Self {
+    /// This task, started once those numbered `after` were done, and expected
+    /// to change the files `expected`.
+    pub(super) fn planned(mut self, after: Vec<String>, expected: Vec<String>) -> Self {
         self.after = after;
+        self.expected = expected;
         self
+    }
+
+    /// The files its plan expects it to change.
+    pub(super) fn expected(&self) -> &[String] {
+        &self.expected
     }
 
     /// The numbers of the tasks it waited for.
@@ -376,10 +374,6 @@ impl Run {
                 self.view.spend.tokens = (self.spent_before + tokens).max(self.view.spend.tokens);
             }
             Activity::TurnEnded { error } => return Some(self.turn_ended(error)),
-            Activity::Wrote(path) => {
-                self.wrote.insert(path);
-                return None;
-            }
         }
         self.view.rev += 1;
         None
@@ -506,16 +500,16 @@ impl Run {
         let mut parts = Vec::new();
         if !problems.is_empty() && !self.told_elsewhere {
             parts.push(format!(
-                "These problems appeared in files you do not hold. If your change, or an \
-                 earlier task of this request, caused them, claim those files and fix them; \
-                 otherwise call done.\n\n{}",
+                "These problems appeared in lines you have not written. If your change, or an \
+                 earlier task of this request, caused them, fix them; otherwise leave those \
+                 lines as they are and call done.\n\n{}",
                 listed(problems).join("\n")
             ));
         }
         if !dropped.is_empty() && !self.told_dropped {
             parts.push(format!(
-                "An application included these files when your task began, and none does \
-                 now. If your change took them out, put the `Include` back unless the \
+                "An application included these files when your task began or since, and none \
+                 does now. If your change took them out, put the `Include` back unless the \
                  request was to remove them; otherwise call done.\n\n{}",
                 capped(dropped).join("\n")
             ));
@@ -555,25 +549,6 @@ impl Run {
         }
     }
 
-    /// Its task now holds `claim`, and the server wrote `wrote` for it, which
-    /// are the run's changes.
-    pub(super) fn claimed(&mut self, claim: Claim, wrote: Vec<String>, made: &[String]) {
-        self.view.claim = claim;
-        self.wrote.extend(wrote);
-        self.made.extend_from_slice(made);
-        self.view.rev += 1;
-    }
-
-    /// The areas the server made for it, which joined the application's file.
-    pub(super) fn made(&self) -> &[String] {
-        &self.made
-    }
-
-    /// What its task holds.
-    pub(super) fn claim(&self) -> &Claim {
-        &self.view.claim
-    }
-
     /// What the check found that is not the run's to fix: the first 50, then
     /// how many more, and the count of them all; and `unused`, what it found
     /// no application uses.
@@ -586,12 +561,6 @@ impl Run {
             self.view.unused = unused;
             self.view.rev += 1;
         }
-    }
-
-    /// The project's files its agent was let write, and those the server wrote
-    /// for its task.
-    pub(super) fn wrote(&self) -> &BTreeSet<String> {
-        &self.wrote
     }
 
     /// The task is over: note the files it changed.
@@ -717,7 +686,7 @@ mod tests {
         let AfterCheck::Retry(message) = told.checked_elsewhere(&appeared, &[]) else {
             panic!("told");
         };
-        assert!(message.contains("files you do not hold"), "{message}");
+        assert!(message.contains("lines you have not written"), "{message}");
         assert!(message.contains("assets/scenes/hall.jsonl:2:"), "{message}");
         assert_eq!(told.state(), State::Working);
         end(&mut told);

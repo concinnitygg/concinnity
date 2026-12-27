@@ -4,15 +4,12 @@
 
 use super::agents::BUDGET;
 use super::{Drive, Worker};
-use crate::api::agent::area;
 use crate::api::agent::brief;
 use crate::api::agent::check::{check, left_by};
-use crate::api::agent::claim::Granted;
 use crate::api::agent::plan::{Plan, Route, Task};
 use crate::api::agent::prompt::Who;
 use crate::api::agent::run::{State, TurnEnd};
 use crate::api::agent::tools::Role;
-use crate::authoring::named;
 use crate::command::title_from;
 
 // Why a prompt failed whose planner planned nothing and said nothing.
@@ -185,10 +182,10 @@ impl Drive<'_> {
         let title = title.map_or_else(|| title_from(self.prompt.text()), str::to_string);
         let id = self.prompt.id().to_string();
         self.keep_so_far();
-        let started = make(&title, &mut self.context.writes, &id)?;
+        let started = make(&title, &self.context.writes, &id)?;
         self.prompt
             .named(started.file.clone(), started.text.clone());
-        self.context.scope.add_app(&started.file);
+        self.context.writes.add_app(&started.file);
         self.context.app = Some(started.file.clone());
         self.context.started = Some(started);
         self.keep_so_far();
@@ -198,8 +195,6 @@ impl Drive<'_> {
     // Start every task that is ready, while a worker is free and no issue is
     // open, or end the prompt when none is left.
     fn fill(&mut self) {
-        // Found once, as starting a task never moves it.
-        let mut app = None;
         loop {
             if self.prompt.is_over() {
                 self.close_leads();
@@ -213,10 +208,7 @@ impl Drive<'_> {
                 if self.workers.is_empty() {
                     // The polish is extra, so it is left out sooner than it
                     // ends the prompt for its tokens.
-                    let at = self.context.scope.layout();
-                    if !self.short_of_tokens()
-                        && self.prompt.add_polish(|name| area::exists(at, name))
-                    {
+                    if !self.short_of_tokens() && self.prompt.add_polish() {
                         continue;
                     }
                     self.prompt.finished();
@@ -231,19 +223,7 @@ impl Drive<'_> {
                 }
                 return;
             }
-            // A task that makes an area, or that names the application's
-            // file, waits while another task holds that file.
-            let app = app.get_or_insert_with(|| self.app_name()).as_deref();
-            let held = app.filter(|app| self.prompt.claims().any(|claim| claim.covers(app)));
-            let Some((id, task)) = self.prompt.next_task(|task| {
-                held.is_none_or(|app| {
-                    task.new_areas.is_empty()
-                        && !task
-                            .files
-                            .iter()
-                            .any(|file| file.trim_start_matches("./") == app)
-                })
-            }) else {
+            let Some((id, task)) = self.prompt.next_task() else {
                 // Each waits for a task still running, or for one that will
                 // never be done, which only a failure leaves and a replan
                 // takes up.
@@ -268,47 +248,31 @@ impl Drive<'_> {
         }
     }
 
-    // The application's file as the project names it, none while the project
-    // has several and the prompt is about none. Finding it may walk the whole
-    // project.
-    pub(super) fn app_name(&self) -> Option<String> {
-        let folder = self.context.root();
-        let app = area::app_file(folder, self.context.app.as_deref()).ok()?;
-        Some(named(folder, &app))
-    }
-
-    // Check the project, grant the task its claim, and start its worker.
+    // Check the project, and start the task's worker.
     fn start_worker(&mut self, id: &str, task: &Task) -> Result<(), String> {
-        let at = self.context.scope.layout().clone();
+        let at = self.context.layout.clone();
         // Checked afresh for each task, as others may be writing.
         let before = check(&at).known();
         self.outset.get_or_insert_with(|| before.problems.clone());
-        // The prompt is kept before the first write for its first task, so a
-        // server that stops from here on finds it.
-        self.keep_so_far();
+        self.context.writes.begin(id);
         self.workers.push(Worker {
             id: id.to_string(),
             live: None,
             before,
             waiting: false,
         });
-        let granted = self.grant(id, &task.ask());
-        let Granted { claim, wrote, .. } =
-            granted.map_err(|why| format!("its claim was refused: {why}"))?;
-        if let Some(run) = self.prompt.worker(id) {
-            run.claimed(claim.clone(), wrote, &task.new_areas);
-        }
-        // Kept with the task begun, so a server that stops shows it so.
+        // Kept with the task begun and before anything is written for it, so a
+        // server that stops from here on finds it so.
         self.keep_so_far();
+        self.start_first_app(id)?;
         let message = brief::task(&brief::Work {
             request: self.prompt.text(),
             heard: self.prompt.answers(),
             direction: self.prompt.direction(),
             redirected: self.prompt.redirected(),
             task,
-            claim: &claim,
             earlier: &self.prompt.earlier_for(id),
-            beside: &self.prompt.beside(id, &at),
+            beside: &self.prompt.beside(id),
             pages: &(self.context.pages)(&task.docs),
             fix: self.prompt.is_fix(id),
         });
@@ -324,6 +288,18 @@ impl Drive<'_> {
         }
         if let Some(run) = self.prompt.worker(id) {
             run.sent();
+        }
+        Ok(())
+    }
+
+    // Start the application of a project that has none, for task `id`.
+    fn start_first_app(&mut self, id: &str) -> Result<(), String> {
+        let context = &self.context;
+        if context.app.is_none()
+            && let Some(started) = (context.first)(&context.writes, id)?
+        {
+            context.writes.add_app(&started.file);
+            self.context.app = Some(started.file);
         }
         Ok(())
     }
@@ -349,7 +325,7 @@ impl Drive<'_> {
         }
         let pending: Vec<Task> = self.prompt.later().cloned().collect();
         let problems = left_by(
-            self.context.scope.layout(),
+            &self.context.layout,
             self.prompt.wrote_before(),
             self.outset.as_deref().unwrap_or_default(),
         );
@@ -362,7 +338,6 @@ impl Drive<'_> {
             failures: self.prompt.failures(),
             problems: &problems,
             pending: &pending,
-            at: self.context.scope.layout(),
         });
         self.start_planner(&message);
     }

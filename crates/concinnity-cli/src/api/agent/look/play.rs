@@ -2,12 +2,13 @@
 //! afresh in a session of its own, with the keys pressed that the worker asks
 //! for, and what it read answered beside pictures of the moments it names.
 
+use std::collections::BTreeSet;
+
 use concinnity_host::scratch::Scratch;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{Look, Looker, Looking, OVER, PLAYING, WIDTH};
-use crate::api::agent::claim::Claim;
 use crate::api::agent::stage;
 use crate::api::picture;
 use crate::api::verbs::play::RESTARTED;
@@ -30,18 +31,22 @@ pub(in crate::api) struct Play {
 }
 
 impl Looker<'_> {
-    /// Play the application the task holding `claim` is part of.
+    /// Play the application the task that wrote `files` is part of.
     ///
     /// # Errors
     ///
     /// When the task has had its plays, the application does not open or stops,
     /// the play asks for what there is not, or someone plays for longer than a
     /// look waits.
-    pub(in crate::api::agent) fn play(&self, claim: &Claim, play: Play) -> Result<Look, String> {
+    pub(in crate::api::agent) fn play(
+        &self,
+        files: &BTreeSet<String>,
+        play: Play,
+    ) -> Result<Look, String> {
         self.looks.begin(self.task, |_| None)?;
         let _turn = self.looks.turn();
         self.looks.of(self.task, take_play).ok_or(OVER)??;
-        let played = self.play_afresh(claim, play);
+        let played = self.play_afresh(files, play);
         // One the user's session or another task's save stopped is given back.
         if matches!(&played, Err(e) if e == PLAYING || e == RESTARTED) {
             self.looks.of(self.task, |looking| looking.played -= 1);
@@ -50,12 +55,12 @@ impl Looker<'_> {
     }
 
     // Open the application anew and play it.
-    fn play_afresh(&self, claim: &Claim, play: Play) -> Result<Look, String> {
+    fn play_afresh(&self, files: &BTreeSet<String>, play: Play) -> Result<Look, String> {
         let moments = play.pictures.unwrap_or_else(|| vec![play.seconds]);
         if moments.len() > PICTURES {
             return Err(format!("play: takes at most {PICTURES} pictures"));
         }
-        let stage = stage::prepare(self.at, self.app, claim, true)?;
+        let stage = stage::prepare(self.at, self.app, files, true)?;
         // The keys of a session someone else has open are theirs.
         self.hold(&stage, false)?;
 

@@ -33,7 +33,19 @@ pub(crate) struct Scenario {
     pub(crate) kill: Kill,
     /// What the project may then be: one of these.
     pub(crate) left: Vec<Files>,
+    /// The file its tasks add numbered lines to at once, beside what is `left`.
+    pub(crate) raced: Option<Raced>,
+    /// Whether the prompt fails when it is not cut short.
+    pub(crate) fails: bool,
     pub(crate) undo: Undo,
+}
+
+/// A file two agents add the lines of `Step::Race` to at once.
+#[derive(Clone, Copy)]
+pub(crate) struct Raced {
+    pub(crate) file: &'static str,
+    /// How many each has added, when the server was not killed as they did.
+    pub(crate) lines: Option<usize>,
 }
 
 /// When the server is killed.
@@ -66,9 +78,8 @@ pub(crate) enum Sight {
 /// One task of the prompt, as the planner plans it, and its agent's part.
 pub(crate) struct Task {
     pub(crate) title: &'static str,
-    /// The areas it makes, the files it writes, and the numbers, from 1, of the
-    /// tasks it runs after.
-    pub(crate) new_areas: Vec<&'static str>,
+    /// The files it is expected to change, and the numbers, from 1, of the tasks
+    /// it runs after.
     pub(crate) files: Vec<&'static str>,
     pub(crate) after: Vec<u32>,
     pub(crate) steps: Vec<Step>,
@@ -97,8 +108,15 @@ pub(crate) enum Step {
     /// Write a file as the first text, then as the second, over and over until
     /// the server is gone.
     Swap(&'static str, String, String),
-    /// Ask to hold more, with the arguments of the `claim` tool.
-    Claim(Value),
+    /// Call `check`: nothing is this task's, and what it says holds this.
+    Checks(&'static str),
+    /// Take a line out of a file others may be changing.
+    Drop(&'static str, String),
+    /// Add a line to the end of a file others may be changing: each time that is
+    /// refused, read the file again and add it to what is there.
+    Add(&'static str, String),
+    /// Add so many lines to a file, one by one, as `Add` does: `raced(TASK, N)`.
+    Race(&'static str, usize),
     /// Say that something happened.
     Mark(Event),
     /// Wait for something to have happened.
@@ -116,6 +134,8 @@ pub(crate) enum Event {
     Holding(&'static str),
     /// The task has ended, and the server has kept what it changed.
     Over(&'static str),
+    /// The task is clean, and waits for another to cook.
+    Waits(&'static str),
     /// The server was killed.
     Killed,
     /// The user's edit is made.
@@ -130,6 +150,7 @@ impl Event {
             Self::Wrote(task) => format!("{task}.wrote"),
             Self::Holding(task) => format!("{task}.holding"),
             Self::Over(task) => format!("{task}.over"),
+            Self::Waits(task) => format!("{task}.waits"),
             Self::Killed => "killed".to_string(),
             Self::Edited => "edited".to_string(),
         }
@@ -144,6 +165,9 @@ pub(crate) enum End {
     /// Its agent calls it done each time it is told what is wrong, changing
     /// nothing, until it fails for a reason that holds this.
     Fails(&'static str),
+    /// Its agent writes this over the file each time it is told what is wrong,
+    /// and calls it done, until it fails for a reason that holds the last.
+    Breaks(&'static str, &'static str, &'static str),
     /// Its agent hands it back, for this.
     HandsBack(&'static str),
     /// Its agent exits before it calls it done.
@@ -185,6 +209,11 @@ pub(crate) fn app(lines: &[String]) -> String {
 
 pub(crate) fn light(id: &str) -> String {
     format!("[\"PointLight\",{{\"$id\":\"{id}\"}}]\n")
+}
+
+/// Line `n` of those the task `title` adds by `Step::Race`.
+pub(crate) fn raced(title: &str, n: usize) -> String {
+    light(&format!("{title}_{n}"))
 }
 
 pub(crate) fn include(path: &str) -> String {
@@ -229,6 +258,8 @@ impl Scenario {
             edit: None,
             kill: Kill::Played,
             left: Vec::new(),
+            raced: None,
+            fails: false,
             undo: Undo::Restores,
         }
     }
@@ -250,7 +281,6 @@ impl Task {
     ) -> Self {
         Self {
             title,
-            new_areas: Vec::new(),
             files: files.to_vec(),
             after: Vec::new(),
             steps,
@@ -258,20 +288,23 @@ impl Task {
         }
     }
 
-    /// A task that makes an area of its own name, does `then`, and ends as
-    /// `end`.
-    pub(crate) fn makes_area(title: &'static str, then: Vec<Step>, end: End) -> Self {
-        // The file an index includes is there before the index names it.
+    /// A task that makes an area of its own name and joins it to the application
+    /// in `app`, does `then`, and ends as `end`.
+    pub(crate) fn makes_area(
+        app: &'static str,
+        title: &'static str,
+        then: Vec<Step>,
+        end: End,
+    ) -> Self {
+        // The file an `Include` names is there before the line that names it.
         let mut steps: Vec<Step> = area(title)
             .into_iter()
             .rev()
             .map(|(path, text)| Step::Write(path, text))
             .collect();
+        steps.push(Step::Add(app, joined(title)));
         steps.extend(then);
-        Self {
-            new_areas: vec![title],
-            ..Self::writes(title, &[], steps, end)
-        }
+        Self::writes(title, &[app], steps, end)
     }
 
     /// What its agent is told, by which the agent knows its part.
@@ -284,7 +317,6 @@ impl Task {
         json!({
             "title": self.title,
             "brief": self.brief(),
-            "new_areas": self.new_areas,
             "files": self.files,
             "after": self.after,
         })

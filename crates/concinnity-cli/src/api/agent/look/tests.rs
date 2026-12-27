@@ -149,7 +149,7 @@ impl Fixture {
         self.look_as(TASK, "market", wait, views)
     }
 
-    // A look of `task`, which holds `area`.
+    // A look of `task`, which wrote in `area`.
     fn look_as(
         &self,
         task: &str,
@@ -157,16 +157,13 @@ impl Fixture {
         wait: Duration,
         views: &[View],
     ) -> Result<Look, String> {
-        let claim = Claim {
-            areas: [format!("assets/areas/{area}")].into(),
-            ..Claim::default()
-        };
-        self.with(task, wait, |looker| looker.look(&claim, views))
+        let files = [format!("assets/areas/{area}/{area}.jsonl")].into();
+        self.with(task, wait, |looker| looker.look(&files, views))
     }
 
     fn play(&self, wait: Duration, asked: Value) -> Result<Look, String> {
         let play = serde_json::from_value(asked).unwrap();
-        self.with(TASK, wait, |looker| looker.play(&Claim::default(), play))
+        self.with(TASK, wait, |looker| looker.play(&BTreeSet::new(), play))
     }
 
     fn with<T>(&self, task: &str, wait: Duration, see: impl FnOnce(&Looker<'_>) -> T) -> T {

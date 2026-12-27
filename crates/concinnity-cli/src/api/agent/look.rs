@@ -13,7 +13,7 @@
 
 mod play;
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -22,7 +22,6 @@ use std::time::{Duration, Instant};
 use concinnity_host::scratch::Scratch;
 use serde_json::{Value, json};
 
-use super::claim::Claim;
 use super::sessions::Sessions;
 use super::stage::{self, Stage};
 use crate::api::console::apps;
@@ -241,14 +240,14 @@ pub(super) struct Looker<'a> {
 }
 
 impl Looker<'_> {
-    /// Look at what the task holding `claim` has made, from `views`, or
+    /// Look at what the task that wrote `files` has made, from `views`, or
     /// from the usual ones when it names none.
     ///
     /// # Errors
     ///
     /// When the task has had its looks, its stage does not open, or someone
     /// plays something else for longer than a look waits.
-    pub(super) fn look(&self, claim: &Claim, views: &[View]) -> Result<Look, String> {
+    pub(super) fn look(&self, files: &BTreeSet<String>, views: &[View]) -> Result<Look, String> {
         self.looks.begin(self.task, |looking| {
             (looking.taken >= LOOKS).then(|| {
                 format!(
@@ -260,7 +259,7 @@ impl Looker<'_> {
         let whole = self.whole || views.contains(&View::Opening);
         let usual: &[View] = if whole { &View::WHOLE } else { &View::USUAL };
         let views = if views.is_empty() { usual } else { views };
-        let stage = stage::prepare(self.at, self.app, claim, whole)?;
+        let stage = stage::prepare(self.at, self.app, files, whole)?;
         let held = self.hold(&stage, true)?;
         let look = match held {
             Held::Own => self.draw(&stage, held, views),
@@ -415,7 +414,7 @@ impl Looker<'_> {
                         ""
                     };
                     text.push(format!(
-                        "What your task holds has no shape of its own to frame ({why}), as a light or a setting has none{shown}."
+                        "What your task wrote has no shape of its own to frame ({why}), as a light or a setting has none{shown}."
                     ));
                     break;
                 }

@@ -130,12 +130,11 @@ Coordinator only. Answer the message yourself, when it needs no change to the pr
 
 ### `fix`
 
-Coordinator only. Send a small fix straight to one worker: a change to something the application already has, which needs no new part and leaves its overall look alone, such as a jump that is too low or a lamp's color. Name the areas and files it changes, which must be there already. A worker that finds it needs more hands it to the planner.
+Coordinator only. Send a small fix straight to one worker: a change to something the application already has, which needs no new part and leaves its overall look alone, such as a jump that is too low or a lamp's color. Name the files it changes, which must be there already. A worker that finds it needs more hands it to the planner.
 
 - `title`: A string. What the user sees of the fix: a few words, at most 60 characters. Required.
 - `brief`: A string. What the worker changes, in full: what the user asked for and what you know of where it is. The user never sees it. Required.
-- `areas`: An array of strings. Areas already in `assets/areas/` the fix changes, by name.
-- `files`: An array of strings. Files already there outside `assets/areas/` the fix changes, such as the application's own file, `arena.jsonl`.
+- `files`: An array of strings. The files the fix changes, which are there already, named from the project's folder, such as `arena.jsonl`; or the folder they are in, such as `assets/areas/market`. Required.
 - `docs`: An array of strings. The reference pages its worker needs, such as [`PointLight`](assets/PointLight.md).
 
 ### `to_planner`
@@ -146,9 +145,9 @@ Coordinator only. Pass the request to the planner, which splits it into tasks: a
 
 ### `plan`
 
-Planner only. Plan the request in one call: the tasks workers carry out, each writing only what it names, and no area or file given to two tasks. Tasks run at once unless `after` says one waits for another. `direction` is the look every task keeps to, and `polish` adds a last task that looks at the whole application and improves what it sees. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.
+Planner only. Plan the request in one call: the tasks workers carry out. Tasks run at once unless `after` says one waits for another. `direction` is the look every task keeps to, and `polish` adds a last task that looks at the whole application and improves what it sees. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.
 
-- `tasks`: An array of objects with `title`, `brief`, `new_areas`, `areas`, `files`, `docs`, `after`. The tasks, at most 50, each started once the tasks its `after` names are done.
+- `tasks`: An array of objects with `title`, `brief`, `files`, `docs`, `after`. The tasks, at most 50, each started once the tasks its `after` names are done.
 - `title`: A string. For a request for a new application, in its first plan: what the application is called, a few words that fit the request, such as `Island Hop`. The server names its file and its [`AppConfig`](assets/AppConfig.md) from it. Leave it out otherwise.
 - `direction`: A string. The look every task of the request keeps to, told to each worker: the style, the palette, the light, the scale, where things are and what the user first sees. A few sentences, at most 2000 characters. Give it when several tasks build what is seen or the request changes the look, and always whole, with where any new parts stand, as it replaces the look the application has. Leave it out otherwise.
 - `polish`: True or false. Whether, once every task is done, a last task looks at the whole application through its own camera and improves how it looks, changing what the other tasks wrote. For a request with several tasks that build what is seen; leave it out for a small change.
@@ -160,21 +159,13 @@ Small fix only. Hand the fix to the planner, when it needs more than a small cha
 
 - `why`: A string. What the fix needs that a small change cannot give, in a sentence or two. Required.
 
-### `claim`
-
-Worker only. Claim more than your task holds, in one call: areas to make (`new_areas`), areas already there (`areas`), and files outside `assets/areas/` (`files`), such as the application's file. All of it is granted or none; a part a later task of the request writes, or another task holds, is refused, naming it. A new area is the folder `assets/areas/NAME/` with the index file `assets/areas/NAME/NAME.jsonl`, which the server makes and includes from the application. Each call adds to what you hold.
-
-- `new_areas`: An array of strings. Areas to make, each named for what it holds in lowercase words joined by dashes, such as `market`.
-- `areas`: An array of strings. Areas already in `assets/areas/` to change, by name.
-- `files`: An array of strings. Files outside `assets/areas/` to change or make, named from the project's folder, such as `arena.jsonl` or `assets/sky.jsonl`. A new one goes in `assets/`.
-
 ### `check`
 
-Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line, one found in many assets of a file as one line with all their lines: `problems` are yours to fix, `appeared_elsewhere` are new in files you have not written, `other_tasks` are for another task of the request that is running, `not_yours` were there before the request began, in files you have not written, or are for a task still to come, and `unused` names the areas and files no application includes, whose problems are left out unless this request wrote there. `no_longer_included` lists files an application included until your task began. Read-only.
+Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line, one found in many assets of a file as one line with all their lines: `problems` are in lines you wrote, or a file you made that no application includes, and yours to fix, `appeared_elsewhere` are new in lines you have not written, `other_tasks` are in lines another running task of the request wrote, `not_yours` were there before the request began, in lines you have not written, or were left by a task that failed, and `unused` names the areas and files no application includes, whose problems are left out unless this request wrote there. `no_longer_included` lists files an application included when your task began or since, and none does now. Read-only.
 
 ### `look`
 
-Worker only. Draw what your task has made and see it: its areas alone on a stage with a floor and a sky, framed from each view in `views`. With the view `opening`, or when you hold only files outside `assets/areas/`, it is the whole application instead, as far as every task has built it: `opening` is what the user first sees, through the application's own camera, and the other views frame what you hold within it, drawn without its HUD and screens. Answers with a picture for each. A task gets three looks, and one waits up to a minute while the user plays. Read-only.
+Worker only. Draw what your task has made and see it: its areas alone on a stage with a floor and a sky, framed from each view in `views`. With the view `opening`, or when you wrote nothing in `assets/areas/`, it is the whole application instead, as far as every task has built it: `opening` is what the user first sees, through the application's own camera, and the other views frame what you wrote within it, drawn without its HUD and screens. Answers with a picture for each. A task gets three looks, and one waits up to a minute while the user plays. Read-only.
 
 - `views`: An array of strings. The views to take: `opening`, `front`, `three-quarter` and `top`. Defaults to `front` and `three-quarter`, or to `opening` for a task that looks at the whole application.
 
@@ -203,7 +194,7 @@ Worker only. Finish your task: a short summary for the user, the decisions later
 
 - `summary`: A string. What was done, in a sentence or two. Required.
 - `decisions`: An array of strings. Decisions to keep, each a short sentence.
-- `unsolved`: An array of strings. Problems you saw and did not fix, such as one in another task's area, each a short sentence that names the file or the id. Later tasks are told of them; say in the summary what the user should know.
+- `unsolved`: An array of strings. Problems you saw and did not fix, such as one in another task's part, each a short sentence that names the file or the id. Later tasks are told of them; say in the summary what the user should know.
 
 ### `read`
 
@@ -228,14 +219,14 @@ List each line of the project's files that holds `text`, as `path:line: line`, a
 
 ### `write`
 
-Worker only. Write a whole file, making it and its folders if need be. Only a file your task holds may be written: one in your areas, or a file you hold outside them. Read a file that is there already first: a write over one you have not read, or that has changed since, is refused. A refusal says why; `claim` holds more.
+Worker only. Write a whole file, making it and its folders if need be. Only `.jsonl` files, `.hlsl` shaders and the story files an application names may be written, in `assets/`, and the applications' own files. Read a file that is there already first: a write over one you have not read, or that has changed since, by the user or by another task, is refused. Then read it again and make your change to what it holds now.
 
 - `path`: A string. The file, named from the project's folder. Required.
 - `content`: A string. All of the file's text. Required.
 
 ### `edit`
 
-Worker only. Replace `old` with `new` in a file your task holds: the one place `old` is, or every place with `all`. Copy `old` exactly from a read, with enough of the lines around it to be found once. Read the file first: an edit of one you have not read, or that has changed since, is refused.
+Worker only. Replace `old` with `new` in a file: the one place `old` is, or every place with `all`. Copy `old` exactly from a read, with enough of the lines around it to be found once. Read the file first: an edit of one you have not read, or that has changed since, by the user or by another task, is refused. Then read it again and edit what it holds now.
 
 - `path`: A string. The file, named from the project's folder. Required.
 - `old`: A string. The text to replace, exactly as it is. Required.

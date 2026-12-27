@@ -382,7 +382,7 @@ mod tests {
             ),
             (
                 WebRole::Worker,
-                ["`docs`", "`claim`", "`check`", "`ask`", "`done`"].as_slice(),
+                ["`docs`", "`check`", "`ask`", "`done`"].as_slice(),
                 "`plan`",
             ),
         ];

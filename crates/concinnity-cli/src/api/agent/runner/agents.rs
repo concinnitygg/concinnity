@@ -116,8 +116,10 @@ impl Drop for RunFiles {
 }
 
 impl Drive<'_> {
-    // Agent `number` has ended or is ending: its token reaches nothing now.
+    // Agent `number` has ended or is ending: its token reaches nothing now, and
+    // it writes nothing more.
     fn retire(&self, number: u32) {
+        self.context.writes.dismiss(number);
         self.context
             .passes
             .lock()
@@ -169,6 +171,8 @@ impl Drive<'_> {
             return true;
         };
         live.close();
+        let number = live.number;
+        self.retire(number);
         self.lost(who, &format!("the agent did not take {what}: {e}"));
         false
     }
@@ -225,10 +229,15 @@ impl Drive<'_> {
             .iter_mut()
             .chain(self.planner.iter_mut())
             .chain(self.workers.iter_mut().filter_map(|w| w.live.as_mut()));
+        let mut ended = Vec::new();
         for live in lives {
             let lines = live.adapter.interrupt();
             drop(live.send(&lines));
             live.agent.kill();
+            ended.push(live.number);
+        }
+        for number in ended {
+            self.retire(number);
         }
     }
 
@@ -278,12 +287,16 @@ impl Drive<'_> {
             folder: self.context.root().to_path_buf(),
         };
         let context = &self.context;
+        if let Some(task) = &task {
+            context.writes.admit(number, task);
+        }
         // A folder each, so one ending never takes the next one's files.
         let files = RunFiles::at(&context.files.join(format!("{}-{number}", role.name())));
         let mut adapter = (context.provider.adapter)(context.root());
-        let launch = adapter
-            .start(&brief, &files.0)
-            .map_err(|e| format!("the agent's files could not be written: {e}"))?;
+        let launch = adapter.start(&brief, &files.0).map_err(|e| {
+            self.retire(number);
+            format!("the agent's files could not be written: {e}")
+        })?;
         context
             .passes
             .lock()

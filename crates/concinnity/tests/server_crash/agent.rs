@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::scenario::{End, Event, Scenario, Step, Task};
+use super::scenario::{End, Event, Scenario, Step, Task, raced};
 use super::server_support::post;
 use super::stage::Stage;
 
@@ -114,7 +114,7 @@ impl Agent {
         self.stage.mark(Event::Began(task.title));
         let done = json!({ "summary": format!("built {}", task.title) });
         for step in &task.steps {
-            self.step(step);
+            self.step(task.title, step);
         }
         match task.end {
             End::Done => {
@@ -129,6 +129,15 @@ impl Agent {
                     ends_turn();
                 }
             }
+            End::Breaks(path, text, _) => {
+                self.tool("done", &done);
+                ends_turn();
+                while let Some(Ok(_)) = self.lines.next() {
+                    self.change(path, |_| text.to_string());
+                    self.tool("done", &done);
+                    ends_turn();
+                }
+            }
             End::HandsBack(why) => {
                 self.tool("hand_back", &json!({ "why": why }));
                 ends_turn();
@@ -138,7 +147,7 @@ impl Agent {
         }
     }
 
-    fn step(&mut self, step: &Step) {
+    fn step(&mut self, title: &str, step: &Step) {
         match step {
             Step::Read(path) => self.read(path),
             Step::Write(path, text) => self.write(path, text),
@@ -189,7 +198,18 @@ impl Agent {
                     self.write(path, two);
                 }
             }
-            Step::Claim(ask) => drop(self.tool("claim", ask)),
+            Step::Add(path, line) => self.change(path, |text| text + line),
+            Step::Drop(path, line) => self.change(path, |text| text.replace(line, "")),
+            Step::Checks(what) => {
+                let answer = self.tool("check", &json!({}));
+                assert!(answer.contains(r#"\"problems\":[]"#), "{answer}");
+                assert!(answer.contains(what), "{answer}");
+            }
+            Step::Race(path, lines) => {
+                for n in 0..*lines {
+                    self.change(path, |text| text + &raced(title, n));
+                }
+            }
             Step::Mark(event) => self.stage.mark(*event),
             Step::Await(event) => self.stage.wait_for(*event),
         }
@@ -197,6 +217,23 @@ impl Agent {
 
     fn read(&self, path: &str) {
         self.tool("read", &json!({ "path": path }));
+    }
+
+    // Write what `with` makes of the file at `path`, which others may be
+    // changing: read it again each time the write is refused as it has changed.
+    fn change(&self, path: &str, with: impl Fn(String) -> String) {
+        loop {
+            self.read(path);
+            // As it is now or was since that read: a write of what is older than
+            // the file is refused all the same.
+            let text = fs::read_to_string(self.file(path)).expect("the file reads");
+            let whole = json!({ "path": path, "content": with(text) });
+            let answer = self.call("write", &whole);
+            if answer.contains(r#""isError":false"#) {
+                return;
+            }
+            assert!(answer.contains("read it again"), "{answer}");
+        }
     }
 
     // Have the server write the project's file at `path`.
