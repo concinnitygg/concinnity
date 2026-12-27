@@ -71,6 +71,11 @@ impl Touched {
         self.before.as_ref() == now || self.left.iter().any(|left| left.as_ref() == now)
     }
 
+    /// Whether the file under `root` holds what the prompt last left there.
+    pub(super) fn holds_last(&self, root: &Path) -> bool {
+        current(&root.join(&self.path)).is_ok_and(|now| self.left.last() == Some(&now))
+    }
+
     // Whether undoing the prompt would lose what something else wrote.
     fn changed(&self, root: &Path) -> io::Result<bool> {
         Ok(self.edited || !self.knows(current(&root.join(&self.path))?.as_ref()))

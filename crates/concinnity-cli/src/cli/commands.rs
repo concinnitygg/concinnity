@@ -275,6 +275,15 @@ pub(crate) enum Commands {
     /// ```
     #[command(name = "version", verbatim_doc_comment)]
     Version,
+
+    /// Start an agent of `cn serve`, and end all it started once it ends, the
+    /// server asks or the server is gone
+    #[command(name = "agent-watch", hide = true)]
+    AgentWatch {
+        /// The agent program and its arguments.
+        #[arg(last = true, required = true)]
+        command: Vec<std::ffi::OsString>,
+    },
 }
 
 impl Commands {

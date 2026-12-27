@@ -27,22 +27,27 @@ pub(super) enum Output {
 pub(super) struct Agent {
     input: Mutex<Option<Box<dyn Write + Send>>>,
     process: Arc<dyn Process>,
+    // Whether its watcher is its parent, which a Stop asks to end it.
+    watched: bool,
 }
 
 impl Agent {
     /// Start `program` as `launch` says, in `folder` unless that names another,
     /// with the server's own environment but for the variables `unset` names,
     /// handing what it writes to `output` as `wrap` makes it into the run's
-    /// events.
+    /// events. With `watcher`, the `cn` that starts it and watches it, what it
+    /// started is ended once it ends, is stopped or the server is gone; on
+    /// Windows its job does that, and there is no watcher.
     pub(super) fn launch<E: Send + 'static>(
         program: &Path,
         launch: &Launch,
         unset: &[&str],
+        watcher: Option<&Path>,
         folder: &Path,
         output: Sender<E>,
         wrap: impl Fn(Output) -> E + Send + 'static,
     ) -> io::Result<Self> {
-        let mut command = Command::new(program);
+        let (mut command, watched) = watched(program, watcher);
         command
             .args(&launch.args)
             .current_dir(launch.folder.as_deref().unwrap_or(folder))
@@ -83,6 +88,7 @@ impl Agent {
         Ok(Self {
             input: Mutex::new(Some(spawned.input)),
             process,
+            watched,
         })
     }
 
@@ -108,10 +114,30 @@ impl Agent {
             .take();
     }
 
-    /// End it now.
+    /// End it now, and what it started: its watcher, asked to, holds them all
+    /// still and kills them, the agent too.
     pub(super) fn kill(&self) {
-        self.process.kill();
+        if self.watched {
+            self.process.end();
+        } else {
+            self.process.kill();
+        }
     }
+}
+
+// The command that starts `program`, by its watcher `cn` when there is one, and
+// whether it does.
+#[cfg(unix)]
+fn watched(program: &Path, cn: Option<&Path>) -> (Command, bool) {
+    cn.map_or_else(
+        || (Command::new(program), false),
+        |cn| (super::watch::command(cn, program), true),
+    )
+}
+
+#[cfg(not(unix))]
+fn watched(program: &Path, _cn: Option<&Path>) -> (Command, bool) {
+    (Command::new(program), false)
 }
 
 // Keep the last lines `reader` gives in `tail`.

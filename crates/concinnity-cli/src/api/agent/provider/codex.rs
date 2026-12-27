@@ -5,9 +5,16 @@
 //! message sent while a turn goes on waits for it to end, so each message is
 //! one turn, as with every provider.
 //!
-//! It reads and writes files with the server's tools: its shell is off, its
-//! sandbox is read-only and it asks for no approval, so a write of its own
-//! fails; any approval it asks for anyway is declined.
+//! It reads and writes files with the server's tools. A worker and a fixer
+//! also have its shell, but not on Windows, in a permission profile of cn's
+//! own: its commands write in the project and the system's temporary folders,
+//! never its history nor cn's folders, and reach no network. Every other agent
+//! runs with its shell off and its sandbox read-only. It asks for no approval,
+//! and declines to run what its sandbox cannot hold; any approval it asks for
+//! anyway is declined. The thread it starts says what sandbox it runs, and a
+//! thread that runs another fails. It has no switch for its own tool that
+//! changes files, which works in the same sandbox, so a turn that uses it is
+//! interrupted and fails: files are changed with the server's tools.
 //!
 //! It reports the tokens its thread has used as a turn goes on. A prompt at
 //! its token limit interrupts the turn before killing it.
@@ -18,6 +25,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
+use super::super::sandbox::{self, Commands};
 use super::offers::{Level, Model, Offers};
 use super::{
     Activity, Adapter, Brief, Done, Launch, Provider, Read, SERVER_NAME, Setup, TOOL_TIME, step,
@@ -57,6 +65,7 @@ pub(super) const PROVIDER: Provider = Provider {
     keys: &["OPENAI_API_KEY", "CODEX_API_KEY"],
     offers,
     efforts: &["low", "medium", "high", "xhigh"],
+    sandboxed,
     adapter: |folder| Box::new(Codex::new(folder)),
 };
 
@@ -68,10 +77,19 @@ const MODELS: u64 = 4;
 // Turns, and anything after, count on from here.
 const FIRST_TURN: u64 = 10;
 
+// The permission profile an agent's commands run in.
+const PROFILE: &str = "cn";
+
+// Why a turn that changed files with its own tool failed.
+const OWN_CHANGE: &str = "Codex changed files with its own tool, which agents of cn do not use: \
+                          files are changed with the server's write, edit, delete and move";
+
 // Its features that reach past the server's tools: the shell, file views,
-// the web, other apps and agents, and what it keeps between runs.
+// the web, other apps and agents, and what it keeps between runs. An agent that
+// runs commands has the shell, as one call each, with nothing left running.
+const SHELL: &str = "shell_tool";
 const OFF: &[&str] = &[
-    "shell_tool",
+    SHELL,
     "unified_exec",
     "view_image",
     "apps",
@@ -221,6 +239,10 @@ pub(in crate::api::agent) struct Codex {
     // Messages waiting for the thread or for the turn going on, in order.
     held: VecDeque<String>,
     next_id: u64,
+    // What its commands may reach, when it runs any.
+    commands: Option<Commands>,
+    // Whether the turn going on changed files with its own tool.
+    changed: bool,
 }
 
 impl Codex {
@@ -234,6 +256,8 @@ impl Codex {
             starting: Vec::new(),
             held: VecDeque::new(),
             next_id: FIRST_TURN,
+            commands: None,
+            changed: false,
         }
     }
 
@@ -293,6 +317,13 @@ impl Codex {
                 let Some(thread) = result["thread"]["id"].as_str() else {
                     return turn_failed(&format!("Codex did not start: {}", message(error)));
                 };
+                if let Some(commands) = &self.commands
+                    && let Err(why) = confined(result, commands)
+                {
+                    return turn_failed(&format!(
+                        "Codex did not start in the sandbox its commands run in: {why}"
+                    ));
+                }
                 let thread = thread.to_string();
                 self.thread = Some(thread);
                 Read {
@@ -346,6 +377,7 @@ impl Codex {
             self.busy = false;
             let turn = &params["turn"];
             let error = match turn["status"].as_str() {
+                _ if std::mem::take(&mut self.changed) => Some(OWN_CHANGE.to_string()),
                 Some("completed") => None,
                 Some("interrupted") => Some("the turn was interrupted".to_string()),
                 _ => Some(message(&turn["error"])),
@@ -353,6 +385,16 @@ impl Codex {
             return Read {
                 activities: vec![Activity::TurnEnded { error }],
                 replies: self.next_turn(),
+            };
+        }
+        // Its own change of files, which only a sandbox that writes lets
+        // through, ends the turn.
+        let item = &params["item"];
+        if method == "item/started" && item["type"] == "fileChange" && self.commands.is_some() {
+            self.changed = true;
+            return Read {
+                activities: vec![Activity::Step("Refused a change of its own".to_string())],
+                replies: self.interrupt(),
             };
         }
         self.activities(method, params).into()
@@ -416,12 +458,17 @@ impl Codex {
 
 impl Adapter for Codex {
     fn start(&mut self, brief: &Brief, _dir: &Path) -> io::Result<Launch> {
+        self.commands.clone_from(&brief.commands);
         let mut features = Map::new();
         for feature in OFF {
             features.insert((*feature).to_string(), json!(false));
         }
+        if brief.commands.is_some() {
+            features.insert(SHELL.to_string(), json!(true));
+        }
+        let web = brief.commands.as_ref().is_some_and(|c| !c.sandboxed);
         let mut config = json!({
-            "web_search": "disabled",
+            "web_search": if web { "live" } else { "disabled" },
             "history": { "persistence": "none" },
             "project_doc_max_bytes": 0,
             "features": features,
@@ -446,14 +493,23 @@ impl Adapter for Codex {
         if let Some(effort) = &brief.choice.effort {
             config["model_reasoning_effort"] = json!(effort);
         }
+        // A profile of its own, which a setting of the user's does not widen.
+        if let Some(commands) = brief.commands.as_ref().filter(|c| c.sandboxed) {
+            config["default_permissions"] = json!(PROFILE);
+            config["permissions"] = json!({ PROFILE: profile(commands) });
+        }
         let mut start = json!({
-            "cwd": brief.folder,
-            "sandbox": "read-only",
+            "cwd": commands_root(brief),
             "approvalPolicy": "never",
             "ephemeral": true,
             "developerInstructions": brief.system,
             "config": config,
         });
+        match &brief.commands {
+            None => start["sandbox"] = json!("read-only"),
+            Some(commands) if !commands.sandboxed => start["sandbox"] = json!("danger-full-access"),
+            Some(_) => {}
+        }
         if let Some(model) = &brief.choice.model {
             start["model"] = json!(model);
         }
@@ -504,6 +560,77 @@ impl Adapter for Codex {
             "turn/interrupt",
             &json!({ "threadId": thread, "turnId": turn }),
         )]
+    }
+}
+
+// Where the thread works: the project's folder, with its links resolved when
+// it runs commands, as its sandbox names it.
+fn commands_root(brief: &Brief) -> &Path {
+    brief
+        .commands
+        .as_ref()
+        .map_or(&brief.folder, |commands| &commands.root)
+}
+
+// The permission profile its commands run in: its own for a workspace, which
+// writes in the folder it works in and the temporary folders and keeps the
+// history from writes, with cn's folders kept too.
+fn profile(commands: &Commands) -> Value {
+    let kept: Map<String, Value> = commands
+        .kept
+        .iter()
+        .map(|folder| (folder.clone(), json!("read")))
+        .collect();
+    json!({
+        "extends": ":workspace",
+        "filesystem": { ":workspace_roots": kept },
+        "network": { "enabled": false },
+    })
+}
+
+// Whether the thread it started, as `result` says, runs commands in cn's
+// profile: writing in the folder it works in alone and offline, or in none, as
+// `commands` ask.
+fn confined(result: &Value, commands: &Commands) -> Result<(), String> {
+    let sandbox = &result["sandbox"];
+    if !commands.sandboxed {
+        return match sandbox["type"].as_str() {
+            Some("dangerFullAccess") => Ok(()),
+            _ => Err(format!("its sandbox is {}, not none", sandbox["type"])),
+        };
+    }
+    let profile = result["activePermissionProfile"]["id"].as_str();
+    if profile != Some(PROFILE) {
+        return Err(format!(
+            "it runs the profile {}",
+            profile.unwrap_or("of its own")
+        ));
+    }
+    if sandbox["type"] != "workspaceWrite" {
+        return Err(format!("its sandbox is {}", sandbox["type"]));
+    }
+    if sandbox["networkAccess"] != false {
+        return Err("it reaches the network".to_string());
+    }
+    if sandbox["writableRoots"]
+        .as_array()
+        .is_some_and(|roots| !roots.is_empty())
+    {
+        return Err("it writes outside the project".to_string());
+    }
+    Ok(())
+}
+
+// Whether its sandbox starts here, as the `codex` at `program` runs it: never
+// on Windows, where cn has not seen it hold, and on Linux only where it starts,
+// which it may not where namespaces are limited.
+fn sandboxed(program: &Path) -> bool {
+    if cfg!(windows) {
+        false
+    } else if cfg!(target_os = "linux") {
+        sandbox::runs(program, &["sandbox", "-P", ":workspace", "--", "true"])
+    } else {
+        true
     }
 }
 
@@ -602,7 +729,170 @@ mod tests {
                 thinking: None,
             },
             folder: PathBuf::from("/p"),
+            commands: None,
         }
+    }
+
+    fn commands(root: &Path) -> Commands {
+        Commands {
+            root: root.to_path_buf(),
+            kept: vec![".git".into(), ".concinnity/archive".into()],
+            sandboxed: true,
+        }
+    }
+
+    // An adapter for a worker that runs commands in `root`, with the thread's
+    // settings it sent, before its thread is answered.
+    fn commanding(root: &Path) -> (Codex, Value) {
+        let mut codex = Codex::new(Path::new("/p"));
+        let mut brief = brief();
+        brief.commands = Some(commands(root));
+        let dir = TempTree::new();
+        codex.start(&brief, dir.path()).unwrap();
+        codex.read(r#"{"id":1,"result":{}}"#);
+        let config = json!({ "id": 2, "result": { "config": {} } });
+        let sent = codex.read(&config.to_string()).replies;
+        (codex, parsed(&sent[0])["params"].take())
+    }
+
+    // As Codex 0.180.0 answers a thread started in cn's profile.
+    fn confined_thread() -> Value {
+        json!({ "id": 3, "result": {
+            "thread": { "id": "th1" },
+            "sandbox": { "type": "workspaceWrite", "writableRoots": [], "networkAccess": false,
+                         "excludeTmpdirEnvVar": false, "excludeSlashTmp": false },
+            "activePermissionProfile": { "id": "cn", "extends": ":workspace" },
+        } })
+    }
+
+    #[test]
+    fn a_worker_that_runs_commands_has_its_shell_in_cns_profile() {
+        let (_, params) = commanding(Path::new("/work/p"));
+        assert!(params["sandbox"].is_null(), "{params:#}");
+        assert_eq!(params["cwd"], "/work/p");
+        assert_eq!(params["approvalPolicy"], "never");
+        let config = &params["config"];
+        assert_eq!(config["features"]["shell_tool"], true);
+        assert_eq!(config["features"]["unified_exec"], false);
+        assert_eq!(config["default_permissions"], "cn");
+        assert_eq!(
+            config["permissions"]["cn"],
+            json!({
+                "extends": ":workspace",
+                "filesystem": { ":workspace_roots": { ".git": "read", ".concinnity/archive": "read" } },
+                "network": { "enabled": false },
+            })
+        );
+        // Any other agent has no shell, and a read-only sandbox.
+        let (_, lead) = started("gpt-6.2-sol");
+        let params = &lead["params"];
+        assert_eq!(params["sandbox"], "read-only");
+        assert!(params["config"]["permissions"].is_null());
+    }
+
+    // With the sandbox turned off: full access, no profile, and the web.
+    #[test]
+    fn a_worker_whose_commands_are_not_sandboxed_has_full_access_and_the_web() {
+        let mut codex = Codex::new(Path::new("/p"));
+        let mut brief = brief();
+        brief.commands = Some(Commands {
+            sandboxed: false,
+            ..commands(Path::new("/work/p"))
+        });
+        let dir = TempTree::new();
+        codex.start(&brief, dir.path()).unwrap();
+        codex.read(r#"{"id":1,"result":{}}"#);
+        let sent = codex.read(r#"{"id":2,"result":{"config":{}}}"#).replies;
+        let params = &parsed(&sent[0])["params"];
+        assert_eq!(params["sandbox"], "danger-full-access");
+        assert_eq!(params["approvalPolicy"], "never");
+        assert_eq!(params["cwd"], "/work/p");
+        let config = &params["config"];
+        assert_eq!(config["web_search"], "live");
+        assert_eq!(config["features"]["shell_tool"], true);
+        assert!(config["permissions"].is_null() && config["default_permissions"].is_null());
+        // It must run so, and the sandboxed one in no other.
+        codex.message("go");
+        let mut thread = confined_thread();
+        let read = codex.read(&thread.to_string());
+        assert!(
+            matches!(&read.activities[..], [Activity::TurnEnded { error: Some(e) }] if e.contains("not none")),
+            "{read:?}"
+        );
+        let mut open = Codex::new(Path::new("/p"));
+        open.start(&brief, dir.path()).unwrap();
+        open.read(r#"{"id":1,"result":{}}"#);
+        open.read(r#"{"id":2,"result":{"config":{}}}"#);
+        open.message("go");
+        thread["result"]["sandbox"] = json!({ "type": "dangerFullAccess" });
+        let started = open.read(&thread.to_string());
+        assert!(started.activities.is_empty(), "{started:?}");
+        assert_eq!(parsed(&started.replies[0])["method"], "turn/start");
+    }
+
+    #[test]
+    fn a_thread_in_any_other_sandbox_fails() {
+        let (mut codex, _) = commanding(Path::new("/work/p"));
+        let started = codex.read(&confined_thread().to_string());
+        assert!(started.activities.is_empty(), "{started:?}");
+        for (at, value, why) in [
+            (
+                "/result/sandbox",
+                json!({ "type": "dangerFullAccess" }),
+                "dangerFullAccess",
+            ),
+            ("/result/sandbox/networkAccess", json!(true), "network"),
+            (
+                "/result/sandbox/writableRoots",
+                json!(["/"]),
+                "outside the project",
+            ),
+            (
+                "/result/activePermissionProfile/id",
+                json!(":workspace"),
+                ":workspace",
+            ),
+        ] {
+            let (mut codex, _) = commanding(Path::new("/work/p"));
+            codex.message("go");
+            let mut thread = confined_thread();
+            *thread.pointer_mut(at).unwrap() = value;
+            let read = codex.read(&thread.to_string());
+            let [Activity::TurnEnded { error: Some(error) }] = &read.activities[..] else {
+                panic!("{at}: {read:?}");
+            };
+            assert!(error.contains(why), "{at}: {error}");
+            assert!(read.replies.is_empty(), "{at}: no turn starts");
+        }
+    }
+
+    #[test]
+    fn a_change_of_its_own_is_interrupted_and_fails_the_turn() {
+        let (mut codex, _) = commanding(Path::new("/work/p"));
+        codex.message("go");
+        codex.read(&confined_thread().to_string());
+        codex.read(r#"{"method":"turn/started","params":{"turn":{"id":"tu1"}}}"#);
+        let change = codex.read(
+            r#"{"method":"item/started","params":{"item":{"type":"fileChange","changes":[]}}}"#,
+        );
+        assert_eq!(
+            change.activities,
+            [Activity::Step("Refused a change of its own".into())]
+        );
+        assert_eq!(parsed(&change.replies[0])["method"], "turn/interrupt");
+        let ended =
+            codex.read(r#"{"method":"turn/completed","params":{"turn":{"status":"interrupted"}}}"#);
+        assert_eq!(
+            ended.activities,
+            [Activity::TurnEnded {
+                error: Some(OWN_CHANGE.into())
+            }]
+        );
+        // The next turn is judged on its own.
+        codex.message("again");
+        let next =
+            codex.read(r#"{"method":"turn/completed","params":{"turn":{"status":"completed"}}}"#);
+        assert_eq!(next.activities, [Activity::TurnEnded { error: None }]);
     }
 
     #[test]

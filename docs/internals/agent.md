@@ -32,6 +32,8 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `tools`    | The MCP tools each role is offered at `/agent`, and their handlers.                            |
 | `area`     | Area names and folders, and the applications the server starts.                                |
 | `scope`    | What any agent may reach and write at all: the project's folder, but for `.git`.               |
+| `sandbox`  | Whether a worker's commands run here, and what they may write: the scope, as the sandbox takes it. |
+| `watch`    | The `cn agent-watch` that starts an agent that runs commands on Unix, and ends all it started once it ends, is stopped or the server ends. |
 | `check`    | The server's check and cook after a task, and who each problem goes to.                        |
 | `problem`  | A problem a check found, and how a list of them is shown.                                      |
 | `used`     | Which asset files the applications use, and which none does.                                    |
@@ -151,8 +153,9 @@ still writes.
 | Worker      | `docs`, `check`, `look`, `play`, `ask`, `done`          | `read`, `find`, `search`, `write`, `edit`, `delete`, `move` |
 | Fixer       | a worker's, and `hand_back`                             | a worker's                                |
 
-An agent program's own shell and file tools are off, so all an agent sees and
-changes goes through the server's file tools (`files.rs`). They reach every
+An agent program's own file tools are off, so all an agent reads and writes
+goes through the server's file tools (`files.rs`), but for what a worker's
+commands change ([Commands](#commands)). They reach every
 file in the project's folder, hidden ones such as `.env` too, as Claude Code's
 and Codex's own do, and nothing outside it, through a link or `..` either
 (`Scope::find`, judged by the real path). Nothing in a `.git` folder is ever
@@ -173,18 +176,107 @@ agent to be shown it, saying which line to read on from. `Role::tools` in
 them.
 
 Each adapter confines its program to the server's tools. Claude runs with
-`--restricted` (no shell, no web, the user's settings, plugins and hooks
-ignored), an empty `--tools`, `--strict-mcp-config` with only this server, and
+`--restricted` (no web, the user's settings, plugins and hooks ignored), an
+empty `--tools` (`Bash` alone for a worker that runs commands), `--strict-mcp-config` with only this server, and
 slash commands off. It also adds to its request, unasked, each file a message
 names with `@` and what git says of the folder it runs in, so its attachments
 are off and it is started in an empty folder among the run's files. Codex runs as `codex app-server`, with a
-thread started with a read-only sandbox, no approvals, no web search, its
-shell, apps, plugins, memories, skills, agents of its own and other features
+thread started with a read-only sandbox (the `cn` profile for a worker that
+runs commands), no approvals, no web search, its shell (but for that worker),
+apps, plugins, memories, skills, agents of its own and other features
 off, the user's own MCP servers turned off and only this one on, with its
 tools approved ahead, since Codex otherwise refuses each call for want of an
 approval. Its token reaches it as this server's `Authorization` header in the
 thread's settings, over its input, never on its command line, in a file or in
 its environment.
+
+### Commands
+
+A worker or fixer runs commands with its program's own shell: the coordinator
+and the planner never do. The user's `agent_sandbox` setting ("Sandbox agent
+commands", on by default, in their own settings file alone, since a project's
+file must not let what it runs out of the sandbox) says how, and
+`sandbox::commands` reads it once per prompt into `Commands` (`root`, `kept`,
+`sandboxed`), which every adapter and the instructions take their mode from.
+
+On, commands run in the program's own sandbox, where it starts (the
+provider's `sandboxed`, asked once per prompt): Claude Code's needs `socat` and
+a `bwrap` that can make a namespace with no network on Linux, and is not used
+on native Windows; Codex's must start there as `codex sandbox` runs it, and is
+not used on Windows. Where it does not
+run, the worker runs no commands and its instructions say so.
+
+Off, commands run on every machine with no sandbox, as the user's account:
+they reach the network and may write anywhere. The worker also has its
+program's own web search and fetch, and nothing is asked: Claude Code gets
+`Bash` (and `PowerShell` on Windows), `WebSearch` and `WebFetch`, all allowed,
+under `dontAsk` with its sandbox off; Codex gets a `danger-full-access` thread,
+no profile, live web search and no approvals, and the server checks that the
+thread it started has no sandbox. The server's own file tools keep all their
+rules in either mode, and the instructions say which mode the worker is in.
+
+With the sandbox on, a command may read anything the program's user can, and write in the
+project's folder alone, but for `.git` and what cn keeps for itself
+(`Scope::kept`), and reaches no network. Both programs may also write the
+system's temporary folders, which builds need. Claude Code gets a `sandbox`
+in its settings file: on, failing at its start when it cannot start, no
+command outside it, writes allowed in the project and denied in the kept
+folders, no hosts, and `dontAsk`, so whatever it would ask about is refused.
+The project is also its `--add-dir`, and its background tasks are off.
+Codex's thread names the permission profile `cn` (`:workspace`, with the kept
+folders read-only and the network off), and the server checks that the thread
+it started runs it, writing only its folder and offline (`confined`); any
+other sandbox ends the turn before it begins. Codex has no switch for its own
+`apply_patch`, so a `fileChange` item interrupts the turn, which fails, as a
+change the server cannot see. Timeouts and output limits are each program's
+own.
+
+The agent programs start each command in a process group, often a session, of
+its own, and a command may put a process in the background and exit, so the
+guard of a session's child does not reach what is left running. On Unix
+`process.rs` starts an agent that runs commands through `cn agent-watch --
+PROGRAM ARGS` (hidden from `cn --help`, in `watch.rs`), which starts the agent
+in a session of its own and stays its parent. Once the agent exits, a Stop
+sends the watcher `SIGTERM`, or the server is gone (`PR_SET_PDEATHSIG` on
+Linux, a kqueue `NOTE_EXIT` on macOS), it stops every process that is the
+agent's, the agent first, kills them all and exits as the agent did. A stop
+lands only once a fork in hand is done, so it looks again only once all it has
+stopped is still, waiting 100 ms at most, and again after the kill, for as long
+as it finds more. On Linux it is a child subreaper, so every orphan of what the
+agent started becomes its child, however it forked. On macOS it keeps a list of
+what it has seen under it, by id and start: it looks the moment a process it
+knows forks (kqueue `NOTE_FORK`) and every 100 ms, and what is in a session of
+an id it has seen counts after that process exits, as a process may begin a
+session after it was seen. A session is forgotten once two listings in a row
+show none of its processes, but for the agent's, so a later process given its
+leader's id is never taken for the agent's.
+
+What can still escape: on macOS, a process that starts a session of its own and
+exits before the watcher has seen it at all, and, rarely on a very busy Mac, a
+command a Stop finds only as it is backgrounded; anywhere, what another program
+starts at a command's request, such as `launchctl`, `systemd-run`, `at` or a
+terminal app; and what the agent started when the watcher itself is
+force-killed, as by a command's `kill -9`. Killed before a Stop, it leaves the
+agent's commands running: on Linux the agent dies with it; on macOS the agent
+runs on too, and a Stop does nothing until the agent closes its output. Killed
+in the middle of a Stop, it leaves what it had stopped stopped, until something
+else ends it. On Windows the agent's job object holds all it started (no
+breakaway is allowed) and ends it with the agent, a Stop or the server.
+
+A file a command changes is no write of the server's, so the agent's next
+write to a file it read is refused until it reads it again, as for anyone's
+change. The server stamps (size and time) the files an application may build
+from as a worker starts. Once it calls `done`, those that changed and do not
+hold what a task of the prompt last wrote there (`Routing::changed`) have it
+checked and cooked, but are never counted as its writes: a command, another
+task's command or the user may have changed them, so what the check or cook
+finds in them is no task's: it shows on the prompt, and the task is told of it
+once, as of problems in lines it did not write (`checked_elsewhere`). A source
+file a running task wrote that does not cook is that task's, whoever changed the
+line naming it. What commands change is not in the Undo
+record: an Undo that would put back a file the prompt wrote and a command
+changed since refuses and names it, and one a command made or changed that the
+prompt never wrote is left as it is.
 
 No agent is given another provider's keys: each provider names the
 environment variables its own sign-in reads (`keys`), and every other
@@ -547,8 +639,8 @@ graphics API the user chose, but leaves a choice still on trial as it is.
 
 ## Check and cook, per task
 
-A task that changed no file an application may build from passes its `done`
-with no check and no cook. A file counts when it is in the assets folder or a
+A task that changed no file an application may build from, with its tools or
+its commands, passes its `done` with no check and no cook. A file counts when it is in the assets folder or a
 `.jsonl` file anywhere (`area::builds`), or when an application used or named
 it as any task of the prompt began or names it now (`used::sources`: every
 text in an entry's arguments that is the path of a file there, such as a
@@ -719,7 +811,9 @@ holds neither what the prompt found nor what it left there, something else
 changed it in between. The record marks that file, as the write may leave
 nothing of the change to see, and Undo then refuses and names it as it does a
 file changed since. Contents the prompt itself had in the file earlier are taken
-for its own.
+for its own. A worker's commands change files past the journal, so a file the
+prompt wrote that a command changed afterwards is refused the same way, and a
+file only commands changed is in no record and the Undo leaves it.
 
 The journal keeps the last 20 prompts, and of those only the ones that ended
 within `undo_keep_days` (default 30; 0 keeps all 20). Older records are let go

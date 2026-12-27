@@ -1,8 +1,8 @@
 //! The scenarios. A new one is a function here, listed in `all`.
 
 use super::scenario::{
-    APP, Edit, End, Event, Files, Kill, PICTURE, Raced, Scenario, Sight, Step, Task, Undo, app,
-    area, include, joined, light,
+    APP, Edit, End, Event, Files, Kill, Left, PICTURE, Raced, Scenario, Sight, Step, Task, Undo,
+    app, area, include, joined, light,
 };
 
 const KIT: &str = "assets/kit.jsonl";
@@ -89,7 +89,334 @@ pub(crate) fn all() -> Vec<Scenario> {
     all.extend(areas_cut_short());
     all.extend(applications_cut_short());
     all.extend(open_folder());
+    all.push(told_whether_it_runs_commands());
+    all.push(commands_with_no_sandbox());
+    all.push(a_command_a_write_and_an_edit_side_by_side());
+    if commands_here() {
+        all.extend(commands());
+    }
+    if cfg!(unix) {
+        all.extend(commands_left_running());
+    }
     all
+}
+
+// Whether a worker runs commands on this machine, as the server decides it for
+// Claude Code: not on Windows, and on Linux only where the tools its sandbox
+// runs on do.
+fn commands_here() -> bool {
+    let runs = |program: &str, args: &[&str]| {
+        std::process::Command::new(program)
+            .args(args)
+            .output()
+            .is_ok_and(|ran| ran.status.success())
+    };
+    if cfg!(windows) {
+        false
+    } else if cfg!(target_os = "linux") {
+        let bwrap = [
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--unshare-net",
+            "true",
+        ];
+        runs("bwrap", &bwrap) && runs("socat", &["-V"])
+    } else {
+        true
+    }
+}
+
+// What a worker is told of commands, and whether it is given its shell, which a
+// lead never is.
+fn told_whether_it_runs_commands() -> Scenario {
+    let here = commands_here();
+    let told = if here {
+        "You can run commands with your shell"
+    } else {
+        "You cannot run commands"
+    };
+    let start = with_kit(light("lamp"));
+    let mut steps = vec![
+        Step::Runs(here),
+        Step::Knows(told),
+        Step::Knows("## Commands"),
+    ];
+    if here {
+        steps.push(Step::Sandboxed(true));
+    }
+    Scenario {
+        tasks: vec![Task::writes("one", &[KIT], steps, End::Cut)],
+        left: vec![start.clone()],
+        start,
+        ..Scenario::of("told_whether_it_runs_commands")
+    }
+}
+
+// With the user's sandbox off, a worker runs commands on every machine, with no
+// sandbox and the web, and may write beside the project; the server's own
+// tools keep to it.
+fn commands_with_no_sandbox() -> Scenario {
+    let start = with_kit(light("lamp"));
+    let steps = vec![
+        Step::Runs(true),
+        Step::Sandboxed(false),
+        Step::Knows("The user has turned the sandbox off"),
+        Step::ShellOutside("outside.txt", "made\n".to_string()),
+        Step::Refused("../outside.txt", "x".to_string(), "outside the project"),
+    ];
+    Scenario {
+        tasks: vec![Task::writes("one", &[KIT], steps, End::Cut)],
+        left: vec![start.clone()],
+        start,
+        sandboxed: false,
+        ..Scenario::of("commands_with_no_sandbox")
+    }
+}
+
+// What an agent's commands change, past the server's tools.
+fn commands() -> Vec<Scenario> {
+    vec![
+        a_file_a_command_changed_is_read_again(),
+        a_command_changes_a_file_the_prompt_wrote(),
+        a_file_a_command_made_is_not_undone(),
+        a_command_that_breaks_the_application_is_checked(),
+        a_command_left_running_ends(
+            "a_command_left_running_ends_with_the_server",
+            Left::Grouped,
+            Kill::Played,
+            true,
+        ),
+    ]
+}
+
+// What a task is told of problems in lines no task wrote.
+const NOT_YOURS: &str = "appeared in lines you have not written";
+
+const GENERATED: &str = "assets/generated.jsonl";
+const USERS: &str = "assets/users.jsonl";
+const BAD_PNG: &str = "assets/bad.png";
+
+// The project of `a_command_a_write_and_an_edit_side_by_side`, with each file
+// the application includes as given.
+fn side_by_side(kit: String, generated: String, users: String) -> Files {
+    let includes = [include(KIT), include(GENERATED), include(USERS)];
+    vec![
+        (APP.to_string(), app(&includes)),
+        (KIT.to_string(), kit),
+        (GENERATED.to_string(), generated),
+        (USERS.to_string(), users),
+        (BAD_PNG.to_string(), "no picture\n".to_string()),
+    ]
+}
+
+// A picture that does not cook, which the user adds.
+fn bad_texture() -> String {
+    format!("[\"Texture\",{{\"$id\":\"tex\",\"source\":\"{BAD_PNG}\"}}]\n")
+}
+
+// Two tasks with commands and no sandbox run side by side: one changes a file
+// the application includes by a command, the other writes another with the
+// server's tools, and the user adds a picture that does not cook to a third.
+// The problem in the line the second wrote is that one's to fix, and the first
+// waits for it; the cook's error in the user's line is no one's, so each is told
+// it is in a line it did not write, and the prompt shows it. Neither is sent to
+// fix what it did not write, though all three files changed while it ran.
+fn a_command_a_write_and_an_edit_side_by_side() -> Scenario {
+    let commanded = vec![
+        Step::Await(Event::Edited),
+        Step::Shell(GENERATED, light("generated")),
+        Step::Told(NOT_YOURS),
+    ];
+    let wrote = vec![
+        Step::Rewrite(KIT.to_string(), light("lantern") + BROKEN),
+        Step::Mark(Event::Wrote("wrote")),
+        Step::Await(Event::Edited),
+        Step::Told("NotARealAssetType"),
+        Step::Rewrite(KIT.to_string(), light("lantern")),
+        Step::Told(NOT_YOURS),
+    ];
+    Scenario {
+        start: side_by_side(light("lamp"), light("made"), light("mine")),
+        tasks: vec![
+            Task::writes("commanded", &[], commanded, End::Done),
+            Task::writes("wrote", &[KIT], wrote, End::Done),
+        ],
+        edit: Some(Edit {
+            once: Event::Wrote("wrote"),
+            file: USERS,
+            line: bad_texture(),
+        }),
+        kill: Kill::Ended,
+        left: vec![side_by_side(
+            light("lantern"),
+            light("generated"),
+            light("mine") + &bad_texture(),
+        )],
+        // The user's edit is no write of the prompt's either.
+        commanded: vec![GENERATED, USERS],
+        sandboxed: false,
+        shows: Some("failed to read PNG info"),
+        undo: Undo::RestoresTo(|| {
+            side_by_side(
+                light("lamp"),
+                light("generated"),
+                light("mine") + &bad_texture(),
+            )
+        }),
+        ..Scenario::of("a_command_a_write_and_an_edit_side_by_side")
+    }
+}
+
+// What an agent's commands with no sandbox leave running, however they leave
+// it, ends with the server and with a Stop.
+fn commands_left_running() -> Vec<Scenario> {
+    vec![
+        a_command_left_running_ends(
+            "a_command_with_no_sandbox_left_running_ends_with_the_server",
+            Left::Grouped,
+            Kill::Played,
+            false,
+        ),
+        a_command_left_running_ends(
+            "a_command_forked_away_ends_with_the_server",
+            Left::Forked,
+            Kill::Played,
+            false,
+        ),
+        a_command_left_running_ends(
+            "a_command_forked_away_ends_with_a_stop",
+            Left::Forked,
+            Kill::Stopped,
+            false,
+        ),
+        a_command_left_running_ends(
+            "a_command_backgrounded_in_its_own_session_ends_with_the_server",
+            Left::Backgrounded,
+            Kill::Played,
+            false,
+        ),
+        a_command_left_running_ends(
+            "a_command_backgrounded_in_its_own_session_ends_with_a_stop",
+            Left::Backgrounded,
+            Kill::Stopped,
+            false,
+        ),
+    ]
+}
+
+// A command changes a file its agent read: the agent's next write is refused
+// until it reads the file again. The command's change is no write of the
+// prompt's, so the Undo leaves it.
+fn a_file_a_command_changed_is_read_again() -> Scenario {
+    let steps = vec![
+        Step::Read(KIT),
+        Step::Shell(KIT, light("built")),
+        Step::Refused(KIT, light("mine"), "read it again"),
+        Step::Append(KIT, light("second")),
+    ];
+    Scenario {
+        start: with_kit(light("lamp")),
+        tasks: vec![Task::writes("one", &[KIT], steps, End::Done)],
+        kill: Kill::Ended,
+        left: vec![with_kit(light("built") + &light("second"))],
+        undo: Undo::RestoresTo(|| with_kit(light("built"))),
+        ..Scenario::of("a_file_a_command_changed_is_read_again")
+    }
+}
+
+// A command changes a file the prompt wrote: the Undo is refused, naming it.
+fn a_command_changes_a_file_the_prompt_wrote() -> Scenario {
+    let steps = vec![
+        Step::Rewrite(KIT.to_string(), light("lantern")),
+        Step::Shell(KIT, light("built")),
+    ];
+    Scenario {
+        start: with_kit(light("lamp")),
+        tasks: vec![Task::writes("one", &[KIT], steps, End::Done)],
+        kill: Kill::Ended,
+        left: vec![with_kit(light("built"))],
+        undo: Undo::Refused(KIT),
+        ..Scenario::of("a_command_changes_a_file_the_prompt_wrote")
+    }
+}
+
+const BUILD_LOG: &str = "build/out.log";
+
+// A command makes a file the prompt never wrote: the Undo takes back the
+// prompt's own change and leaves that file.
+fn a_file_a_command_made_is_not_undone() -> Scenario {
+    let steps = vec![
+        Step::Rewrite(KIT.to_string(), light("lantern")),
+        Step::Shell(BUILD_LOG, "built\n".to_string()),
+    ];
+    let mut left = with_kit(light("lantern"));
+    left.push((BUILD_LOG.to_string(), "built\n".to_string()));
+    Scenario {
+        start: with_kit(light("lamp")),
+        fix: Some(Task::writes("one", &[KIT], steps, End::Done)),
+        kill: Kill::Ended,
+        left: vec![left],
+        commanded: vec![BUILD_LOG],
+        undo: Undo::RestoresTo(|| {
+            let mut files = with_kit(light("lamp"));
+            files.push((BUILD_LOG.to_string(), "built\n".to_string()));
+            files
+        }),
+        ..Scenario::of("a_file_a_command_made_is_not_undone")
+    }
+}
+
+const NOTES_MD: &str = "notes.md";
+
+// A command breaks a file the application includes, though the agent's own
+// writes change nothing it builds: the server checks the task all the same.
+// It cannot tell who changed the file, so the problem is the agent's to look at
+// but not to fix, as one in a line no task wrote is, and the prompt shows it.
+fn a_command_that_breaks_the_application_is_checked() -> Scenario {
+    let steps = vec![
+        Step::Write(NOTES_MD.to_string(), "# Notes\n".to_string()),
+        Step::Shell(KIT, BROKEN.to_string()),
+        Step::Told(NOT_YOURS),
+    ];
+    let mut left = with_kit(BROKEN.to_string());
+    left.push((NOTES_MD.to_string(), "# Notes\n".to_string()));
+    Scenario {
+        start: with_kit(light("lamp")),
+        fix: Some(Task::writes("one", &[NOTES_MD], steps, End::Done)),
+        kill: Kill::Ended,
+        left: vec![left],
+        commanded: vec![KIT],
+        shows: Some("NotARealAssetType"),
+        undo: Undo::RestoresTo(|| with_kit(BROKEN.to_string())),
+        ..Scenario::of("a_command_that_breaks_the_application_is_checked")
+    }
+}
+
+// A command leaves a process running as `left` says, and the prompt is ended as
+// `kill` says: the process ends with it.
+fn a_command_left_running_ends(
+    name: &'static str,
+    left: Left,
+    kill: Kill,
+    sandboxed: bool,
+) -> Scenario {
+    let start = with_kit(light("lamp"));
+    Scenario {
+        tasks: vec![Task::writes(
+            "one",
+            &[KIT],
+            vec![Step::Spawns(left)],
+            End::Cut,
+        )],
+        left: vec![start.clone()],
+        start,
+        sandboxed,
+        kill,
+        ..Scenario::of(name)
+    }
 }
 
 // The project's application, which includes `KIT`, and that file as `kit`.

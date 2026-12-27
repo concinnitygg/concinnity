@@ -85,6 +85,12 @@ impl Role {
         }
     }
 
+    /// Whether it may run commands in the project, where its program's sandbox
+    /// allows: a worker and a fixer, which make changes and may test them.
+    pub(super) fn runs_commands(self) -> bool {
+        matches!(self, Self::Worker | Self::Fixer)
+    }
+
     /// The tools it is offered, by name.
     pub(super) fn tools(self) -> &'static [&'static str] {
         match self {

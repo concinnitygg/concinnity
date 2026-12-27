@@ -64,6 +64,11 @@ pub(in crate::api) trait Process: Send + Sync {
     fn wait(&self) -> Exit;
     /// End it now. Once it is reaped, this does nothing.
     fn kill(&self);
+    /// Ask it to end, which it does at once and after what it holds: on Unix a
+    /// `SIGTERM`, elsewhere as `kill`.
+    fn end(&self) {
+        self.kill();
+    }
 }
 
 /// The time now, as a child's watchers read it.

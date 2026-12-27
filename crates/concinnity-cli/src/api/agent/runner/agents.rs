@@ -285,6 +285,11 @@ impl Drive<'_> {
                 self.context.choice.clone()
             },
             folder: self.context.root().to_path_buf(),
+            commands: self
+                .context
+                .commands
+                .clone()
+                .filter(|_| role.runs_commands()),
         };
         let context = &self.context;
         if let Some(task) = &task {
@@ -313,6 +318,11 @@ impl Drive<'_> {
             &context.program,
             &launch,
             &others_keys(context.provider.id),
+            // Only an agent that runs commands leaves any running.
+            context
+                .watcher
+                .as_deref()
+                .filter(|_| brief.commands.is_some()),
             context.root(),
             self.sender.clone(),
             move |output| RunEvent::Output(number, output),

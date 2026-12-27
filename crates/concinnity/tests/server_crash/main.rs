@@ -30,7 +30,7 @@ use concinnity_testing::TempTree;
 use concinnity_testing::suite::{self, Report, Suite};
 use serde_json::{Value, json};
 
-use scenario::{Edit, End, Event, Files, Kill, Raced, Scenario, Sight, Undo};
+use scenario::{Edit, End, Event, Files, Kill, Raced, Scenario, Sight, Step, Undo};
 use server::{Server, cn};
 use stage::{LIMIT, Look, PARTIAL, Stage, Tree, until};
 
@@ -76,11 +76,42 @@ fn interrupt(scenario: &Scenario, stage: &Stage) -> Result<String, String> {
             sees(scenario, stage, sight)?;
             std::thread::sleep(Duration::from_millis(ms));
         }
+        Kill::Stopped => stops(scenario, stage, &server, run)?,
     }
     server.kill();
     stage.mark(Event::Killed);
     edits(scenario, stage);
     Ok(run.to_string())
+}
+
+// Play the prompt `run`, stop it, and wait for it to end and for what its agent
+// left running to end with it, while the server runs on.
+fn stops(scenario: &Scenario, stage: &Stage, server: &Server, run: &str) -> Result<(), String> {
+    plays(scenario, stage, server, run)?;
+    server.call("agent/stop", json!({ "run": run }))?;
+    until("the prompt to end once stopped", || {
+        let (prompt, live) = server.prompt(run)?;
+        Ok(if live {
+            Look::NotYet(format!("{prompt:#}"))
+        } else {
+            Look::Is(())
+        })
+    })?;
+    gone(stage, "the agent's command to end once the prompt stopped")
+}
+
+// Wait for the command an agent left running to end, which `waits` names.
+fn gone(stage: &Stage, waits: &str) -> Result<(), String> {
+    let pid = stage
+        .spawned_pid()
+        .ok_or("the agent never said its command's id")?;
+    until(waits, || {
+        Ok(if running(pid) {
+            Look::NotYet(format!("process {pid} runs on, {}", parent(pid)))
+        } else {
+            Look::Is(())
+        })
+    })
 }
 
 // Wait for `sight`, looking too often to miss a moment of a write.
@@ -161,6 +192,15 @@ fn plays(scenario: &Scenario, stage: &Stage, server: &Server, run: &str) -> Resu
 // Start a server again, and check what it makes of the project and of the
 // prompt `run`.
 fn left(scenario: &Scenario, stage: &Stage, run: &str) -> Result<(), String> {
+    // A command an agent left running must end once the server is killed.
+    let spawns = scenario.all().any(|task| {
+        task.steps
+            .iter()
+            .any(|step| matches!(step, Step::Spawns(_)))
+    });
+    if spawns {
+        gone(stage, "the agent's command to end with the server")?;
+    }
     let mut killed = stage.tree();
     // What was not in place yet goes, with a folder that held nothing else.
     killed.retain(|path, _| !path.ends_with(PARTIAL));
@@ -200,7 +240,7 @@ fn left(scenario: &Scenario, stage: &Stage, run: &str) -> Result<(), String> {
         }
     }
     let start = tree_of(&scenario.start);
-    lists(&prompt, &start, &killed)?;
+    lists(&prompt, &start, &killed, &scenario.commanded)?;
     let told = stage.told();
     if let Some(missing) = scenario.told.iter().find(|part| !told.contains(*part)) {
         return Err(format!("the planner was not told {missing:?}: {told}"));
@@ -322,6 +362,7 @@ fn title_in(scenario: &Scenario, task: &Value) -> Result<&'static str, String> {
 fn ended(scenario: &Scenario, prompt: &Value) -> Result<(), String> {
     const CUT_SHORT: &str = "the server stopped before the prompt ended";
     let done = matches!(scenario.kill, Kill::Ended);
+    let stopped = matches!(scenario.kill, Kill::Stopped);
     let as_planned = scenario.all().all(|planned| {
         let shown = tasks(prompt).find(|task| task["title"] == planned.title);
         let Some(shown) = shown else {
@@ -337,10 +378,13 @@ fn ended(scenario: &Scenario, prompt: &Value) -> Result<(), String> {
             // One whose line another wrote over is left with nothing to mend.
             End::Breaks(_, _, why) => failed(why) || shown["state"] == "done",
             End::Dies => failed(""),
+            End::Cut if stopped => shown["state"] == "stopped",
             End::Cut => failed(CUT_SHORT) || shown["state"] == "skipped",
         }
     });
-    let over = if done {
+    let over = if stopped {
+        prompt["state"] == "stopped"
+    } else if done {
         prompt["state"] == if scenario.fails { "failed" } else { "done" }
     } else {
         prompt["state"] == "failed" && prompt["error"] == CUT_SHORT
@@ -362,8 +406,9 @@ fn ended(scenario: &Scenario, prompt: &Value) -> Result<(), String> {
     }
 }
 
-// The prompt lists the files that are not as they were before it.
-fn lists(prompt: &Value, start: &Tree, now: &Tree) -> Result<(), String> {
+// The prompt lists the files that are not as they were before it, but for
+// those only commands changed.
+fn lists(prompt: &Value, start: &Tree, now: &Tree, commanded: &[&str]) -> Result<(), String> {
     let mut listed: Vec<&str> = prompt["files"]
         .as_array()
         .into_iter()
@@ -378,7 +423,7 @@ fn lists(prompt: &Value, start: &Tree, now: &Tree) -> Result<(), String> {
         .filter(|(path, text)| start.get(*path) != Some(*text))
         .map(|(path, _)| path)
         .chain(gone)
-        .filter(|path| !path.ends_with('/'));
+        .filter(|path| !path.ends_with('/') && !commanded.contains(&path.as_str()));
     let mut changed: Vec<&str> = changed.map(String::as_str).collect();
     changed.sort_unstable();
     if listed == changed {
@@ -424,6 +469,36 @@ fn shown(tree: &Tree) -> String {
         format!("\n  {path} ({} bytes): {start:?}", text.len())
     });
     files.collect()
+}
+
+// What `ps` says of the process `pid`, its parent and the system's first
+// process, which takes in orphans.
+fn parent(pid: u32) -> String {
+    let ps = |args: &[&str]| {
+        std::process::Command::new("ps")
+            .args(args)
+            .output()
+            .map_or_else(
+                |e| format!("ps: {e}"),
+                |ran| String::from_utf8_lossy(&ran.stdout).trim().to_string(),
+            )
+    };
+    let it = ps(&["-o", "ppid=,pgid=,stat=,command=", "-p", &pid.to_string()]);
+    let ppid = it.split_whitespace().next().unwrap_or("1").to_string();
+    let up = ps(&["-o", "pid=,stat=,command=", "-p", &ppid]);
+    format!(
+        "it: {it}; its parent: {up}; process 1: {}",
+        ps(&["-o", "command=", "-p", "1"])
+    )
+}
+
+// Whether the process `pid` still runs.
+fn running(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 // The project loads: every file in it validates, with all it includes there.

@@ -54,6 +54,11 @@ pub(crate) struct Scenario {
     /// for what an application builds from.
     pub(crate) checks: bool,
     pub(crate) undo: Undo,
+    /// The files only its agents' commands changed, which the prompt does not
+    /// list as its own.
+    pub(crate) commanded: Vec<&'static str>,
+    /// Whether the user has its agents' commands sandboxed, as by default.
+    pub(crate) sandboxed: bool,
 }
 
 /// A file two agents add the lines of `Step::Race` to at once.
@@ -76,6 +81,21 @@ pub(crate) enum Kill {
     Seen(Sight),
     /// So many milliseconds after this was on the disk.
     After(Sight, u64),
+    /// Not until the prompt is stopped, as the user does, and has ended.
+    Stopped,
+}
+
+/// How a command an agent starts leaves a process running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Left {
+    /// It runs on, in a process group of its own, as an agent program starts a
+    /// command.
+    Grouped,
+    /// A shell puts it in the background from a subshell, `(cmd &)`, and exits.
+    Forked,
+    /// A shell in a session of its own, as Codex starts a command, puts it in
+    /// the background, `cmd &`, and exits.
+    Backgrounded,
 }
 
 /// What a write leaves on the disk, in the order it does.
@@ -167,6 +187,19 @@ pub(crate) enum Step {
     Add(&'static str, String),
     /// Add so many lines to a file, one by one, as `Add` does: `raced(TASK, N)`.
     Race(&'static str, usize),
+    /// Write a file as a command of the agent's own does, past the server's
+    /// tools: it must have been given its shell.
+    Shell(&'static str, String),
+    /// Start a command of its own that leaves a process running, as `Left`
+    /// says, and say that process's id.
+    Spawns(Left),
+    /// It was given its shell, or was not.
+    Runs(bool),
+    /// Its shell runs in its sandbox, or with none and the web beside it.
+    Sandboxed(bool),
+    /// Write a file beside the project's folder as a command does, which only
+    /// one with no sandbox may.
+    ShellOutside(&'static str, String),
     /// Say that something happened.
     Mark(Event),
     /// Wait for something to have happened.
@@ -312,6 +345,8 @@ impl Scenario {
             fails: false,
             checks: true,
             undo: Undo::Restores,
+            commanded: Vec::new(),
+            sandboxed: true,
         }
     }
 

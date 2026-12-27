@@ -20,6 +20,8 @@
 //!   sessions the host's sessions, as a look and the page reach them
 //!   locate   finding the program and whether it is signed in
 //!   process  the running program
+//!   sandbox  whether workers run commands, and what a command reaches
+//!   watch    what ends the commands an agent left running
 //!   prompt   a prompt's state, as the page sees it
 //!   run      one agent's state
 //!   runner   a prompt on its own thread
@@ -54,11 +56,17 @@ pub(in crate::api) mod prompt;
 mod provider;
 mod run;
 mod runner;
+mod sandbox;
 mod scope;
 pub(in crate::api) mod sessions;
 mod stage;
 pub(crate) mod tools;
 mod used;
+pub(crate) mod watch;
+
+/// The hidden command that runs `cn` as an agent's watcher, as `watch` says.
+#[cfg(unix)]
+pub(crate) const WATCH: &str = "agent-watch";
 mod writes;
 
 use std::collections::BTreeSet;
@@ -153,12 +161,13 @@ struct Shared {
 }
 
 // How a provider's program is found, and asked whether it is signed in and
-// what it offers.
+// what it offers, and the `cn` that starts an agent that runs commands.
 #[derive(Clone, Copy)]
 struct Finder {
     find: fn(&Provider, Option<&Path>) -> Option<locate::Found>,
     login: fn(&Provider, &Path) -> locate::Login,
     offers: fn(&Provider, &Path) -> io::Result<Offers>,
+    watcher: fn() -> Option<PathBuf>,
 }
 
 impl Finder {
@@ -172,6 +181,7 @@ impl Finder {
         },
         login: |provider, path| (provider.login)(path),
         offers: |provider, path| (provider.offers)(path),
+        watcher: || crate::installed::program().ok(),
     };
 
     // Where each provider's program is, whether it is signed in and what it
@@ -728,6 +738,16 @@ impl Agents {
         };
         let starter = subject.starter.map(str::to_string);
         let scope = Scope::of(layout.clone());
+        let commands = sandbox::commands(
+            picked.provider,
+            &picked.program,
+            &scope,
+            settings.agent_sandbox,
+        );
+        let runs = commands
+            .as_ref()
+            .map(|commands| commands.root.to_string_lossy().into_owned());
+        let sandboxed = settings.agent_sandbox;
         let release = {
             let agents = self.clone();
             Box::new(move |task: &str| {
@@ -737,6 +757,8 @@ impl Agents {
         Ok(Context {
             program: picked.program,
             provider: picked.provider,
+            commands,
+            watcher: (self.0.finder.watcher)(),
             app: app.clone(),
             make,
             started: None,
@@ -755,6 +777,7 @@ impl Agents {
                 let earlier = past::worker(&past);
                 let (decisions, starter) = (decisions.clone(), starter.clone());
                 let scope = Scope::of(layout.clone());
+                let runs = runs.clone();
                 Box::new(move |app| {
                     let notes = brief::notes(&scope);
                     let about = brief::About {
@@ -763,6 +786,10 @@ impl Agents {
                         starter: starter.as_deref(),
                         bare: app.is_none() && bare,
                         notes: &notes,
+                        commands: runs
+                            .as_deref()
+                            .map(|root| brief::Commanded { root, sandboxed }),
+                        worker: true,
                     };
                     brief::system(&skill, &decisions, &earlier, about)
                 })
@@ -770,11 +797,15 @@ impl Agents {
             coordinator_system: {
                 let earlier = past::worker(&past);
                 let layout = layout.clone();
+                let runs = runs.clone();
                 Box::new(move |app| {
                     let about = brief::About {
                         app,
                         fresh,
                         bare: app.is_none() && bare,
+                        commands: runs
+                            .as_deref()
+                            .map(|root| brief::Commanded { root, sandboxed }),
                         ..brief::About::default()
                     };
                     brief::coordinator(&earlier, about, &outline::parts(&layout))
@@ -793,6 +824,10 @@ impl Agents {
                         starter: starter.as_deref(),
                         bare: app.is_none() && bare,
                         notes: &notes,
+                        commands: runs
+                            .as_deref()
+                            .map(|root| brief::Commanded { root, sandboxed }),
+                        worker: false,
                     };
                     brief::planner(&skill, &decisions, &earlier, about, &outline)
                 })
@@ -1307,6 +1342,7 @@ mod tests {
         find: |_, _| None,
         login: |_, _| locate::Login::Out,
         offers: |_, _| Ok(Offers::default()),
+        watcher: || None,
     };
 
     // Every program, where the settings say or at a made-up path, signed in
@@ -1328,6 +1364,7 @@ mod tests {
             }
         },
         offers: |_, _| Ok(Offers::only("Sol", "low")),
+        watcher: || None,
     };
 
     fn fixture() -> Fixture {
@@ -1490,6 +1527,7 @@ mod tests {
                     method: "test".into(),
                 },
                 offers: |_, _| Ok(Offers::default()),
+                watcher: || None,
             },
             ..Arc::into_inner(agents.0).unwrap()
         }))
@@ -2104,6 +2142,7 @@ while read more; do :; done
                     method: "test".into(),
                 },
                 offers: |_, _| Ok(Offers::default()),
+                watcher: || None,
             },
             ..Arc::into_inner(fixture.agents.0).unwrap()
         }));

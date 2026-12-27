@@ -20,7 +20,7 @@ mod settle;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -29,6 +29,7 @@ use std::time::Duration;
 
 use super::area;
 use super::check::{CookFailed, Known, Routed, Routing, Verdict};
+use super::files::Stamp;
 use super::generated::Generated;
 use super::history::History;
 use super::plan::{Plan, Route};
@@ -36,6 +37,7 @@ use super::problem::Problem;
 use super::process::Output;
 use super::prompt::{Prompt, RunView, Who};
 use super::provider::{Activity, Choice, Provider};
+use super::sandbox::Commands;
 use super::tools::Told;
 use super::writes::Writes;
 use crate::project::Layout;
@@ -89,6 +91,12 @@ pub(super) struct Context {
     pub(super) program: PathBuf,
     /// Whose program it is, which says how its agents are driven.
     pub(super) provider: &'static Provider,
+    /// What the commands of its workers and fixers may reach, in their
+    /// program's sandbox; none where they run none.
+    pub(super) commands: Option<Commands>,
+    /// The `cn` that watches each agent, ending what it left running once it
+    /// ends or the server does; none in tests of the prompt alone.
+    pub(super) watcher: Option<PathBuf>,
     /// The file of the application the prompt is about, when it names one.
     pub(super) app: Option<String>,
     /// Starts the new application the prompt asks for, or the one a plan
@@ -213,6 +221,10 @@ struct Worker {
     live: Option<Live>,
     before: Known,
     waiting: bool,
+    // How each file an application may build from was as the task began,
+    // when its worker runs commands, whose changes are no write of the
+    // server's; with the files named then, which are looked at again.
+    stamps: Option<(BTreeSet<String>, BTreeMap<String, Stamp>)>,
 }
 
 // The tasks waiting for the server's check, and the one being checked: one at

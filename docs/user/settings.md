@@ -101,6 +101,7 @@ the app's own settings menu.
 | `agent` | string | Unset: The first one installed and signed in |  | User | No | The id of the agent program the prompt runs, picked in the prompt bar. |
 | `agent_token_limit` | integer, 1 or more | Unset: No limit |  | User | Yes | The most tokens one prompt's agents may use together: what they read afresh and what they write. A prompt that reaches it is stopped. Leave it empty for no limit. |
 | `agent_workers` | integer, 1 to 50 | `4` |  | User | Yes | How many of a prompt's tasks may run at the same time, each with an agent of its own. |
+| `agent_sandbox` | boolean | `true` |  | User | Yes | Run the commands agents start, such as a project's tests and builds, in their agent program's own sandbox: they write in the project alone, never in its `.git` folder, and reach no network. Where the sandbox cannot run, as on Windows, agents run no commands. Off, commands run on every machine, reach the network and can write anywhere your account can, and agents can search and read the web. The Undo never takes back what a command changed. |
 
 ## Running apps
 

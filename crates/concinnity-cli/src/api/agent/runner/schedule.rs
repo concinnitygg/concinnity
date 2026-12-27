@@ -6,9 +6,11 @@ use super::agents::BUDGET;
 use super::{Drive, Worker};
 use crate::api::agent::brief;
 use crate::api::agent::check::{check, left_by};
+use crate::api::agent::files;
 use crate::api::agent::plan::{Plan, Route, Task};
 use crate::api::agent::prompt::Who;
 use crate::api::agent::run::{State, TurnEnd};
+use crate::api::agent::scope::Scope;
 use crate::api::agent::tools::Role;
 use crate::api::agent::used;
 use crate::command::title_from;
@@ -258,11 +260,17 @@ impl Drive<'_> {
         self.checks.named.extend(before.used.iter().cloned());
         self.checks.named.extend(used::sources(&at));
         self.context.writes.begin(id);
+        let stamps = self.context.commands.is_some().then(|| {
+            let named = self.checks.named.clone();
+            let stamps = files::stamps(&Scope::of(at.clone()), &named);
+            (named, stamps)
+        });
         self.workers.push(Worker {
             id: id.to_string(),
             live: None,
             before,
             waiting: false,
+            stamps,
         });
         // Kept with the task begun and before anything is written for it, so a
         // server that stops from here on finds it so.

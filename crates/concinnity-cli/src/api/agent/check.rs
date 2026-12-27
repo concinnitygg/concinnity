@@ -74,6 +74,10 @@ pub(in crate::api) struct Routing {
     pub(super) standing: Standing,
     /// Once a task has failed, what it changed, which the next plan sees to.
     pub(super) later: BTreeSet<String>,
+    /// The files that changed since it began other than by the server's
+    /// writes, by its commands, another's or the user: they have it checked,
+    /// and are never taken for its.
+    pub(super) changed: BTreeSet<String>,
 }
 
 impl Routing {
@@ -529,13 +533,34 @@ pub(super) fn verify(
             let names = |files: &BTreeSet<String>| names(at, files, &e);
             // The task that wrote the asset or the source file it names, else one
             // that wrote in the area it names.
+            // A source file it names that a running task wrote is that one's,
+            // whoever wrote the line naming it.
+            let source = |files: &BTreeSet<String>| names_source(&e, files);
+            let wrote_source = source(&routing.wrote);
+            let their_source = routing.standing.others.iter().find(|o| source(&o.files));
             let author = asset_author(&routing.standing, &e);
-            let mine = author.map_or_else(|| names(&routing.wrote), |id| id == routing.task);
-            let other = match author {
-                Some(id) => routing.other(id),
-                None => routing.standing.others.iter().find(|o| names(&o.files)),
-            };
-            if mine {
+            let mine = wrote_source
+                || their_source.is_none()
+                    && author.map_or_else(|| names(&routing.wrote), |id| id == routing.task);
+            let other = their_source
+                .filter(|_| !wrote_source)
+                .or_else(|| match author {
+                    Some(id) => routing.other(id),
+                    None => routing.standing.others.iter().find(|o| names(&o.files)),
+                });
+            // In a line of a file changed past the server's writes, which no
+            // task can be shown to have written: no one's to fix, and shown on
+            // the prompt.
+            let unowned = !wrote_source
+                && their_source.is_none()
+                && author.is_none()
+                && declared_in(at, &routing.changed, &e);
+            if unowned {
+                routed
+                    .appeared
+                    .push(Problem::unplaced(format!("The cook failed: {e}")));
+                Verdict::Clean
+            } else if mine {
                 Verdict::Fix(format!("The cook failed: {e}"))
             } else if let Some(other) = other {
                 Verdict::Theirs {
@@ -612,6 +637,30 @@ fn names_file(error: &str, value: &Value) -> usize {
 
 fn longest<'a>(error: &str, values: impl Iterator<Item = &'a Value>) -> usize {
     values.map(|v| names_file(error, v)).max().unwrap_or(0)
+}
+
+// Whether the first line of `error` names one of `files`, as a cook quotes a
+// source file.
+fn names_source(error: &str, files: &BTreeSet<String>) -> bool {
+    files
+        .iter()
+        .any(|file| names_file(error, &Value::String(file.clone())) > 0)
+}
+
+// Whether a line of one of `files` declares an asset that `error` names, or
+// names the source file it does.
+fn declared_in(at: &Layout, files: &BTreeSet<String>, error: &str) -> bool {
+    files.iter().any(|file| {
+        let text = std::fs::read_to_string(at.root().join(file)).unwrap_or_default();
+        text.lines().any(|line| {
+            parse_entry(line.trim()).is_ok_and(|entry| {
+                entry_id(&entry).is_some_and(|id| names_id(error, id))
+                    || entry
+                        .get("args")
+                        .is_some_and(|args| names_file(error, args) > 0)
+            })
+        })
+    })
 }
 
 // The task that wrote the line declaring an asset that `error` names, or else a
@@ -1254,6 +1303,79 @@ mod tests {
             judge(&tree, &market(), &[], &[], &ended).0,
             Verdict::Fail("the cook was ended: arena: it took longer".to_string())
         );
+    }
+
+    // A cook error in a line of a file that changed past the server's writes,
+    // which no task wrote, is no one's: a command's, another task's or the
+    // user's. The run is not sent to fix it, and the prompt shows it.
+    #[test]
+    fn a_cook_error_in_a_file_no_task_can_be_shown_to_have_changed_is_no_ones() {
+        const MINE: &str = "assets/scenes/mine.jsonl";
+        let tree = TempTree::new();
+        tree.write(
+            "app.jsonl",
+            format!("{APP}[\"Include\",{{\"path\":\"{MINE}\"}}]\n"),
+        );
+        tree.write(
+            MINE,
+            "[\"Texture\",{\"$id\":\"tex\",\"source\":\"assets/none.png\"}]\n",
+        );
+        tree.write(
+            "assets/areas/market/market.jsonl",
+            "[\"Prop\",{\"$id\":\"market.stall\",\"mesh\":\"cube\",\"material\":\"warm\"}]\n",
+        );
+        let cook = |_: &Path| Err(CookFailed::Broken("Texture 'tex': no picture".into()));
+        let wrote = BTreeSet::new();
+        let now = || standing(tree.path(), &wrote, &[]);
+        let changed = Routing {
+            changed: BTreeSet::from([MINE.to_string()]),
+            ..routing(&wrote, &[], &[])
+        };
+        let (verdict, routed) = verify(&layout(tree.path()), changed, &now, &cook);
+        assert_eq!(verdict, Verdict::Clean);
+        let shown = routed.elsewhere();
+        assert!(
+            shown
+                .iter()
+                .any(|p| format!("{p:?}").contains("no picture")),
+            "{shown:?}"
+        );
+        let (verdict, _) = verify(&layout(tree.path()), routing(&wrote, &[], &[]), &now, &cook);
+        assert!(matches!(verdict, Verdict::Fix(_)), "{verdict:?}");
+    }
+
+    // A source file the run wrote that does not cook is its own to fix, though
+    // the line naming it is in a file that changed past the server's writes.
+    #[test]
+    fn a_source_file_the_run_wrote_is_its_whoever_changed_the_line_naming_it() {
+        const MINE: &str = "assets/scenes/mine.jsonl";
+        const PICTURE: &str = "assets/bad.png";
+        let tree = TempTree::new();
+        tree.write(
+            "app.jsonl",
+            format!("{APP}[\"Include\",{{\"path\":\"{MINE}\"}}]\n"),
+        );
+        tree.write(
+            MINE,
+            format!("[\"Texture\",{{\"$id\":\"tex\",\"source\":\"{PICTURE}\"}}]\n"),
+        );
+        tree.write(PICTURE, "no picture\n");
+        tree.write(
+            "assets/areas/market/market.jsonl",
+            "[\"Prop\",{\"$id\":\"market.stall\",\"mesh\":\"cube\",\"material\":\"warm\"}]\n",
+        );
+        let error = format!("arena: '{}/{PICTURE}': failed to read PNG info", "/work");
+        let cook = |_: &Path| Err(CookFailed::Broken(error.clone()));
+        let wrote = BTreeSet::from([PICTURE.to_string()]);
+        let now = || standing(tree.path(), &wrote, &[]);
+        let (verdict, _) = verify(&layout(tree.path()), routing(&wrote, &[], &[]), &now, &cook);
+        assert!(matches!(verdict, Verdict::Fix(_)), "{verdict:?}");
+        let changed = Routing {
+            changed: BTreeSet::from([MINE.to_string()]),
+            ..routing(&wrote, &[], &[])
+        };
+        let (verdict, _) = verify(&layout(tree.path()), changed, &now, &cook);
+        assert!(matches!(verdict, Verdict::Fix(_)), "{verdict:?}");
     }
 
     // A problem the user leaves in a file the run did not write is noted, and

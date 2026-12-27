@@ -9,11 +9,12 @@ use std::sync::atomic::Ordering;
 use super::{Drive, RunEvent};
 use crate::api::agent::area;
 use crate::api::agent::check::{Routed, Routing, Verdict, verify};
+use crate::api::agent::files;
 use crate::api::agent::problem::Problem;
 use crate::api::agent::prompt::{Found, Who};
 use crate::api::agent::provider::Activity;
 use crate::api::agent::run::{AfterCheck, Run, State, TurnEnd};
-use crate::api::agent::scope::same;
+use crate::api::agent::scope::{Scope, same};
 use crate::api::agent::used;
 
 impl Drive<'_> {
@@ -21,6 +22,7 @@ impl Drive<'_> {
     pub(super) fn routing(&mut self, id: &str) -> Option<Routing> {
         let writes = &self.context.writes;
         let (wrote, standing) = (writes.files_of(id), writes.standing(id));
+        let changed = self.commanded(id);
         // While a failed task waits to be planned again, what it changed is the
         // next plan's to see to.
         let later = if self.replan {
@@ -38,7 +40,24 @@ impl Drive<'_> {
             outset: self.outset.clone().unwrap_or_default(),
             standing,
             later,
+            changed,
         })
+    }
+
+    // The files an application may build from that changed since task `id`
+    // began, when its worker runs commands, other than by the server's writes,
+    // any task's: what a command made, changed or took away, or the user did.
+    // No one can be shown to have made these, so they have the task checked
+    // and are no one's.
+    fn commanded(&mut self, id: &str) -> BTreeSet<String> {
+        let at = self.context.layout.clone();
+        let Some((named, before)) = self.worker(id).and_then(|w| w.stamps.as_ref()) else {
+            return BTreeSet::new();
+        };
+        let now = files::stamps(&Scope::of(at), named);
+        let mut changed = files::restamped(before, &now);
+        changed.retain(|file| !self.context.writes.holds_own(file));
+        changed
     }
 
     // What follows the end of one of task `id`'s worker's turns.
@@ -75,7 +94,8 @@ impl Drive<'_> {
             let Some(routing) = self.routing(&id) else {
                 continue;
             };
-            if !self.builds(&routing.wrote) && !self.builds(&routing.earlier) {
+            let changes = [&routing.wrote, &routing.earlier, &routing.changed];
+            if !changes.into_iter().any(|files| self.builds(files)) {
                 self.unchecked(&id);
                 continue;
             }
