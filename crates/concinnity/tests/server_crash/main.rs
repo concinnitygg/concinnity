@@ -1,13 +1,13 @@
-//! End to end: a `cn serve` killed partway through a prompt. For each scenario
-//! a real server runs a prompt with a stand-in agent, is killed while tasks of
-//! it run, and is started again. What the prompt's interrupted tasks did must
-//! then be put back, or left whole when that is not safe, the project must
-//! load, and the prompt's Undo must do what the page offers.
+//! End to end: a `cn serve` killed partway through a prompt, or once one with a
+//! failed task has ended. For each scenario a real server runs a prompt with a
+//! stand-in agent, is killed, and is started again. The next one must leave
+//! every file of the project as it is, none half written, show the prompt as
+//! cut short with the files it changed, and do by its Undo what the page
+//! offers.
 //!
 //! The scenarios wait on what the servers and the agents did, never for a time
-//! that should be enough. Each takes a few seconds, most of it the time a
-//! server that starts leaves a prompt that may still be running alone, so they
-//! run at once, each in a folder and a home directory of its own.
+//! that should be enough. They run at once, each in a folder and a home
+//! directory of its own.
 //!
 //!   scenario   what a scenario is made of
 //!   scenarios  the scenarios
@@ -24,15 +24,15 @@ mod server_support;
 mod stage;
 
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use concinnity_testing::TempTree;
 use concinnity_testing::suite::{self, Report, Suite};
 use serde_json::{Value, json};
 
-use scenario::{End, Event, Files, Scenario, Undo};
+use scenario::{Edit, End, Event, Files, Kill, Scenario, Sight, Undo};
 use server::{Server, cn};
-use stage::{Look, Stage, Tree, until};
+use stage::{LIMIT, Look, PARTIAL, Stage, Tree, until};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -55,16 +55,60 @@ fn play(scenario: &Scenario) -> Result<(), String> {
     let this = std::env::current_exe().map_err(|e| format!("the agent's program: {e}"))?;
     let stage = Stage::set(folder.path(), scenario, &this);
     interrupt(scenario, &stage)
-        .and_then(|run| recover(scenario, &stage, &run))
+        .and_then(|run| left(scenario, &stage, &run))
         .map_err(|why| format!("{why}\nthe servers' log:\n{}", stage.logged()))
 }
 
-// Run the prompt until the server can be killed under it, and kill it. Returns
-// the prompt's id.
+// Run the prompt until the server is to be killed, and kill it. Returns the
+// prompt's id.
 fn interrupt(scenario: &Scenario, stage: &Stage) -> Result<String, String> {
     let server = Server::start(stage)?;
-    let sent = server.call("agent/prompt", json!({ "text": "build it" }))?;
+    let mut asked = json!({ "text": "build it" });
+    if scenario.title.is_some() {
+        asked["new"] = json!(true);
+    }
+    let sent = server.call("agent/prompt", asked)?;
     let run = sent["run"].as_str().ok_or("the prompt has no id")?;
+    match scenario.kill {
+        Kill::Played | Kill::Ended => plays(scenario, stage, &server, run)?,
+        Kill::Seen(sight) => sees(scenario, stage, sight)?,
+        Kill::After(sight, ms) => {
+            sees(scenario, stage, sight)?;
+            std::thread::sleep(Duration::from_millis(ms));
+        }
+    }
+    server.kill();
+    stage.mark(Event::Killed);
+    edits(scenario, stage);
+    Ok(run.to_string())
+}
+
+// Wait for `sight`, looking too often to miss a moment of a write.
+fn sees(scenario: &Scenario, stage: &Stage, sight: Sight) -> Result<(), String> {
+    let deadline = Instant::now() + LIMIT;
+    while !stage.sees(sight, &scenario.start) {
+        if Instant::now() > deadline {
+            return Err("what the server is killed at was never seen".to_string());
+        }
+        std::thread::sleep(Duration::from_micros(100));
+    }
+    Ok(())
+}
+
+// Make the user's edit once what it waits for has happened. Returns whether
+// none is left to make.
+fn edits(scenario: &Scenario, stage: &Stage) -> bool {
+    let Some(edit) = &scenario.edit else {
+        return true;
+    };
+    if stage.has(edit.once) && !stage.has(Event::Edited) {
+        stage.edit(edit);
+    }
+    edit.once == Event::Killed || stage.has(Event::Edited)
+}
+
+// Wait until the prompt `run` has ended, or its tasks have done their part.
+fn plays(scenario: &Scenario, stage: &Stage, server: &Server, run: &str) -> Result<(), String> {
     until("running the prompt", || {
         let (prompt, live) = server.prompt(run)?;
         for task in tasks(&prompt) {
@@ -75,23 +119,20 @@ fn interrupt(scenario: &Scenario, stage: &Stage) -> Result<String, String> {
             if task["state"] == "done" && kept {
                 stage.mark(Event::Over(title_in(scenario, task)?));
             }
-            if task["state"] == "failed" {
-                return Err(format!("a task failed: {task:#}"));
-            }
+        }
+        let edited = edits(scenario, stage);
+        if matches!(scenario.kill, Kill::Ended) {
+            return Ok(if live {
+                Look::NotYet(format!("{prompt:#}"))
+            } else {
+                Look::Is(())
+            });
         }
         if !live {
             return Err(format!("it ended: {prompt:#}"));
         }
-        if let Some(edit) = &scenario.edit
-            && stage.has(edit.once)
-            && !stage.has(Event::Edited)
-        {
-            stage.edit(edit);
-        }
-        // The mark an edit waits for may come after the look for it above.
-        let edited = scenario.edit.is_none() || stage.has(Event::Edited);
-        let played = scenario.tasks.iter().all(|task| {
-            stage.has(if task.interrupted() {
+        let played = scenario.all().all(|task| {
+            stage.has(if task.end == End::Cut {
                 Event::Holding(task.title)
             } else {
                 Event::Over(task.title)
@@ -102,52 +143,105 @@ fn interrupt(scenario: &Scenario, stage: &Stage) -> Result<String, String> {
         } else {
             Look::NotYet(format!("{prompt:#}"))
         })
-    })?;
-    // The server notes each second that it runs. One killed before it could,
-    // on a slow host, would make the agents' last writes look like a later
-    // change of the user's.
-    let written = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_nanos();
-    until("the server's note that it runs", || {
-        Ok(match stage.last_alive(run) {
-            Some(at) if at >= written => Look::Is(()),
-            at => Look::NotYet(format!("the last is of {at:?}, before {written}")),
-        })
-    })?;
-    server.kill();
-    Ok(run.to_string())
+    })
 }
 
-// Start a server again, and check what it makes of the prompt `run`.
-fn recover(scenario: &Scenario, stage: &Stage, run: &str) -> Result<(), String> {
+// Start a server again, and check what it makes of the project and of the
+// prompt `run`.
+fn left(scenario: &Scenario, stage: &Stage, run: &str) -> Result<(), String> {
+    let mut killed = stage.tree();
+    // What was not in place yet goes, with a folder that held nothing else.
+    killed.retain(|path, _| !path.ends_with(PARTIAL));
+    if !scenario.left.iter().any(|left| tree_of(left) == killed) {
+        return Err(format!("the server left {}", shown(&killed)));
+    }
     let server = Server::start(stage)?;
-    let prompt = until("recovering the prompt", || {
-        let (prompt, _) = server.prompt(run)?;
-        Ok(if settled(scenario, &prompt) {
-            Look::Is(prompt)
-        } else {
-            Look::NotYet(format!("{prompt:#}"))
-        })
-    })?;
+    let (prompt, live) = server.prompt(run)?;
+    if live {
+        return Err(format!("the prompt runs again: {prompt:#}"));
+    }
+    let mut now = stage.tree();
+    now.retain(|path, _| !path.ends_with('/'));
+    same("the project after the restart", &now, &killed)?;
     ended(scenario, &prompt)?;
-    let recovered = tree_of(&scenario.recovered);
-    same("the recovered project", &stage.tree(), &recovered)?;
-    loads(stage)?;
-
-    offers(scenario.undo, &prompt)?;
-    let undone = server.call("agent/undo", json!({ "run": run }));
-    let left = match (scenario.undo, undone) {
-        (Undo::Restores, Ok(_)) => tree_of(&scenario::start()),
-        (Undo::Nothing, Err(why)) if why.contains("can no longer be undone") => recovered,
-        // Every file it names is after the colon.
-        (Undo::Refused(file), Err(why)) if why.ends_with(&format!("not undone: {file}")) => {
-            recovered
+    // What it shows is what a cook of the project says.
+    if matches!(scenario.kill, Kill::Ended) {
+        let cooked = runs(stage, &["cook", "-f", scenario::APP]);
+        match (scenario.shows, cooked) {
+            (None, Ok(())) => {}
+            (Some(what), Err(why)) if why.contains(what) => {}
+            (shows, cooked) => {
+                return Err(format!("it shows {shows:?}, and the cook says {cooked:?}"));
+            }
         }
+    }
+    let start = tree_of(&scenario.start);
+    lists(&prompt, &start, &killed)?;
+    let told = stage.told();
+    if let Some(missing) = scenario.told.iter().find(|part| !told.contains(*part)) {
+        return Err(format!("the planner was not told {missing:?}: {told}"));
+    }
+
+    offers(scenario.undo, &prompt, killed != start)?;
+    let undo = || server.call("agent/undo", json!({ "run": run }));
+    if let Undo::Overtaken(first, last) = scenario.undo {
+        return overtaken(stage, &undo, [first, last], &start, &killed);
+    }
+    let undone = undo();
+    let after = match (scenario.undo, undone) {
+        (Undo::Restores, Ok(_)) => start,
+        (Undo::RestoresTo(files), Ok(_)) => tree_of(&files()),
+        (Undo::Restores, Err(why))
+            if killed == start && why.contains("can no longer be undone") =>
+        {
+            start
+        }
+        // Every file it names is after the colon.
+        (Undo::Refused(file), Err(why)) if why.ends_with(&format!("not undone: {file}")) => killed,
         (_, answer) => return Err(format!("the Undo answered {answer:?}")),
     };
-    same("the project after the Undo", &stage.tree(), &left)?;
+    same("the project after the Undo", &stage.tree(), &after)?;
+    // One that had an error before the prompt has it again.
+    if after.values().any(|text| text.contains(scenarios::BROKEN)) {
+        return Ok(());
+    }
+    loads(stage)
+}
+
+// Press Undo, and once it put `first` back, have the user edit `last`, which it
+// has not come to.
+fn overtaken(
+    stage: &Stage,
+    undo: &(dyn Fn() -> Result<Value, String> + Sync),
+    [first, last]: [&'static str; 2],
+    start: &Tree,
+    killed: &Tree,
+) -> Result<(), String> {
+    let edit = Edit {
+        once: Event::Killed,
+        file: last,
+        line: scenario::light("mine"),
+    };
+    let stopped = std::thread::scope(|threads| {
+        let undoing = threads.spawn(undo);
+        let deadline = Instant::now() + LIMIT;
+        while stage.text(first) != start[first] && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_micros(100));
+        }
+        stage.edit(&edit);
+        undoing.join().map_err(|_| "the Undo panicked".to_string())
+    })?;
+    let mut after = start.clone();
+    after.insert(last.to_string(), killed[last].clone() + &edit.line);
+    for (undone, why) in [
+        (stopped, format!("{last} changed while")),
+        (undo(), format!("not undone: {last}")),
+    ] {
+        if !undone.as_ref().is_err_and(|said| said.contains(&why)) {
+            return Err(format!("the Undo answered {undone:?}, not {why:?}"));
+        }
+        same("the project after the Undo", &stage.tree(), &after)?;
+    }
     loads(stage)
 }
 
@@ -158,52 +252,83 @@ fn tasks(prompt: &Value) -> impl Iterator<Item = &Value> {
 // The scenario's own title for the prompt's `task`.
 fn title_in(scenario: &Scenario, task: &Value) -> Result<&'static str, String> {
     scenario
-        .tasks
-        .iter()
+        .all()
         .find(|planned| task["title"] == planned.title)
         .map(|planned| planned.title)
         .ok_or_else(|| format!("a task no one planned: {task:#}"))
 }
 
-// Whether each interrupted task says what became of its changes, which it does
-// once they are dealt with.
-fn settled(scenario: &Scenario, prompt: &Value) -> bool {
-    let interrupted = scenario.tasks.iter().filter(|task| task.interrupted());
-    let told = tasks(prompt).filter(|task| {
-        task["error"]
-            .as_str()
-            .is_some_and(|error| error.contains("; its changes "))
-    });
-    told.count() == interrupted.count()
-}
-
-// Each task ended as the scenario says.
+// Each task the prompt got to ended as the scenario says, and the prompt with
+// them.
 fn ended(scenario: &Scenario, prompt: &Value) -> Result<(), String> {
-    for planned in &scenario.tasks {
+    const CUT_SHORT: &str = "the server stopped before the prompt ended";
+    let done = matches!(scenario.kill, Kill::Ended);
+    let as_planned = scenario.all().all(|planned| {
         let shown = tasks(prompt).find(|task| task["title"] == planned.title);
-        let error = shown.and_then(|task| task["error"].as_str());
-        let as_planned = match planned.end {
-            End::Done => shown.is_some_and(|task| task["state"] == "done"),
-            End::PutBack => error.is_some_and(|e| e.ends_with("; its changes were put back")),
-            End::Stays(why) => {
-                error.is_some_and(|e| e.ends_with(&format!("; its changes stay, as {why}")))
-            }
+        let Some(shown) = shown else {
+            // Killed before its plan was kept.
+            return matches!(scenario.kill, Kill::Seen(_));
         };
-        if !as_planned {
-            return Err(format!("{} ended otherwise: {prompt:#}", planned.title));
+        let failed = |why: &str| {
+            shown["state"] == "failed" && shown["error"].as_str().is_some_and(|e| e.contains(why))
+        };
+        match planned.end {
+            End::Done => shown["state"] == "done",
+            End::Fails(why) | End::HandsBack(why) => failed(why),
+            End::Dies => failed(""),
+            End::Cut => failed(CUT_SHORT) || shown["state"] == "skipped",
         }
+    });
+    let over = if done {
+        prompt["state"] == "done"
+    } else {
+        prompt["state"] == "failed" && prompt["error"] == CUT_SHORT
+    };
+    // The last to end was cooked when nothing was left wrong, which the prompt
+    // shows otherwise.
+    let shows = match scenario.shows {
+        // A cook error from before the kill would say nothing of it now.
+        None => prompt["elsewhere_count"] == 0,
+        Some(what) => {
+            let shown = prompt["elsewhere"][0].as_str();
+            prompt["elsewhere_count"] == 1 && shown.is_some_and(|shown| shown.contains(what))
+        }
+    };
+    if as_planned && over && shows {
+        Ok(())
+    } else {
+        Err(format!("it ended otherwise: {prompt:#}"))
     }
-    Ok(())
 }
 
-// The page is told of an Undo only what the Undo then does.
-fn offers(undo: Undo, prompt: &Value) -> Result<(), String> {
-    let changed = match undo {
-        Undo::Nothing | Undo::Restores => Value::Null,
+// The prompt lists the files that are not as they were before it.
+fn lists(prompt: &Value, start: &Tree, now: &Tree) -> Result<(), String> {
+    let mut listed: Vec<&str> = prompt["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|file| file["path"].as_str())
+        .collect();
+    listed.sort_unstable();
+    let changed = now
+        .iter()
+        .filter(|(path, text)| start.get(*path) != Some(*text));
+    let changed: Vec<&str> = changed.map(|(path, _)| path.as_str()).collect();
+    if listed == changed {
+        Ok(())
+    } else {
+        Err(format!("it changed {changed:?} and lists {listed:?}"))
+    }
+}
+
+// The page is told of an Undo only what the Undo then does. One of a project
+// that is not `changed` may be offered or not.
+fn offers(undo: Undo, prompt: &Value, changed: bool) -> Result<(), String> {
+    let since = match undo {
+        Undo::Restores | Undo::RestoresTo(_) | Undo::Overtaken(..) => Value::Null,
         Undo::Refused(file) => json!([file]),
     };
-    let undoable = !matches!(undo, Undo::Nothing);
-    if prompt["undoable"] == undoable && prompt["changed_since"] == changed {
+    if (prompt["undoable"] == true || !changed) && prompt["changed_since"] == since {
         Ok(())
     } else {
         Err(format!(
@@ -220,20 +345,34 @@ fn same(what: &str, is: &Tree, should_be: &Tree) -> Result<(), String> {
     if is == should_be {
         Ok(())
     } else {
-        Err(format!("{what} is {is:#?}\nand should be {should_be:#?}"))
+        let (is, should_be) = (shown(is), shown(should_be));
+        Err(format!("{what} is {is}\nand should be {should_be}"))
     }
+}
+
+// `tree` with no more than the start of each file.
+fn shown(tree: &Tree) -> String {
+    let files = tree.iter().map(|(path, text)| {
+        let start: String = text.chars().take(200).collect();
+        format!("\n  {path} ({} bytes): {start:?}", text.len())
+    });
+    files.collect()
 }
 
 // The project loads: every file in it validates, with all it includes there.
 fn loads(stage: &Stage) -> Result<(), String> {
-    let checked = cn(stage)
-        .arg("check")
+    runs(stage, &["check"]).map_err(|why| format!("the project does not load: {why}"))
+}
+
+// Run `cn` with `args` in the project: nothing, or what it said when it failed.
+fn runs(stage: &Stage, args: &[&str]) -> Result<(), String> {
+    let ran = cn(stage)
+        .args(args)
         .output()
-        .map_err(|e| format!("cn check did not start: {e}"))?;
-    if checked.status.success() {
+        .map_err(|e| format!("cn did not start: {e}"))?;
+    if ran.status.success() {
         Ok(())
     } else {
-        let why = String::from_utf8_lossy(&checked.stderr);
-        Err(format!("the project does not load: {why}"))
+        Err(String::from_utf8_lossy(&ran.stderr).into_owned())
     }
 }

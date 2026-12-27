@@ -419,8 +419,8 @@ fn a_look_in_someone_elses_session_keeps_no_picture() {
     assert!(!fixture.project.join(".concinnity/thumbnails").exists());
 }
 
-// What the task changed is put back once it has ended, so a picture of it kept
-// after that would stay on the card.
+// The prompt may be undone once its tasks have ended, so a picture kept after
+// that would stay on the card.
 #[test]
 fn a_look_whose_task_ends_as_it_draws_keeps_no_picture() {
     let fixture = Fixture::new();

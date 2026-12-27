@@ -1,25 +1,66 @@
 //! What a scenario is: the tasks of one prompt and what each one's agent does,
-//! the user's edit while it runs, and what must be left once the server that
-//! was killed under it has been started again.
+//! the user's edit, when the server is killed under it, and what must then be
+//! left.
 
 use serde_json::{Value, json};
 
 /// Files of the project, by their path in it: each one's text.
 pub(crate) type Files = Vec<(String, String)>;
 
-/// One prompt, and the server killed under it.
-///
-/// The server is killed once every task that ends as `PutBack` or `Stays` has
-/// carried out its steps, every one that ends as `Done` is over, and the user's
-/// edit, if there is one, is made.
+/// One prompt, and the server killed under it. `Scenario::of` is one with
+/// nothing in it, which the scenarios fill in.
 pub(crate) struct Scenario {
     pub(crate) name: &'static str,
+    /// The project before the prompt.
+    pub(crate) start: Files,
+    /// What the application is called, when the prompt asks for a new one.
+    pub(crate) title: Option<&'static str>,
+    /// The small fix the coordinator sends to a worker, before any plan.
+    pub(crate) fix: Option<Task>,
     pub(crate) tasks: Vec<Task>,
+    /// The tasks of the plan made once one of the others failed.
+    pub(crate) again: Vec<Task>,
+    /// The task that improves the look once the others are done, planned with
+    /// them.
+    pub(crate) polish: Option<Task>,
+    /// The tokens the prompt may use.
+    pub(crate) token_limit: Option<u64>,
+    /// What the one problem the ended prompt shows says.
+    pub(crate) shows: Option<&'static str>,
+    /// What the planner is told before the last plan it makes.
+    pub(crate) told: Vec<String>,
     pub(crate) edit: Option<Edit>,
-    /// The whole project once the next server has recovered it. It must
-    /// load.
-    pub(crate) recovered: Files,
+    pub(crate) kill: Kill,
+    /// What the project may then be: one of these.
+    pub(crate) left: Vec<Files>,
     pub(crate) undo: Undo,
+}
+
+/// When the server is killed.
+#[derive(Clone, Copy)]
+pub(crate) enum Kill {
+    /// Once every task has ended, or has carried out its steps when it ends as
+    /// `Cut`, and the user's edit is made.
+    Played,
+    /// Once the prompt has ended.
+    Ended,
+    /// As soon as this is on the disk.
+    Seen(Sight),
+    /// So many milliseconds after this was on the disk.
+    After(Sight, u64),
+}
+
+/// What a write leaves on the disk, in the order it does.
+#[derive(Clone, Copy)]
+pub(crate) enum Sight {
+    /// What a file held before the prompt, kept.
+    Kept,
+    /// The record of what the prompt is about to write.
+    Noted,
+    /// What is to be in this file of the project, before it is in place.
+    Partial(&'static str),
+    /// This file of the project, other than it was before the prompt.
+    Written(&'static str),
 }
 
 /// One task of the prompt, as the planner plans it, and its agent's part.
@@ -36,25 +77,47 @@ pub(crate) struct Task {
 
 /// What an agent does next.
 pub(crate) enum Step {
-    /// Write a file whole, as `Write` asks to.
+    Read(&'static str),
+    /// Write a file whole.
     Write(String, String),
-    /// Write a file with a line more at its end.
+    /// Ask to write a file whole, which is refused in words that hold the last.
+    Refused(&'static str, String, &'static str),
+    /// Read a file, and write it with a line more at its end.
     Append(&'static str, String),
+    /// Read a file, and write it whole.
+    Rewrite(String, String),
+    /// Put the second text in place of the first in a file.
+    Edit(&'static str, String, String),
+    /// Ask for the same, which is refused in words that hold the last.
+    EditRefused(&'static str, String, String, &'static str),
+    /// Call the task done, and be told of a problem whose words hold this.
+    Told(&'static str),
+    /// Use this many tokens.
+    Spend(u64),
+    /// Write a file as the first text, then as the second, over and over until
+    /// the server is gone.
+    Swap(&'static str, String, String),
     /// Ask to hold more, with the arguments of the `claim` tool.
     Claim(Value),
+    /// Say that something happened.
+    Mark(Event),
     /// Wait for something to have happened.
     Await(Event),
 }
 
 /// What an agent or the test waits for.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Event {
     /// The task's agent was started.
     Began(&'static str),
+    /// The task's agent has written what the user is to edit.
+    Wrote(&'static str),
     /// The task's agent has carried out its steps and now does nothing.
     Holding(&'static str),
-    /// The task is done, and the server has kept what it changed.
+    /// The task has ended, and the server has kept what it changed.
     Over(&'static str),
+    /// The server was killed.
+    Killed,
     /// The user's edit is made.
     Edited,
 }
@@ -64,8 +127,10 @@ impl Event {
     pub(crate) fn mark(self) -> String {
         match self {
             Self::Began(task) => format!("{task}.began"),
+            Self::Wrote(task) => format!("{task}.wrote"),
             Self::Holding(task) => format!("{task}.holding"),
             Self::Over(task) => format!("{task}.over"),
+            Self::Killed => "killed".to_string(),
             Self::Edited => "edited".to_string(),
         }
     }
@@ -74,40 +139,44 @@ impl Event {
 /// How a task ends.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum End {
-    /// Its agent finishes, before the server is killed.
+    /// Its agent finishes, and the application cooks if it can.
     Done,
-    /// The server is killed under it, and the next one puts it back.
-    PutBack,
-    /// The server is killed under it, and the next one leaves all of it, saying
-    /// why in words that hold these.
-    Stays(&'static str),
+    /// Its agent calls it done each time it is told what is wrong, changing
+    /// nothing, until it fails for a reason that holds this.
+    Fails(&'static str),
+    /// Its agent hands it back, for this.
+    HandsBack(&'static str),
+    /// Its agent exits before it calls it done.
+    Dies,
+    /// The server is killed under it.
+    Cut,
 }
 
-/// A line the user adds to a file while the prompt runs.
+/// A line the user adds to a file.
 pub(crate) struct Edit {
     pub(crate) once: Event,
     pub(crate) file: &'static str,
     pub(crate) line: String,
 }
 
-/// What the prompt's Undo does after the recovery.
+/// What the prompt's Undo does.
 #[derive(Clone, Copy)]
 pub(crate) enum Undo {
-    /// Nothing of the prompt is left, so there is nothing to undo.
-    Nothing,
-    /// The project is as it was before the prompt.
+    /// The project is as it was before the prompt, to the byte. It is not
+    /// offered when the project is already.
     Restores,
+    /// The project is as this, with an edit the user made to a file before the
+    /// prompt first wrote it.
+    RestoresTo(fn() -> Files),
     /// It is refused, naming this file alone, and changes nothing.
     Refused(&'static str),
+    /// The user edits the second file once the first is back: the Undo stops
+    /// there, names it and leaves it, and is then refused for it.
+    Overtaken(&'static str, &'static str),
 }
 
 /// The application's file.
 pub(crate) const APP: &str = "app.jsonl";
-
-/// The project before every prompt.
-pub(crate) fn start() -> Files {
-    vec![(APP.to_string(), app(&[]))]
-}
 
 /// The application's file with `lines` after its `AppConfig`.
 pub(crate) fn app(lines: &[String]) -> String {
@@ -118,7 +187,7 @@ pub(crate) fn light(id: &str) -> String {
     format!("[\"PointLight\",{{\"$id\":\"{id}\"}}]\n")
 }
 
-fn include(path: &str) -> String {
+pub(crate) fn include(path: &str) -> String {
     format!("[\"Include\",{{\"path\":\"{path}\"}}]\n")
 }
 
@@ -142,7 +211,53 @@ pub(crate) fn area(name: &str) -> Files {
     ]
 }
 
+impl Scenario {
+    /// One whose prompt does nothing to a project of one application, and is
+    /// killed with its tasks' steps carried out.
+    pub(crate) fn of(name: &'static str) -> Self {
+        Self {
+            name,
+            start: vec![(APP.to_string(), app(&[]))],
+            title: None,
+            fix: None,
+            tasks: Vec::new(),
+            again: Vec::new(),
+            polish: None,
+            token_limit: None,
+            shows: None,
+            told: Vec::new(),
+            edit: None,
+            kill: Kill::Played,
+            left: Vec::new(),
+            undo: Undo::Restores,
+        }
+    }
+
+    /// Every task of the prompt, in the order they are given out.
+    pub(crate) fn all(&self) -> impl Iterator<Item = &Task> {
+        let planned = self.fix.iter().chain(&self.tasks).chain(&self.again);
+        planned.chain(&self.polish)
+    }
+}
+
 impl Task {
+    /// A task that writes `files` by `steps`, and ends as `end`.
+    pub(crate) fn writes(
+        title: &'static str,
+        files: &[&'static str],
+        steps: Vec<Step>,
+        end: End,
+    ) -> Self {
+        Self {
+            title,
+            new_areas: Vec::new(),
+            files: files.to_vec(),
+            after: Vec::new(),
+            steps,
+            end,
+        }
+    }
+
     /// A task that makes an area of its own name, does `then`, and ends as
     /// `end`.
     pub(crate) fn makes_area(title: &'static str, then: Vec<Step>, end: End) -> Self {
@@ -154,12 +269,8 @@ impl Task {
             .collect();
         steps.extend(then);
         Self {
-            title,
             new_areas: vec![title],
-            files: Vec::new(),
-            after: Vec::new(),
-            steps,
-            end,
+            ..Self::writes(title, &[], steps, end)
         }
     }
 
@@ -179,8 +290,8 @@ impl Task {
         })
     }
 
-    /// Whether the server is killed under it.
-    pub(crate) fn interrupted(&self) -> bool {
-        self.end != End::Done
+    /// The task as the `fix` tool takes it.
+    pub(crate) fn fix(&self) -> Value {
+        json!({ "title": self.title, "brief": self.brief(), "files": self.files })
     }
 }

@@ -59,7 +59,7 @@ pub(in crate::api::console) fn put_back(
     let root = projects.admitted(folder(params)?)?;
     // Asked each time the page looks at the project, which mostly has none.
     let back = if trashing::waiting(&root) {
-        agents.between_settled_runs(&root, || Ok(trashing::put_all_back(&root)))?
+        agents.between_runs(&root, || Ok(trashing::put_all_back(&root)))?
     } else {
         Ok(Vec::new())
     };

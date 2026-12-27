@@ -1,7 +1,7 @@
 //! The file tools the agents use, as their programs' own shells and file tools
-//! are off: read a file, find files by name, search them for text, write one
-//! and edit one. Each stays within what an agent may see of the project; a
-//! write is the caller's to allow first, from its task's claim.
+//! are off: read a file, find files by name, search them for text, and what an
+//! edit makes of one. Each stays within what an agent may see of the project;
+//! `writes` makes what they write.
 
 use std::borrow::Cow;
 use std::fmt::Write as _;
@@ -9,7 +9,7 @@ use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use super::journal::authored;
+use super::journal::{authored, hash_of};
 use super::scope::Scope;
 use crate::api::transport::tools::picture_type;
 use crate::authoring::named;
@@ -69,6 +69,17 @@ pub(super) fn picture(scope: &Scope, path: &str) -> Result<Option<Vec<u8>>, Stri
     read().map_err(|e: io::Error| format!("{named}: {e}"))
 }
 
+/// A file an agent read.
+#[derive(Debug)]
+pub(super) struct Shown {
+    /// The lines it is shown.
+    pub(super) text: String,
+    /// The file, as the project names it.
+    pub(super) path: String,
+    /// The hash of all the file held.
+    pub(super) hash: String,
+}
+
 /// The file at `path` in the project of `scope`, each line numbered from 1:
 /// `limit` lines from line `offset`, at most 2000, and fewer when they are long.
 ///
@@ -80,7 +91,7 @@ pub(super) fn read(
     path: &str,
     offset: Option<usize>,
     limit: Option<usize>,
-) -> Result<String, String> {
+) -> Result<Shown, String> {
     let (full, named) = resolve(scope, path)?;
     let text = text_of(&full).map_err(|e| format!("{named}: {e}"))?;
     let first = offset.unwrap_or(1).max(1);
@@ -105,7 +116,11 @@ pub(super) fn read(
     if out.is_empty() {
         out = format!("{named} is empty\n");
     }
-    Ok(out)
+    Ok(Shown {
+        text: out,
+        path: named,
+        hash: hash_of(text.as_bytes()),
+    })
 }
 
 /// The files an agent of `scope` may see whose path matches `pattern`: `*` and
@@ -163,44 +178,31 @@ pub(super) fn search(scope: &Scope, text: &str, glob: Option<&str>) -> Vec<Strin
     found
 }
 
-/// Write `content` to `full`, making the folders it needs.
+/// The text of the file that holds `bytes` with `new` in place of `old`: in the
+/// one place it is, or in each one with `all`. Also how many it replaced.
 ///
 /// # Errors
 ///
-/// When it cannot be written.
-pub(super) fn write(full: &Path, content: &str) -> io::Result<()> {
-    if let Some(parent) = full.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(full, content)
-}
-
-/// Replace `old` with `new` in `full`: the one place it occurs, or each one
-/// with `all`. Returns how many it replaced.
-///
-/// # Errors
-///
-/// When it is not there, is there more than once without `all`, or the file
-/// cannot be read or written.
-pub(super) fn edit(full: &Path, old: &str, new: &str, all: bool) -> Result<usize, String> {
+/// When it is not there, is there more than once without `all`, or the file is
+/// not text.
+pub(super) fn replaced(
+    bytes: Vec<u8>,
+    old: &str,
+    new: &str,
+    all: bool,
+) -> Result<(String, usize), String> {
     if old.is_empty() {
         return Err("`old` is empty; to write a whole file, use write".to_string());
     }
-    let text = text_of(full).map_err(|e| e.to_string())?;
+    let text = text_from(bytes).map_err(|e| e.to_string())?;
     let count = text.matches(old).count();
     match count {
-        0 => return Err("`old` is not in the file; read it again and copy it exactly".into()),
-        1 => {}
-        _ if all => {}
-        many => {
-            return Err(format!(
-                "`old` is in the file {many} times; give more of the lines around it, \
-                 or set `all`"
-            ));
-        }
+        0 => Err("`old` is not in the file; read it again and copy it exactly".into()),
+        many if many > 1 && !all => Err(format!(
+            "`old` is in the file {many} times; give more of the lines around it, or set `all`"
+        )),
+        _ => Ok((text.replace(old, new), count)),
     }
-    fs::write(full, text.replace(old, new)).map_err(|e| e.to_string())?;
-    Ok(count)
 }
 
 // How long `text` is in an answer, which is sent as JSON.
@@ -222,7 +224,6 @@ fn open(full: &Path) -> io::Result<File> {
 
 // The text of the file at `full`, refused when it is too large or not text.
 fn text_of(full: &Path) -> io::Result<String> {
-    let not_text = || io::Error::other("not a text file");
     let mut file = open(full)?;
     let mut bytes = Vec::new();
     // A model or a texture shows itself early, so the rest is not read.
@@ -231,10 +232,19 @@ fn text_of(full: &Path) -> io::Result<String> {
         return Err(not_text());
     }
     file.read_to_end(&mut bytes)?;
+    text_from(bytes)
+}
+
+// The text `bytes` are, refused when they are none.
+fn text_from(bytes: Vec<u8>) -> io::Result<String> {
     if bytes.contains(&0) {
         return Err(not_text());
     }
     String::from_utf8(bytes).map_err(|_| not_text())
+}
+
+fn not_text() -> io::Error {
+    io::Error::other("not a text file")
 }
 
 // Hand each file an agent of `scope` may see to `each`, by its path in the
@@ -389,7 +399,9 @@ mod tests {
     #[test]
     fn a_read_from_far_on_says_nothing_of_reading_on() {
         let tree = tree();
-        let read = read(&scope(tree.path()), "app.jsonl", Some(usize::MAX), Some(5)).unwrap();
+        let read = read(&scope(tree.path()), "app.jsonl", Some(usize::MAX), Some(5))
+            .unwrap()
+            .text;
         assert_eq!(read, "app.jsonl is empty\n");
     }
 
@@ -402,7 +414,8 @@ mod tests {
             None,
             None,
         )
-        .unwrap();
+        .unwrap()
+        .text;
         assert!(all.starts_with("1\t[\"Prop\""), "{all}");
         assert!(all.contains("\n2\t[\"PointLight\""), "{all}");
         let one = read(
@@ -411,7 +424,8 @@ mod tests {
             Some(1),
             Some(1),
         )
-        .unwrap();
+        .unwrap()
+        .text;
         assert!(
             one.ends_with("(2 lines in all; read on from line 2)\n"),
             "{one}"
@@ -429,7 +443,9 @@ mod tests {
         let scope = scope(tree.path());
         let mut next = 1;
         while next <= 1000 {
-            let text = read(&scope, "assets/long.jsonl", Some(next), None).unwrap();
+            let text = read(&scope, "assets/long.jsonl", Some(next), None)
+                .unwrap()
+                .text;
             assert!(sent(&text) < ANSWER + 100, "{}", sent(&text));
             let shown = text.lines().filter(|line| line.contains("stall")).count();
             assert!(shown > 100, "{shown}");
@@ -480,29 +496,20 @@ mod tests {
 
     #[test]
     fn an_edit_replaces_one_place_or_each_and_says_why_not() {
-        let tree = tree();
-        let full = tree.join("assets/areas/market/market.jsonl");
-        assert!(
-            edit(&full, "market.", "x.", false)
-                .unwrap_err()
-                .contains("2 times")
-        );
-        assert!(
-            edit(&full, "nothing", "x", false)
-                .unwrap_err()
-                .contains("not in")
-        );
-        assert_eq!(edit(&full, "stall", "booth", false), Ok(1));
-        assert_eq!(edit(&full, "market.", "bazaar.", true), Ok(2));
-        let text = fs::read_to_string(&full).unwrap();
-        assert!(
-            text.contains("bazaar.booth") && text.contains("bazaar.Lamp"),
-            "{text}"
-        );
-        write(&tree.join("assets/areas/new/new.jsonl"), "[]\n").unwrap();
+        let text = "market.stall market.lamp stall\n";
+        let edit = |old: &str, new: &str, all: bool| replaced(text.into(), old, new, all);
+        let refused = |old: &str| edit(old, "x", false).unwrap_err();
+        assert!(refused("market.").contains("2 times"));
+        assert!(refused("nothing").contains("read it again"));
+        assert!(refused("").contains("use write"));
         assert_eq!(
-            fs::read_to_string(tree.join("assets/areas/new/new.jsonl")).unwrap(),
-            "[]\n"
+            edit("lamp", "post", false),
+            Ok(("market.stall market.post stall\n".to_string(), 1))
         );
+        assert_eq!(
+            edit("market.", "", true),
+            Ok(("stall lamp stall\n".to_string(), 2))
+        );
+        assert!(replaced(b"a\0b".to_vec(), "a", "b", false).is_err());
     }
 }

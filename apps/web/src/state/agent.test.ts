@@ -51,7 +51,6 @@ const run = (id: string, rev: number, more: Partial<RunView> = {}): RunView => (
   summary: null,
   decisions: [],
   files: [],
-  others: [],
   error: null,
   undoable: false,
   elsewhere: [],
@@ -269,14 +268,14 @@ describe("taskFailureText", () => {
   it("says in a few words what the server says at length", () => {
     const problems = Array.from({ length: 30 }, (_, i) => `app.jsonl:${i}: bad field`).join("\n");
     expect(taskFailureText({ error: `the check still fails: ${problems}` })).toBe("It couldn't get past the project check");
-    expect(taskFailureText({ error: "the prompt reached its token limit; its changes were put back" })).toBe(
+    expect(taskFailureText({ error: "the prompt reached its token limit" })).toBe(
       "It stopped at the token limit",
     );
     expect(taskFailureText({ error: "the agent ended without finishing" })).toBe("It didn't finish");
   });
 
   it("says a small fix handed to the planner was passed on, not that it failed", () => {
-    const error = "it needs more than a small fix: a new area; its changes were put back";
+    const error = "it needs more than a small fix: a new area";
     expect(taskFailureText({ error, fix: "handed" })).toBe("Passed to the planner, as it needed more");
   });
 });

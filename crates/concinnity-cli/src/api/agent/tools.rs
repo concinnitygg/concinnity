@@ -3,8 +3,8 @@
 //! to the planner; the planner plans; a task's worker reads the reference,
 //! widens its claim, checks, looks at its work, asks and says it is done, and
 //! a small fix's worker can hand its task to the planner. Each also reads the
-//! project's files with them, and a worker writes them. None waits on a person: `ask` ends the agent's turn, and the answer
-//! comes as its next message.
+//! project's files with them, and a worker writes them. None waits on a person:
+//! `ask` ends the agent's turn, and the answer comes as its next message.
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -21,6 +21,7 @@ use super::problem::{capped, listed};
 use super::run::{Question, Report};
 use super::runner::Pass;
 use super::scope::Scope;
+use super::writes::{Change, Written};
 use crate::api::topic::Topic;
 use crate::api::transport::server::{Executor, Reply};
 use crate::api::transport::tools::{call_result, picture_result};
@@ -270,7 +271,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "hand_back",
         topic: Topic::Agent,
-        description: "Small fix only. Hand the fix to the planner, when it needs more than a small change to what is there: a new part, a change to several parts, or to the look. What you changed is put back, and the planner plans the request with `why`.",
+        description: "Small fix only. Hand the fix to the planner, when it needs more than a small change to what is there: a new part, a change to several parts, or to the look. What you changed stays, and the planner plans the request with `why`.",
         access: Access::Mutating,
         params: &[required(
             "why",
@@ -306,7 +307,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "check",
         topic: Topic::Agent,
-        description: "Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line, one found in many assets of a file as one line with all their lines: `problems` are yours to fix, `appeared_elsewhere` are new in files you have not written, `not_yours` were there before your task began, and `unused` names the areas and files no application includes, whose problems are left out unless this request wrote there. `no_longer_included` lists files an application included until your task began.",
+        description: "Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line, one found in many assets of a file as one line with all their lines: `problems` are yours to fix, `appeared_elsewhere` are new in files you have not written, `other_tasks` are for another task of the request that is running, `not_yours` were there before the request began, in files you have not written, or are for a task still to come, and `unused` names the areas and files no application includes, whose problems are left out unless this request wrote there. `no_longer_included` lists files an application included until your task began.",
         access: Access::ReadOnly,
         params: &[],
         run: AgentCall::Check,
@@ -440,7 +441,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "write",
         topic: Topic::Agent,
-        description: "Worker only. Write a whole file, making it and its folders if need be. Only a file your task holds may be written: one in your areas, or a file you hold outside them. A refusal says why; `claim` holds more.",
+        description: "Worker only. Write a whole file, making it and its folders if need be. Only a file your task holds may be written: one in your areas, or a file you hold outside them. Read a file that is there already first: a write over one you have not read, or that has changed since, is refused. A refusal says why; `claim` holds more.",
         access: Access::Mutating,
         params: &[
             required(
@@ -455,7 +456,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "edit",
         topic: Topic::Agent,
-        description: "Worker only. Replace `old` with `new` in a file your task holds: the one place `old` is, or every place with `all`. Copy `old` exactly from a read, with enough of the lines around it to be found once.",
+        description: "Worker only. Replace `old` with `new` in a file your task holds: the one place `old` is, or every place with `all`. Copy `old` exactly from a read, with enough of the lines around it to be found once. Read the file first: an edit of one you have not read, or that has changed since, is refused.",
         access: Access::Mutating,
         params: &[
             required(
@@ -532,12 +533,12 @@ pub(in crate::api) trait Runs: Send + Sync {
     fn look(&self, pass: &Pass, views: &[View]) -> Result<Look, String>;
     /// Play the application the agent's task is part of.
     fn play(&self, pass: &Pass, play: Play) -> Result<Look, String>;
-    /// May the agent write the file at `full`: the path the project names it
-    /// by, now its task's, or why not.
-    fn write(&self, pass: &Pass, full: &Path) -> Result<String, String>;
-    /// The write the agent was let make to the file the project names
-    /// `named` is done, whether or not it wrote.
-    fn written(&self, named: &str);
+    /// The agent read the file the project names `path`, which held what hashes
+    /// to `hash`.
+    fn saw(&self, pass: &Pass, path: String, hash: String);
+    /// Make `change` to the file at `full` for the agent, now one of its
+    /// task's, or say why not.
+    fn write(&self, pass: &Pass, full: &Path, change: Change) -> Result<Written, String>;
 }
 
 /// Answers the agent tools the agent `pass` names is offered, for the live
@@ -680,8 +681,10 @@ impl<R: Runs> AgentCalls<R> {
                         pictures: vec![picture],
                     }));
                 }
-                files::read(&seen(), &asked.path, asked.offset, asked.limit)
-                    .map(|text| json!({ "text": text }))
+                files::read(&seen(), &asked.path, asked.offset, asked.limit).map(|shown| {
+                    self.runs.saw(&self.pass, shown.path, shown.hash);
+                    json!({ "text": shown.text })
+                })
             }
             AgentCall::Find => {
                 let asked: FindArgs = args.parse()?;
@@ -695,20 +698,21 @@ impl<R: Runs> AgentCalls<R> {
             AgentCall::Write => {
                 let asked: WriteArgs = args.parse()?;
                 let (full, _) = files::resolve(&seen(), &asked.path)?;
-                let named = self.runs.write(&self.pass, &full)?;
-                let wrote = files::write(&full, &asked.content);
-                self.runs.written(&named);
-                wrote.map_err(|e| format!("{named}: {e}"))?;
-                Ok(json!({ "written": named }))
+                let written = self
+                    .runs
+                    .write(&self.pass, &full, Change::Whole(asked.content))?;
+                Ok(json!({ "written": written.path }))
             }
             AgentCall::Edit => {
                 let asked: EditArgs = args.parse()?;
                 let (full, _) = files::resolve(&seen(), &asked.path)?;
-                let named = self.runs.write(&self.pass, &full)?;
-                let replaced = files::edit(&full, &asked.old, &asked.new, asked.all);
-                self.runs.written(&named);
-                let replaced = replaced.map_err(|e| format!("{named}: {e}"))?;
-                Ok(json!({ "edited": named, "replaced": replaced }))
+                let change = Change::Part {
+                    old: asked.old,
+                    new: asked.new,
+                    all: asked.all,
+                };
+                let written = self.runs.write(&self.pass, &full, change)?;
+                Ok(json!({ "edited": written.path, "replaced": written.replaced }))
             }
             AgentCall::Done => {
                 self.tell(Told::Done(args.parse()?))?;
@@ -736,8 +740,7 @@ impl<R: Runs> AgentCalls<R> {
             unused,
             dropped,
         } = checked.judged(&routing);
-        let before = &routing.before.problems;
-        let routed = route(&problems, &routing.wrote, before, &routing.others);
+        let routed = route(&problems, &routing);
         let mine = listed(&routed.mine);
         if !mine.is_empty() {
             // Only kept for the record, so an ended run loses nothing by it.
@@ -766,20 +769,21 @@ impl<R: Runs> AgentCalls<R> {
         if !routed.appeared.is_empty() {
             answer["appeared_elsewhere"] = json!(listed(&routed.appeared));
             answer["about_appeared_elsewhere"] = json!(
-                "New since this run began, in files you have not written. If your \
-                 change caused them, claim those files and fix them."
+                "New since this request began, in files you have not written. If your \
+                 change or an earlier task's caused them, claim those files and fix them."
             );
         }
         if !routed.theirs.is_empty() {
             answer["other_tasks"] = json!(listed(&routed.theirs));
-            answer["about_other_tasks"] = json!(
-                "In what another task of this request holds while it runs. Leave them to it."
-            );
+            answer["about_other_tasks"] =
+                json!("For another task of this request, which is running. Leave them to it.");
         }
-        if !routed.old.is_empty() {
-            answer["not_yours"] = json!(listed(&routed.old));
-            answer["about_not_yours"] =
-                json!("There before your task began. Leave them unless the user asked.");
+        if !routed.noted.is_empty() {
+            answer["not_yours"] = json!(listed(&routed.noted));
+            answer["about_not_yours"] = json!(
+                "There before this request began, or for a task of it still to come. Leave \
+                 them unless the user asked."
+            );
         }
         answer
     }
@@ -907,6 +911,8 @@ mod tests {
 
     use concinnity_testing::TempTree;
 
+    use super::super::writes::Writes;
+    use super::super::writes::tests::writes as writes_in;
     use super::*;
 
     #[derive(Default)]
@@ -918,6 +924,7 @@ mod tests {
         routing: Option<Routing>,
         // Why a write is refused, when it is.
         refuse: Option<String>,
+        writes: Mutex<Option<Writes>>,
     }
 
     impl Runs for &Fake {
@@ -998,9 +1005,13 @@ mod tests {
             self.routing.clone()
         }
 
-        fn written(&self, _: &str) {}
+        fn saw(&self, pass: &Pass, path: String, hash: String) {
+            if let Some(writes) = self.writes.lock().unwrap().as_mut() {
+                writes.saw(pass.agent, &path, hash);
+            }
+        }
 
-        fn write(&self, pass: &Pass, full: &Path) -> Result<String, String> {
+        fn write(&self, pass: &Pass, full: &Path, change: Change) -> Result<Written, String> {
             if let Some(why) = &self.refuse {
                 return Err(why.clone());
             }
@@ -1011,7 +1022,9 @@ mod tests {
                 "{} wrote {named}",
                 pass.task.as_deref().unwrap_or("-")
             ));
-            Ok(named)
+            let mut writes = self.writes.lock().unwrap();
+            let writes = writes.get_or_insert_with(|| writes_in(folder));
+            writes.change(pass.agent, "7.1", &named, change)
         }
     }
 
@@ -1164,6 +1177,7 @@ mod tests {
         let fake = Fake {
             routing: Some(Routing {
                 wrote: BTreeSet::from(["assets/scenes/mine.jsonl".to_string()]),
+                outset: before.problems.clone(),
                 before,
                 ..Routing::default()
             }),
@@ -1398,18 +1412,31 @@ mod tests {
         )
         .unwrap();
         assert_eq!(written["written"], "assets/scenes/market.jsonl");
-        let edited = server(
-            "edit",
-            json!({ "path": "assets/scenes/lamp.jsonl", "old": "PointLight", "new": "SpotLight" }),
-        )
-        .unwrap();
+        let lamp =
+            json!({ "path": "assets/scenes/lamp.jsonl", "old": "PointLight", "new": "SpotLight" });
+        let refused = server("edit", lamp.clone()).unwrap_err();
+        assert!(refused.contains("have not read it"), "{refused}");
+        server("read", json!({ "path": "assets/scenes/lamp.jsonl" })).unwrap();
+        let edited = server("edit", lamp).unwrap();
         assert_eq!(edited["replaced"], 1);
         assert_eq!(
             std::fs::read_to_string(tree.join("assets/scenes/lamp.jsonl")).unwrap(),
             "[\"SpotLight\",{}]\n"
         );
-        let read = server("read", json!({ "path": "assets/scenes/market.jsonl" })).unwrap();
+        // Someone else's change since the agent read a file stops both.
+        let market = "assets/scenes/market.jsonl";
+        let read = server("read", json!({ "path": market })).unwrap();
         assert!(read["text"].as_str().unwrap().contains("[]"), "{read}");
+        tree.write(market, "[]\n// theirs\n");
+        let whole = json!({ "path": market, "content": "// mine\n" });
+        let refused = server("write", whole.clone()).unwrap_err();
+        assert!(refused.contains("read it again"), "{refused}");
+        let part = json!({ "path": market, "old": "[]", "new": "// []" });
+        let refused = server("edit", part).unwrap_err();
+        assert!(refused.contains("read it again"), "{refused}");
+        server("read", json!({ "path": market })).unwrap();
+        server("write", whole).unwrap();
+        fake.told.lock().unwrap().truncate(2);
         // A picture is shown, not read as text.
         tree.write("assets/logo.png", b"\x89PNG\r\n\x1a\n\0");
         let shown = server("read", json!({ "path": "assets/logo.png" })).unwrap();

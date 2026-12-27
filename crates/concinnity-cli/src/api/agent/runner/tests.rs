@@ -1,6 +1,8 @@
 #[cfg(unix)]
 use std::cell::RefCell;
 #[cfg(unix)]
+use std::collections::BTreeSet;
+#[cfg(unix)]
 use std::fs;
 #[cfg(unix)]
 use std::sync::mpsc::channel;
@@ -15,7 +17,7 @@ use super::*;
 #[cfg(unix)]
 use crate::api::agent::claim::Claims;
 #[cfg(unix)]
-use crate::api::agent::journal::{Open, UndoError};
+use crate::api::agent::journal::{self, Journal, UndoError};
 #[cfg(unix)]
 use crate::api::agent::plan::{Plan, Route, Task};
 #[cfg(unix)]
@@ -23,9 +25,7 @@ use crate::api::agent::provider;
 #[cfg(unix)]
 use crate::api::agent::run::{FileChange, Fix, Question, State};
 #[cfg(unix)]
-use crate::api::console::apps::taken;
-#[cfg(unix)]
-use crate::api::feed::now;
+use crate::api::agent::writes::{Change, Writes};
 #[cfg(unix)]
 use crate::project::Layout;
 
@@ -72,57 +72,22 @@ const ASKED: &str = "asked";
 #[cfg(unix)]
 const CLAIMED: &str = "claimed";
 
-// What was noted beside the task on the application's file once the
-// market's had ended.
-#[cfg(unix)]
-const BESIDE: &str = "beside";
-
-// The open tasks' records as the latest grant found them, and as the
-// test's claim left them, in the store.
-#[cfg(unix)]
-const OPENING: &str = "opening";
-#[cfg(unix)]
-const OPENED: &str = "opened";
-
-// The records of the tasks open in the journal in `store`, as kept.
-#[cfg(unix)]
-fn open_records(store: &Path) -> String {
-    let mut records: Vec<String> = fs::read_dir(store.join("journal/open"))
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.extension().is_some_and(|e| e == "json"))
-        .filter_map(|path| fs::read_to_string(path).ok())
-        .collect();
-    records.sort();
-    records.join("\n")
-}
-
 // A stand-in for Claude Code in every role, which notes each token it is
 // given. As the coordinator, which alone is given the tool that passes the
 // prompt on, it passes each message to the planner. As the planner, which
 // alone is given the tool that plans, it notes how it was started and each
 // message, is sent the test's plan, and ends each turn. As a
 // worker, it first copies the prompt's kept record, then asks to write
-// its area's index file and writes `line` there once allowed, then ends
+// `line` to its area's index file, then ends
 // each turn it is given, reporting `used` tokens, until its input closes.
-// With `lose`, it then deletes the journal's copies, so what it wrote
-// cannot be put back. With `Pair::Meet`, the workers of the market and
+// With `Pair::Meet`, the workers of the market and
 // the lamps each wait, for a while, until both have written; with
 // `Pair::Vanish`, the lamps' worker exits once a cook has begun; with
 // `Pair::Hold`, each waits, for a while, once it has written. A brief
 // that names no area is for a task on the application's file, which it
 // adds `line` to. Each notes when it starts and ends.
 #[cfg(unix)]
-fn agent(project: &Path, store: &Path, line: &str, used: u64, lose: bool, pair: Pair) -> String {
-    let ask = |area: &str| {
-        let file = if area == "app" {
-            project.join("app.jsonl")
-        } else {
-            project.join(format!("assets/areas/{area}/{area}.jsonl"))
-        };
-        format!("let_write '{}'", file.display())
-    };
+fn agent(project: &Path, store: &Path, line: &str, used: u64, pair: Pair) -> String {
     let result = |used: u64| {
         format!(
             r#"{{"type":"result","subtype":"success","is_error":false,"modelUsage":{{"m":{{"inputTokens":{used},"outputTokens":0}}}}}}"#
@@ -138,10 +103,9 @@ done
 echo "$token" >> '{tokens}'
 cd '{project}'
 let_write() {{
-  printf '%s\n%s' "${{token#Bearer }}" "$1" > "{asked}/$$.part"
+  printf '%s\n%s\n%s' "${{token#Bearer }}" "$1" "$2" > "{asked}/$$.part"
   mv "{asked}/$$.part" "{asked}/$$.ask"
   while [ ! -f "{asked}/$$.answer" ]; do sleep 0.02; done
-  answer=$(cat "{asked}/$$.answer")
   rm "{asked}/$$.answer"
 }}
 case "$may" in
@@ -170,35 +134,23 @@ case "$brief" in
 *) area=app;;
 esac
 echo "start $area" >> '{order}'
-case $area in
-stalls) {stalls};;
-market) {market};;
-lamps) {lamps};;
-app) {app};;
-esac
-case "$answer" in allowed)
-  if [ $area = app ]; then
-    printf '%s\n' '{line}' | sed "s/AREA/$area/" >> app.jsonl
-  else
-    printf '%s\n' '{line}' | sed "s/AREA/$area/" > assets/areas/$area/$area.jsonl
-  fi;;
-esac
+line=$(printf '%s' '{line}' | sed "s/AREA/$area/")
+if [ $area = app ]; then
+  let_write app.jsonl "$line"
+else
+  let_write assets/areas/$area/$area.jsonl "$line"
+fi
 case "$may" in *__hand_back*)
   if [ -f '{hand_back_asked}' ]; then
     cp assets/areas/$area/$area.jsonl '{hand_back_asked}'
     let_write {hand_back}
   fi;;
 esac
-{lose}
 {meet}
 echo "end $area" >> '{order}'
 echo '{worker}'
 while read more; do echo '{worker}'; done
 "#,
-            market = ask("market"),
-            stalls = ask("stalls"),
-            lamps = ask("lamps"),
-            app = ask("app"),
             order = store.join(ORDER).display(),
             project = project.display(),
             asked = store.join(ASKED).display(),
@@ -206,20 +158,6 @@ while read more; do echo '{worker}'; done
                 Pair::Apart => String::new(),
                 Pair::Meet => "if [ $area != stalls ]; then\n  n=0\n  while [ $n -lt 200 ] && ! { [ -s assets/areas/market/market.jsonl ] && [ -s assets/areas/lamps/lamps.jsonl ]; }; do sleep 0.05; n=$((n+1)); done\nfi".to_string(),
                 Pair::Hold => "if [ $area != stalls ]; then\n  n=0\n  while [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done\nfi".to_string(),
-                Pair::Outlast => format!(
-                    "if [ $area = app ]; then\n  n=0\n  while [ $n -lt 200 ] && ! grep -q 'end market' '{order}'; do sleep 0.05; n=$((n+1)); done\n  while [ $n -lt 400 ] && [ -s assets/areas/market/market.jsonl ]; do sleep 0.05; n=$((n+1)); done\n  cat '{open}'/*.{beside} > '{noted}' 2>/dev/null\nfi",
-                    order = store.join(ORDER).display(),
-                    open = store.join("journal/open").display(),
-                    beside = "beside",
-                    noted = store.join(BESIDE).display(),
-                ),
-                Pair::Claimed => format!(
-                    "n=0\nif [ $area = app ]; then\n  while [ $n -lt 200 ] && ! grep -q 'end market' '{order}'; do sleep 0.05; n=$((n+1)); done\n  while [ $n -lt 400 ] && [ -s assets/areas/market/market.jsonl ]; do sleep 0.05; n=$((n+1)); done\nfi\nif [ $area = stalls ]; then\n  while [ $n -lt 400 ] && {{ [ -d assets/areas/market ] || ! grep -q 'end market' '{order}'; }}; do sleep 0.05; n=$((n+1)); done\nfi\nif [ $area != market ]; then\n  while [ $n -lt 600 ] && [ ! -f '{claimed}' ]; do sleep 0.05; n=$((n+1)); done\nfi\nif [ $area = stalls ]; then\n  {app}\n  case \"$answer\" in allowed) printf '%s\\n' '{line}' | sed s/AREA/app/ >> app.jsonl;; esac\nfi",
-                    order = store.join(ORDER).display(),
-                    claimed = store.join(CLAIMED).display(),
-                    app = ask("app"),
-                    line = line,
-                ),
                 Pair::Vanish => format!(
                     "if [ $area = lamps ]; then\n  n=0\n  while [ $n -lt 200 ] && [ ! -f '{cooking}' ]; do sleep 0.05; n=$((n+1)); done\n  exit 0\nfi",
                     cooking = store.join(COOKING).display()
@@ -237,11 +175,6 @@ while read more; do echo '{worker}'; done
             woken = store.join(WOKEN).display(),
             history = store.join("history/runs.json").display(),
             kept = store.join(KEPT).display(),
-            lose = if lose {
-                format!("rm -rf '{}'", store.join("journal/blobs").display())
-            } else {
-                String::new()
-            },
         )
 }
 
@@ -252,11 +185,11 @@ while read more; do echo '{worker}'; done
 // planner, the planner is sent the test's plan, and a worker says what it
 // built first.
 #[cfg(unix)]
-fn codex(project: &Path, store: &Path) -> String {
+fn codex(store: &Path) -> String {
     format!(
         r#"#!/bin/sh
 let_write() {{
-  printf '%s\n%s' "${{token#Bearer }}" "$1" > "{asked}/$$.part"
+  printf '%s\n%s\n%s' "${{token#Bearer }}" "$1" "$2" > "{asked}/$$.part"
   mv "{asked}/$$.part" "{asked}/$$.ask"
   while [ ! -f "{asked}/$$.answer" ]; do sleep 0.02; done
   rm "{asked}/$$.answer"
@@ -280,13 +213,13 @@ while IFS= read -r line; do
     echo '{{"method":"thread/tokenUsage/updated","params":{{"tokenUsage":{{"total":{{"inputTokens":1000,"cachedInputTokens":0,"outputTokens":100}}}}}}}}'
     [ $role = coordinator ] && let_write {route}
     [ $role = planner ] && let_write {plan}
-    [ $role = worker ] && echo '["PointLight",{{"$id":"market.lamp"}}]' > '{index}'
+    [ $role = worker ] && let_write {index} '["PointLight",{{"$id":"market.lamp"}}]'
     [ $role = worker ] && echo '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","text":"Built it."}}}}}}'
     echo '{{"method":"turn/completed","params":{{"turn":{{"status":"completed"}}}}}}';;
   esac
 done
 "#,
-        index = project.join("assets/areas/market/market.jsonl").display(),
+        index = MARKET,
         threads = store.join(THREADS).display(),
         order = store.join(ORDER).display(),
         asked = store.join(ASKED).display(),
@@ -298,6 +231,10 @@ done
 #[cfg(unix)]
 const THREADS: &str = "threads";
 
+// The market's index file.
+#[cfg(unix)]
+const MARKET: &str = "assets/areas/market/market.jsonl";
+
 // How the stand-in workers of the market and the lamps run beside each
 // other.
 #[cfg(unix)]
@@ -308,29 +245,19 @@ enum Pair {
     Vanish,
     // Each waits, for a while, once it has written: until it is stopped.
     Hold,
-    // The one that edits the application's file waits, for a while, until
-    // the market's agent has written its index and the index is empty
-    // again, as a failed task's put-back leaves it while that file is
-    // held.
-    Outlast,
-    // As `Outlast`, and then the one on the application's file waits, for
-    // a while, until the test's claim was answered. The stalls' worker
-    // waits until the market's area is gone and that claim was answered,
-    // then asks to write the application's file and adds `line` to it,
-    // for the app.
-    Claimed,
 }
 
-// Answer each write the stand-in agents ask for in `asked` as a run's tools do,
-// while the prompt whose agents `passes` admits is `live`.
+// Make each write the stand-in agents ask for in `asked`, to a file of the
+// project in `folder`, as a run's tools do, while the prompt whose agents `passes` admits is `live`.
 #[cfg(unix)]
 fn answer_writes(
     asked: &Path,
+    folder: &Path,
     passes: &Mutex<Passes>,
     events: &Sender<RunEvent>,
     live: &std::sync::Weak<()>,
     route: &Route,
-    mut leads: Option<(Vec<Plan>, Vec<RunEvent>)>,
+    mut leads: Vec<(Vec<Plan>, Vec<RunEvent>)>,
 ) {
     while live.strong_count() > 0 {
         for entry in fs::read_dir(asked).into_iter().flatten().flatten() {
@@ -339,7 +266,9 @@ fn answer_writes(
                 continue;
             }
             let text = fs::read_to_string(&ask).unwrap();
-            let (token, file) = text.split_once('\n').unwrap();
+            let mut parts = text.splitn(3, '\n');
+            let mut part = || parts.next().unwrap();
+            let (token, file, line) = (part(), part(), part());
             let pass = passes.lock().unwrap().admits(token);
             let allowed = pass.and_then(|pass| match file {
                 ROUTE => {
@@ -358,10 +287,10 @@ fn answer_writes(
                         .ok()
                         .map(drop)
                 }
-                // The test's plan goes to the first planner alone, and then
-                // what the test tells the prompt after it.
+                // Each planner is sent the test's next plan, and then what
+                // the test tells the prompt after it.
                 PLAN => {
-                    let (plans, first) = leads.take()?;
+                    let (plans, first) = leads.pop()?;
                     for plan in plans {
                         let (reply, answer) = channel();
                         let agent = pass.agent;
@@ -379,8 +308,23 @@ fn answer_writes(
                 }
                 _ => {
                     let (reply, answer) = channel();
-                    let (agent, full) = (pass.agent, PathBuf::from(file));
-                    events.send(RunEvent::Write { agent, full, reply }).ok()?;
+                    let (agent, full) = (pass.agent, folder.join(file));
+                    // It reads the file first. It adds to the application's,
+                    // and writes any other whole.
+                    let had = fs::read_to_string(&full).ok()?;
+                    let hash = journal::hash_of(had.as_bytes());
+                    let path = file.to_string();
+                    events.send(RunEvent::Saw { agent, path, hash }).ok()?;
+                    let had = if file == "app.jsonl" { &had } else { "" };
+                    let change = Change::Whole(format!("{had}{line}\n"));
+                    events
+                        .send(RunEvent::Write {
+                            agent,
+                            full,
+                            change,
+                            reply,
+                        })
+                        .ok()?;
                     answer
                         .recv_timeout(Duration::from_secs(10))
                         .ok()?
@@ -435,6 +379,9 @@ struct Fixture {
     asks: Option<Question>,
     // What the coordinator does with the prompt.
     route: Route,
+    // The areas of the second planner's plan, a task each: ones the first
+    // plan made.
+    again: &'static [&'static str],
     // Each view of the prompt as it was published.
     seen: RefCell<Vec<RunView>>,
 }
@@ -449,19 +396,13 @@ impl Fixture {
 
     // As `new`, with a worker that uses `used` tokens.
     fn spending(line: &str, used: u64) -> Self {
-        Self::with(line, used, false, Pair::Apart)
-    }
-
-    // As `new`, with a worker that leaves nothing to put its changes
-    // back from.
-    fn losing(line: &str) -> Self {
-        Self::with(line, 1_000, true, Pair::Apart)
+        Self::with(line, used, Pair::Apart)
     }
 
     // As `new`, running two tasks at once, whose cook fails on the
     // market's ids while the market's index holds anything.
     fn failing_market(line: &str, pair: Pair) -> Self {
-        let fixture = Self::with(line, 1_000, false, pair);
+        let fixture = Self::with(line, 1_000, pair);
         let index = fixture.folder.join("assets/areas/market/market.jsonl");
         Self {
             workers: 2,
@@ -482,7 +423,7 @@ impl Fixture {
     fn meeting(line: &str) -> Self {
         Self {
             workers: 2,
-            ..Self::with(line, 1_000, false, Pair::Meet)
+            ..Self::with(line, 1_000, Pair::Meet)
         }
     }
 
@@ -490,7 +431,7 @@ impl Fixture {
     // it began, waits for the lamps' worker to exit, and fails on an id
     // in the lamps' area; every later cook passes.
     fn vanishing(line: &str) -> Self {
-        let fixture = Self::with(line, 1_000, false, Pair::Vanish);
+        let fixture = Self::with(line, 1_000, Pair::Vanish);
         let (passes, cooking) = (Arc::clone(&fixture.passes), fixture.store.join(COOKING));
         let cooks = std::sync::atomic::AtomicU32::new(0);
         Self {
@@ -514,7 +455,7 @@ impl Fixture {
         }
     }
 
-    fn with(line: &str, used: u64, lose: bool, pair: Pair) -> Self {
+    fn with(line: &str, used: u64, pair: Pair) -> Self {
         use std::os::unix::fs::PermissionsExt;
         let project = TempTree::new();
         project.write("app.jsonl", APP);
@@ -524,7 +465,7 @@ impl Fixture {
         let folder = project.path().canonicalize().unwrap();
         store.write(
             "work/agent.sh",
-            agent(&folder, store.path(), line, used, lose, pair),
+            agent(&folder, store.path(), line, used, pair),
         );
         let program = store.join("work/agent.sh");
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
@@ -545,6 +486,7 @@ impl Fixture {
             polish: false,
             asks: None,
             route: Route::Planner(None),
+            again: &[],
             seen: RefCell::default(),
         }
     }
@@ -554,10 +496,9 @@ impl Fixture {
     fn codex() -> Self {
         use std::os::unix::fs::PermissionsExt;
         let fixture = Self::new("");
-        fixture.store.write(
-            "work/agent.sh",
-            codex(&fixture.folder, fixture.store.path()),
-        );
+        fixture
+            .store
+            .write("work/agent.sh", codex(fixture.store.path()));
         let program = fixture.store.join("work/agent.sh");
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         Self {
@@ -596,15 +537,17 @@ impl Fixture {
         let grant: Grant = {
             let (asks, sender) = (self.asks.clone(), sender.clone());
             let claims = Arc::clone(&claims);
-            let store = self.store.path().to_path_buf();
             Box::new(
-                move |task: &str, app: Option<&str>, ask: &Ask, scope: &Scope| {
-                    drop(fs::write(store.join(OPENING), open_records(&store)));
+                move |task: &str,
+                      app: Option<&str>,
+                      ask: &Ask,
+                      scope: &Scope,
+                      writes: &mut Writes| {
                     if let Some(question) = asks.clone().filter(|_| task == "1.1") {
                         let asked = Told::Asked(question);
                         drop(sender.send(RunEvent::Told(PLANNER + 1, asked)));
                     }
-                    claims.grant(app, task, ask, scope)
+                    claims.grant(app, task, ask, scope, writes)
                 },
             )
         };
@@ -613,7 +556,9 @@ impl Fixture {
             provider: provider::provider(self.provider).unwrap(),
             app: self.app.clone(),
             make: self.new.then(|| -> Make {
-                Box::new(move |title, note| area::start_new(&folder, title, &[], note))
+                Box::new(move |title, writes, prompt| {
+                    area::start_new(&folder, title, &[], writes, prompt)
+                })
             }),
             started: None,
             scope,
@@ -627,7 +572,7 @@ impl Fixture {
             coordinator_system: Box::new(|_| "COORDINATOR".to_string()),
             planner_system: Box::new(|_| "PLANNER".to_string()),
             worker_system: Box::new(|_| "WORKER".to_string()),
-            journal: Journal::at(self.store.join("journal")),
+            writes: Writes::new(self.journal(), "1", &self.folder),
             generated: Generated::of(&self.folder),
             history: History::at(self.store.join("history")),
             files: self.store.join("work/run"),
@@ -646,7 +591,8 @@ impl Fixture {
             pages: |_| String::new(),
             stopping: Arc::default(),
         };
-        let plan = Plan {
+        let again: Vec<(&str, &[usize])> = self.again.iter().map(|t| (*t, &[][..])).collect();
+        let planned = |tasks: &[(&str, &[usize])], there: bool| Plan {
             tasks: tasks
                 .iter()
                 .map(|(area, after)| {
@@ -654,7 +600,7 @@ impl Fixture {
                     // is, and any other is made.
                     // `app` stands for a task that edits the
                     // application's file.
-                    let had = area::exists(&layout, area);
+                    let had = there || area::exists(&layout, area);
                     let (new_areas, areas, files) = if *area == "app" {
                         (Vec::new(), Vec::new(), vec!["app.jsonl".to_string()])
                     } else if had {
@@ -678,6 +624,7 @@ impl Fixture {
             polish: self.polish,
             ..Plan::default()
         };
+        let plan = planned(tasks, false);
         // Sent back once, for want of a title.
         let plans = if self.new && self.title.is_none() {
             vec![plan.clone(), plan]
@@ -709,7 +656,6 @@ impl Fixture {
                 let (reply, answer) = channel();
                 drop(sender.send(RunEvent::Claim { agent, ask, reply }));
                 let answered = answer.recv_timeout(Duration::from_secs(10));
-                drop(fs::write(store.join(OPENED), open_records(&store)));
                 drop(fs::write(store.join(CLAIMED), format!("{answered:?}")));
             });
         }
@@ -719,15 +665,33 @@ impl Fixture {
         let running = Arc::new(());
         let (passes, live) = (Arc::clone(&self.passes), Arc::downgrade(&running));
         let events_in = sender.clone();
-        let (route, leads) = (self.route.clone(), Some((plans, first)));
+        let mut leads = vec![(plans, first)];
+        if !again.is_empty() {
+            leads.insert(0, (vec![planned(&again, true)], Vec::new()));
+        }
+        let (route, folder) = (self.route.clone(), self.folder.clone());
         std::thread::spawn(move || {
-            answer_writes(&asked, &passes, &events_in, &live, &route, leads);
+            answer_writes(&asked, &folder, &passes, &events_in, &live, &route, leads);
         });
         let view = drive(prompt, context, &events, &sender, &|view| {
             self.seen.borrow_mut().push(view.clone());
         });
         drop(running);
         view
+    }
+
+    fn journal(&self) -> Journal {
+        Journal::at(self.store.join("journal"))
+    }
+
+    // Undo the prompt: what the project then has in it.
+    fn undo(&self) -> Result<Vec<String>, UndoError> {
+        self.journal().undo("1", &self.folder)
+    }
+
+    // What the project's file at `path` holds.
+    fn text(&self, path: &str) -> String {
+        fs::read_to_string(self.folder.join(path)).unwrap()
     }
 
     // Whether the project is as it began.
@@ -769,15 +733,13 @@ fn a_prompt_in_a_new_project_starts_its_application_and_undoes_it() {
     }
     let added = view.files.iter().find(|f| f.path == file).unwrap();
     assert_eq!(added.change, crate::api::agent::run::Change::Added);
-    Journal::at(fixture.store.join("journal"))
-        .undo("1", &fixture.folder)
-        .unwrap();
+    fixture.undo().unwrap();
     assert!(!app.exists() && !fixture.folder.join("assets/areas").exists());
 }
 
 #[cfg(unix)]
 #[test]
-fn a_new_area_joins_the_application_the_prompt_is_about_and_leaves_it_when_it_fails() {
+fn a_new_area_joins_the_application_the_prompt_is_about_and_stays_when_it_fails() {
     const BENCH: &str = "[\"AppConfig\",{\"name\":\"bench\"}]\n";
     let about = |line: &str| {
         let fixture = Fixture {
@@ -814,12 +776,13 @@ fn a_new_area_joins_the_application_the_prompt_is_about_and_leaves_it_when_it_fa
     let fixture = about(r#"["NotARealAssetType",{}]"#);
     let view = fixture.run(&["market"]);
     assert_eq!(states(&view), [State::Failed]);
+    assert_eq!(fixture.text("bench.jsonl"), bench);
+    assert_eq!(fixture.text(MARKET), "[\"NotARealAssetType\",{}]\n");
+    assert_eq!(paths(&view.files), [MARKET, "bench.jsonl"]);
+    assert!(view.undoable && made(&fixture).contains_key(MARKET));
+    fixture.undo().unwrap();
     assert!(fixture.untouched());
-    assert!(made(&fixture).is_empty());
-    assert_eq!(
-        fs::read_to_string(fixture.folder.join("bench.jsonl")).unwrap(),
-        BENCH
-    );
+    assert_eq!(fixture.text("bench.jsonl"), BENCH);
 }
 
 #[cfg(unix)]
@@ -830,7 +793,11 @@ fn an_application_started_for_a_prompt_goes_when_the_prompt_keeps_nothing() {
         title: Some("Night Market".into()),
         ..Fixture::new(line)
     };
-    let fixture = started(r#"["NotARealAssetType",{}]"#);
+    // Its tokens run out before its first task.
+    let fixture = Fixture {
+        token_limit: Some(11_500),
+        ..started("")
+    };
     let view = fixture.run(&["market"]);
     assert_eq!(view.state, State::Failed);
     assert_eq!(view.app.as_deref(), Some("night-market.jsonl"));
@@ -921,19 +888,13 @@ fn a_prompt_runs_its_planned_tasks_in_turn_and_undoes_as_one() {
     );
     assert_eq!(
         paths(&view.files),
-        [
-            "app.jsonl",
-            "assets/areas/market/market.jsonl",
-            "assets/areas/lamps/lamps.jsonl"
-        ]
+        [MARKET, "app.jsonl", "assets/areas/lamps/lamps.jsonl"]
     );
     assert!(view.undoable);
     // One planner, which planned and was never woken.
     assert_eq!(fixture.noted(PLANNERS).lines().count(), 1);
     assert_eq!(fixture.noted(WOKEN).lines().count(), 1);
-    Journal::at(fixture.store.join("journal"))
-        .undo("1", &fixture.folder)
-        .unwrap();
+    fixture.undo().unwrap();
     assert!(fixture.untouched());
 }
 
@@ -961,9 +922,7 @@ fn a_plan_that_asks_for_it_ends_with_a_polish_task_holding_the_others_areas() {
         ["start market", "end market"]
     );
     assert_eq!(fixture.noted(PLANNERS).lines().count(), 1);
-    Journal::at(fixture.store.join("journal"))
-        .undo("1", &fixture.folder)
-        .unwrap();
+    fixture.undo().unwrap();
     assert!(fixture.untouched());
 }
 
@@ -989,12 +948,8 @@ fn a_file_changed_between_two_tasks_that_wrote_it_is_not_undone() {
     let view = fixture.run(&["market", "lamps"]);
     assert_eq!(view.state, State::Done, "{:?}", view.error);
     assert_eq!(states(&view), [State::Done; 3]);
-    let journal = Journal::at(fixture.store.join("journal"));
-    let market = "assets/areas/market/market.jsonl".to_string();
-    assert_eq!(
-        journal.undo("1", &fixture.folder),
-        Err(UndoError::Changed(vec![market]))
-    );
+    let refused = Err(UndoError::Changed(vec![MARKET.to_string()]));
+    assert_eq!(fixture.undo(), refused);
 }
 
 #[cfg(unix)]
@@ -1018,6 +973,8 @@ fn a_polish_task_that_fails_or_runs_out_of_tokens_leaves_the_prompt_done() {
     assert_eq!(states(&view), [State::Done, State::Done, State::Failed]);
     let why = view.tasks[2].error.as_deref().unwrap_or_default();
     assert!(why.contains("the polish broke it"), "{why}");
+    assert_eq!(view.elsewhere, ["The cook failed: the polish broke it"]);
+    assert_eq!(view.elsewhere_count, 1);
     assert!(
         view.summary
             .is_some_and(|summary| !summary.contains("Polish"))
@@ -1045,8 +1002,189 @@ fn a_polish_task_that_fails_or_runs_out_of_tokens_leaves_the_prompt_done() {
     assert_eq!(view.state, State::Done, "{:?}", view.error);
     assert_eq!(states(&view), [State::Done, State::Failed]);
     assert_eq!(view.tasks[1].error.as_deref(), Some(BUDGET));
-    // What the prompt says of the project is from the task a check ran on.
-    assert!(view.tasks[0].checked && !view.tasks[1].checked);
+    assert_eq!(view.elsewhere_count, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn what_a_polish_task_broke_shows_on_the_prompt_that_is_done() {
+    // It fails its check, or the token limit ends it.
+    for (used, limit) in [(1_000, 100_000), (11_000, 23_500)] {
+        let fixture = Fixture {
+            polish: true,
+            token_limit: Some(limit),
+            ..Fixture::spending(r#"["PointLight",{"$id":"AREA.lamp"}]"#, used)
+        };
+        // The second worker, which is the polish task's, writes this instead.
+        let program = fixture.store.join("work/agent.sh");
+        let broken = format!(
+            "[ \"$(grep -c start '{}')\" = 2 ] && line='[\"NotARealAssetType\",{{}}]'\nif [ $area = app ]; then",
+            fixture.store.join(ORDER).display()
+        );
+        let script = fs::read_to_string(&program).unwrap();
+        let script = script.replacen("if [ $area = app ]; then", &broken, 1);
+        fs::write(&program, script).unwrap();
+        let view = fixture.run(&["market"]);
+        assert_eq!(view.state, State::Done, "{:?}", view.error);
+        assert_eq!(states(&view), [State::Done, State::Failed]);
+        assert!(fixture.text(MARKET).contains("NotARealAssetType"));
+        assert_eq!(view.elsewhere_count, 1, "{:?}", view.elsewhere);
+        assert!(
+            view.elsewhere[0].starts_with(MARKET),
+            "{:?}",
+            view.elsewhere
+        );
+    }
+}
+
+// A cook that fails while the market is as the polish task left it: once its
+// worker, the second, has run.
+#[cfg(unix)]
+fn polish_breaks_the_cook(fixture: Fixture, then: &str) -> Fixture {
+    let program = fixture.store.join("work/agent.sh");
+    let order = fixture.store.join(ORDER);
+    let second = format!("[ \"$(grep -c start '{}')\" = 2 ]", order.display());
+    let script = fs::read_to_string(&program).unwrap();
+    let script = script.replacen(
+        "if [ $area = app ]; then",
+        &format!("{second} && line='[\"PointLight\",{{\"$id\":\"market.bad\"}}]'\nif [ $area = app ]; then"),
+        1,
+    );
+    let script = script.replacen(
+        "case \"$may\" in *__hand_back*)",
+        &format!("{second} && {then}\ncase \"$may\" in *__hand_back*)"),
+        1,
+    );
+    fs::write(&program, script).unwrap();
+    let market = fixture.folder.join(MARKET);
+    Fixture {
+        polish: true,
+        cook: Arc::new(move |_, _| {
+            let text = fs::read_to_string(&market).unwrap_or_default();
+            if text.contains("market.bad") {
+                Err(CookFailed::Broken("market.bad does not cook".into()))
+            } else {
+                Ok(())
+            }
+        }),
+        ..fixture
+    }
+}
+
+// Neither its worker that dies nor the token limit lets the polish task's own
+// check run.
+#[cfg(unix)]
+#[test]
+fn a_polish_task_cut_off_before_its_check_shows_what_the_cook_says() {
+    let line = r#"["PointLight",{"$id":"AREA.lamp"}]"#;
+    let limited = Fixture {
+        token_limit: Some(23_500),
+        ..Fixture::spending(line, 11_000)
+    };
+    for fixture in [
+        polish_breaks_the_cook(Fixture::new(line), "exit 1"),
+        polish_breaks_the_cook(limited, ":"),
+    ] {
+        let view = fixture.run(&["market"]);
+        assert_eq!(view.state, State::Done, "{:?}", view.error);
+        assert_eq!(states(&view), [State::Done, State::Failed]);
+        assert_eq!(
+            view.elsewhere,
+            ["The cook failed: market.bad does not cook"]
+        );
+        assert_eq!(fixture.noted(PLANNERS).lines().count(), 1);
+        // It was not shown as over before it was looked at.
+        let seen = fixture.seen.borrow();
+        let mut over = seen.iter().filter(|view| view.state.is_over());
+        assert!(over.all(|view| view.elsewhere_count == 1));
+    }
+}
+
+// Stopped while the project is looked at last: the cook ends, and nothing is
+// said of the project. Until then the prompt is kept as one not ended.
+#[cfg(unix)]
+#[test]
+fn a_stop_ends_the_last_look_at_the_project() {
+    let fixture = Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
+    let fixture = polish_breaks_the_cook(fixture, "exit 1");
+    let (cook, store) = (
+        Arc::clone(&fixture.cook),
+        fixture.store.path().to_path_buf(),
+    );
+    let fixture = Fixture {
+        cook: Arc::new(move |root, stop| {
+            let cooked = cook(root, stop);
+            if cooked.is_err() {
+                let kept = History::at(store.join("history")).unended();
+                fs::write(store.join(COOKING), kept.len().to_string()).unwrap();
+                while !stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            cooked
+        }),
+        stop_when: Some(|store| store.join(COOKING).exists()),
+        ..fixture
+    };
+    let view = fixture.run(&["market"]);
+    assert_eq!(fixture.noted(COOKING), "1");
+    assert_eq!(view.state, State::Done, "its tasks were done");
+    assert_eq!((view.elsewhere_count, view.elsewhere.len()), (0, 0));
+    assert!(fixture.text(MARKET).contains("market.bad"));
+}
+
+// The first task's check finds a problem from before the prompt. The polish then
+// writes, and is stopped: what that check found is not said of what it left.
+#[cfg(unix)]
+#[test]
+fn a_stopped_polish_shows_nothing_an_earlier_check_found() {
+    let fixture = Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
+    let old = "[\"Include\",{\"path\":\"assets/old.jsonl\"}]\n";
+    fixture.project.write("app.jsonl", format!("{APP}{old}"));
+    fixture
+        .project
+        .write("assets/old.jsonl", "[\"NotARealAssetType\",{}]\n");
+    let waits = format!(
+        "touch '{}' && sleep 5",
+        fixture.store.join(COOKING).display()
+    );
+    let fixture = Fixture {
+        stop_when: Some(|store| store.join(COOKING).exists()),
+        ..polish_breaks_the_cook(fixture, &waits)
+    };
+    let view = fixture.run(&["market"]);
+    assert_eq!(view.state, State::Stopped);
+    assert_eq!(states(&view), [State::Done, State::Stopped]);
+    assert_eq!(view.tasks[0].elsewhere_count, 1);
+    assert_eq!(view.elsewhere_count, 0, "{:?}", view.elsewhere);
+}
+
+// The user stops the polish once it mended what its cook failed on: that cook
+// says nothing of the project as it was left.
+#[cfg(unix)]
+#[test]
+fn a_stopped_polish_shows_no_cook_error_from_before() {
+    let fixture = Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
+    // Told that the cook failed, the polish's worker mends it and waits.
+    let fixture = polish_breaks_the_cook(fixture, ":");
+    let program = fixture.store.join("work/agent.sh");
+    let mended = fixture.store.join(COOKING);
+    let script = fs::read_to_string(&program).unwrap();
+    let last = script.rfind("while read more; do").unwrap();
+    let after = format!(
+        "read more || exit 0\nlet_write assets/areas/$area/$area.jsonl '[\"PointLight\",{{\"$id\":\"market.good\"}}]'\ntouch '{}'\nsleep 5\n",
+        mended.display()
+    );
+    fs::write(&program, format!("{}{after}", &script[..last])).unwrap();
+    let fixture = Fixture {
+        stop_when: Some(|store| store.join(COOKING).exists()),
+        ..fixture
+    };
+    let view = fixture.run(&["market"]);
+    assert_eq!(view.state, State::Stopped);
+    assert_eq!(states(&view), [State::Done, State::Stopped]);
+    assert_eq!(view.tasks[1].failed_checks.len(), 1);
+    assert_eq!(view.elsewhere_count, 0, "{:?}", view.elsewhere);
 }
 
 #[cfg(unix)]
@@ -1077,7 +1215,14 @@ fn the_prompt_is_kept_after_each_task_and_reads_back_cut_short() {
     assert_eq!(kept.state, State::Working);
     assert_eq!(kept.tasks[0].state, State::Done);
     assert!(kept.undoable);
+    // What a check found before is not said of the project as it was left.
+    let kept = RunView {
+        elsewhere: vec!["The cook failed".into()],
+        elsewhere_count: 1,
+        ..kept
+    };
     let read = kept.cut_short();
+    assert_eq!((read.elsewhere.len(), read.elsewhere_count), (0, 0));
     assert_eq!(read.state, State::Failed);
     assert_eq!(states(&read), [State::Done, State::Failed]);
     assert!(read.undoable);
@@ -1085,13 +1230,8 @@ fn the_prompt_is_kept_after_each_task_and_reads_back_cut_short() {
 
 #[cfg(unix)]
 #[test]
-fn a_failed_task_is_put_back_before_the_planner_plans_again() {
+fn a_failed_tasks_changes_stay_and_the_next_planner_is_told_of_them() {
     let fixture = Fixture::new(r#"["NotARealAssetType",{}]"#);
-    // Taken before the prompt, and after its task began.
-    let project = &*fixture.folder;
-    for at in [5, now() + 3_600_000] {
-        taken::keep(project, "app.jsonl", at);
-    }
     let asked = Question {
         question: "Which style?".into(),
         choices: Vec::new(),
@@ -1114,25 +1254,28 @@ fn a_failed_task_is_put_back_before_the_planner_plans_again() {
     );
     assert_eq!(states(&view), [State::Failed, State::Skipped]);
     assert_eq!(view.answers.len(), 1, "kept for later prompts");
-    let error = view.tasks[0].error.as_deref().unwrap();
-    assert!(error.ends_with("; its changes were put back"), "{error}");
     let woken = fixture.noted(WOKEN);
     // The second planner is told the request, the answer the first
-    // was given, what failed, and the task not run with what it writes.
+    // was given, what failed and changed, the problems left, and the task
+    // not run with what it writes.
     let replan = woken.lines().last().unwrap();
     for told in [
         "a market",
         "- Which style? Gothic",
         "- market: the check",
+        "Changed: assets/areas/market/market.jsonl, app.jsonl.",
+        "assets/areas/market/market.jsonl:1: ",
         "- lamps: build the lamps",
         "Writes: assets/areas/lamps (new).",
     ] {
         assert!(replan.contains(told), "{told} in {replan}");
     }
+    assert_eq!(fixture.text(MARKET), "[\"NotARealAssetType\",{}]\n");
+    assert_eq!(paths(&view.tasks[0].files), [MARKET, "app.jsonl"]);
+    assert_eq!(view.files, view.tasks[0].files);
+    assert!(view.undoable);
+    fixture.undo().unwrap();
     assert!(fixture.untouched());
-    assert_eq!(taken::all(project, "app.jsonl"), [5]);
-    assert!(view.files.is_empty());
-    assert!(!view.undoable);
 }
 
 // The stand-in ends its turn after the answer with no plan of its own, so
@@ -1197,29 +1340,6 @@ fn an_issue_a_worker_raises_holds_back_the_tasks_that_are_ready() {
 
 #[cfg(unix)]
 #[test]
-fn a_failed_task_whose_changes_stay_names_them_to_the_next_planner() {
-    let fixture = Fixture::losing(r#"["NotARealAssetType",{}]"#);
-    // An area there already, whose index the task changes; a new area's
-    // files go whatever is lost.
-    let market = fixture.folder.join("assets/areas/market");
-    fs::create_dir_all(&market).unwrap();
-    fs::write(market.join("market.jsonl"), "[]\n").unwrap();
-    let view = fixture.run(&["market"]);
-    assert_eq!(view.state, State::Failed);
-    let error = view.tasks[0].error.as_deref().unwrap();
-    assert!(error.contains("; its changes stay, as "), "{error}");
-    let replan = fixture.noted(WOKEN);
-    let replan = replan.lines().last().unwrap();
-    for told in [
-        "- market: the check still fails",
-        "Its changes stay, as they could not be put back: assets/areas/market/market.jsonl.",
-    ] {
-        assert!(replan.contains(told), "{told} in {replan}");
-    }
-}
-
-#[cfg(unix)]
-#[test]
 fn without_a_token_limit_no_spend_ends_a_prompt() {
     let fixture = Fixture {
         token_limit: None,
@@ -1232,35 +1352,21 @@ fn without_a_token_limit_no_spend_ends_a_prompt() {
 
 #[cfg(unix)]
 #[test]
-fn a_task_that_reaches_the_token_limit_is_put_back_and_the_prompt_fails_unplanned() {
-    let fixture = Fixture::spending(r#"["PointLight",{"$id":"AREA.lamp"}]"#, 200_000);
+fn a_task_that_reaches_the_token_limit_leaves_its_changes_and_ends_the_prompt() {
+    let fixture = Fixture {
+        cook: Arc::new(|_, _| Err(CookFailed::Broken("no such mesh".into()))),
+        ..Fixture::spending(r#"["PointLight",{"$id":"AREA.lamp"}]"#, 200_000)
+    };
     let view = fixture.run(&["market", "lamps"]);
     assert_eq!(view.state, State::Failed);
     assert_eq!(view.error.as_deref(), Some(BUDGET));
+    // The project was looked at as it was left.
+    assert_eq!(view.elsewhere, ["The cook failed: no such mesh"]);
     assert_eq!(states(&view), [State::Failed, State::Skipped]);
     assert_eq!(fixture.noted(PLANNERS).lines().count(), 1);
-    assert!(fixture.untouched());
-    assert!(!view.undoable);
-}
-
-#[cfg(unix)]
-#[test]
-fn a_task_whose_project_cannot_be_noted_ends_and_is_planned_again() {
-    use std::os::unix::fs::PermissionsExt;
-    let fixture = Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
-    fixture.project.write("assets/locked.jsonl", "");
-    let locked = fixture.folder.join("assets/locked.jsonl");
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
-    let view = fixture.run(&["market"]);
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o644)).unwrap();
-    assert_eq!(view.state, State::Failed);
-    assert_eq!(states(&view), [State::Failed]);
-    let error = view.tasks[0].error.as_deref().unwrap();
-    assert!(
-        error.starts_with("the project could not be noted"),
-        "{error}"
-    );
-    assert_eq!(fixture.noted(PLANNERS).lines().count(), 2);
+    assert!(fixture.text(MARKET).contains("market.lamp"));
+    assert!(view.undoable);
+    fixture.undo().unwrap();
     assert!(fixture.untouched());
 }
 
@@ -1284,53 +1390,76 @@ fn tasks_with_nothing_between_them_run_at_once_and_one_that_waits_starts_after()
             .count(),
         3
     );
-    Journal::at(fixture.store.join("journal"))
-        .undo("1", &fixture.folder)
-        .unwrap();
+    fixture.undo().unwrap();
     assert!(fixture.untouched());
 }
 
 #[cfg(unix)]
 #[test]
-fn a_failed_task_takes_only_its_own_areas_out_of_the_applications_file() {
-    let fixture = Fixture::failing_market(r#"["PointLight",{"$id":"AREA.lamp"}]"#, Pair::Outlast);
-    let view = fixture.run(&["market", "app"]);
-    // The market's cook kept failing, so it was put back, while the other
-    // task edited the application's file beside it and held it until
-    // then.
+fn a_task_beside_one_that_fails_is_done_and_both_leave_their_changes() {
+    let line = r#"["PointLight",{"$id":"AREA.lamp"}]"#;
+    let fixture = Fixture::failing_market(line, Pair::Meet);
+    let view = fixture.run(&["market", "lamps"]);
+    // The market's cook kept failing, which the lamps' task is not kept
+    // from its end by.
     assert_eq!(
         states(&view),
         [State::Failed, State::Done],
         "{:?}",
         view.tasks
     );
-    let app = fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap();
-    assert!(!app.contains("assets/areas/market/"), "{app}");
-    assert!(
-        app.contains("app.lamp"),
-        "the other task's edit stays: {app}"
-    );
-    assert!(!fixture.folder.join("assets/areas/market").exists());
-    // Its record keeps each cook that failed: the first and its retries.
+    assert!(view.tasks[1].elsewhere_count > 0, "{:?}", view.tasks[1]);
+    // Its record keeps each cook that failed, the other task's too.
     let kept = &view.tasks[0].failed_checks;
-    assert_eq!(kept.len(), 3, "{kept:?}");
+    assert!(kept.len() >= 3, "{kept:?}");
     assert!(kept[0].starts_with("The cook failed: "), "{kept:?}");
-    // What the market's task changed as it ended was noted beside the
-    // one still running, for a server that stops before that one ends.
-    let beside = fixture.noted(BESIDE);
-    for path in ["app.jsonl", "assets/areas/market/market.jsonl"] {
-        assert!(beside.contains(&format!("{path:?}")), "{beside}");
+    let app = fixture.text("app.jsonl");
+    for area in ["market", "lamps"] {
+        let index = format!("assets/areas/{area}/{area}.jsonl");
+        assert!(app.contains(&index), "{app}");
+        assert!(fixture.text(&index).contains(area));
     }
-    // Taking its lines out is the prompt's too, which still undoes.
-    Journal::at(fixture.store.join("journal"))
-        .undo("1", &fixture.folder)
-        .unwrap();
+    let woken = fixture.noted(WOKEN);
+    let replan = woken.lines().last().unwrap();
+    assert!(replan.contains("unknown id market.lamp"), "{replan}");
+    fixture.undo().unwrap();
+    assert!(fixture.untouched());
+}
+
+// The second plan's task takes the failed one's area, and its cook runs.
+#[cfg(unix)]
+#[test]
+fn a_later_task_mends_what_a_failed_one_left_and_the_cook_runs() {
+    let cooks = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let counted = Arc::clone(&cooks);
+    let fixture = Fixture {
+        again: &["market"],
+        cook: Arc::new(move |_, _| {
+            if counted.fetch_add(1, Ordering::Relaxed) < 3 {
+                Err(CookFailed::Broken("unknown id market.lamp".into()))
+            } else {
+                Ok(())
+            }
+        }),
+        ..Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#)
+    };
+    let view = fixture.run(&["market"]);
+    assert_eq!(
+        states(&view),
+        [State::Failed, State::Done],
+        "{:?}",
+        view.tasks
+    );
+    assert_eq!(view.state, State::Done, "{:?}", view.error);
+    assert_eq!(cooks.load(Ordering::Relaxed), 4);
+    assert_eq!(view.tasks[1].elsewhere_count, 0);
+    fixture.undo().unwrap();
     assert!(fixture.untouched());
 }
 
 #[cfg(unix)]
 #[test]
-fn a_failed_tasks_area_leaves_an_applications_file_changed_while_it_ran() {
+fn an_applications_file_changed_while_a_failed_task_ran_stays_and_is_not_undone() {
     let fixture = Fixture::new(r#"["NotARealAssetType",{}]"#);
     // The worker adds a line to the application's file as it starts, as
     // the user saving it would.
@@ -1344,124 +1473,15 @@ fn a_failed_tasks_area_leaves_an_applications_file_changed_while_it_ran() {
     fs::write(&program, script).unwrap();
     let view = fixture.run(&["market"]);
     assert_eq!(states(&view), [State::Failed]);
-    let error = view.tasks[0].error.as_deref().unwrap();
-    assert!(error.ends_with("; its changes were put back"), "{error}");
-    assert_eq!(
-        fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap(),
-        format!("{APP}{mine}\n")
-    );
-    assert!(!fixture.folder.join("assets/areas/market").exists());
+    let refused = Err(UndoError::Changed(vec!["app.jsonl".to_string()]));
+    assert_eq!(fixture.undo(), refused);
+    assert!(fixture.text("app.jsonl").ends_with(&format!("{mine}\n")));
+    assert!(fixture.text(MARKET).contains("NotARealAssetType"));
 }
 
 #[cfg(unix)]
 #[test]
-fn an_area_being_taken_away_cannot_be_claimed() {
-    let fixture = Fixture {
-        // While the market's area waits to go, the other task claims it.
-        claim: Some((
-            |store, folder| {
-                fs::read_to_string(store.join(ORDER)).is_ok_and(|o| o.contains("end market"))
-                    && fs::metadata(folder.join("assets/areas/market/market.jsonl"))
-                        .is_ok_and(|m| m.len() == 0)
-            },
-            PLANNER + 2,
-            Ask {
-                areas: vec!["market".to_string()],
-                ..Ask::default()
-            },
-        )),
-        ..Fixture::failing_market(r#"["PointLight",{"$id":"AREA.lamp"}]"#, Pair::Claimed)
-    };
-    let view = fixture.run(&["market", "app"]);
-    assert_eq!(
-        states(&view),
-        [State::Failed, State::Done],
-        "{:?}",
-        view.tasks
-    );
-    let claimed = fixture.noted(CLAIMED);
-    assert!(claimed.contains("being taken away"), "{claimed}");
-    assert!(!fixture.folder.join("assets/areas/market").exists());
-    Journal::at(fixture.store.join("journal"))
-        .undo("1", &fixture.folder)
-        .unwrap();
-    assert!(fixture.untouched());
-}
-
-#[cfg(unix)]
-#[test]
-fn a_task_that_claims_the_applications_file_after_a_failed_area_went_undoes_without_it() {
-    let fixture = Fixture {
-        // Once the market's area is gone, the stalls' task, which began
-        // while it was there, claims the application's file and edits it.
-        claim: Some((
-            |store, folder| {
-                fs::read_to_string(store.join(ORDER)).is_ok_and(|o| o.contains("end market"))
-                    && !folder.join("assets/areas/market").exists()
-            },
-            PLANNER + 2,
-            Ask {
-                files: vec!["app.jsonl".to_string()],
-                ..Ask::default()
-            },
-        )),
-        ..Fixture::failing_market(r#"["PointLight",{"$id":"AREA.lamp"}]"#, Pair::Claimed)
-    };
-    // The stalls are there already, so that task leaves the
-    // application's file alone until it claims it.
-    let joined = format!("{APP}[\"Include\",{{\"path\":\"assets/areas/stalls/stalls.jsonl\"}}]\n");
-    fixture.project.write("app.jsonl", &joined);
-    fixture
-        .project
-        .write("assets/areas/stalls/stalls.jsonl", "");
-    let view = fixture.run(&["market", "stalls"]);
-    assert_eq!(
-        states(&view),
-        [State::Failed, State::Done],
-        "{:?}",
-        view.tasks
-    );
-    let claimed = fixture.noted(CLAIMED);
-    assert!(claimed.starts_with("Ok(Ok("), "{claimed}");
-    let app = fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap();
-    assert!(
-        app.contains("app.lamp") && !app.contains("assets/areas/market/"),
-        "{app}"
-    );
-    // The undo puts the file back as the prompt found it, without the
-    // market's line that the stalls' task began with.
-    Journal::at(fixture.store.join("journal"))
-        .undo("1", &fixture.folder)
-        .unwrap();
-    let app = fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap();
-    assert_eq!(app, joined);
-    assert!(!fixture.folder.join("assets/areas/market").exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn a_prompt_whose_first_new_area_failed_undoes_with_the_other_kept() {
-    let fixture = Fixture::failing_market(r#"["PointLight",{"$id":"AREA.lamp"}]"#, Pair::Apart);
-    let view = fixture.run(&["market", "lamps"]);
-    assert_eq!(
-        states(&view),
-        [State::Failed, State::Done],
-        "{:?}",
-        view.tasks
-    );
-    let app = fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap();
-    assert!(!app.contains("assets/areas/market/"), "{app}");
-    assert!(app.contains("assets/areas/lamps/"), "{app}");
-    // The undo takes the lamps away too, and joins no area that is gone.
-    Journal::at(fixture.store.join("journal"))
-        .undo("1", &fixture.folder)
-        .unwrap();
-    assert!(fixture.untouched());
-}
-
-#[cfg(unix)]
-#[test]
-fn a_claim_partway_through_a_task_is_kept_with_its_open_record() {
+fn an_area_claimed_partway_through_a_task_is_undone_with_it() {
     let fixture = Fixture {
         // The market's task asks for a second area once it has started,
         // and is stopped once that was answered.
@@ -1476,61 +1496,15 @@ fn a_claim_partway_through_a_task_is_kept_with_its_open_record() {
             },
         )),
         stop_when: Some(|store| store.join(CLAIMED).exists()),
-        ..Fixture::with(
-            r#"["PointLight",{"$id":"AREA.lamp"}]"#,
-            1_000,
-            false,
-            Pair::Hold,
-        )
+        ..Fixture::with(r#"["PointLight",{"$id":"AREA.lamp"}]"#, 1_000, Pair::Hold)
     };
     let view = fixture.run(&["market"]);
     assert_eq!(view.state, State::Stopped);
     let claimed = fixture.noted(CLAIMED);
     assert!(claimed.starts_with("Ok(Ok("), "{claimed}");
-    // Before the grant made the area, the record said it would be made.
-    let opening: Open = serde_json::from_str(&fixture.noted(OPENING)).unwrap();
-    assert_eq!(opening.made, ["market", "yard"]);
-    assert!(!opening.wrote.iter().any(|path| path.contains("yard")));
-    // After it, what the grant wrote for it as well.
-    let opened: Open = serde_json::from_str(&fixture.noted(OPENED)).unwrap();
-    assert_eq!(opened.made, ["market", "yard"]);
-    let yard = "assets/areas/yard/yard.jsonl".to_string();
-    assert!(opened.wrote.contains(&yard), "{:?}", opened.wrote);
-    Journal::at(fixture.store.join("journal"))
-        .undo("1", &fixture.folder)
-        .unwrap();
+    assert!(fixture.folder.join("assets/areas/yard/yard.jsonl").exists());
+    fixture.undo().unwrap();
     assert!(fixture.untouched());
-}
-
-#[cfg(unix)]
-#[test]
-fn a_claim_that_is_refused_leaves_the_open_record_as_it_was() {
-    let fixture = Fixture {
-        // The market's task asks for its own area as a new one, which is
-        // there already.
-        claim: Some((
-            |store, _| {
-                fs::read_to_string(store.join(ORDER)).is_ok_and(|o| o.contains("start market"))
-            },
-            PLANNER + 1,
-            Ask {
-                new_areas: vec!["market".to_string()],
-                ..Ask::default()
-            },
-        )),
-        stop_when: Some(|store| store.join(CLAIMED).exists()),
-        ..Fixture::with(
-            r#"["PointLight",{"$id":"AREA.lamp"}]"#,
-            1_000,
-            false,
-            Pair::Hold,
-        )
-    };
-    fixture.run(&["market"]);
-    let claimed = fixture.noted(CLAIMED);
-    assert!(claimed.starts_with("Ok(Err("), "{claimed}");
-    let opened: Open = serde_json::from_str(&fixture.noted(OPENED)).unwrap();
-    assert_eq!(opened.made, ["market"]);
 }
 
 #[cfg(unix)]
@@ -1543,12 +1517,7 @@ fn a_stop_with_two_tasks_running_ends_both_and_leaves_no_agent() {
             order.contains("start market") && order.contains("start lamps")
         }),
         workers: 2,
-        ..Fixture::with(
-            r#"["PointLight",{"$id":"AREA.lamp"}]"#,
-            1_000,
-            false,
-            Pair::Hold,
-        )
+        ..Fixture::with(r#"["PointLight",{"$id":"AREA.lamp"}]"#, 1_000, Pair::Hold)
     };
     let view = fixture.run(&["market", "lamps"]);
     assert_eq!(view.state, State::Stopped);
@@ -1557,9 +1526,7 @@ fn a_stop_with_two_tasks_running_ends_both_and_leaves_no_agent() {
     assert!(!fixture.noted(ORDER).contains("end "));
     assert_eq!(fixture.passes.lock().unwrap().len(), 0);
     // What both wrote is the prompt's, and undoes as one.
-    Journal::at(fixture.store.join("journal"))
-        .undo("1", &fixture.folder)
-        .unwrap();
+    fixture.undo().unwrap();
     assert!(fixture.untouched());
 }
 
@@ -1624,6 +1591,7 @@ fn a_task_that_leaves_its_new_area_empty_is_not_done() {
         error.contains("still empty: assets/areas/market/market.jsonl"),
         "{error}"
     );
+    fixture.undo().unwrap();
     assert!(fixture.untouched());
 }
 
@@ -1699,9 +1667,28 @@ fn a_small_fix_runs_one_worker_on_what_is_there_with_no_planner() {
     assert!(fixture.noted(PLANNERS).is_empty());
 }
 
+// An error the project had before the prompt, left in the file the fix wrote, is
+// sent back until its retries are gone, and each plan after it once more.
 #[cfg(unix)]
 #[test]
-fn a_fix_that_asks_for_a_new_area_is_put_back_and_handed_to_the_planner() {
+fn an_old_problem_in_the_file_a_task_wrote_fails_it_and_never_loops() {
+    let line = r#"["NotARealAssetType",{}]"#;
+    let fixture = Fixture {
+        again: &["market"],
+        ..fixing(line)
+    };
+    fixture.project.write(MARKET, format!("{line}\n"));
+    let view = fixture.run(&["market"]);
+    assert_eq!(view.state, State::Failed);
+    assert_eq!(states(&view), [State::Failed; 3], "{:?}", view.tasks);
+    for task in &view.tasks {
+        assert_eq!(task.failed_checks.len(), 3, "{task:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fix_that_asks_for_a_new_area_is_handed_to_the_planner_with_its_changes() {
     let fixture = Fixture {
         // The fix's worker asks for a new area once it has written.
         claim: Some((
@@ -1741,15 +1728,13 @@ fn a_fix_that_asks_for_a_new_area_is_put_back_and_handed_to_the_planner() {
     assert!(lamps.fix.is_none() && lamps.plan == 2, "{lamps:?}");
     let error = fix.error.as_deref().unwrap();
     assert!(error.contains("asked for the new area yard"), "{error}");
-    // What it wrote was put back before the planner began, which was told.
-    assert_eq!(
-        fs::read_to_string(fixture.folder.join("assets/areas/market/market.jsonl")).unwrap(),
-        "[]\n"
-    );
+    // What it wrote stays, and the planner was told.
+    assert!(fixture.text(MARKET).contains("market.lamp"));
     assert!(!fixture.folder.join("assets/areas/yard").exists());
     assert_eq!(fixture.noted(PLANNERS).lines().count(), 1);
     let told = fixture.noted(WOKEN);
     assert!(told.contains("Brighter lamp"), "{told}");
+    assert!(told.contains(&format!("Changed: {MARKET}.")), "{told}");
     assert!(view.planner.is_some());
 }
 
@@ -1777,14 +1762,12 @@ fn a_fix_handed_back_by_its_worker_leaves_the_planner_its_first_plan() {
     assert_eq!(states(&view), [State::Failed]);
     let fix = &view.tasks[0];
     assert_eq!(fix.fix, Some(Fix::Handed));
-    // It had written the market's file, which was put back.
+    // It had written the market's file, which stays so.
     assert!(fixture.noted(HAND_BACK).contains("market.lamp"));
     let error = fix.error.as_deref().unwrap();
     assert!(error.contains("it needs a new part"), "{error}");
-    assert_eq!(
-        fs::read_to_string(fixture.folder.join("assets/areas/market/market.jsonl")).unwrap(),
-        "[]\n"
-    );
+    assert!(fixture.text(MARKET).contains("market.lamp"));
+    assert!(view.undoable);
     assert_eq!(fixture.noted(PLANNERS).lines().count(), 1);
 }
 
@@ -1804,9 +1787,6 @@ fn a_fix_that_fails_on_its_own_leaves_the_planner_to_plan_again() {
     assert_eq!(view.state, State::Failed);
     assert_eq!(states(&view), [State::Failed]);
     assert_eq!(view.tasks[0].fix, Some(Fix::Sent));
-    assert_eq!(
-        fs::read_to_string(fixture.folder.join("assets/areas/market/market.jsonl")).unwrap(),
-        "[]\n"
-    );
+    assert!(fixture.text(MARKET).contains("NotARealAssetType"));
     assert_eq!(fixture.noted(PLANNERS).lines().count(), 1);
 }

@@ -48,8 +48,8 @@ const DIGEST_BYTES: usize = 8;
 const CAPTURED_EDGE: u32 = 640;
 
 // How many pictures taken of one application are kept, the last of them its
-// card's: the rest are for when what an agent changed is put back, and the
-// card with it.
+// card's: the rest are for when what a prompt changed is undone, and the card
+// with it.
 const CAPTURES: usize = 12;
 
 /// Every application in the folder `params` names, in path order: its name,
@@ -214,7 +214,7 @@ pub(super) fn delete(
     };
     let failed = |e: String| format!("{file} could not be moved to the trash: {e}");
     let changed = if let Some(seen) = params["seen"].as_str() {
-        agents.between_settled_runs(&root, || {
+        agents.between_runs(&root, || {
             let deleting = found()?;
             let saves = deleting.saves();
             if saves_differ(params, saves.as_deref()) {
@@ -629,7 +629,7 @@ fn keep(root: &Path, file: &str, png: &[u8]) -> io::Result<()> {
 
 /// Remove the pictures taken since `since`, in milliseconds since the Unix
 /// epoch, of the application in `file` of the project at `root`: all of them,
-/// given 0, once it is gone, or those that show what was put back since. Its
+/// given 0, once it is gone, or those that show what was undone since. Its
 /// card then shows the one taken before.
 pub(in crate::api) fn forget_pictures(root: &Path, file: &str, since: u64) {
     for (taken, shot) in all_kept(root, file) {

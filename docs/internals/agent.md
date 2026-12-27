@@ -39,8 +39,8 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `stage`    | The small world a task is looked at on, and copies of what its areas reference elsewhere.      |
 | `look`     | A worker's pictures of its own work, its plays, and the session both run in.                   |
 | `sessions` | The host's sessions, called as the page calls them.                                            |
-| `journal`  | Undo, by the files' contents.                                                                  |
-| `left`     | Each file a running prompt wrote as it last left it, to see a change something else made.      |
+| `writes`   | Every write to the project a prompt makes: compared, noted for its undo, then made.            |
+| `journal`  | Undo, by the files' contents: the record of each prompt's writes, and what was there before.   |
 | `past`     | What an application's earlier requests tell a new prompt's agents.                             |
 | `history`  | Each project's past prompts, and each application's decisions and look kept from them.         |
 | `generated` | The files agents made, and the application each was made for.                                 |
@@ -61,8 +61,8 @@ application directly in the project's folder, spelled as the folder spells it,
 or the prompt is refused. The
 prompt's `RunView` carries it as `app`, so the page can tell each
 application's prompts apart. The server uses that application wherever a
-prompt needs one: new areas join it, a failed task's areas leave it, and a
-task of loose files is looked at in it. Every agent's system text names its
+prompt needs one: new areas join it, and a task of loose files is looked at in
+it. Every agent's system text names its
 file. A prompt with no `app` uses the project's only application; in a project
 with several it still runs, but a plan with a new area is refused, as nothing
 says which application the area joins.
@@ -90,13 +90,11 @@ it. The title gets a number only when another application, there or archived,
 has the same one. The file is created only where there is none, so one that
 someone else makes at the same moment is left alone and the next name is tried.
 
-No task's record holds that file: when the prompt ends with none of its changes
-kept, the server takes the file away, and `agent/undo` takes it away once the
-prompt's changes are put back. Either does so only while the file reads as it
-was started (`NewApp::take_away`), so a file changed since, or another
-application that took its place, stays. A prompt that kept some changes and then
-failed or was stopped keeps its application, as any
-prompt keeps what its finished tasks did, until it is undone. An optional
+The file is in the prompt's undo record like any other it writes, so
+`agent/undo` takes it away. When the prompt ends having written nothing else,
+as one stopped before its first task, the server takes the file away itself,
+only while it reads as it was started (`NewApp::take_away`), so a file changed
+since stays. An optional
 `starter`, one line of at most 60 characters and only with `new`, is what the
 person picked to start from on the page; the agents are told it as the kind of
 application asked for.
@@ -231,7 +229,7 @@ A fix the fixer finds bigger than that goes to the planner. The fixer calls
 `hand_back` with why, or claims a new area, which is refused and counts as the
 same. Either way the server stops the fixer and fails its task as handed
 (`Run::hand_back`), and from there it is a failed task like any other: what it
-changed is put back, all or none, and the planner starts with what failed and
+changed stays, and the planner starts with what failed, what it changed and
 why (see [When a task fails](#when-a-task-fails)). Its plan is then the
 planner's first, not a replan: one with only an `answer` ends the prompt done,
 and the replans it may make are all still to come. A fix that fails on its own,
@@ -315,7 +313,7 @@ told, and ten problems of a task.
 From one prompt to the next an application keeps its decisions and its look
 (`History::decisions` and `direction`): those of the prompts about it, or that
 name no application, whose changes stand. One that failed or was stopped counts
-once a task of it was done, and one undone never does. Another application's
+once it has changed a file or finished a task, and one undone never does. Another application's
 never count, nor those from before the application was started in its file, so
 a new one starts with none. The look is the latest direction (`RunView`'s
 `direction`), and a prompt keeps one only when its own plan gave it, so undoing
@@ -363,8 +361,9 @@ It is extra, so it never costs the prompt what its tasks did:
 
 - None is added when no task changed a file, or when too few tokens are left
   to start an agent.
-- One that fails is put back as any failed task is, and the prompt is done
-  without it: no planner plans again, and its summary leaves it out.
+- One that fails leaves its changes, as any failed task does, and the prompt is
+  done without it: no planner plans again, and its summary leaves it out. What
+  it broke shows on the prompt, by [the last look](#the-last-look).
 - When the token limit is reached while only it runs, it alone ends.
 
 ## Areas and claims
@@ -375,8 +374,7 @@ The folder may be a whole repository, and the agents are to have none of the
 rest of it, so all they can read or list is a **scope** (`api/agent/scope.rs`):
 the files under the assets folder, and the applications' files. A `.jsonl` file
 at the top with no `AppConfig` line is not one of those, nor is anything hidden
-or what a link leads out to. The journal, the check and the outline look at the
-same files.
+or what a link leads out to. The check and the outline look at the same files.
 
 An area is a folder of authored content, `assets/areas/<slug>/`,
 joined to the application (the one the prompt is about, else the project's
@@ -398,9 +396,8 @@ holds that file, and a task with new areas waits to start until it is free.
 
 The first grant in a project with no application starts one (`area::start`): an
 `AppConfig` named after the project's folder, in a file named after it as a new
-application's is, as `cn add` does. The file counts as that task's, so the prompt's
-Undo takes it away; when the task fails, its areas go but the application stays
-for the next plan.
+application's is, as `cn add` does. The file counts as that task's, and the
+prompt's Undo takes it away.
 
 A worker calls `claim` only to hold more. That is granted at once, unless a
 task of the same prompt that has not run yet writes that part: then it is
@@ -409,15 +406,37 @@ refused, naming that task, and the worker leaves it and says what it needs in
 
 ## Writes
 
-`write` and `edit` ask the runner before they write. A write is allowed only when `scope` allows the file (a `.jsonl`
-file, an `.hlsl` shader, or a story `.md` an application names, in the assets
-folder and never a hidden entry, or an application's own file) and the task's claim covers it. A refusal says why
-and names `claim`, and shows as a step. The coordinator and the planner have
+`write` and `edit` ask the runner, which makes each write itself, between the
+other things it hears of (`claims.rs`), so a prompt's writes are made one at a
+time and none lands once its task is over. A write is allowed only when `scope`
+allows the file (a `.jsonl` file, an `.hlsl` shader, or a story `.md` an
+application names, in the assets folder and never a hidden entry, or an
+application's own file) and the task's claim covers it. A refusal says why and
+names `claim`, and shows as a step. The coordinator and the planner have
 neither tool.
 
-A task's files are the writes the server let through, plus the files it made
-for its new areas. A write the agent only tried is not the task's, so a user's
-save of a refused file is neither blamed nor undone.
+`writes.rs` then makes it, and the writes the server makes for a prompt too: an
+application it starts, a new area's index and the `Include` that joins it. In
+order:
+
+1. It reads the file, and compares it with what this agent last read or wrote
+   there. `write` and `edit` are both refused when the agent never read the file,
+   or when the file has changed since, and the agent is told to read it. `write`
+   may make a file that is not there, and an empty one the agent never read, such
+   as a new area's index, has nothing to lose.
+2. It notes the write for the prompt's [Undo](#undo-and-history), on the disk.
+   When that fails, the write is refused.
+3. It writes a hidden file beside the one to change (`.NAME.cn-partial`),
+   compares the file once more, and moves the new one into its place, with the
+   permissions the old one had. A server killed at any point leaves the file
+   whole, as it was or as it was to be.
+
+A task's files are the ones it wrote this way. A write the agent only tried is
+not the task's.
+
+A person may edit any file while a prompt runs, and the edit stays. In the
+moment between the last comparison and the move, an edit is not seen and is
+written over.
 
 ## Look
 
@@ -461,8 +480,8 @@ it is the polish task's.
 A look that opens the whole application itself keeps its opening view as the
 picture on the application's card (`apps::keep_look`), whatever views it names,
 so an application has one before anybody plays it.
-Putting a task back or undoing the prompt forgets the pictures taken since it
-began, so the card goes back to the one before.
+Undoing the prompt forgets the pictures taken since it began, so the card goes
+back to the one before.
 Each look opens the stage afresh, so a file that no longer loads says why. A
 session the user has open on the same world is used in place and gets its
 camera back. While any other session is open the look waits up to a minute, then
@@ -507,19 +526,26 @@ graphics API the user chose, but leaves a choice still on trial as it is.
 
 When a worker calls `done`, the server checks each application with its
 includes on a thread of its own, one task at a time so cooks never overlap,
-while the other workers carry on. It sorts the problems:
+while the other workers carry on. It sorts the problems (`check::route`):
 
-- A problem is the task's when it is new since the task began and in a file
-  the task wrote (an unlocated new one when the task wrote anything). These go
-  back to the worker as its next message, at most twice; then the task fails.
-- New problems in files the task did not write go back to it once, in case its
-  change caused them; after that they are noted as `elsewhere`.
-- Problems in what another running task holds are that task's (`theirs`), and
-  are neither sent nor counted against this one, unless they were there before
-  this task began: an old problem never makes a task wait. A new problem with no file is
-  the task's only when it wrote and no other task runs; otherwise it is noted
-  as `elsewhere`, so two tasks never wait on each other for it.
-- Older problems are noted as `elsewhere` on the result and never sent.
+- A problem in a file the task holds and wrote is the task's, even one that was
+  there before the prompt.
+- Any other problem there before the prompt's first task began is noted as
+  `elsewhere` on the result and never sent. The rest are the prompt's own,
+  whichever task caused them.
+- A problem in what another running task holds is that task's (`theirs`), and
+  is neither sent nor counted against this one.
+- One an earlier task left in a file this one holds is the task's, as is a new
+  one in a file the server wrote for it. These, and those of the files it
+  wrote, go back to the worker as its next message, at most twice; then the
+  task fails. One no file is named for is the task's only when it is new, the
+  task wrote and no other task runs; otherwise it is noted as `elsewhere`, so
+  two tasks never wait on each other for it.
+- A problem in what a task still to come holds, or, while a failed task waits to
+  be planned again, in what that one changed, is left for later: it is noted as
+  `elsewhere` and not sent.
+- Any other goes back to the task once, in case its change caused it or it can
+  mend it; after that it is noted as `elsewhere`.
 - Files no application includes (`used.rs`), such as the areas of one that was
   deleted, may lack what they need and are never cooked. Their problems are
   left out and their areas named as `unused`, unless a task of the prompt wrote
@@ -544,59 +570,59 @@ can cook, so each ends as clean without a cook.
 
 After a clean check, and only while nothing is left `elsewhere`, the server
 cooks each application with a child `cn cook`, using the cook's payload cache.
-A cook error carries no file of its own, though a shader's names the shader's
+So a problem an earlier task left keeps the cook from running only until a later
+one mends it. A cook error carries no file of its own, though a shader's names the shader's
 file and line, so it goes back whole to the worker that just wrote, within the
 same retries, unless it names an id of an area another running task holds
-(`<area>.`), when it goes to that task. A cook ends with Stop or after 15
+(`<area>.`), when it goes to that task, or of an area a task still to come or a
+failed one is to mend, when it is noted as `elsewhere`. A cook ends with Stop or after 15
 minutes, which fails the task. Cooking after each task is what lets a cook error
 reach the worker that caused it.
+
+### The last look
+
+What a prompt shows of the project once it is over, its `elsewhere` and
+`unused`, is what the check and the cook say of the project as the prompt left
+it, never what an earlier check found. When the last check passed its task, and
+the prompt has written nothing since, that check says it. Otherwise, as when the
+last task failed, its agent died or the tokens ran out, the server checks the
+project once more when no agent is left, and cooks it when the check is clean
+(`looks_last` in `runner/checks.rs`). Every problem is only shown: no task is
+sent it, and none is planned for it. The prompt shows as checking until then,
+for as long as one cook may take.
+
+Stop ends that cook or skips it, and the prompt ends as it would have, with
+nothing said of the project unless its last check still holds. A server that
+stops before the last look is over leaves the prompt cut short, which says
+nothing of the project either. A prompt whose tasks changed no file is not
+looked at.
 
 ## When a task fails
 
 A task fails when its check still fails after its retries, its cook fails, its
-agent exits, its worker cannot be started (the project cannot be noted, its
-claim is refused), it leaves an area it was to make with an empty index file
-(the check sends that back to the worker as a fix first), or the prompt reaches
-its token limit. Its changes are put back at
-once, that task's alone, so the next task starts from the last good state.
-After a failure no new task starts; the tasks still running finish first, and
-only then does a new planner start. The
-put-back is all or none: if any file it changed has changed again since, such
-as one the user saved meanwhile, nothing is put back, and every file the task
-changed stays and is named. The areas a failed task made joined the application's file,
-which other running tasks may have changed since, so that file is never put
-back whole: only the `Include` lines of the task's own areas come out of it.
-The prompt's record keeps that file as it is once they come out, with the
-failed task's before, so the prompt's Undo still puts the file back as it was
-before the prompt began, whichever task ended first. While another running
-task holds the application's file, its agent may be writing it, so those lines
-stay until no running task holds it; meanwhile each of the failed task's index
-files is left empty, so the application still cooks without them, and once the
-lines come out the index files and their folders go too. Meanwhile no task may
-claim those areas, and an index that was written meanwhile anyway stays, with
-its line.
-What could not be taken away is added to the failed task's error, and to what
-the next planner is told stayed. The prompt's record holds the lines and
-index files from the failure on, so a server that stops during the wait may
-leave them for the prompt's Undo to take away: it can when the task that held
-the file did not write it after the failure. A task whose run is over still counts
-as running, for the routing of problems, until its worker is gone and its
-changes are put back.
+agent exits, its worker cannot be started (its claim is refused), it leaves an
+area it was to make with an empty index file (the check sends that back to the
+worker as a fix first), or the prompt reaches its token limit. What it changed
+stays, finished or not, areas it made included: the server never puts a file
+back by itself, and only the prompt's Undo does. After a failure no new task
+starts; the tasks still running finish first, and only then does a new planner
+start. A task whose run is over still counts as running, for the routing of
+problems, until its worker is gone.
 
 After a failure for any reason but the budget, a new planner starts, with
 the brief the first had and a fresh outline. Its first message carries the
 request, the look, the user's latest answers to the prompt's agents, what each
 finished task did, changed, decided and left unsolved, every failed task with
-why and the files whose changes could not be put back, and each task not run
-with its brief and what it writes; each list of files names the first 20, then
-counts the rest. What the first planner read and reasoned is not carried
+why and the files it changed, the problems the prompt has left in the project
+(`check::left_by`), and each task not run with its brief and what it writes;
+each list of files names the first 20, then counts the rest. What the first planner read and reasoned is not carried
 over. It calls `plan` again: the new tasks replace the ones not run, or an
 `answer` with no tasks ends the prompt failed. A prompt replans at most twice,
 then fails.
 
-Reaching the token limit is not planned around: the running task's changes are
-put back, the tasks not run are skipped, and the prompt fails at once. What
-the tasks before it did stays, for the prompt's Undo.
+Reaching the token limit is not planned around: the tasks not run are skipped,
+and the prompt fails at once. What every task changed stays, for the prompt's
+Undo.
 
 ## Token limit and stopping
 
@@ -622,50 +648,41 @@ fewer than 10,000 tokens are left; the prompt fails for its limit instead.
 
 Stop kills every live process of the prompt at once and ends a cook in
 progress. The running task is marked stopped and the tasks not run skipped.
-Finished tasks' changes stay, and the prompt's Undo takes them back.
+What the tasks changed stays, and the prompt's Undo takes it back.
 
 ## Undo and history
 
 Undo uses no git: a project need not be a repository. The journal
-(`journal.rs`) keeps content-addressed copies in the per-user folder. Before a
-task it hashes the authored files and stores the ones not already stored;
-after, it hashes again, and the difference is the task's record. A task's
-record is merged into its prompt's, keeping each file's earliest before (by
-when its task began, as tasks that ran at once end in any order) and latest
-after. A file back as it was leaves the record only once no task is running,
-as a task still running may add its own later before to it. Keeping a record
-prunes stored copies only past what the tasks still running began with. Undo of a prompt puts back the before contents, all or nothing,
-only where each file still matches its after contents; otherwise it refuses and
-names what changed since. Folders a prompt made are removed deepest first,
-also those of a file made and taken away again, such as a failed task's area
-whose folder another task's area kept. The
-journal keeps the last 20 prompts, and of those only the ones that ended
+(`journal.rs`) keeps, in the per-user folder, a record of what each prompt wrote
+(`records/RUN.json`) and the contents its undo needs (`blobs/`, each named by
+its hash). Just before a prompt first writes a file, what the file holds is
+kept, or that there was none. Before every write, the hash of what is about to
+be in the file is added to the record, with the task that writes it and any
+folder made for it. Both are on the disk before the file changes, so a server
+killed at any point leaves the file holding something the record knows, and
+nothing has to be repaired for the Undo to work.
+
+Undo of a prompt puts back what each file held before it, to the byte, all or
+nothing: only when each file holds something the prompt found or left there.
+Otherwise it refuses and names what changed since. Folders the prompt made are
+removed deepest first, unless something else is in them. Each file is compared
+once more just before it is put back or removed: one saved meanwhile stops the
+Undo there, which names it, with the files before it put back. An Undo that is
+itself cut off can be asked for again. When a file a prompt is about to write again
+holds neither what the prompt found nor what it left there, something else
+changed it in between. The record marks that file, as the write may leave
+nothing of the change to see, and Undo then refuses and names it as it does a
+file changed since. Contents the prompt itself had in the file earlier are taken
+for its own.
+
+The journal keeps the last 20 prompts, and of those only the ones that ended
 within `undo_keep_days` (default 30; 0 keeps all 20). Older records are let go
 when a prompt ends in the project and, for every project no prompt runs in,
 when the page asks for `storage/usage` (`kept.rs`); never as the server starts,
-and never in a project with a prompt still to be put back, or with a record
-in `undo/` or `open/` that does not read, or either folder one that cannot be
-listed, where nothing is pruned at all. A
-prompt that was cut short ages from when it began. Only the record and
+and never in a project with a record that does not read, or whose records
+cannot be listed, where nothing is pruned at all. A prompt that was cut short ages from when it began. Only the record and
 the copies it alone needed go: the prompt stays in the history, no longer
 undoable, so later prompts still read what it asked and decided.
-
-A file the prompt wrote may be changed by something else while the prompt
-runs, such as the user saving it, and a later write of the prompt's may go over
-that change, so the file as it is at the end shows nothing of it. A running
-prompt therefore keeps the hash of each file as it last left it (`left.rs`):
-after each agent write is done (Claude Code's tool result, or the server's own
-`write` and `edit` tools returning), after the server writes for a claim, and
-after each task. It compares a file with that hash just before an agent writes
-it again and whenever a task begins or ends. A file that differs is noted
-beside the journal's records, and Undo refuses and names it as it does a file
-changed since. A file is not compared between an agent being let write it and
-its write being done, so a change made in that moment is taken for the
-agent's. Where the prompt has not written a file yet, the first write compares
-it with what its task began with. A failed task is not put back over a file
-that was changed while it ran: its changes stay, as for a file changed since.
-The application's file is the exception for a task that only joined areas to
-it: the areas' lines come out of it and what else changed in it stays.
 
 History (`history.rs`) keeps one record per prompt, the `RunView` with its
 tasks and each task's brief (`briefs`), which the page is never sent, in the
@@ -675,124 +692,17 @@ found, cut to about 2000 bytes: the ones its worker ran and the server's, a
 failed cook and what was sent back to it included. They show what agents get
 wrong, also in a task that ended well. The record is saved after each task as
 well as at the end, and keeps the last 100 prompts; the page lists the last 20.
-While the prompt runs, the page shows it live instead of its record. A record
-saved mid-prompt that is read back once that prompt is gone, because the server
-stopped, reads as failed, with its running task failed, the tasks not run
-skipped, and what its finished tasks did undoable.
+While the prompt runs, the page shows it live instead of its record.
 
-A task the server stopped under is put back like one that failed. Before a
-task's grant writes anything, the journal keeps an open record of it
-(`open/RUN.N.json`, by the task's id): the snapshot it began from, the areas it
-is to make, and, once granted, its claim and what the grant wrote. A claim its
-worker makes later keeps the record again the same way: before the grant with
-the areas it is to make, and after it with what the task then holds, or as it
-was when the grant refuses. Only a name nothing is under is kept as an area to
-make. Each file its agent is let write is added to a list beside it
-(`open/RUN.N.let`). Both are dropped when the task ends. While workers run, the
-runner also stamps the time each second (`open/RUN.alive`), and the prompt's
-record is saved before its first task's grant, so there is always a prompt to
-find.
-
-The next call about the folder with no prompt live in it and no upload landing
-(`agent/status`, `prompt`, `undo` or `dismiss`) finds the records left
-(`settle` in `mod.rs`) and recovers in two steps (`recover.rs`). The plan reads
-the project once, with one snapshot, and decides for each open task, the last
-begun first, whether it is put back or stays, writing nothing. Then the plan is
-carried out.
-
-What is a task's is only what the grant wrote, what its agent was let write,
-the index files of its new areas and its `Include` lines in the application's
-file: a file its claim covers that the user saved while it ran is not, and
-stays. A task is put back only when all of this is known:
-
-- The project could be read. If not, nothing is written and the whole prompt is
-  put off for a minute (`open/RUN.later`); after three tries, or when the count
-  of them cannot be kept, its tasks stay as they are, so a project that stays
-  unreadable holds no later prompt up.
-- The stamp can be read, and is not more than five seconds ahead of now as one
-  noted before the clock was set back is, so what changed after the server
-  stopped can be told.
-- The application's file is found, and is the one the task began with or wrote.
-  A file renamed, left half written or joined by a second application since is
-  not.
-- Nothing the task changed has changed since: no file of its record has a
-  modified time, or a time the file itself last changed (a file moved or copied
-  in keeps the modified time of its contents), more than three seconds past the
-  last stamp.
-- Every area to take away was made for it: the grant said it wrote the area's
-  index, and the index was not there before the task. An area the record names
-  that is there now, was not before, and that the grant never said it made,
-  leaves that in doubt.
-- A task of the prompt that stays shares no file with it, whichever began
-  first.
-- No task of the prompt that ended while it ran changed a file it would be put
-  back onto. When a task ends, the files it changed are noted beside each task
-  still running (`open/RUN.N.beside`), before any of them is put back. The
-  application's file does not count for a task that only joined areas to it,
-  whose lines alone come out.
-
-In any doubt the whole task stays as it is, its error says why, and none of it
-goes to the prompt's undo record, since an undo that took part of it away could
-leave an `Include` of a file that is gone. Where an earlier, finished task
-changed one of its files too, the record still holds that file, and the Undo is
-refused, naming it. A task that is put back goes as a failed one does: its
-files go, and its lines come out of the application's file, whose other lines
-stay as they are. For either, nothing is written unless each file to put back
-and each area's index to take away still reads as the task left it, and the
-lines come out of the application's file first, so a write of it that fails
-leaves everything in place. A line is the area's by what it says, an `Include`
-of the area's index however it is spaced; when another line, not a comment,
-still names the index, nothing is taken away. Someone else may have written the
-application's file while a stopped task ran, which cannot be told from the
-task, so the prompt's record takes that file as it is with the lines out only
-where it held the file just as it was; otherwise its entry is left, or none is
-added, and an Undo that would take the other writing away is refused or leaves
-the file alone. An application started for the prompt stays while a task of it
-does.
-
-Before that file is made, the prompt's record is saved with its name and the
-journal keeps what is to be in it (`open/RUN.app`), until the prompt is over. A
-server that stops from there on, even with the file empty or half written, has
-the file taken away by the same recovery, unless a task's work stays. A half
-written one goes only when it did not change since the last stamp, and one that
-reads any other way is someone else's and stays.
-
-Each task is settled once. Putting one back rewrites files the tasks
-before it share, so those are noted again as they then are, and only those,
-before the next is put back. While a prompt waits, because it ran moments ago
-or was put off, `prompt` and `undo` are refused with a line to try again in a
-moment, or in about a minute.
-
-The limits of this are known and lean toward leaving files alone:
-
-- A stamp less than five seconds old is taken for a server that may still be
-  running, and the prompt is left for a later call.
-- The three seconds allow for a write that lands just after the last stamp. An
-  edit the user saves within them, to a file that is the task's, is taken for
-  the task's and put back.
-- A step that holds the runner for longer than that, such as a slow snapshot of
-  a large project, stamps late, so what an agent wrote meanwhile can read as
-  changed since, and then stays.
-- The stamp and the file times are wall-clock times. A clock set back between
-  them by a few seconds makes a later edit look like the task's, and by more
-  leaves the stamp unknown, so the task stays; one set forward makes the task's
-  files look edited, and they stay.
-- A file the user replaced during the task, at a path the agent was let write,
-  cannot be told from the agent's own.
-- A file of the task's that the user deleted after the stop has no time to
-  read, so it is brought back as it was before the task.
-- A server that stops while a grant is making an area, before the record says
-  it did, leaves the area in place, empty, with its `Include`.
-- A failed task's areas that waited to be taken away when the server stopped,
-  as another task held the application's file, stay, empty, until the prompt's
-  Undo.
-- The first application of a project that has none, started for a prompt that
-  did not ask for a new one, stays with only its `AppConfig` when the server
-  stops while the grant starts it or while the first task runs. That task is
-  put back, and the prompt's Undo is refused.
-- Recovery that is itself cut off between two tasks leaves the rest in place:
-  the files it had written read as changed since, so the tasks still open stay,
-  and an area made for one of them can stay, empty.
+The record is saved before the prompt's first write, so a server that stops
+leaves a prompt to find. A record of a prompt that never ended reads as failed,
+cut short, with its running tasks failed and the tasks not run skipped. The next
+call about the folder with no prompt live in it (`agent/status`, `prompt`,
+`undo` or `dismiss`, and a change to the project's applications) marks it so
+for good (`settle` in `mod.rs`): with the files each task changed, from the
+undo record, which are also added to
+[the files agents made](#the-files-agents-made). It takes away what was not yet
+moved into place, and leaves every file of the project as it is.
 
 Listing the kept runs (in `agent/status`) marks the undoable runs a page
 shows, which are the latest of all and the latest about each application, with
@@ -807,8 +717,8 @@ A record from before coordinators reads as a prompt with no tasks.
 the project's own folder among the tools' (spec 8.1), apart from the runs, of
 which only the last are kept. Each is listed with the application the prompt
 that made it was about, and the hashes of what agents left in it, which tell a
-file a person changed since. A file is listed when a task that made it ends and
-its work is kept. A task that changes a listed file adds a hash, and one that
+file a person changed since. A file is listed when a task that made it ends,
+however it ended. A task that changes a listed file adds a hash, and one that
 changes a person's file lists nothing. A file leaves the list when an upload
 replaces it, or when it is gone as a prompt starts or after an Undo. Once an
 application is deleted, or a new one starts in its file, what was made for it
@@ -848,8 +758,7 @@ is in the way nothing of that folder moves, and the page names it. Such a folder
 can come with a project from anyone, so only an asset file, a shader or a
 Markdown file goes back, only into the assets folder, or directly
 into the project's folder or the archive when it is a `.jsonl` file, and never into a hidden folder or through a link. An application that is a link, or is
-reached through one, can only be deleted alone. Both wait for what a prompt that
-was cut short left to be put back.
+reached through one, can only be deleted alone.
 
 ## What the page shows
 

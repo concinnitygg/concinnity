@@ -60,6 +60,14 @@ impl History {
         kept.map(|kept| kept.run.cut_short()).collect()
     }
 
+    /// The runs a server that stopped left unended, each as cut short.
+    pub(super) fn unended(&self) -> Vec<RunView> {
+        let kept = self.kept().into_iter().map(|kept| kept.run);
+        kept.filter(|run| !run.state.is_over())
+            .map(RunView::cut_short)
+            .collect()
+    }
+
     fn kept(&self) -> Vec<Kept> {
         read_json(&self.dir.join(RUNS)).unwrap_or_default()
     }
@@ -113,8 +121,8 @@ impl History {
         self.standing(app).filter_map(|run| run.direction).last()
     }
 
-    // The runs whose changes stand, those that failed or were stopped once a
-    // task was done among them, and are about the application in the file `app`.
+    // The runs whose changes stand, those that failed or were stopped once they
+    // had changed a file among them, and are about the application in the file `app`.
     fn standing(&self, app: Option<&str>) -> impl Iterator<Item = RunView> {
         self.past(app).own.into_iter().filter(stands)
     }
@@ -154,7 +162,9 @@ impl History {
 fn stands(run: &RunView) -> bool {
     match run.state {
         State::Done => true,
-        State::Failed | State::Stopped => run.tasks.iter().any(|task| task.state == State::Done),
+        State::Failed | State::Stopped => {
+            !run.files.is_empty() || run.tasks.iter().any(|task| task.state == State::Done)
+        }
         _ => false,
     }
 }
@@ -184,8 +194,8 @@ mod tests {
         });
         run.fold(super::super::provider::Activity::TurnEnded { error: None });
         run.checked(Ok(()));
-        run.finish(Vec::new(), &[]);
-        prompt.task_over(&task, Vec::new());
+        run.finish(Vec::new());
+        prompt.task_over(&task);
         prompt.finished();
         prompt.close(2, false);
         prompt.view()

@@ -156,7 +156,7 @@ Planner only. Plan the request in one call: the tasks workers carry out, each wr
 
 ### `hand_back`
 
-Small fix only. Hand the fix to the planner, when it needs more than a small change to what is there: a new part, a change to several parts, or to the look. What you changed is put back, and the planner plans the request with `why`.
+Small fix only. Hand the fix to the planner, when it needs more than a small change to what is there: a new part, a change to several parts, or to the look. What you changed stays, and the planner plans the request with `why`.
 
 - `why`: A string. What the fix needs that a small change cannot give, in a sentence or two. Required.
 
@@ -170,7 +170,7 @@ Worker only. Claim more than your task holds, in one call: areas to make (`new_a
 
 ### `check`
 
-Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line, one found in many assets of a file as one line with all their lines: `problems` are yours to fix, `appeared_elsewhere` are new in files you have not written, `not_yours` were there before your task began, and `unused` names the areas and files no application includes, whose problems are left out unless this request wrote there. `no_longer_included` lists files an application included until your task began. Read-only.
+Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line, one found in many assets of a file as one line with all their lines: `problems` are yours to fix, `appeared_elsewhere` are new in files you have not written, `other_tasks` are for another task of the request that is running, `not_yours` were there before the request began, in files you have not written, or are for a task still to come, and `unused` names the areas and files no application includes, whose problems are left out unless this request wrote there. `no_longer_included` lists files an application included until your task began. Read-only.
 
 ### `look`
 
@@ -228,14 +228,14 @@ List each line of the project's files that holds `text`, as `path:line: line`, a
 
 ### `write`
 
-Worker only. Write a whole file, making it and its folders if need be. Only a file your task holds may be written: one in your areas, or a file you hold outside them. A refusal says why; `claim` holds more.
+Worker only. Write a whole file, making it and its folders if need be. Only a file your task holds may be written: one in your areas, or a file you hold outside them. Read a file that is there already first: a write over one you have not read, or that has changed since, is refused. A refusal says why; `claim` holds more.
 
 - `path`: A string. The file, named from the project's folder. Required.
 - `content`: A string. All of the file's text. Required.
 
 ### `edit`
 
-Worker only. Replace `old` with `new` in a file your task holds: the one place `old` is, or every place with `all`. Copy `old` exactly from a read, with enough of the lines around it to be found once.
+Worker only. Replace `old` with `new` in a file your task holds: the one place `old` is, or every place with `all`. Copy `old` exactly from a read, with enough of the lines around it to be found once. Read the file first: an edit of one you have not read, or that has changed since, is refused.
 
 - `path`: A string. The file, named from the project's folder. Required.
 - `old`: A string. The text to replace, exactly as it is. Required.

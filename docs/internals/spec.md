@@ -3250,9 +3250,7 @@ says which of the two a card shows, and when the kept one was `taken`, so the
 page reads another one. Each play and each such look takes the picture again, so
 the card follows the application as it changes. The last 12 of each application
 are kept, each named with when it was taken: an undone prompt
-forgets those taken since it began, and a task that is put back, whether it
-failed or its server stopped, those taken since the task began, so the card goes
-back to the one before. With none from before, or once 12 have been taken since,
+forgets those taken since it began, so the card goes back to the one before. With none from before, or once 12 have been taken since,
 it has no picture until the next. A card's menu archives its
 application (`apps/archive`): its file, and that file alone, moves to the project's
 `.concinnity/archive`, where no command finds it; the page lists those apart (`apps/archived`) and puts one back (`apps/restore`).

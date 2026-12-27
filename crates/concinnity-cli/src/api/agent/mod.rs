@@ -28,7 +28,8 @@
 //!   outline  the project as the planner is first shown it, and its parts
 //!   scope    what an agent may see and write
 //!   stage    the small world a task's work is looked at on
-//!   journal  undo, by the files' contents
+//!   writes   every write to the project, and what each agent saw there
+//!   journal  what each prompt wrote, and its undo
 //!   generated the files agents made, and for which application
 //!   history  a project's past prompts and decisions
 //!   tools    the tools each role is offered
@@ -42,7 +43,6 @@ mod generated;
 mod history;
 mod journal;
 pub(in crate::api) mod kept;
-mod left;
 mod locate;
 mod look;
 mod outline;
@@ -52,7 +52,6 @@ mod problem;
 mod process;
 pub(in crate::api) mod prompt;
 mod provider;
-mod recover;
 mod run;
 mod runner;
 mod scope;
@@ -60,6 +59,7 @@ pub(in crate::api) mod sessions;
 mod stage;
 pub(crate) mod tools;
 mod used;
+mod writes;
 
 use std::ffi::OsStr;
 use std::io;
@@ -84,18 +84,18 @@ use crate::settings::ToolSettings;
 use check::Routing;
 use claim::{Ask, Claim, Claims};
 use history::{History, project_dir};
-use journal::Journal;
+use journal::{Journal, Wrote};
 use look::{Look, Looker, Looks, Play, View};
 use past::Past;
 use plan::{Plan, Route};
 use prompt::{Prompt, RunView};
 use provider::{Choice, Offers, PROVIDERS, Provider};
-use recover::Wait;
 use run::TaskView;
 use runner::{Context, Make, Pass, Passes, RunEvent};
 use scope::Scope;
 use sessions::Sessions;
 use tools::{AgentCalls, Runs, Told};
+use writes::{Change, Writes, Written};
 
 pub(in crate::api) use area::area_of;
 pub(in crate::api) use generated::{Files as MadeFiles, Generated, Made, leave_behind};
@@ -107,18 +107,6 @@ pub(in crate::api) const AGENT_PATH: &str = "/agent";
 
 // How many past runs the page is shown.
 const LISTED: usize = 20;
-
-// Why a prompt or an undo waits while what a server that stopped left of
-// the last prompt is still to be put back, for as long as `wait` says.
-fn settling(wait: Wait) -> String {
-    let when = match wait {
-        Wait::Moment => "in a moment",
-        Wait::Minute => "in about a minute",
-    };
-    format!(
-        "the last prompt was cut short, and what it left is still being put back; try again {when}"
-    )
-}
 
 // Why a prompt or an undo waits while files are uploaded.
 const UPLOADING: &str = "files are being added to a project; try again once they are in";
@@ -281,6 +269,8 @@ const STARTER_CHARS: usize = 60;
 // What a prompt is about, as it was asked.
 #[derive(Clone, Copy, Default)]
 struct Subject<'a> {
+    // The prompt's number.
+    run: &'a str,
     // The file of the application it is about, as the project names it.
     app: Option<&'a str>,
     // Whether it asks for a new application.
@@ -412,12 +402,6 @@ impl Agents {
             return Err("a prompt is running in this project; export once it ends".to_string());
         }
         self.held(folder)?;
-        // What a run that was cut short left is put back first.
-        if let Some(store) = &self.0.store
-            && let Some(wait) = settle(store, folder)
-        {
-            return Err(settling(wait));
-        }
         *lock(&self.0.export) = Some(folder.to_path_buf());
         drop(live);
         Ok(Exporting(self.clone()))
@@ -440,30 +424,13 @@ impl Agents {
             return Err("a prompt is running in this project; stop it first".to_string());
         }
         self.held(folder)?;
+        // So the files a prompt that was cut short made are listed.
+        if let Some(store) = &self.0.store {
+            settle(store, folder);
+        }
         let changed = change();
         drop(live);
         changed
-    }
-
-    /// [`Self::between_runs`], once what a prompt that was cut short left is
-    /// put back, so `change` neither takes that nor has it come back after.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::between_runs`], and while some of it is still to be put back.
-    pub(in crate::api) fn between_settled_runs<T>(
-        &self,
-        folder: &Path,
-        change: impl FnOnce() -> Result<T, String>,
-    ) -> Result<T, String> {
-        self.between_runs(folder, || {
-            let left = self
-                .0
-                .store
-                .as_ref()
-                .and_then(|store| settle(store, folder));
-            left.map_or_else(change, |wait| Err(settling(wait)))
-        })
     }
 
     // Check that no upload is landing and nothing in the project at `folder` is
@@ -513,16 +480,12 @@ impl Agents {
         let problem = settings.check().err();
         let surveyed = self.0.finder.survey(&settings);
         let chosen = chosen(&surveyed, settings.agent.as_deref()).map(|s| s.provider.id);
-        // Held while the runs are read, so no prompt starts while what a
-        // server that stopped left is put back.
+        // Held while the runs are read, so no prompt starts meanwhile.
         let running = self.live();
         let live = running.as_ref().map(|live| lock(&live.view).clone());
         let runs = match (&folder, &self.0.store) {
             (Some(folder), Some(store)) => {
-                // Not while a file is on its way in or an app is exported
-                // either, as before a prompt or an undo.
-                let idle = running.as_ref().is_none_or(|live| live.folder != *folder);
-                if idle && self.held(folder).is_ok() {
+                if running.as_ref().is_none_or(|live| live.folder != *folder) {
                     settle(store, folder);
                 }
                 listed(store, folder, live.as_ref())
@@ -620,12 +583,12 @@ impl Agents {
         self.held(&folder)?;
         let passes = Arc::new(Mutex::new(Passes::default()));
         let stopping = Arc::new(AtomicBool::new(false));
-        if let Some(wait) = settle(&store, &folder) {
-            return Err(settling(wait));
-        }
+        settle(&store, &folder);
         let dir = project_dir(&store, &folder);
         let layout = layout_of(&folder)?;
+        let id = self.next_id().to_string();
         let subject = Subject {
+            run: &id,
             app: app.as_deref(),
             new,
             starter,
@@ -637,7 +600,6 @@ impl Agents {
         };
         context.generated.drop_gone(&folder);
         let app = context.app.clone();
-        let id = self.next_id().to_string();
         let look = if new {
             None
         } else {
@@ -766,8 +728,12 @@ impl Agents {
             let agents = self.clone();
             let (folder, settings) = (folder.to_path_buf(), settings.clone());
             Box::new(
-                move |task: &str, app: Option<&str>, ask: &Ask, scope: &Scope| {
-                    let granted = agents.0.claims.grant(app, task, ask, scope)?;
+                move |task: &str,
+                      app: Option<&str>,
+                      ask: &Ask,
+                      scope: &Scope,
+                      writes: &mut Writes| {
+                    let granted = agents.0.claims.grant(app, task, ask, scope, writes)?;
                     if granted.started {
                         ignore_generated(&folder, &settings);
                     }
@@ -838,7 +804,7 @@ impl Agents {
                 })
             },
             files: dir.join(RUN_FILES),
-            journal: Journal::at(dir),
+            writes: Writes::new(Journal::at(dir), subject.run, folder),
             generated: Generated::of(folder),
             history,
             cook: {
@@ -904,9 +870,7 @@ impl Agents {
             return Err("a prompt is running in this project; stop it first".to_string());
         }
         self.held(&folder)?;
-        if let Some(wait) = settle(store, &folder) {
-            return Err(settling(wait));
-        }
+        settle(store, &folder);
         let dir = project_dir(store, &folder);
         let history = History::at(dir.clone());
         let kept = history.find(&run).ok_or("no such run")?;
@@ -920,18 +884,6 @@ impl Agents {
             forget_pictures(&folder, &named(&folder, &app.path), kept.started);
         }
         Generated::of(&folder).drop_gone(&folder);
-        // The application started for the prompt, back as it was started,
-        // goes with what the prompt made of it.
-        if let (Some(app), Some(text)) = (kept.app.as_deref(), kept.new_app.clone())
-            && let Err(e) = (area::NewApp {
-                file: app.to_string(),
-                text,
-            })
-            .take_away(&folder)
-        {
-            // What the prompt changed is back all the same.
-            tracing::warn!("{app} could not be taken away: {e}");
-        }
         let undone = kept.undone();
         history.save(&undone, &folder).map_err(|e| e.to_string())?;
         self.0.feed.publish(&Event::Agent(&undone));
@@ -960,11 +912,7 @@ impl Agents {
         if live.as_ref().is_some_and(|live| live.folder == folder) {
             return Err("a prompt is running in this project".to_string());
         }
-        // What a server that stopped left waits while a file is on its way
-        // in or an app is exported, as elsewhere; closing the line does not.
-        if self.held(&folder).is_ok() {
-            settle(store, &folder);
-        }
+        settle(store, &folder);
         let dir = project_dir(store, &folder);
         let history = History::at(dir.clone());
         let mut dismissed = history.find(&run).ok_or("no such run")?.dismissed();
@@ -1183,13 +1131,14 @@ impl Runs for Agents {
             .map_err(|_| "the run did not answer the claim".to_string())?
     }
 
-    // Answered from the task's claim between the prompt's other events.
-    fn write(&self, pass: &Pass, full: &Path) -> Result<String, String> {
+    // Made by the prompt, from the task's claim, between its other events.
+    fn write(&self, pass: &Pass, full: &Path, change: Change) -> Result<Written, String> {
         let (reply, answer) = channel();
         self.events()?
             .send(RunEvent::Write {
                 agent: pass.agent,
                 full: full.to_path_buf(),
+                change,
                 reply,
             })
             .map_err(|_| "that run has ended".to_string())?;
@@ -1198,11 +1147,10 @@ impl Runs for Agents {
             .map_err(|_| "the run did not answer the write".to_string())?
     }
 
-    fn written(&self, named: &str) {
+    fn saw(&self, pass: &Pass, path: String, hash: String) {
         if let Ok(events) = self.events() {
-            drop(events.send(RunEvent::Written {
-                path: named.to_string(),
-            }));
+            let agent = pass.agent;
+            drop(events.send(RunEvent::Saw { agent, path, hash }));
         }
     }
 }
@@ -1211,7 +1159,7 @@ impl Runs for Agents {
 // kept in `dir`, asks for.
 fn maker(settings: &ToolSettings, folder: &Path, dir: PathBuf) -> Make {
     let (settings, folder) = (settings.clone(), folder.to_path_buf());
-    Box::new(move |title, note| {
+    Box::new(move |title, writes, prompt| {
         // What a kept prompt started stays that prompt's to take away.
         let journal = Journal::at(dir.clone());
         let held: Vec<String> = History::at(dir.clone())
@@ -1220,7 +1168,7 @@ fn maker(settings: &ToolSettings, folder: &Path, dir: PathBuf) -> Make {
             .filter(|run| run.new_app.is_some() && journal.has(&run.id))
             .filter_map(|run| run.app.clone())
             .collect();
-        let new = area::start_new(&folder, title, &held, note)?;
+        let new = area::start_new(&folder, title, &held, writes, prompt)?;
         ignore_generated(&folder, &settings);
         // What was made for one that was in that file before is not its.
         Generated::of(&folder).change(|files| leave_behind(files, &new.file));
@@ -1252,23 +1200,28 @@ fn no_app(app: &str) -> String {
     format!("no application is in {app}")
 }
 
-// Put back what a server that stopped left of the prompts of the project at
-// `folder`, kept in `store`, before its runs are read or another starts. No
-// prompt may be running there. Returns how long some of it still waits to be
-// put back, if any does, so nothing more should be written there yet.
-fn settle(store: &Path, folder: &Path) -> Option<Wait> {
+// Mark the prompts of the project at `folder`, kept in `store`, that a server
+// stopped under as cut short, each with the files its tasks changed, which stay
+// as they are. No prompt may be running there.
+fn settle(store: &Path, folder: &Path) {
     let dir = project_dir(store, folder);
-    let journal = Journal::at(dir.clone());
-    if journal.interrupted().is_empty() {
-        return None;
+    let history = History::at(dir.clone());
+    let journal = Journal::at(dir);
+    for run in history.unended() {
+        journal.clear_partial(&run.id, folder);
+        let record = journal.record(&run.id).unwrap_or_default();
+        let generated = Generated::of(folder);
+        for task in &run.tasks {
+            generated.note(run.app.as_deref(), &record.wrote(folder, &task.id));
+        }
+        let run = run.with_files(|task| {
+            let wrote = record.wrote(folder, task).into_iter();
+            wrote.map(Wrote::into).collect()
+        });
+        if let Err(e) = history.save(&run, folder) {
+            tracing::warn!("a prompt that was cut short could not be kept: {e}");
+        }
     }
-    let layout = Layout::of(folder).ok()?;
-    recover::recover(
-        &layout,
-        &journal,
-        &History::at(dir),
-        journal::nanos(std::time::SystemTime::now()),
-    )
 }
 
 // The latest runs of the project at `folder` kept in `store`, but for the
@@ -1343,15 +1296,12 @@ fn ignore_generated(folder: &Path, settings: &ToolSettings) {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use concinnity_testing::TempTree;
 
     use super::look::tests::FakeHost;
     #[cfg(unix)]
     use super::tools::Role;
     use super::*;
-    use crate::api::agent::scope::tests::scope;
 
     struct Fixture {
         agents: Agents,
@@ -1625,66 +1575,31 @@ mod tests {
     fn make(fixture: &Fixture, title: &str) -> String {
         let folder = canonical(fixture.project.path());
         let dir = project_dir(fixture.store.path(), &folder);
-        let make = maker(&ToolSettings::default(), &folder, dir);
-        make(title, &mut |_| Ok(())).unwrap().file
+        let make = maker(&ToolSettings::default(), &folder, dir.clone());
+        let mut writes = Writes::new(Journal::at(dir), "8", &folder);
+        let file = make(title, &mut writes, "8").unwrap().file;
+        writes.journal().drop_run("8").unwrap();
+        file
     }
 
     #[test]
-    fn undoing_a_prompt_for_a_new_application_takes_the_application_away() {
-        let fixture = fixture();
-        let app = "[\"AppConfig\",{\"name\":\"race\"}]\n";
-        fixture.project.write("app-2.jsonl", app);
-        let mut view = ran(&fixture);
-        view.app = Some("app-2.jsonl".into());
-        view.new_app = Some(app.into());
-        let folder = canonical(fixture.project.path());
-        History::at(project_dir(fixture.store.path(), &folder))
-            .save(&view, &folder)
-            .unwrap();
-        let asked = json!({ "folder": fixture.project.path().to_string_lossy(), "run": "7" });
-        call(&fixture.agents, "agent/undo", &asked).unwrap();
-        assert!(!fixture.project.join("assets/scene.jsonl").exists());
-        assert!(!fixture.project.join("app-2.jsonl").exists());
-    }
-
-    #[test]
-    fn undoing_a_prompt_takes_away_the_application_its_agent_changed() {
+    fn undoing_a_prompt_takes_away_the_application_it_started() {
         let fixture = fixture();
         let started = "[\"AppConfig\",{\"name\":\"bench\"}]\n";
-        fixture.project.write("app-2.jsonl", started);
-        // The agent named it and gave it a light.
-        let changed = "[\"AppConfig\",{\"name\":\"Race\"}]\n[\"PointLight\",{}]\n";
-        let mut view = ran_writing(&fixture, "app-2.jsonl", changed);
+        let mut view = ran(&fixture);
+        let folder = canonical(fixture.project.path());
+        let dir = project_dir(fixture.store.path(), &folder);
+        let mut writes = Writes::new(Journal::at(dir.clone()), "7", &folder);
+        writes.make("7", "app-2.jsonl", started).unwrap();
+        // The agent gave it a light.
+        let lit = |text| text + "[\"PointLight\",{}]\n";
+        writes.rewrite("7.1", "app-2.jsonl", lit).unwrap();
         view.app = Some("app-2.jsonl".into());
         view.new_app = Some(started.into());
-        let folder = canonical(fixture.project.path());
-        History::at(project_dir(fixture.store.path(), &folder))
-            .save(&view, &folder)
-            .unwrap();
+        History::at(dir).save(&view, &folder).unwrap();
         let asked = json!({ "folder": fixture.project.path().to_string_lossy(), "run": "7" });
         call(&fixture.agents, "agent/undo", &asked).unwrap();
         assert!(!fixture.project.join("app-2.jsonl").exists());
-    }
-
-    #[test]
-    fn undoing_a_prompt_leaves_an_application_that_took_its_file_since() {
-        let fixture = fixture();
-        // The prompt's own application was thrown away, and another is in
-        // its file now.
-        let other = "[\"AppConfig\",{\"name\":\"pong\"}]\n";
-        fixture.project.write("app-2.jsonl", other);
-        let mut view = ran(&fixture);
-        view.app = Some("app-2.jsonl".into());
-        view.new_app = Some("[\"AppConfig\",{\"name\":\"race\"}]\n".into());
-        let folder = canonical(fixture.project.path());
-        History::at(project_dir(fixture.store.path(), &folder))
-            .save(&view, &folder)
-            .unwrap();
-        let asked = json!({ "folder": fixture.project.path().to_string_lossy(), "run": "7" });
-        call(&fixture.agents, "agent/undo", &asked).unwrap();
-        assert!(!fixture.project.join("assets/scene.jsonl").exists());
-        let kept = std::fs::read_to_string(fixture.project.join("app-2.jsonl")).unwrap();
-        assert_eq!(kept, other);
     }
 
     #[test]
@@ -1707,22 +1622,10 @@ mod tests {
 
     // A finished run of the fixture's project that added `scene.jsonl`.
     fn ran(fixture: &Fixture) -> RunView {
-        ran_writing(fixture, "assets/scene.jsonl", "[]\n")
-    }
-
-    // A finished run of the fixture's project that wrote `text` to `file`.
-    fn ran_writing(fixture: &Fixture, file: &str, text: &str) -> RunView {
         let folder = canonical(fixture.project.path());
         let dir = project_dir(fixture.store.path(), &folder);
-        let journal = Journal::at(dir.clone());
-        std::fs::create_dir_all(folder.join("assets")).unwrap();
-        let scope = scope(&folder);
-        let before = journal.snapshot(&scope).unwrap();
-        fixture.project.write(file, text);
-        let after = journal.snapshot(&scope).unwrap();
-        journal
-            .record("7", &before, &after, &BTreeSet::new(), |_| true, &scope)
-            .unwrap();
+        let mut writes = Writes::new(Journal::at(dir.clone()), "7", &folder);
+        writes.make("7.1", "assets/scene.jsonl", "[]\n").unwrap();
         let mut run = Prompt::new("7".into(), folder.to_string_lossy().into(), "add".into(), 1);
         run.answered("Added a scene.".into());
         run.close(2, true);
@@ -1773,38 +1676,58 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_still_to_be_put_back_keeps_its_projects_undo() {
+    fn a_record_that_does_not_read_keeps_its_projects_undo() {
         let fixture = fixture();
         ran(&fixture);
-        let folder = canonical(fixture.project.path());
-        let dir = project_dir(fixture.store.path(), &folder);
-        let journal = Journal::at(dir);
-        let (before, folders) = journal.noted(&scope(&folder)).unwrap();
-        journal
-            .open(&journal::Open {
-                task: "8.1".into(),
-                title: String::new(),
-                since: 1,
-                before,
-                folders,
-                claim: Claim::default(),
-                wrote: Vec::new(),
-                made: Vec::new(),
-            })
-            .unwrap();
-        fixture.agents.clear_old_undo();
-        assert!(journal.has("7"));
+        let journal = Journal::at(journal_dir(&fixture));
         let name = fixture.agents.kept()[0].name.clone();
-        let refused = fixture.agents.clear_undo(&name).unwrap_err();
-        assert!(refused.contains("cut short"), "{refused}");
-        assert!(journal.has("7"));
-        // A record that does not read holds it as a prompt to put back does.
-        std::fs::remove_dir_all(journal_dir(&fixture).join("open")).unwrap();
-        std::fs::write(journal_dir(&fixture).join("undo/9.json"), "[{").unwrap();
+        std::fs::write(journal_dir(&fixture).join("records/9.json"), "[{").unwrap();
         fixture.agents.clear_old_undo();
         let refused = fixture.agents.clear_undo(&name).unwrap_err();
         assert!(refused.contains("does not read"), "{refused}");
         assert!(journal.has("7"));
+    }
+
+    // What its tasks wrote stays, and is listed with it and among the files
+    // agents made.
+    #[test]
+    fn a_prompt_a_server_stopped_under_is_marked_and_its_files_stay() {
+        let fixture = fixture();
+        let folder = canonical(fixture.project.path());
+        let dir = project_dir(fixture.store.path(), &folder);
+        let mut prompt = Prompt::new("7".into(), folder.to_string_lossy().into(), "add".into(), 1);
+        prompt.take_tasks(vec![plan::Task {
+            title: "Lamp".into(),
+            ..plan::Task::default()
+        }]);
+        let (task, _) = prompt.next_task(|_| true).unwrap();
+        History::at(dir.clone())
+            .save(&prompt.view(), &folder)
+            .unwrap();
+        let mut writes = Writes::new(Journal::at(dir.clone()), "7", &folder);
+        writes.make(&task, "assets/scene.jsonl", "[]\n").unwrap();
+        let partial = "assets/.scene.jsonl.cn-partial";
+        fixture.project.write(partial, "[");
+        let asked = json!({ "folder": fixture.project.path().to_string_lossy(), "run": "7" });
+        let status = call(&fixture.agents, "agent/status", &asked).unwrap();
+        let run = &status["runs"][0];
+        let files = json!([{ "path": "assets/scene.jsonl", "change": "added" }]);
+        assert_eq!((&run["files"], &run["tasks"][0]["files"]), (&files, &files));
+        assert_eq!(
+            (&run["state"], &run["undoable"]),
+            (&json!("failed"), &json!(true))
+        );
+        assert!(!fixture.project.join(partial).exists());
+        assert_eq!(
+            std::fs::read_to_string(fixture.project.join("assets/scene.jsonl")).unwrap(),
+            "[]\n"
+        );
+        let made = Generated::of(&folder).files().unwrap();
+        assert!(made.contains_key("assets/scene.jsonl"));
+        // Marked once, and then as any ended prompt.
+        assert!(History::at(dir).unended().is_empty());
+        call(&fixture.agents, "agent/undo", &asked).unwrap();
+        assert!(!fixture.project.join("assets/scene.jsonl").exists());
     }
 
     fn journal_dir(fixture: &Fixture) -> PathBuf {
@@ -2028,46 +1951,6 @@ mod tests {
         assert!(fixture.agents.tools("anything").is_none());
         assert!(fixture.agents.layout().is_none());
         assert!(fixture.agents.answer("agent/unknown", &json!({})).is_none());
-    }
-
-    // A prompt whose server stopped a moment ago may be running yet, so
-    // nothing more is written to its project until it is put back.
-    #[test]
-    fn a_prompt_or_an_undo_waits_while_a_stopped_prompt_is_still_to_be_put_back() {
-        let fixture = fixture();
-        // An agent program is there, so a prompt gets as far as starting.
-        let agents = Agents(Arc::new(Shared {
-            finder: EVERYWHERE,
-            ..Arc::into_inner(fixture.agents.0).unwrap()
-        }));
-        let folder = canonical(fixture.project.path());
-        fixture.project.write("assets/scene.jsonl", "[]\n");
-        let journal = Journal::at(project_dir(fixture.store.path(), &folder));
-        let (before, folders) = journal.noted(&scope(&folder)).unwrap();
-        let open = journal::Open {
-            task: "7.2".into(),
-            title: String::new(),
-            since: 2,
-            before,
-            folders,
-            claim: Claim::default(),
-            wrote: Vec::new(),
-            made: Vec::new(),
-        };
-        journal.open(&open).unwrap();
-        journal.alive("7");
-        let folder = fixture.project.path().to_string_lossy().into_owned();
-        let asked = json!({ "folder": folder, "text": "add a lamp", "provider": "codex" });
-        let prompt = call(&agents, "agent/prompt", &asked);
-        assert_eq!(prompt.unwrap_err(), settling(Wait::Moment));
-        let undo = call(
-            &agents,
-            "agent/undo",
-            &json!({ "folder": folder, "run": "7" }),
-        );
-        assert_eq!(undo.unwrap_err(), settling(Wait::Moment));
-        assert!(agents.live().is_none());
-        assert_eq!(journal.interrupted(), ["7"]);
     }
 
     #[test]

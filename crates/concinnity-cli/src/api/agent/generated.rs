@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use concinnity_host::store::atomic::replace_durable;
 use serde::{Deserialize, Serialize};
 
-use super::journal::TaskRecord;
+use super::journal::Wrote;
 use crate::project::kept_apart;
 
 const LIST: &str = "generated.json";
@@ -97,21 +97,16 @@ impl Generated {
         }
     }
 
-    /// List what `task`, of a prompt about `app`, made, and what it left in
-    /// the files listed already.
-    pub(super) fn note(&self, app: Option<&str>, task: &TaskRecord) {
-        if task.is_empty() {
+    /// List what a task of a prompt about `app` made of the files it `wrote`,
+    /// and what it left in those listed already.
+    pub(super) fn note(&self, app: Option<&str>, wrote: &[Wrote]) {
+        if wrote.is_empty() {
             return;
         }
         self.change(|files| {
-            for (path, made, hash) in task.outcomes() {
-                let Some(hash) = hash else {
-                    files.remove(path);
-                    continue;
-                };
-                if made {
-                    let app = app.map(str::to_string);
-                    files.entry(path.to_string()).or_default().app = app;
+            for Wrote { path, made, hash } in wrote {
+                if *made {
+                    files.entry(path.clone()).or_default().app = app.map(str::to_string);
                 }
                 if let Some(file) = files.get_mut(path) {
                     file.leave(hash);
@@ -144,17 +139,14 @@ fn is_there(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use concinnity_testing::TempTree;
 
-    use super::super::journal::{Journal, hash_file};
-    use super::super::scope::tests::scope;
+    use super::super::journal::hash_file;
+    use super::super::writes::tests::writes;
     use super::*;
 
     struct Fixture {
         project: TempTree,
-        journal: TempTree,
     }
 
     impl Fixture {
@@ -166,16 +158,17 @@ mod tests {
             self.list().files().unwrap()
         }
 
-        // Note a task of a prompt about `app` that did `work` by its agent.
-        fn task(&self, app: &str, work: impl FnOnce(&TempTree)) {
-            let journal = Journal::at(self.journal.path().to_path_buf());
-            let scope = scope(self.project.path());
-            let before = journal.snapshot(&scope).unwrap();
-            work(&self.project);
-            let after = journal.snapshot(&scope).unwrap();
-            let folders = BTreeSet::new();
-            let (task, _) = Journal::task(&before, &after, &folders, |_| true, &scope);
-            self.list().note(Some(app), &task);
+        // Note a task of a prompt about `app` that wrote each of `files`.
+        fn task(&self, app: &str, files: &[(&str, &str)]) {
+            let mut writes = writes(self.project.path());
+            for (path, text) in files {
+                if self.project.join(path).exists() {
+                    writes.rewrite("1", path, |_| (*text).to_string()).unwrap();
+                } else {
+                    writes.make("1", path, text).unwrap();
+                }
+            }
+            self.list().note(Some(app), &writes.wrote("1"));
         }
 
         fn edited(&self, path: &str) -> bool {
@@ -188,18 +181,13 @@ mod tests {
     fn only_files_agents_make_are_listed_and_a_persons_change_shows() {
         let fixture = Fixture {
             project: TempTree::new(),
-            journal: TempTree::new(),
         };
         let kit = "assets/kit.jsonl";
         fixture.project.write("assets/mine.jsonl", "");
-        fixture.task("arena.jsonl", |project| {
-            project.write(kit, "// 1\n");
-            project.write("assets/mine.jsonl", "// changed\n");
-        });
+        let mine = ("assets/mine.jsonl", "// changed\n");
+        fixture.task("arena.jsonl", &[(kit, "// 1\n"), mine]);
         assert_eq!(fixture.files().keys().collect::<Vec<_>>(), [kit]);
-        fixture.task("market.jsonl", |project| {
-            project.write(kit, "// 2, longer\n");
-        });
+        fixture.task("market.jsonl", &[(kit, "// 2, longer\n")]);
         let made_for = |fixture: &Fixture| fixture.files()[kit].app.clone();
         assert_eq!(made_for(&fixture).as_deref(), Some("arena.jsonl"));
         assert!(!fixture.edited(kit));

@@ -13,6 +13,7 @@ use super::area;
 use super::brief;
 use super::claim::Claim;
 use super::plan::{Plan, Route, Task};
+use super::problem::{Problem, capped, listed};
 use super::run::{FileChange, Fix, Question, Run, Spend, State, TaskView};
 use crate::project::Layout;
 
@@ -87,9 +88,6 @@ pub(in crate::api) struct RunView {
     pub(super) answers: Vec<Heard>,
     /// The files its agents changed, which an undo puts back.
     pub(super) files: Vec<FileChange>,
-    /// The files something else changed while it ran, which no undo touches.
-    #[serde(default)]
-    pub(super) others: Vec<FileChange>,
     pub(super) error: Option<String>,
     /// Whether its changes can be put back.
     pub(super) undoable: bool,
@@ -116,7 +114,7 @@ pub(in crate::api) struct RunView {
 
 impl RunView {
     /// This prompt as kept while it ran, read once that run is gone: it
-    /// failed there, and what its finished tasks changed can be put back.
+    /// failed there, and what its tasks changed stays, for the user to undo.
     pub(super) fn cut_short(mut self) -> Self {
         if self.state.is_over() {
             return self;
@@ -136,7 +134,27 @@ impl RunView {
         self.tasks.iter_mut().for_each(end);
         self.state = State::Failed;
         self.error = Some(CUT_SHORT.to_string());
+        // Nothing checked the project as it was left.
+        self.elsewhere.clear();
+        self.elsewhere_count = 0;
+        self.unused.clear();
         self.undoable = true;
+        self
+    }
+
+    /// This prompt, cut short, with the files each of its tasks changed, as
+    /// `wrote` finds them by the task's number, and those written for the
+    /// prompt before any task, by its own.
+    pub(super) fn with_files(mut self, wrote: impl Fn(&str) -> Vec<FileChange>) -> Self {
+        for task in &mut self.tasks {
+            task.files = wrote(&task.id);
+        }
+        self.files = wrote(&self.id);
+        for file in changed(&self.tasks) {
+            if !self.files.iter().any(|f| f.path == file.path) {
+                self.files.push(file);
+            }
+        }
         self
     }
 
@@ -178,12 +196,12 @@ pub(super) struct Beside {
     pub(super) running: bool,
 }
 
-/// A task of the prompt that failed: why, and the files whose changes stayed
-/// because they could not be put back.
+/// A task of the prompt that failed: why, and the files it changed, which stay
+/// as it left them.
 pub(super) struct Failure {
     pub(super) title: String,
     pub(super) why: String,
-    pub(super) stayed: Vec<String>,
+    pub(super) files: Vec<String>,
 }
 
 /// A task not run yet: its number, the task, and the numbers of the tasks it
@@ -224,6 +242,15 @@ enum NewApp {
     Named,
 }
 
+/// What a check of the project found.
+#[derive(Default)]
+pub(super) struct Found {
+    /// The problems no task is to fix.
+    pub(super) problems: Vec<Problem>,
+    /// The areas and files no application uses.
+    pub(super) unused: Vec<String>,
+}
+
 /// One prompt, folded from its agents and what the server does for it.
 pub(super) struct Prompt {
     id: String,
@@ -240,6 +267,10 @@ pub(super) struct Prompt {
     error: Option<String>,
     summary: Option<String>,
     undoable: bool,
+    /// What the last check found.
+    pub(super) found: Found,
+    /// Whether the project is checked once more, though its agents are done.
+    pub(super) looking: bool,
     pub(super) coordinator: Run,
     // The planner, once it starts.
     pub(super) planner: Option<Run>,
@@ -259,7 +290,6 @@ pub(super) struct Prompt {
     plan: Option<Plan>,
     plans: u32,
     tasks: usize,
-    others: Vec<FileChange>,
     // The agents that asked the user something, by number, in the order they
     // last asked.
     asked: Vec<String>,
@@ -297,6 +327,8 @@ impl Prompt {
             error: None,
             summary: None,
             undoable: false,
+            found: Found::default(),
+            looking: false,
             past: Vec::new(),
             working: Vec::new(),
             pending: VecDeque::new(),
@@ -304,7 +336,6 @@ impl Prompt {
             plan: None,
             plans: 0,
             tasks: 0,
-            others: Vec::new(),
             asked: Vec::new(),
             heard: Vec::new(),
             failures: Vec::new(),
@@ -367,12 +398,6 @@ impl Prompt {
         // A task skipped while another ran joined the past before it did.
         tasks.sort_by_key(|task| number(&task.id));
         let decisions = decided(&tasks);
-        let mut files: Vec<FileChange> = Vec::new();
-        for file in tasks.iter().flat_map(|t| &t.files) {
-            if !files.iter().any(|f| f.path == file.path) {
-                files.push(file.clone());
-            }
-        }
         let planner = self.planner.as_ref().map(Run::view);
         let spend = std::iter::once(self.coordinator.view())
             .chain(planner)
@@ -380,9 +405,6 @@ impl Prompt {
             .fold(Spend::default(), |all, agent| Spend {
                 tokens: all.tokens + agent.spend.tokens,
             });
-        // A task that ended before its check, as one out of tokens does, says
-        // nothing of the project.
-        let checked = tasks.iter().rev().find(|t| t.checked);
         RunView {
             id: self.id.clone(),
             folder: self.folder.clone(),
@@ -402,15 +424,14 @@ impl Prompt {
             summary: self.summary.clone(),
             decisions,
             answers: self.heard.clone(),
-            files,
-            others: self.others.clone(),
+            files: changed(&tasks),
             error: self.error.clone(),
             undoable: self.undoable,
             changed_since: Vec::new(),
             dismissed: false,
-            elsewhere: checked.map_or_default(|t| t.elsewhere.clone()),
-            elsewhere_count: checked.map_or(0, |t| t.elsewhere_count),
-            unused: checked.map_or_default(|t| t.unused.clone()),
+            elsewhere: listed(&self.found.problems),
+            elsewhere_count: self.found.problems.len(),
+            unused: capped(&self.found.unused),
             tasks,
         }
     }
@@ -428,6 +449,9 @@ impl Prompt {
 
     // Where it stands: how it ended, else what its agents are doing.
     fn state(&self) -> State {
+        if self.looking {
+            return State::Checking;
+        }
         if let Some(end) = self.end {
             return end;
         }
@@ -466,18 +490,6 @@ impl Prompt {
             .chain(working)
             .map(|agent| agent.spend.tokens)
             .sum()
-    }
-
-    /// Whether a task of the prompt other than `id` wrote the project's file
-    /// at `path`.
-    pub(super) fn wrote_beside(&self, id: &str, path: &str) -> bool {
-        self.past
-            .iter()
-            .any(|task| task.files.iter().any(|file| file.path == path))
-            || self
-                .working
-                .iter()
-                .any(|run| run.view().id != id && run.wrote().contains(path))
     }
 
     /// The project's files its tasks that ended changed.
@@ -761,14 +773,6 @@ impl Prompt {
         self.working.iter().map(|run| &run.view().claim)
     }
 
-    /// What each running task but `id` holds.
-    pub(super) fn claims_but(&self, id: &str) -> impl Iterator<Item = &Claim> {
-        self.working
-            .iter()
-            .filter(move |run| run.view().id != id)
-            .map(|run| &run.view().claim)
-    }
-
     /// Agent `who` asked the user `question`. An issue the coordinator or the
     /// planner raises drops what it sent before it.
     pub(super) fn ask(&mut self, who: &Who, question: Question) {
@@ -810,49 +814,21 @@ impl Prompt {
         self.pending.iter().map(|waiting| &waiting.task)
     }
 
-    /// Task `id` is over: it joins the past, and `others` are the files
-    /// something else changed while it ran. A polish task that failed is not
+    /// Task `id` is over: it joins the past. A polish task that failed is not
     /// planned around, so it is no failure of the prompt's.
-    pub(super) fn task_over(&mut self, id: &str, others: Vec<FileChange>) {
+    pub(super) fn task_over(&mut self, id: &str) {
         let at = self.working.iter().position(|run| run.view().id == id);
         if let Some(run) = at.map(|at| self.working.remove(at)) {
             let view = run.view();
             if view.state == State::Failed && !view.polish {
                 self.failures.push(Failure {
                     title: view.title.clone(),
-                    why: run.cause().unwrap_or_default().to_string(),
-                    stayed: view.files.iter().map(|f| f.path.clone()).collect(),
+                    why: view.error.clone().unwrap_or_default(),
+                    files: view.files.iter().map(|f| f.path.clone()).collect(),
                 });
             }
             self.past.push(view.clone());
         }
-        for file in others {
-            if !self.others.iter().any(|f| f.path == file.path) {
-                self.others.push(file);
-            }
-        }
-    }
-
-    /// Task `id`, which is over, had its changes put back but for `stayed`,
-    /// for `why`: the page and the next planner are told.
-    pub(super) fn left_behind(&mut self, id: &str, why: &str, stayed: &[String]) {
-        let Some(view) = self.past.iter_mut().rev().find(|view| view.id == id) else {
-            return;
-        };
-        if let Some(error) = &mut view.error {
-            error.push_str(", but ");
-            error.push_str(why);
-        }
-        view.rev += 1;
-        if let Some(failure) = self
-            .failures
-            .iter_mut()
-            .rev()
-            .find(|failure| failure.title == view.title)
-        {
-            failure.stayed.extend(stayed.iter().cloned());
-        }
-        self.raise();
     }
 
     /// The user answered the `question` of agent `who` with `answer`.
@@ -1018,6 +994,17 @@ impl Prompt {
     }
 }
 
+// The files the tasks of `tasks` changed, each once.
+fn changed(tasks: &[TaskView]) -> Vec<FileChange> {
+    let mut files: Vec<FileChange> = Vec::new();
+    for file in tasks.iter().flat_map(|task| &task.files) {
+        if !files.iter().any(|f| f.path == file.path) {
+            files.push(file.clone());
+        }
+    }
+    files
+}
+
 // What the tasks of `tasks` that are done noted for later, each once.
 fn decided(tasks: &[TaskView]) -> Vec<String> {
     let mut decisions: Vec<String> = Vec::new();
@@ -1085,8 +1072,8 @@ mod tests {
             path: file.into(),
             change: Change::Added,
         };
-        run.finish(vec![file], &[]);
-        prompt.task_over(&id, Vec::new());
+        run.finish(vec![file]);
+        prompt.task_over(&id);
     }
 
     #[test]
@@ -1170,8 +1157,8 @@ mod tests {
         run.done(Report::default());
         run.fold(Activity::TurnEnded { error: None });
         run.checked(Ok(()));
-        run.finish(Vec::new(), &[]);
-        prompt.task_over("7.1", Vec::new());
+        run.finish(Vec::new());
+        prompt.task_over("7.1");
         assert_eq!(prompt.view().state, State::Checking);
         assert_eq!(prompt.next_task(|_| true).unwrap().0, "7.3");
         assert_eq!(running(&mut prompt), ["7.2", "7.3"]);
@@ -1278,8 +1265,8 @@ mod tests {
                 path: format!("assets/areas/{area}/{area}.jsonl"),
                 change: Change::Added,
             };
-            run.finish(vec![file], &[]);
-            prompt.task_over(&id, Vec::new());
+            run.finish(vec![file]);
+            prompt.task_over(&id);
         }
         // The lamps' area has gone since.
         assert!(prompt.add_polish(|area| area == "market"));
@@ -1309,7 +1296,7 @@ mod tests {
             .worker(&id)
             .unwrap()
             .failed("the check still fails".into());
-        prompt.task_over(&id, Vec::new());
+        prompt.task_over(&id);
         assert!(prompt.failures().is_empty());
         prompt.finished();
         let view = prompt.view();
@@ -1349,8 +1336,8 @@ mod tests {
         run.sent();
         run.fold(Activity::TurnEnded { error: None });
         run.checked(Ok(()));
-        run.finish(Vec::new(), &[]);
-        idle.task_over(&id, Vec::new());
+        run.finish(Vec::new());
+        idle.task_over(&id);
         assert!(!idle.add_polish(|_| true), "no task changed a file");
     }
 
@@ -1389,7 +1376,7 @@ mod tests {
                 return (0, false);
             }
         }
-        prompt.task_over(&id, Vec::new());
+        prompt.task_over(&id);
         if !prompt.may_replan() || prompt.view().tasks[0].state != State::Failed {
             return (0, false);
         }
@@ -1591,7 +1578,7 @@ mod tests {
         prompt.next_task(|_| true);
         prompt.stop();
         assert_eq!(prompt.worker("7.2").unwrap().state(), State::Stopped);
-        prompt.task_over("7.2", Vec::new());
+        prompt.task_over("7.2");
         prompt.close(3, true);
         let view = prompt.view();
         assert_eq!(view.state, State::Stopped);

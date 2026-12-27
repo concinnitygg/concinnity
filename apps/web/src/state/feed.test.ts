@@ -102,7 +102,6 @@ describe("agent", () => {
     summary: null,
     decisions: [],
     files: [],
-    others: [],
     error: null,
     undoable: false,
     elsewhere: [],

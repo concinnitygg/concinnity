@@ -16,8 +16,6 @@ const DAY_MS: u64 = 86_400_000;
 
 // Why a project's kept changes stay while a prompt works with them.
 const RUNNING: &str = "a prompt is running in this project; stop it first";
-const RECOVERING: &str =
-    "a prompt that was cut short in this project is still to be put back; open the project first";
 
 /// What one project's past prompts keep.
 pub(in crate::api) struct Kept {
@@ -33,8 +31,7 @@ pub(in crate::api) struct Kept {
 
 /// Let go of what an undo would put back for each prompt of `history` that
 /// ended more than `days` days before `now`, a time in milliseconds. Zero days
-/// keeps them all, and so does a project with a prompt still to be put back
-/// after a server stopped under it.
+/// keeps them all.
 pub(super) fn clear_old(journal: &Journal, history: &History, days: u16, now: u64) {
     let old = old(journal, history, days, now);
     if !old.is_empty() {
@@ -61,8 +58,8 @@ fn old(journal: &Journal, history: &History, days: u16, now: u64) -> Vec<String>
 }
 
 fn forget(journal: &Journal, runs: &[String]) {
-    // A record that does not read may be one of a prompt still to be put back.
-    if !journal.interrupted().is_empty() || !journal.reads() {
+    // Nothing goes while a record does not read.
+    if !journal.reads() {
         return;
     }
     if let Err(e) = journal.forget(runs.iter().map(String::as_str)) {
@@ -120,14 +117,11 @@ impl Agents {
     ///
     /// # Errors
     ///
-    /// When the store keeps no such project, a prompt is running or still to
-    /// be put back there, or the files cannot be removed.
+    /// When the store keeps no such project, a prompt is running there, or the
+    /// files cannot be removed.
     pub(in crate::api) fn clear_undo(&self, name: &str) -> Result<(), String> {
         self.idle_in(name, |dir| {
             let journal = Journal::at(dir.to_path_buf());
-            if !journal.interrupted().is_empty() {
-                return Err(RECOVERING.to_string());
-            }
             if let Some(unread) = journal.unread() {
                 return Err(format!(
                     "{} does not read, so nothing of this project's past prompts is cleared",
@@ -152,10 +146,9 @@ impl Agents {
     }
 
     /// Remove all that is kept of the prompts of the project kept as `name`,
-    /// what was asked and decided included, and a prompt that was cut short
-    /// with them: with the project gone there is nothing to put it back in.
-    /// The note of whose it is goes last, so one cut short is still listed
-    /// for that project and can be removed again.
+    /// what was asked and decided included. The note of whose it is goes last,
+    /// so a removal cut short is still listed for that project and can be made
+    /// again.
     ///
     /// # Errors
     ///
