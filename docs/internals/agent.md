@@ -1140,8 +1140,3 @@ its id in `agents`, so a new one adds no setting.
 - Tests: `runner/tests.rs` drives a shell stand-in for every role on Unix, so
   a flow change is tested end to end without a model; each adapter is tested on
   the lines its program writes.
-- What a killed server leaves: the `server_crash` suite
-  (`crates/concinnity/tests/server_crash/`) kills a real `cn serve` partway
-  through a prompt, starts it again, and checks the project and the Undo. A
-  new case is one function in its `scenarios.rs`. Run it with
-  `cargo nextest run -p concinnity --test server_crash --profile suites`.

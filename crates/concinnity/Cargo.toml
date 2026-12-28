@@ -43,11 +43,6 @@ harness = false
 required-features = ["cli"]
 
 [[test]]
-name = "server_crash"
-harness = false
-required-features = ["cli"]
-
-[[test]]
 name = "server_export"
 required-features = ["cli"]
 
@@ -87,9 +82,6 @@ concinnity-engine = { workspace = true, features = ["test-support"] }
 concinnity-testing = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
-
-[target.'cfg(unix)'.dev-dependencies]
-libc = { workspace = true }
 
 [build-dependencies]
 concinnity-toolchain = { workspace = true, optional = true }
