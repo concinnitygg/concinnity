@@ -1,7 +1,7 @@
 // Stone: rough rock in faint layers, cracked into blocks and pitted, stained
 // and grown with lichen by wear.
 
-use super::field::{hash, nearest, smoothstep, unit};
+use super::field::{self, hash, nearest, smoothstep, unit};
 use super::look::Pattern;
 use super::{Surface, Texel};
 use core::f32::consts::TAU;
@@ -29,7 +29,7 @@ pub(super) fn surface(p: &Pattern, size: u32) -> Surface {
         let solid = 1.0 - open * (1.0 - smoothstep(0.0, 0.02 + 0.05 * open, block.f2 - block.f1));
         let pit = nearest(u, v, pits, p.seed ^ 7);
         let deep = 0.42 * unit(hash(pit.id, 2, p.seed)).powi(3) * smoothstep(-0.6, 0.6, rough);
-        let pit = 1.0 - smoothstep(0.4 * deep, deep + 1e-3, pit.f1 + 0.05 * grit);
+        let pit = field::pit(&pit, deep, 0.05 * grit);
         let layering = (TAU * layers as f32 * v + 1.6 * broad).sin();
 
         let mut t = Texel {

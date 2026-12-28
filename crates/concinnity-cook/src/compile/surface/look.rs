@@ -1,7 +1,7 @@
 // The ready-made looks: what they share, and which one draws a surface.
 
 use super::field::{fbm, fbm_stretched};
-use super::{Surface, TILE_METERS, fabric, metal, plaster, stone, wood};
+use super::{Surface, TILE_METERS, brick, concrete, fabric, metal, plaster, stone, tile, wood};
 use concinnity_engine::components::{SurfaceKind, SurfaceLook};
 
 /// A look's fields, resolved to what the patterns draw with.
@@ -72,6 +72,9 @@ fn default_color(kind: SurfaceKind) -> [f32; 3] {
         SurfaceKind::Metal => [0.05, 0.17, 0.19],
         SurfaceKind::Fabric => [0.3, 0.08, 0.06],
         SurfaceKind::Plaster => [0.62, 0.57, 0.48],
+        SurfaceKind::Brick => [0.265, 0.155, 0.12],
+        SurfaceKind::Concrete => [0.35, 0.345, 0.33],
+        SurfaceKind::Tile => [0.72, 0.7, 0.64],
     }
 }
 
@@ -84,6 +87,9 @@ pub(super) fn surface(look: &SurfaceLook, size: u32) -> Surface {
         SurfaceKind::Metal => metal::surface(&p, size),
         SurfaceKind::Fabric => fabric::surface(&p, size),
         SurfaceKind::Plaster => plaster::surface(&p, size),
+        SurfaceKind::Brick => brick::surface(&p, size),
+        SurfaceKind::Concrete => concrete::surface(&p, size),
+        SurfaceKind::Tile => tile::surface(&p, size),
     }
 }
 
@@ -91,12 +97,15 @@ pub(super) fn surface(look: &SurfaceLook, size: u32) -> Surface {
 mod tests {
     use super::*;
 
-    const KINDS: [SurfaceKind; 5] = [
+    const KINDS: [SurfaceKind; 8] = [
         SurfaceKind::Wood,
         SurfaceKind::Stone,
         SurfaceKind::Metal,
         SurfaceKind::Fabric,
         SurfaceKind::Plaster,
+        SurfaceKind::Brick,
+        SurfaceKind::Concrete,
+        SurfaceKind::Tile,
     ];
 
     fn drawn(kind: SurfaceKind, edit: impl Fn(&mut SurfaceLook)) -> Surface {

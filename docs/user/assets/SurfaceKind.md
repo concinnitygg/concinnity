@@ -11,3 +11,6 @@ What a [Surface](Surface.md) is made of.
 - `metal`: Painted steel. Wear chips the paint down to bare metal and rust, and streaks it with grime.
 - `fabric`: Woven cloth. Wear fades and soils it.
 - `plaster`: Troweled plaster. Wear cracks and stains it.
+- `brick`: Clay bricks in mortar, their courses running along the texture's u axis: level on a wall. Wear chips and spalls the bricks, soots them and erodes the mortar.
+- `concrete`: Cast concrete, speckled and pitted, with faint lines from its formwork along the texture's u axis. Wear cracks and stains it and bares its aggregate.
+- `tile`: Square glazed ceramic tiles in grout. Wear dirties the grout, dulls and crazes the glaze, and cracks and chips some tiles.

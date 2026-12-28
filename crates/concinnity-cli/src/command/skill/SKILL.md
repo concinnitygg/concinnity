@@ -322,8 +322,8 @@ or a `Shader` of your own:
 - Ground: `Terrain`, with a `Sand` or `Dirt` as its material and `Grass` where
   it grows. `Planet` for a whole world.
 - Walls, floors, rocks, crates and cloth: `Surface`, which is wood, stone,
-  metal, fabric or plaster, with its wear. It repeats every meter, so size the
-  shape itself rather than scale its `Prop`.
+  metal, fabric, plaster, brick, concrete or tile, with its wear. It repeats
+  every meter, so size the shape itself rather than scale its `Prop`.
 - Shapes: `ProceduralMesh`, whose `lathe`, `loft`, `sweep` and `extrude` make
   what a box or a ball cannot, with `cuts` in them.
 - What repeats, such as plants and stones: `InstancedProp`, each turned and

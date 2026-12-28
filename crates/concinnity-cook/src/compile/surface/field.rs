@@ -121,6 +121,52 @@ pub(super) fn nearest(u: f32, v: f32, cells: u32, seed: u32) -> Nearest {
     best
 }
 
+/// Where a sample lies in a grid of bricks or tiles.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Cell {
+    /// The cell's hash, the same all over it.
+    pub(super) id: u32,
+    /// Position within the cell, from 0 to 1 along u and v.
+    pub(super) at: [f32; 2],
+    // Tile units to the cell's nearest edge along u and v.
+    inset: [f32; 2],
+}
+
+impl Cell {
+    /// Tile units the sample lies inside the cell's outline with its corners
+    /// rounded to `radius`; negative in the corner outside the rounding.
+    pub(super) fn inside(&self, radius: f32) -> f32 {
+        let [x, y] = self.inset;
+        let (qx, qy) = (radius - x, radius - y);
+        if qx > 0.0 && qy > 0.0 {
+            radius - (qx * qx + qy * qy).sqrt()
+        } else {
+            x.min(y)
+        }
+    }
+}
+
+/// The cell holding (`u`, `v`) in a grid `cells` across the tile along u and
+/// v, every other row slid `shift` cells along u: a half lays a running bond,
+/// which repeats when the rows are even.
+pub(super) fn grid_cell(u: f32, v: f32, cells: [u32; 2], shift: f32, seed: u32) -> Cell {
+    let [nu, nv] = cells.map(|n| n.max(1));
+    let (row, y) = split(v * nv as f32);
+    let slide = if row.rem_euclid(2) == 1 { shift } else { 0.0 };
+    let (column, x) = split(u * nu as f32 - slide);
+    Cell {
+        id: hash(wrap(column, nu), wrap(row, nv), seed),
+        at: [x, y],
+        inset: [x.min(1.0 - x) / nu as f32, y.min(1.0 - y) / nv as f32],
+    }
+}
+
+/// A pit at a scattered point: 1 in its hollow and 0 outside it, `radius` wide
+/// in cell widths with its rim moved by `ragged`.
+pub(super) fn pit(near: &Nearest, radius: f32, ragged: f32) -> f32 {
+    1.0 - smoothstep(0.4 * radius, radius + 1e-3, near.f1 + ragged)
+}
+
 // Hermite ramp from 0 at `a` to 1 at `b`.
 pub(super) fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
@@ -227,6 +273,31 @@ mod tests {
         assert_eq!(a.id, b.id);
         assert!((a.f1 - b.f1).abs() < 1e-4);
         assert!(a.f1 <= a.f2);
+    }
+
+    #[test]
+    fn a_running_bond_wraps_and_slides_every_other_row() {
+        let grid = [4, 6];
+        // The same brick either side of the tile's edge, in a slid row.
+        let a = grid_cell(0.01, 0.25, grid, 0.5, 1);
+        let b = grid_cell(0.99, 0.25, grid, 0.5, 1);
+        assert_eq!(a.id, b.id);
+        assert!((a.at[0] - 0.54).abs() < 1e-4, "{:?}", a.at);
+        // An unslid row has a joint there instead.
+        let c = grid_cell(0.01, 0.1, grid, 0.5, 1);
+        let d = grid_cell(0.99, 0.1, grid, 0.5, 1);
+        assert_ne!(c.id, d.id);
+    }
+
+    #[test]
+    fn a_cell_rounds_its_corners() {
+        let middle = grid_cell(0.5, 0.5, [1, 1], 0.0, 1);
+        assert!((middle.inside(0.1) - 0.5).abs() < 1e-6);
+        let edge = grid_cell(0.5, 0.02, [1, 1], 0.0, 1);
+        assert!((edge.inside(0.1) - 0.02).abs() < 1e-6);
+        let corner = grid_cell(0.01, 0.01, [1, 1], 0.0, 1);
+        assert!(corner.inside(0.1) < 0.0);
+        assert!(corner.inside(0.0) > 0.0);
     }
 
     #[test]
