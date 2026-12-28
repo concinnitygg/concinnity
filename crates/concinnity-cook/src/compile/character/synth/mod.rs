@@ -11,7 +11,9 @@ pub(crate) mod mirror;
 pub(crate) mod surface_offset;
 pub(crate) mod taper;
 
-use concinnity_core::math::vec3;
+use std::collections::HashMap;
+
+use concinnity_core::math::{SaturatingFrom, vec3};
 use concinnity_engine::bake::mesh::vertex_normals;
 use concinnity_engine::components::{MorphDelta, SkinnedVertexData};
 
@@ -24,6 +26,8 @@ pub(crate) struct SynthInput<'a> {
     pub indices: &'a [u16],
     // Bind-pose normals derived from the triangles, one per vertex.
     pub normals: &'a [[f32; 3]],
+    // The mesh's `seam_twins`.
+    pub twins: &'a [u16],
     pub frames: &'a [BoneFrame],
     // Per-joint membership in the target's region.
     pub members: &'a [bool],
@@ -46,32 +50,65 @@ impl SynthInput<'_> {
     }
 }
 
-// Smooth vertex normals derived from the triangles alone, the way the payload
-// compile derives them, so a zero displacement gives a zero normal delta.
+// For each vertex, the first vertex it is a twin of (itself when it has none).
+// A texture seam splits one surface point into twins: copies at one position
+// with one authored normal and one binding. A hard edge also doubles a
+// position, but its copies carry different normals, so they stay apart.
+pub(crate) fn seam_twins(vertices: &[SkinnedVertexData]) -> Vec<u16> {
+    let mut first = HashMap::with_capacity(vertices.len());
+    vertices
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let own = u16::saturating_from(i);
+            let Some(normal) = v.normal else {
+                return own;
+            };
+            let key = (
+                v.pos.map(f32::to_bits),
+                normal.map(f32::to_bits),
+                v.joints,
+                v.weights.map(f32::to_bits),
+            );
+            *first.entry(key).or_insert(own)
+        })
+        .collect()
+}
+
+// Smooth vertex normals derived from the triangles alone. Seam twins share
+// one normal, taken from the faces on both sides of the seam; otherwise each
+// would follow its own side and the seam would crease wherever a target
+// moves it. The base and the displaced mesh are both derived this way, so a
+// zero displacement gives a zero normal delta.
 pub(crate) fn derived_normals(
     positions: impl Iterator<Item = [f32; 3]>,
     indices: &[u16],
+    twins: &[u16],
 ) -> Result<Vec<[f32; 3]>, String> {
     let unshaded: Vec<_> = positions.map(|p| (p, None)).collect();
-    vertex_normals(&unshaded, indices)
+    let twin = |i: u16| twins.get(usize::from(i)).copied().unwrap_or(i);
+    let welded: Vec<u16> = indices.iter().map(|&i| twin(i)).collect();
+    let normals = vertex_normals(&unshaded, &welded)?;
+    Ok((0..normals.len())
+        .map(|i| normals[usize::from(twin(u16::saturating_from(i)))])
+        .collect())
 }
 
 // Dense deltas for a displacement: the positions as given, the normals as
 // the difference between the displaced mesh's normals and `base_normals`.
 pub(crate) fn finish(
-    vertices: &[SkinnedVertexData],
-    indices: &[u16],
-    base_normals: &[[f32; 3]],
+    input: &SynthInput<'_>,
     displacement: &[[f32; 3]],
 ) -> Result<Vec<MorphDelta>, String> {
-    let moved = vertices
+    let moved = input
+        .vertices
         .iter()
         .zip(displacement)
         .map(|(v, d)| vec3::add(v.pos, *d));
-    let normals = derived_normals(moved, indices)?;
+    let normals = derived_normals(moved, input.indices, input.twins)?;
     Ok(displacement
         .iter()
-        .zip(normals.iter().zip(base_normals))
+        .zip(normals.iter().zip(input.normals))
         .map(|(d, (n, b))| MorphDelta {
             position: *d,
             normal: vec3::sub(*n, *b),
@@ -87,13 +124,13 @@ pub(crate) fn polarized(
     input: &SynthInput<'_>,
     displacement: &[[f32; 3]],
 ) -> Result<Vec<(String, Vec<MorphDelta>)>, String> {
-    let plus = finish(input.vertices, input.indices, input.normals, displacement)?;
+    let plus = finish(input, displacement)?;
     Ok(match polarity {
         KeyPolarity::Unipolar => vec![(name.to_string(), plus)],
         KeyPolarity::Bipolar => {
             let negated: Vec<[f32; 3]> =
                 displacement.iter().map(|d| vec3::scale(*d, -1.0)).collect();
-            let minus = finish(input.vertices, input.indices, input.normals, &negated)?;
+            let minus = finish(input, &negated)?;
             vec![(format!("{name}+"), plus), (format!("{name}-"), minus)]
         }
     })
@@ -199,6 +236,7 @@ pub(crate) mod test_support {
         pub vertices: Vec<SkinnedVertexData>,
         pub indices: Vec<u16>,
         pub normals: Vec<[f32; 3]>,
+        pub twins: Vec<u16>,
         pub frames: Vec<BoneFrame>,
         pub members: Vec<bool>,
         pub params: SynthParams,
@@ -210,12 +248,15 @@ pub(crate) mod test_support {
             indices: Vec<u16>,
             skeleton: &[SkeletonJoint],
         ) -> Self {
-            let normals = derived_normals(vertices.iter().map(|v| v.pos), &indices).unwrap();
+            let twins = seam_twins(&vertices);
+            let normals =
+                derived_normals(vertices.iter().map(|v| v.pos), &indices, &twins).unwrap();
             let frames = bone_frames(skeleton, &vertices);
             Self {
                 vertices,
                 indices,
                 normals,
+                twins,
                 frames,
                 members: vec![true; skeleton.len()],
                 params: SynthParams::default(),
@@ -227,6 +268,7 @@ pub(crate) mod test_support {
                 vertices: &self.vertices,
                 indices: &self.indices,
                 normals: &self.normals,
+                twins: &self.twins,
                 frames: &self.frames,
                 members: &self.members,
                 primary: self.members.iter().position(|m| *m).unwrap_or(0),
@@ -242,11 +284,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn seam_twins_share_one_normal_and_a_hard_edge_keeps_two() {
+        // Two triangles folded along the edge 0-1, with that edge's vertices
+        // doubled.
+        let fold = [
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ];
+        let indices = [0, 1, 2, 3, 5, 4];
+        let derive = |verts: &[SkinnedVertexData]| {
+            derived_normals(verts.iter().map(|v| v.pos), &indices, &seam_twins(verts)).unwrap()
+        };
+        // A texture seam: both copies carry the one smooth normal.
+        let mut verts: Vec<_> = fold.into_iter().map(|p| vertex(p, 0)).collect();
+        for edge in [0, 1, 3, 4] {
+            verts[edge].normal = Some([0.7, 0.0, 0.7]);
+        }
+        assert_eq!(seam_twins(&verts), [0, 1, 2, 0, 1, 5]);
+        let normals = derive(&verts);
+        assert_eq!(normals[0], normals[3]);
+        assert!(normals[0][0].abs() > 0.5 && normals[0][2].abs() > 0.5);
+        // A hard edge: each copy carries its own face's normal and keeps it.
+        for (edge, normal) in [(0, [0.0, 0.0, 1.0]), (3, [1.0, 0.0, 0.0])] {
+            verts[edge].normal = Some(normal);
+        }
+        assert_eq!(seam_twins(&verts)[3], 3);
+        let normals = derive(&verts);
+        assert_ne!(normals[0], normals[3]);
+    }
+
+    #[test]
     fn a_zero_displacement_leaves_normals_alone() {
         let (verts, idx, sk) = cylinder(8, 2, 1.0, 2.0);
         let fx = Fixture::new(verts, idx, &sk);
         let zero = vec![[0.0; 3]; fx.vertices.len()];
-        let out = finish(&fx.vertices, &fx.indices, &fx.normals, &zero).unwrap();
+        let out = finish(&fx.input(), &zero).unwrap();
         assert!(
             out.iter()
                 .all(|d| d.position == [0.0; 3] && d.normal == [0.0; 3])

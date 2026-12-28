@@ -49,7 +49,8 @@ pub(crate) fn synthesize(
     if schema.synthesized.is_empty() {
         return Ok(());
     }
-    let normals = synth::derived_normals(vertices.iter().map(|v| v.pos), indices)?;
+    let twins = synth::seam_twins(vertices);
+    let normals = synth::derived_normals(vertices.iter().map(|v| v.pos), indices, &twins)?;
     let frames = bone_frames(skeleton, vertices);
     for target in &schema.synthesized {
         let region = schema.region(&target.region).ok_or_else(|| {
@@ -73,6 +74,7 @@ pub(crate) fn synthesize(
             vertices,
             indices,
             normals: &normals,
+            twins: &twins,
             frames: &frames,
             members: &members,
             primary,
@@ -123,10 +125,7 @@ pub(crate) fn synthesize(
                     } else {
                         synth::blend_mask::displace(&input, &source)
                     };
-                    out.push((
-                        dst,
-                        synth::finish(vertices, indices, &normals, &displacement)?,
-                    ));
+                    out.push((dst, synth::finish(&input, &displacement)?));
                 }
                 out
             }

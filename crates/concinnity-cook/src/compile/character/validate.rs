@@ -5,6 +5,7 @@
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::SkeletonJoint;
 
+use super::builtin_schema::HUMANOID_SCHEMA;
 use crate::authoring::registry::build_only::{CharacterModel, CharacterSchema, KeyPolarity};
 
 // Problems with `skeleton` and `target_names` against `schema`; empty when
@@ -73,7 +74,7 @@ pub(crate) fn source_errors(
 // Problems with the model's own args.
 pub(crate) fn model_errors(model: &CharacterModel) -> Vec<String> {
     let mut errors = Vec::new();
-    if model.source.is_empty() {
+    if model.source.is_empty() && model.schema != HUMANOID_SCHEMA {
         errors.push("no source".to_string());
     }
     let levels = model.lod_levels.clamp(1, 8) as usize;
@@ -188,7 +189,13 @@ mod tests {
 
     #[test]
     fn a_missing_source_and_a_bad_distance_count_are_errors() {
-        assert_eq!(model_errors(&CharacterModel::default()), ["no source"]);
+        // The bundled schema has a body of its own; any other needs a source.
+        assert!(model_errors(&CharacterModel::default()).is_empty());
+        let sourceless = CharacterModel {
+            schema: "mine".into(),
+            ..Default::default()
+        };
+        assert_eq!(model_errors(&sourceless), ["no source"]);
         let model = CharacterModel {
             source: "a.glb".into(),
             lod_levels: 2,

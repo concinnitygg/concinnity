@@ -13,6 +13,10 @@ pub const HUMANOID_SCHEMA: &str = "builtin:humanoid";
 
 const HUMANOID_JSON: &str = include_str!("humanoid_schema.json");
 
+// The body a `CharacterModel` of the bundled schema gets when it names no
+// source. `humanoid_body.py` builds it in Blender.
+pub(crate) const HUMANOID_BODY: &[u8] = include_bytes!("humanoid_body.glb");
+
 /// The bundled humanoid schema, parsed once per process.
 #[expect(
     clippy::missing_panics_doc,
@@ -52,7 +56,7 @@ mod tests {
             "{:?}",
             s.consistency_errors()
         );
-        assert_eq!(s.joints.len(), 25);
+        assert_eq!(s.joints.len(), 51);
         assert_eq!(s.keys.len(), 13);
         assert_eq!(s.required_target_names().len(), 22);
         assert_eq!(s.proportion_groups.len(), 10);
@@ -91,7 +95,7 @@ mod tests {
             asset_type: RegisteredType::CharacterSchema,
             args: serde_json::json!({"joints": [{"name": "root"}]}),
         }];
-        assert_eq!(resolve(HUMANOID_SCHEMA, &assets).unwrap().joints.len(), 25);
+        assert_eq!(resolve(HUMANOID_SCHEMA, &assets).unwrap().joints.len(), 51);
         assert_eq!(resolve("mine", &assets).unwrap().joints.len(), 1);
         let err = resolve("other", &assets).unwrap_err();
         assert!(err.contains("'other' is not a CharacterSchema"), "{err}");

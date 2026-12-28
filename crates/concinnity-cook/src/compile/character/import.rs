@@ -6,11 +6,13 @@
 
 use concinnity_host::store::source::Root;
 
+use super::builtin_schema::HUMANOID_SCHEMA;
 use super::synthesize::{MorphSet, synthesize};
 use super::{builtin_schema, validate};
 use crate::authoring::registry::build_only::{CharacterModel, CharacterSchema};
 use crate::authoring::world::WorldJsonlAsset;
 use crate::import::glb::{ImportedSkinnedMesh, import_skinned_from_doc};
+use crate::import::gltf_source::GltfDoc;
 use concinnity_engine::components::SkinSelector;
 
 // Import `model`'s source against `schema`.
@@ -24,8 +26,14 @@ pub(crate) fn import_model(
     if !errors.is_empty() {
         return Err(format!("CharacterModel '{name}': {}", errors.join("; ")));
     }
-    let source = &model.source;
-    let doc = crate::import::glb::parse_glb(source, root)?;
+    // A model of the bundled schema that names no source gets the bundled body.
+    let (source, doc) = if model.source.is_empty() {
+        let doc = GltfDoc::from_slice(builtin_schema::HUMANOID_BODY, None, HUMANOID_SCHEMA)?;
+        (HUMANOID_SCHEMA, doc)
+    } else {
+        let doc = crate::import::glb::parse_glb(&model.source, root)?;
+        (model.source.as_str(), doc)
+    };
     let mut mesh = import_skinned_from_doc(&doc, source, SkinSelector::whole(model.skin_index))?;
     let errors = validate::source_errors(schema, &mesh.skeleton, &mesh.morph_target_names);
     if !errors.is_empty() {
@@ -124,10 +132,27 @@ mod tests {
             err.contains("missing shape key pair 'wings+' / 'wings-'"),
             "{err}"
         );
-        let err = import_model("body", &schema, &CharacterModel::default(), None)
+        let sourceless = CharacterModel {
+            schema: "mine".into(),
+            ..Default::default()
+        };
+        let err = import_model("body", &schema, &sourceless, None)
             .err()
             .expect("refused");
         assert!(err.contains("no source"), "{err}");
+    }
+
+    #[test]
+    fn a_model_of_the_bundled_schema_with_no_source_gets_the_bundled_body() {
+        let schema = builtin_schema::humanoid();
+        let mesh = import_model("body", schema, &CharacterModel::default(), None)
+            .expect("the bundled body conforms to the bundled schema");
+        // Every joint of the schema, the optional ones included.
+        assert_eq!(mesh.skeleton.len(), schema.joints.len());
+        for name in schema.required_target_names() {
+            assert!(mesh.morph_target_names.contains(&name), "{name}");
+        }
+        assert!(mesh.vertices.iter().any(|v| v.uv != [0.0, 0.0]));
     }
 
     #[test]
@@ -137,7 +162,7 @@ mod tests {
             ..Default::default()
         };
         let arg = CharacterModelArg::resolve("body", model.clone(), &[]).unwrap();
-        assert_eq!(arg.schema.joints.len(), 25);
+        assert_eq!(arg.schema.joints.len(), 51);
         assert_eq!(
             arg.source_files(None),
             [std::path::PathBuf::from("hero.glb")]
