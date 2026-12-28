@@ -592,8 +592,8 @@ pub mod cook {
     pub use concinnity_cook::authoring::registry::build_only::{
         CameraShot, CharacterModel, CharacterSchema, Dirt, Include, KeyPolarity, LightRig,
         MaterialPalette, PaletteEntry, PanelSection, Prefab, PrefabEntry, PrefabKind,
-        ProportionGroup, Sand, SceneImport, SchemaJoint, SchemaKey, SchemaRegion, ShapePreset,
-        StoryImport, Surface, SynthParams, SynthesizedTarget,
+        ProportionGroup, Sand, SceneImport, SchemaJoint, SchemaKey, SchemaLandmark, SchemaRegion,
+        ShapePreset, StoryImport, Surface, SynthParams, SynthesizedTarget,
     };
     pub use concinnity_engine::components::cook::*;
 

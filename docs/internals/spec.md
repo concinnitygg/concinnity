@@ -2385,8 +2385,9 @@ a static base layer (character shape sliders) with clip morph tracks, clamped to
 [0, 1].
 
 A `CharacterSchema` names required joints, shape keys, regions derived from skin
-weights, proportion rows, presets, and synthesized targets (girth, taper, bulge,
-mirror, blend masks, surface offset); a built-in humanoid schema exists. A
+weights, landmarks placed from joints, proportion rows, presets, and synthesized
+targets (girth, taper, bulge, mirror, blend masks, surface offset, and changes
+around a landmark); a built-in humanoid schema exists. A
 `CharacterModel` is validated against its schema and produces a skinned mesh; one
 that names the built-in schema and no source gets the humanoid body bundled with
 the cook. A

@@ -4,9 +4,11 @@
 
 use concinnity_engine::components::{MorphDelta, SkeletonJoint, SkinnedVertexData};
 
-use super::frame::{bone_frames, region_joints};
+use concinnity_core::math::vec3;
+
+use super::frame::{BoneFrame, bone_frames, region_joints};
 use super::synth::{self, SynthInput};
-use crate::authoring::registry::build_only::{CharacterSchema, KeyPolarity};
+use crate::authoring::registry::build_only::{CharacterSchema, KeyPolarity, SynthesizedTarget};
 
 // A source's morph set: names and dense target-major deltas.
 pub(crate) struct MorphSet {
@@ -37,6 +39,29 @@ fn source_names(source: &str, polarity: KeyPolarity) -> Vec<String> {
 
 fn output_names(name: &str, polarity: KeyPolarity) -> Vec<String> {
     source_names(name, polarity)
+}
+
+// Where a `landmark` target's landmark sits in the bind pose.
+fn landmark_position(
+    schema: &CharacterSchema,
+    skeleton: &[SkeletonJoint],
+    frames: &[BoneFrame],
+    target: &SynthesizedTarget,
+) -> Result<[f32; 3], String> {
+    let name = &target.params.landmark;
+    let landmark = schema
+        .landmark(name)
+        .ok_or_else(|| format!("synthesized '{}': unknown landmark '{name}'", target.name))?;
+    let joint = skeleton
+        .iter()
+        .position(|j| j.name == landmark.joint)
+        .ok_or_else(|| {
+            format!(
+                "synthesized '{}': landmark '{name}' is placed from joint '{}', which the skeleton lacks",
+                target.name, landmark.joint
+            )
+        })?;
+    Ok(vec3::add(frames[joint].origin, landmark.offset))
 }
 
 pub(crate) fn synthesize(
@@ -70,6 +95,11 @@ pub(crate) fn synthesize(
                     target.name, target.region
                 )
             })?;
+        let landmark = if target.generator == "landmark" {
+            landmark_position(schema, skeleton, &frames, target)?
+        } else {
+            [0.0; 3]
+        };
         let input = SynthInput {
             vertices,
             indices,
@@ -78,6 +108,7 @@ pub(crate) fn synthesize(
             frames: &frames,
             members: &members,
             primary,
+            landmark,
             params: &target.params,
         };
         let outputs = match target.generator.as_str() {
@@ -105,6 +136,7 @@ pub(crate) fn synthesize(
                 &input,
                 &synth::surface_offset::displace(&input),
             )?,
+            "landmark" => synth::landmark::targets(&target.name, target.polarity, &input)?,
             "mirror" | "blend_mask" => {
                 let mut out = Vec::new();
                 for (src, dst) in source_names(&target.params.source, target.polarity)
@@ -153,7 +185,7 @@ pub(crate) fn synthesize(
 mod tests {
     use super::super::synth::test_support::cylinder;
     use super::*;
-    use crate::authoring::registry::build_only::{SchemaRegion, SynthParams, SynthesizedTarget};
+    use crate::authoring::registry::build_only::{SchemaLandmark, SchemaRegion, SynthParams};
 
     fn target(
         name: &str,
@@ -314,5 +346,47 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("already on the mesh"), "{err}");
+    }
+
+    #[test]
+    fn a_landmark_is_placed_from_its_joint() {
+        let (verts, idx, sk) = cylinder(8, 2, 0.5, 1.0);
+        let mut s = schema(vec![target(
+            "tip",
+            "landmark",
+            KeyPolarity::Bipolar,
+            SynthParams {
+                landmark: "top".into(),
+                translate: [0.0, 0.01, 0.0],
+                radius: 0.2,
+                range: [-1.0, 3.0],
+                ..Default::default()
+            },
+        )]);
+        s.landmarks.push(SchemaLandmark {
+            name: "top".into(),
+            joint: "bone".into(),
+            offset: [0.0, 1.0, 0.0],
+        });
+        let mut morphs = MorphSet {
+            names: Vec::new(),
+            deltas: Vec::new(),
+        };
+        synthesize(&s, &sk, &verts, &idx, &mut morphs).unwrap();
+        assert_eq!(morphs.names, ["tip+", "tip-"]);
+        // The top pole is the landmark; the bottom pole is out of reach.
+        let top = verts.len() - 1;
+        let plus = morphs.target("tip+", verts.len()).unwrap();
+        assert!((plus[top].position[1] - 0.03).abs() < 1e-6);
+        assert_eq!(plus[top - 1].position, [0.0; 3]);
+        let minus = morphs.target("tip-", verts.len()).unwrap();
+        assert!((minus[top].position[1] + 0.01).abs() < 1e-6);
+
+        s.landmarks[0].joint = "tail".into();
+        let err = synthesize(&s, &sk, &verts, &idx, &mut morphs).unwrap_err();
+        assert!(
+            err.contains("joint 'tail', which the skeleton lacks"),
+            "{err}"
+        );
     }
 }

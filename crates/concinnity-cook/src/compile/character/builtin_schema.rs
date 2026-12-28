@@ -14,7 +14,8 @@ pub const HUMANOID_SCHEMA: &str = "builtin:humanoid";
 const HUMANOID_JSON: &str = include_str!("humanoid_schema.json");
 
 // The body a `CharacterModel` of the bundled schema gets when it names no
-// source. `humanoid_body.py` builds it in Blender.
+// source. `scripts/blender/humanoid_body.py` builds it in Blender, with the
+// head of `humanoid_head.py` beside it.
 pub(crate) const HUMANOID_BODY: &[u8] = include_bytes!("humanoid_body.glb");
 
 /// The bundled humanoid schema, parsed once per process.
@@ -57,21 +58,14 @@ mod tests {
             s.consistency_errors()
         );
         assert_eq!(s.joints.len(), 51);
-        assert_eq!(s.keys.len(), 13);
-        assert_eq!(s.required_target_names().len(), 22);
+        assert_eq!(s.keys.len(), 7);
+        assert_eq!(s.required_target_names().len(), 12);
+        assert_eq!(s.landmarks.len(), 17);
         assert_eq!(s.proportion_groups.len(), 10);
-        assert!(s.synthesized.len() >= 25);
+        assert!(s.synthesized.len() >= 45);
         assert_eq!(s.panel.len(), 5);
         assert_eq!(s.presets.len(), 4);
-        // Every generator the runner knows appears at least once.
-        for g in [
-            "girth",
-            "taper",
-            "bulge",
-            "mirror",
-            "blend_mask",
-            "surface_offset",
-        ] {
+        for g in ["girth", "taper", "bulge", "blend_mask", "landmark"] {
             assert!(s.synthesized.iter().any(|t| t.generator == g), "{g}");
         }
         // Every key and group sits in a region some section shows.

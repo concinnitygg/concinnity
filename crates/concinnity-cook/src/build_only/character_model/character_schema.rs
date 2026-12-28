@@ -108,6 +108,28 @@ pub struct SchemaRegion {
     pub joints: Vec<String>,
 }
 
+/// A named point on the body, such as the tip of the nose or a corner of the
+/// mouth, that a `landmark` target shapes the surface around. It is placed
+/// relative to a joint, so it follows any body whose skeleton conforms.
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    concinnity_engine::ecs::AssetFields,
+)]
+#[serde(default)]
+pub struct SchemaLandmark {
+    /// Landmark name.
+    pub name: String,
+    /// The joint the landmark is placed from.
+    pub joint: String,
+    /// Offset from the joint's bind-pose position, in model units.
+    pub offset: [f32; 3],
+}
+
 /// A proportion slider: one value in `[-1, 1]` written as a scale and / or
 /// length change on every listed joint.
 #[derive(
@@ -176,6 +198,27 @@ pub struct SynthParams {
     pub span: [f32; 2],
     /// `surface_offset`: width of the fade at each end of `span`.
     pub falloff: f32,
+    /// `landmark`: the schema landmark the change is centered on.
+    pub landmark: String,
+    /// `landmark`: distance from the landmark at which the change has faded
+    /// to nothing, in model units.
+    pub radius: f32,
+    /// `landmark`: how far the surface moves per unit of amount, in model
+    /// units.
+    pub translate: [f32; 3],
+    /// `landmark`: how much the surface grows away from the landmark along
+    /// each axis per unit of amount (`0.1` is 10 percent).
+    pub scale: [f32; 3],
+    /// `landmark`: the turn about the landmark per unit of amount, as an
+    /// axis whose length is the angle in degrees.
+    pub turn_deg: [f32; 3],
+    /// `landmark`: the amounts at the two ends of the slider. A unipolar
+    /// target is built at `range[1]`; a bipolar pair at `range[0]` (`name-`)
+    /// and `range[1]` (`name+`), so the slider cannot leave the range.
+    pub range: [f32; 2],
+    /// `landmark`: also make the change reflected across X at the landmark's
+    /// reflection, so one slider shapes the left and the right alike.
+    pub mirrored: bool,
 }
 
 impl Default for SynthParams {
@@ -189,6 +232,13 @@ impl Default for SynthParams {
             source: String::new(),
             span: [0.0, 1.0],
             falloff: 0.1,
+            landmark: String::new(),
+            radius: 0.03,
+            translate: [0.0, 0.0, 0.0],
+            scale: [0.0, 0.0, 0.0],
+            turn_deg: [0.0, 0.0, 0.0],
+            range: [-1.0, 1.0],
+            mirrored: false,
         }
     }
 }
@@ -206,10 +256,10 @@ impl Default for SynthParams {
 )]
 #[serde(default)]
 pub struct SynthesizedTarget {
-    /// Slider name. A bipolar target emits `name+` and its negation `name-`.
+    /// Slider name. A bipolar target emits `name+` and `name-`.
     pub name: String,
-    /// Generator: `girth`, `taper`, `bulge`, `mirror`, `blend_mask`, or
-    /// `surface_offset`.
+    /// Generator: `girth`, `taper`, `bulge`, `mirror`, `blend_mask`,
+    /// `surface_offset`, or `landmark`.
     pub generator: String,
     /// The region the generator works in and the key is grouped under.
     pub region: String,
@@ -290,9 +340,17 @@ pub struct ShapePreset {
 /// `girth` pushes a region's vertices away from its bone axes, `taper` ramps
 /// that push along each bone, `bulge` raises a gaussian lobe at a point along
 /// a bone, `mirror` reflects an authored target across X, `blend_mask`
-/// restricts an authored whole-body target to a region, and `surface_offset`
-/// pushes along the vertex normal. Normals are recomputed from the displaced
-/// mesh. At runtime they are indistinguishable from sculpted keys.
+/// restricts an authored whole-body target to a region, `surface_offset`
+/// pushes along the vertex normal, and `landmark` moves, scales or turns the
+/// surface around a named landmark, fading smoothly to nothing at its
+/// `radius`, on both sides of the body at once when `mirrored`. Normals are
+/// recomputed from the displaced mesh. At runtime they are indistinguishable
+/// from sculpted keys.
+///
+/// **Landmarks** are named points placed from a joint: the tip of the nose,
+/// the chin, the corners of the eyes and the mouth. A `landmark` target names
+/// one and a `range`, and the build makes its targets at the ends of that
+/// range, so a slider at full deflection is exactly the range's limit.
 ///
 /// The reserved name `builtin:humanoid` is the schema of the humanoid body
 /// bundled with the build, which a [`CharacterModel`](#charactermodel) gets
@@ -328,6 +386,8 @@ pub struct CharacterSchema {
     pub keys: Vec<SchemaKey>,
     /// Named joint groups.
     pub regions: Vec<SchemaRegion>,
+    /// Named points on the body that `landmark` targets work around.
+    pub landmarks: Vec<SchemaLandmark>,
     /// Proportion rows.
     pub proportion_groups: Vec<ProportionGroup>,
     /// Targets the build generates from the mesh.
@@ -343,6 +403,11 @@ impl CharacterSchema {
     /// The region named `name`.
     pub(crate) fn region(&self, name: &str) -> Option<&SchemaRegion> {
         self.regions.iter().find(|r| r.name == name)
+    }
+
+    /// The landmark named `name`.
+    pub(crate) fn landmark(&self, name: &str) -> Option<&SchemaLandmark> {
+        self.landmarks.iter().find(|l| l.name == name)
     }
 
     /// Every key the panel shows: the authored keys followed by the
@@ -371,9 +436,10 @@ impl CharacterSchema {
         out
     }
 
-    /// Problems in the schema itself: regions naming unknown joints, keys
-    /// and groups naming unknown regions, generators naming unknown
-    /// sources, duplicate names. Empty when the schema is consistent.
+    /// Problems in the schema itself: regions and landmarks naming unknown
+    /// joints, keys and groups naming unknown regions, generators naming
+    /// unknown sources or landmarks, duplicate names. Empty when the schema
+    /// is consistent.
     pub(crate) fn consistency_errors(&self) -> Vec<String> {
         let mut errors = Vec::new();
         let joint_known = |name: &str| self.joints.iter().any(|j| j.name == name);
@@ -396,6 +462,21 @@ impl CharacterSchema {
                         joint
                     ));
                 }
+            }
+        }
+        for (i, landmark) in self.landmarks.iter().enumerate() {
+            if !joint_known(&landmark.joint) {
+                errors.push(std::format!(
+                    "landmark '{}' names unknown joint '{}'",
+                    landmark.name,
+                    landmark.joint
+                ));
+            }
+            if self.landmarks[..i].iter().any(|l| l.name == landmark.name) {
+                errors.push(std::format!(
+                    "landmark '{}' is declared twice",
+                    landmark.name
+                ));
             }
         }
         let mut seen: Vec<String> = Vec::new();
@@ -446,6 +527,23 @@ impl CharacterSchema {
                     target.generator
                 ));
             }
+            if target.generator == "landmark" {
+                let p = &target.params;
+                if self.landmark(&p.landmark).is_none() {
+                    errors.push(std::format!(
+                        "synthesized '{}' names unknown landmark '{}'",
+                        target.name,
+                        p.landmark
+                    ));
+                }
+                if p.range[0] > p.range[1] {
+                    errors.push(std::format!(
+                        "synthesized '{}': range {:?} runs backward",
+                        target.name,
+                        p.range
+                    ));
+                }
+            }
         }
         for section in &self.panel {
             for region in &section.regions {
@@ -475,9 +573,14 @@ mod tests {
             "keys": [{"name": "weight", "polarity": "bipolar", "region": "torso"},
                      {"name": "brow", "caption": "Brow ridge", "region": "face"}],
             "regions": [{"name": "torso", "joints": ["spine"]}, {"name": "face", "joints": ["head"]}],
+            "landmarks": [{"name": "nose_tip", "joint": "head", "offset": [0.0, 0.1, 0.12]}],
             "proportion_groups": [{"name": "height", "region": "torso", "joints": ["spine"], "scale": 0.08}],
             "synthesized": [{"name": "neck_girth", "generator": "girth", "region": "torso",
-                             "polarity": "bipolar", "params": {"amplitude": 0.03}}],
+                             "polarity": "bipolar", "params": {"amplitude": 0.03}},
+                            {"name": "nose_length", "generator": "landmark", "region": "face",
+                             "polarity": "bipolar",
+                             "params": {"landmark": "nose_tip", "translate": [0.0, 0.0, 0.001],
+                                        "range": [-3.0, 5.0]}}],
             "panel": [{"caption": "Face", "regions": ["face"]}, {"caption": "Body", "regions": ["torso"]}],
             "presets": [{"name": "heavy", "sliders": [{"name": "weight", "value": 0.8}]}]
         }"#,
@@ -496,7 +599,10 @@ mod tests {
         let s = schema();
         assert_eq!(s.region("torso").unwrap().joints, ["spine"]);
         let keys = s.all_keys();
-        assert_eq!(keys.len(), 3, "authored keys then synthesized");
+        assert_eq!(keys.len(), 4, "authored keys then synthesized");
+        assert_eq!(s.landmark("nose_tip").unwrap().joint, "head");
+        assert_eq!(s.synthesized[1].params.range, [-3.0, 5.0]);
+        assert_eq!(s.synthesized[1].params.radius, 0.03);
         assert_eq!(keys[0].caption(), "weight");
         assert_eq!(keys[1].caption(), "Brow ridge");
         assert_eq!(keys[2].name, "neck_girth");
@@ -529,6 +635,22 @@ mod tests {
             ..Default::default()
         });
         s.panel[0].regions.push("hair".into());
+        s.landmarks.push(SchemaLandmark {
+            name: "nose_tip".into(),
+            joint: "snout".into(),
+            ..Default::default()
+        });
+        s.synthesized[1].params.range = [2.0, 1.0];
+        s.synthesized.push(SynthesizedTarget {
+            name: "chin_width".into(),
+            generator: "landmark".into(),
+            region: "face".into(),
+            params: SynthParams {
+                landmark: "chin".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
         let errors = s.consistency_errors();
         let has = |needle: &str| errors.iter().any(|e| e.contains(needle));
         assert!(has("unknown parent 'pelvis'"), "{errors:?}");
@@ -546,6 +668,19 @@ mod tests {
             "{errors:?}"
         );
         assert!(has("generator 'mirror' needs a source key"), "{errors:?}");
+        assert!(
+            has("landmark 'nose_tip' names unknown joint 'snout'"),
+            "{errors:?}"
+        );
+        assert!(has("landmark 'nose_tip' is declared twice"), "{errors:?}");
+        assert!(
+            has("'chin_width' names unknown landmark 'chin'"),
+            "{errors:?}"
+        );
+        assert!(
+            has("'nose_length': range [2.0, 1.0] runs backward"),
+            "{errors:?}"
+        );
         assert!(
             has("panel section 'Face' lists unknown region 'hair'"),
             "{errors:?}"

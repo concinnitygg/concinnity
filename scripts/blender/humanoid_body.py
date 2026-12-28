@@ -1,9 +1,11 @@
-# Builds humanoid_body.glb, the body of the bundled humanoid schema, in
-# Blender: a quad cage of lofted rings, subdivided, with texture coordinates,
-# regions as materials, skin weights, the schema's shape keys and a rig.
+# Builds crates/concinnity-cook/src/compile/character/humanoid_body.glb, the
+# body of the bundled humanoid schema, in Blender: a quad cage of lofted rings
+# with the head of humanoid_head.py on its neck, subdivided, with texture
+# coordinates, regions as materials, skin weights, the schema's shape keys and
+# a rig.
 #
-# Run inside Blender 5:
-#   exec(open(PATH).read()); build(); export("humanoid_body.glb")
+# Run inside Blender 5, with this folder on sys.path, naming the file above:
+#   import humanoid_body; humanoid_body.build(); humanoid_body.export(PATH)
 # It works in a scene of its own and leaves every other scene alone.
 # Blender axes: Z up, the body faces -Y, its left is +X.
 
@@ -12,6 +14,8 @@ import math
 import bmesh
 import bpy
 from mathutils import Vector
+
+import humanoid_head
 
 SCENE = "BaseBody"
 FRONT = Vector((0.0, -1.0, 0.0))
@@ -46,19 +50,10 @@ TORSO = [
     (1.390, 0.016, 0.208, 0.112, 0.122, 2.5),
     (1.436, 0.014, 0.208, 0.094, 0.110, 2.9),
     (1.464, 0.012, 0.172, 0.074, 0.094, 2.5),
-    (1.486, 0.010, 0.078, 0.062, 0.072, 2.0),
-    (1.505, 0.006, 0.064, 0.058, 0.066, 2.0),
-    (1.528, 0.002, 0.064, 0.066, 0.068, 2.0),
-    (1.555, -0.004, 0.072, 0.090, 0.078, 2.2),
-    (1.600, -0.008, 0.084, 0.104, 0.096, 2.2),
-    (1.655, -0.008, 0.091, 0.107, 0.107, 2.1),
-    (1.705, -0.006, 0.089, 0.102, 0.106, 2.1),
-    (1.742, -0.002, 0.068, 0.078, 0.082, 2.0),
-    (1.760, 0.000, 0.032, 0.040, 0.042, 2.0),
+    (1.486, 0.010, 0.078, 0.062, 0.072, 2.0),  # the neck ring: the head stands on it
 ]
 ARM_ROWS = (9, 12)  # torso rings the arm opening spans
 WAIST_ROW = 4  # trousers below this torso ring, a top above it
-NECK_ROW = 14  # bare skin above this torso ring
 # The strip between the legs: its half width, then (y, z) front to back.
 CROTCH_HALF = 0.016
 CROTCH = [(-0.055, 0.802), (0.010, 0.784), (0.085, 0.804)]
@@ -164,6 +159,8 @@ class Cage:
         self.w = []
         self.uvs = {}  # (island, vertex) -> (u, v)
         self.faces = []  # (vertices, island)
+        self.flat = {}  # face -> {vertex: (u, v)}, for a face laid out flat in meters
+        self.stats = {}  # numbers to check the build by
         self.joints = {}  # name -> (head, parent)
 
     def add(self, co, w):
@@ -247,10 +244,10 @@ def thigh_share(z):
 def torso_weights(p):
     z, x = p.z, abs(p.x)
     chain = [("hips", None), ("spine", 1.000), ("chest", 1.140), ("upper_chest", 1.300),
-             ("neck", 1.450), ("head", 1.525)]
+             ("neck", 1.450), ("head", 1.515)]
     ws = [1.0] + [0.0] * (len(chain) - 1)
     for i in range(1, len(chain)):
-        h = 0.03 if i >= 4 else 0.06
+        h = (0.06, 0.06, 0.06, 0.03, 0.04)[i - 1]
         t = smooth(chain[i][1] - h, chain[i][1] + h, z)
         ws[i] = ws[i - 1] * t
         ws[i - 1] *= 1.0 - t
@@ -273,13 +270,12 @@ def build_torso(cg):
         c = Vector((0.0, cy, z))
         pts = ring_points(c, FRONT, LEFT, fr, bk, sw, sw, n, e)
         ws = [torso_weights(p) for p in pts]
-        rings.append(cg.ring(pts, ws, ("pelvis", "trunk", "head"), z))
+        rings.append(cg.ring(pts, ws, ("pelvis", "trunk"), z))
     lo, hi = ARM_ROWS
     for k in range(len(rings) - 1):
         skip = (3, 4, 11, 12) if lo <= k < hi else ()
-        island = "pelvis" if k < WAIST_ROW else "trunk" if k < NECK_ROW else "head"
-        cg.band(rings[k], rings[k + 1], island, skip)
-    cg.cap(rings[-1], "head_cap")
+        cg.band(rings[k], rings[k + 1], "pelvis" if k < WAIST_ROW else "trunk", skip)
+    build_head(cg, rings)
     # Between the legs: a strip of faces, so the thighs part around a
     # surface, not a point.
     r0 = rings[0]
@@ -311,6 +307,26 @@ def build_torso(cg):
         "head": (Vector((0, 0.012, 1.525)), "neck"),
     })
     return openings
+
+
+def head_weights(p):
+    """The neck hands over to the head as the trunk's joints do: by height
+    alone, so a turned head cannot fold the neck."""
+    return torso_weights(Vector(p))
+
+
+def build_head(cg, rings):
+    """The head of humanoid_head.py, on the torso's last ring."""
+    below = [[tuple(cg.co[i]) for i in ring] for ring in (rings[-2], rings[-3])]
+    head = humanoid_head.cage([tuple(cg.co[i]) for i in rings[-1]], below)
+    at = dict(zip(head["neck"], rings[-1]))
+    for verts, uvs in zip(head["faces"], head["uvs"]):
+        for i in verts:
+            if i not in at:
+                at[i] = cg.add(head["co"][i], head_weights(head["surface"][i]))
+        cg.flat[len(cg.faces)] = {at[i]: uv for i, uv in uvs.items()}
+        cg.quad(*(at[i] for i in verts), "head")
+    cg.stats.update(head["stats"])
 
 
 def build_leg(cg, sx, opening):
@@ -477,9 +493,9 @@ def build_cage(fingers=True):
 
 REGIONS = {"skin": (0.80, 0.62, 0.52), "top": (0.55, 0.60, 0.68),
            "trousers": (0.32, 0.36, 0.45), "shoes": (0.20, 0.18, 0.17)}
-# Where each island's seam runs, as a u: down the back of the trunk and head,
-# the inside of a leg, the underside of an arm and the palm side of a finger.
-SEAMS = {"pelvis": 0.5, "trunk": 0.5, "head": 0.5, "leg": 0.7, "foot": 0.7, "arm": 0.7, "hand": 0.7}
+# Where each island's seam runs, as a u: down the back of the trunk, the
+# inside of a leg, the underside of an arm and the palm side of a finger.
+SEAMS = {"pelvis": 0.5, "trunk": 0.5, "leg": 0.7, "foot": 0.7, "arm": 0.7, "hand": 0.7}
 UV_MARGIN = 0.004
 
 
@@ -499,9 +515,12 @@ def seam_of(island):
     return SEAMS.get(base, 0.5)
 
 
-def face_uvs(cg, verts, island):
+def face_uvs(cg, face):
     """The island-space (u, v) of each corner of one face."""
-    if island.endswith("_cap") or island == "head_cap":
+    verts, island = cg.faces[face]
+    if face in cg.flat:
+        return [cg.flat[face][i] for i in verts]
+    if island.endswith("_cap"):
         return [cg.uvs[(island, i)] for i in verts]
     seam = seam_of(island)
     uv = [((cg.uvs[(island, i)][0] - seam) % 1.0, cg.uvs[(island, i)][1]) for i in verts]
@@ -512,7 +531,7 @@ def face_uvs(cg, verts, island):
 
 def layout(cg):
     """Pack every island into the unit square; returns per-face corner uvs."""
-    per_face = [face_uvs(cg, verts, isl) for verts, isl in cg.faces]
+    per_face = [face_uvs(cg, face) for face in range(len(cg.faces))]
     # Meters across one turn of each island, from its faces' own edges.
     num, den = {}, {}
     for (verts, isl), uv in zip(cg.faces, per_face):
@@ -524,9 +543,8 @@ def layout(cg):
                 num[isl] = num.get(isl, 0.0) + (cg.co[verts[a]] - cg.co[verts[b]]).length
                 den[isl] = den.get(isl, 0.0) + du
     boxes = {}
-    for (verts, isl), uv in zip(cg.faces, per_face):
-        disc = isl.endswith("_cap")
-        k = 1.0 if disc else num[isl] / den[isl]
+    for face, ((verts, isl), uv) in enumerate(zip(cg.faces, per_face)):
+        k = 1.0 if isl.endswith("_cap") or face in cg.flat else num[isl] / den[isl]
         for u, v in uv:
             x = u * k
             b = boxes.setdefault(isl, [x, v, x, v, k])
@@ -653,6 +671,14 @@ def weights(ob):
     for v in me.vertices:
         for g in v.groups:
             w[v.index, g.group] = g.weight
+    # The head's cage does not run in level rings, so its weights are set
+    # from each vertex's own place, not carried up from the cage or averaged.
+    head = np.array([v.co.z > TORSO[-1][0] for v in me.vertices])
+    exact = np.zeros((int(head.sum()), len(names)))
+    for k, i in enumerate(np.nonzero(head)[0]):
+        for name, share in head_weights(me.vertices[i].co).items():
+            exact[k, names.index(name)] = share
+    w[head] = exact
     # The cage sets weights ring by ring; a few rounds of averaging each
     # vertex with its neighbors turn those steps into even ramps.
     a, b = np.array([e.vertices[:] for e in me.edges]).T
@@ -662,6 +688,7 @@ def weights(ob):
         np.add.at(near, a, w[b])
         np.add.at(near, b, w[a])
         w = 0.5 * w + 0.5 * near / count
+        w[head] = exact
     keep = np.argsort(-w, axis=1)[:, :4]
     mask = np.zeros_like(w, dtype=bool)
     np.put_along_axis(mask, keep, True, axis=1)
@@ -772,7 +799,6 @@ def slider_targets(co, w):
     trunk = w["hips"] + w["spine"] + w["chest"] + w["upper_chest"] + both("clavicle")
     head = w["head"]
     front = np_smooth(0.03, -0.03, y)
-    face_front = np_smooth(-0.02, -0.07, y) * head
     out_xy = vec(x, y - 0.01)
     out_xy /= np.maximum(np.linalg.norm(out_xy, axis=1, keepdims=True), 1e-6)
     thigh_out = radial(co, HIP, KNEE)
@@ -811,10 +837,6 @@ def slider_targets(co, w):
     hip = gauss(z, 0.87, 0.09) * np.clip(np.abs(x) / 0.12, 0.0, 1.0) * (w["hips"] + w["spine"] + both("thigh"))
     chest = gauss(x, 0.0, 0.13) * gauss(z, 1.28, 0.09) * front * trunk
     grow = (co - np.array((0.0, -0.005, 1.63))) * head[:, None]
-    jaw = gauss(z, 1.555, 0.03) * np.clip(np.abs(x) / 0.06, 0.0, 1.0) * head
-    nose = gauss(x, 0.0, 0.016) * gauss(z, 1.61, 0.020) * face_front
-    cheek = gauss(np.abs(x), 0.055, 0.025) * gauss(z, 1.62, 0.030) * face_front
-    chin = gauss(x, 0.0, 0.022) * gauss(z, 1.535, 0.018) * face_front
 
     out = {
         "weight+": fat,
@@ -829,16 +851,6 @@ def slider_targets(co, w):
         "belly": vec(dx=sgn * 0.014 * gauss(z, 1.07, 0.10) * np.clip(np.abs(x) / 0.12, 0.0, 1.0) * trunk, dy=-0.055 * belly_at),
         "head+": grow * 0.07,
         "head-": grow * -0.06,
-        "face": vec(dy=-0.022 * gauss(x, 0.0, 0.05) * gauss(z, 1.61, 0.05) * face_front),
-        "jaw+": vec(dx=sgn * 0.014 * jaw),
-        "jaw-": vec(dx=sgn * -0.012 * jaw),
-        "nose+": vec(dy=-0.015 * nose),
-        "nose-": vec(dy=0.010 * nose),
-        "brow": vec(dy=-0.006 * gauss(x, 0.0, 0.05) * gauss(z, 1.665, 0.012) * face_front),
-        "cheeks+": vec(dx=sgn * 0.010 * cheek, dy=-0.007 * cheek),
-        "cheeks-": vec(dx=sgn * -0.008 * cheek, dy=0.006 * cheek),
-        "chin+": vec(dy=-0.013 * chin),
-        "chin-": vec(dy=0.009 * chin),
     }
     low = (z < 0.85) & (np.abs(x) < 0.25)
     girth_room = THIGH_GIRTH * both("thigh") * np.clip(-sgn * thigh_out[:, 0], 0.0, 1.0)
@@ -925,6 +937,7 @@ def build(levels=2, fingers=True):
     ob.parent = armature
     mod = ob.modifiers.new("Armature", "ARMATURE")
     mod.object = armature
+    stats.update(cg.stats)
     stats.update({"verts": len(me.vertices), "triangles": sum(len(p.vertices) - 2 for p in me.polygons),
                   "joints": len(cg.joints), "targets": len(me.shape_keys.key_blocks) - 1})
     return stats
