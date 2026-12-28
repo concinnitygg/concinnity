@@ -1,60 +1,37 @@
 # Concinnity
 
-Build real-time 3D apps and games by describing them as assets, with no code.
-An asset-driven app engine made for AI agents.
+A 3D engine where AI agents build what you describe.
 
 ## Contents
 
-| Path                     | What it is                                                   |
-| ------------------------ | ------------------------------------------------------------ |
-| `cn`                     | The CLI: create, cook, run and export apps, and open the UI. |
-| `concinnity`             | The player `cn export` ships. Keep it beside the CLI.        |
-| `LICENSE`                | The Concinnity license.                                      |
-| `THIRD-PARTY-NOTICES.md` | Licenses of the open-source crates the binaries include.     |
+| Path                     | What it is                                                          |
+| ------------------------ | ------------------------------------------------------------------- |
+| `cn`                     | The program you run. It opens the web app where you build and play. |
+| `concinnity`             | The runtime-only executable included with the apps you export.      |
+| `LICENSE`                | The license for Concinnity.                                         |
+| `THIRD-PARTY-NOTICES.md` | The licenses of the open-source software it includes.               |
 
-On Windows the executables end in `.exe`.
+On Windows, the two programs end in `.exe`.
 
 ## Quick start
 
-Put this directory on your `PATH`, then, from a folder of your own:
+Install the `cn` command on macOS or Linux:
 
 ```sh
-mkdir my-app
-cd my-app
-cn add Atmosphere
-cn run
+curl -fsSL https://concinnity.gg/install.sh | bash
 ```
 
-This starts an app in `app.jsonl` and opens a window on its sky.
+Or on Windows, in PowerShell:
 
-`cn --help` lists every command.
-`cn update` updates both programs to the latest release.
+```powershell
+irm https://concinnity.gg/install.ps1 | iex
+```
 
-## Requirements
+Then run `cn` to start the server and open the web app in your browser.
 
-### macOS (Apple silicon)
+If you already have it, `cn update` moves it to the latest release.
 
-- The Metal toolchain, to compile shaders:
-  `xcodebuild -downloadComponent MetalToolchain`.
-- These binaries are not notarized yet. If macOS refuses to open them after a
-  browser download, clear the quarantine flag once:
-  `xattr -dr com.apple.quarantine concinnity-0.*-macos-aarch64`.
+## Documentation
 
-### Linux (x86_64)
-
-- glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later).
-- A Vulkan driver, and an X11 or Wayland desktop.
-- ALSA and udev: `sudo apt install libvulkan1 libasound2 libudev1`.
-
-### Windows (x86_64)
-
-- A DirectX 12 GPU.
-- The [Microsoft Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-- Optional: `cn vendor` fetches the FSR, XeSS and DLSS upscalers, and
-  `cn export` ships them with your app.
-
-## More
-
-- Source and documentation: https://github.com/concinnitygg/concinnity
-- [CLI reference](https://concinnity.gg/docs/cli)
-- [Tutorials](https://concinnity.gg/docs/tutorials/)
+The [user documentation](https://concinnity.gg/docs/) covers installing `cn`,
+tutorials, settings and every asset and command.

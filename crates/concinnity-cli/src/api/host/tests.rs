@@ -354,13 +354,20 @@ fn events(feed: &Feed, kind: &str) -> Vec<Value> {
         .collect()
 }
 
-// Each open is a run of status lines that ends saying how it went.
+// Each open is a run of status lines that says how it went, and then that the
+// session is over, whether it was closed or the app ended by itself.
 #[test]
 fn the_feed_hears_how_each_open_went() {
-    let host = Hosted::opening([FakeApp::default()]);
-    host.call_with("session-open", &json!({ "app": "Arena", "play": true }))
-        .expect("opened");
+    let host = Hosted::opening([FakeApp::default(), FakeApp::default()]);
+    let play = json!({ "app": "Arena", "play": true });
+    host.call_with("session-open", &play).expect("opened");
     host.call("session-close").expect("closed");
+    host.call_with("session-open", &play).expect("opened");
+    host.call("shutdown").expect("the verb answers");
+    concinnity_testing::eventually("the app to end", || {
+        let status = host.call("session-status").expect("status");
+        (status["open"] == false).then_some(())
+    });
     host.call("session-open").expect_err("no more apps");
     let lines = events(&host.feed, "status");
     let runs: Vec<(&Value, &Value, &Value)> = lines
@@ -372,8 +379,12 @@ fn the_feed_hears_how_each_open_went() {
         [
             (&json!(1), &json!("running"), &json!(fake::COOKING)),
             (&json!(1), &json!("done"), &json!("Playing Arena")),
+            (&json!(1), &json!("done"), &json!("Stopped Arena")),
+            (&json!(2), &json!("running"), &json!(fake::COOKING)),
+            (&json!(2), &json!("done"), &json!("Playing Arena")),
+            (&json!(2), &json!("done"), &json!("Stopped Arena")),
             (
-                &json!(2),
+                &json!(3),
                 &json!("failed"),
                 &json!("the session did not open: no such file")
             ),
@@ -701,6 +712,12 @@ fn an_app_that_panics_crashes_its_child_and_the_host_goes_on() {
     assert_eq!(status["state"], "crashed");
     assert_eq!(status["exit"]["code"], 101);
     assert!(status["stderr_tail"].is_array(), "{status}");
+    let lines = events(&host.feed, "status");
+    let last = lines.last().expect("a status line");
+    assert_eq!(
+        (&last["state"], &last["line"]),
+        (&json!("failed"), &json!(crashed))
+    );
     drop(GpuLock::take_at(&gpu).expect("the GPU is free"));
 
     host.call("session-open").expect("another opens");

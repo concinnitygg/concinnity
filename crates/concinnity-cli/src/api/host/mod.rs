@@ -201,21 +201,26 @@ impl Opened {
     }
 }
 
-// What a session is doing once it has drawn, for a status line: it is named by
-// the application or file its open named, else by its project.
-fn doing(asked: &Asked) -> String {
+// What a session runs, for a status line: the application or file its open
+// named, else its project.
+fn subject(asked: &Asked) -> String {
     let base = |path: &Path| {
         path.file_name()
             .unwrap_or(path.as_os_str())
             .to_string_lossy()
             .into_owned()
     };
-    let what = match &asked.spec.source {
+    match &asked.spec.source {
         _ if asked.demo => "the demo".to_string(),
         Source::App(Some(app)) => app.clone(),
         Source::App(None) => base(&asked.spec.project),
         Source::File(file) => base(file),
-    };
+    }
+}
+
+// What a session is doing once it has drawn, for a status line.
+fn doing(asked: &Asked) -> String {
+    let what = subject(asked);
     match Pace::of(&asked.spec) {
         Pace::Gated => format!("Opened {what}"),
         Pace::Play => format!("Playing {what}"),

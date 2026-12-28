@@ -12,7 +12,7 @@ use super::child::health::{State, Step, Stop};
 use super::child::{STOPPED, Supervised};
 use super::running::STEP_BATCH;
 use super::tools::Asked;
-use super::{Call, Pace, Past, closed, doing, ended, errors_json};
+use super::{Call, Pace, Past, closed, doing, ended, errors_json, subject};
 use crate::api::verbs::play;
 use crate::session::FRAME_TIMEOUT;
 use crate::status::Reporter;
@@ -33,7 +33,7 @@ const RESTART_STOPPED: &str = "the restart was stopped; call session-open to sta
 pub(super) struct Live {
     child: Supervised,
     asked: Asked,
-    // The open's status run.
+    // The status run of the open, which the session's end closes.
     status: Reporter,
     // What the session opened on, once its first frame has drawn.
     fields: Option<Value>,
@@ -296,6 +296,14 @@ impl Live {
         if let Some(opening) = self.opening.take() {
             self.status.failed(&error);
             opening.answer(Err(error.clone()));
+        } else if let Ending::Past(past) = &ending {
+            // The line that says it plays would otherwise stay the latest.
+            if past.crashed {
+                self.status.failed(&past.end);
+            } else {
+                self.status
+                    .done(&format!("Stopped {}", subject(&self.asked)));
+            }
         }
         self.fail_held(&error);
         let stopping = self.stopping.take();
