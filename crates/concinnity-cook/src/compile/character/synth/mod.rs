@@ -7,6 +7,7 @@
 pub(crate) mod blend_mask;
 pub(crate) mod bulge;
 pub(crate) mod girth;
+pub(crate) mod landmark;
 pub(crate) mod mirror;
 pub(crate) mod surface_offset;
 pub(crate) mod taper;
@@ -33,6 +34,8 @@ pub(crate) struct SynthInput<'a> {
     pub members: &'a [bool],
     // The region's first listed joint: the bone `surface_offset` windows on.
     pub primary: usize,
+    // The target's landmark in model space; the origin when it names none.
+    pub landmark: [f32; 3],
     pub params: &'a SynthParams,
 }
 
@@ -239,6 +242,7 @@ pub(crate) mod test_support {
         pub twins: Vec<u16>,
         pub frames: Vec<BoneFrame>,
         pub members: Vec<bool>,
+        pub landmark: [f32; 3],
         pub params: SynthParams,
     }
 
@@ -259,6 +263,7 @@ pub(crate) mod test_support {
                 twins,
                 frames,
                 members: vec![true; skeleton.len()],
+                landmark: [0.0; 3],
                 params: SynthParams::default(),
             }
         }
@@ -272,6 +277,7 @@ pub(crate) mod test_support {
                 frames: &self.frames,
                 members: &self.members,
                 primary: self.members.iter().position(|m| *m).unwrap_or(0),
+                landmark: self.landmark,
                 params: &self.params,
             }
         }

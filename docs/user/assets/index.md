@@ -202,6 +202,7 @@
 - [SceneTransition](SceneTransition.md) - How a scene jump reaches the new scene. The single accepted vocabulary for a [Behavior](Behavior.md) scene node's `transition` and a `{"scene": "<name>"}` UI action.
 - [SchemaJoint](SchemaJoint.md) - One joint the schema expects in a conforming skeleton.
 - [SchemaKey](SchemaKey.md) - One shape key the schema knows, authored on the source or synthesized.
+- [SchemaLandmark](SchemaLandmark.md) - A named point on the body, such as the tip of the nose or a corner of the mouth, that a `landmark` target shapes the surface around. It is placed relative to a joint, so it follows any body whose skeleton conforms.
 - [SchemaRegion](SchemaRegion.md) - A named group of joints. A vertex belongs to a region by the skin weight it gives the region's joints.
 - [ScreenInput](ScreenInput.md) - How a [Screen](Screen.md) treats input while it is active.
 - [ScreenSpace](ScreenSpace.md) - Where a [Screen](Screen.md)'s elements are laid out.

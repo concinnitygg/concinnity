@@ -102,6 +102,8 @@ mod tests {
     use super::*;
     use crate::authoring::registry::RegisteredType;
     use crate::authoring::registry::build_only::{KeyPolarity, SchemaJoint, SchemaKey};
+    use crate::compile::character::frame::bone_frames;
+    use concinnity_core::math::vec3;
 
     #[test]
     fn a_non_conforming_source_is_refused_with_the_reasons() {
@@ -153,6 +155,22 @@ mod tests {
             assert!(mesh.morph_target_names.contains(&name), "{name}");
         }
         assert!(mesh.vertices.iter().any(|v| v.uv != [0.0, 0.0]));
+        // Every landmark sits on the body it was measured on.
+        let frames = bone_frames(&mesh.skeleton, &mesh.vertices);
+        for landmark in &schema.landmarks {
+            let joint = mesh
+                .skeleton
+                .iter()
+                .position(|j| j.name == landmark.joint)
+                .expect("a joint of the schema");
+            let at = vec3::add(frames[joint].origin, landmark.offset);
+            let nearest = mesh
+                .vertices
+                .iter()
+                .map(|v| vec3::length(vec3::sub(v.pos, at)))
+                .fold(f32::MAX, f32::min);
+            assert!(nearest < 0.005, "{}: {nearest}", landmark.name);
+        }
     }
 
     #[test]

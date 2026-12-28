@@ -68,6 +68,25 @@
     {"name": "feet", "joints": ["foot_l", "foot_r", "toe_l", "toe_r"]},
     {"name": "legs", "joints": ["thigh_l", "thigh_r", "shin_l", "shin_r", "foot_l", "foot_r", "toe_l", "toe_r"]}
   ],
+  "landmarks": [
+    {"name": "forehead", "joint": "head", "offset": [0, 0.1763, 0.1091]},
+    {"name": "nose_bridge", "joint": "head", "offset": [0, 0.131, 0.1031]},
+    {"name": "nose_tip", "joint": "head", "offset": [0, 0.0865, 0.1347]},
+    {"name": "nose_wing_l", "joint": "head", "offset": [0.0173, 0.0814, 0.1128]},
+    {"name": "brow_l", "joint": "head", "offset": [0.0302, 0.1463, 0.1037]},
+    {"name": "eye_l", "joint": "head", "offset": [0.0315, 0.1265, 0.0977]},
+    {"name": "eye_inner_l", "joint": "head", "offset": [0.0153, 0.1241, 0.096]},
+    {"name": "eye_outer_l", "joint": "head", "offset": [0.0465, 0.1281, 0.0905]},
+    {"name": "cheek_l", "joint": "head", "offset": [0.0502, 0.1014, 0.0909]},
+    {"name": "mouth", "joint": "head", "offset": [0, 0.0551, 0.1141]},
+    {"name": "lip_upper", "joint": "head", "offset": [0, 0.06, 0.1188]},
+    {"name": "lip_lower", "joint": "head", "offset": [0, 0.0482, 0.119]},
+    {"name": "mouth_corner_l", "joint": "head", "offset": [0.0245, 0.0546, 0.1064]},
+    {"name": "chin", "joint": "head", "offset": [0, 0.0266, 0.1114]},
+    {"name": "jaw_l", "joint": "head", "offset": [0.0579, 0.0591, 0.0339]},
+    {"name": "ear_l", "joint": "head", "offset": [0.0784, 0.1267, -0.0076]},
+    {"name": "ear_top_l", "joint": "head", "offset": [0.0808, 0.1514, -0.0132]}
+  ],
   "keys": [
     {"name": "weight", "polarity": "bipolar", "caption": "weight", "region": "body"},
     {"name": "muscle", "polarity": "unipolar", "caption": "muscle", "region": "body"},
@@ -75,13 +94,7 @@
     {"name": "chest", "polarity": "bipolar", "caption": "chest", "region": "torso"},
     {"name": "hips", "polarity": "bipolar", "caption": "hips", "region": "hips"},
     {"name": "belly", "polarity": "unipolar", "caption": "belly", "region": "waist"},
-    {"name": "head", "polarity": "bipolar", "caption": "head", "region": "face"},
-    {"name": "face", "polarity": "unipolar", "caption": "face", "region": "face"},
-    {"name": "jaw", "polarity": "bipolar", "caption": "jaw", "region": "face"},
-    {"name": "nose", "polarity": "bipolar", "caption": "nose", "region": "face"},
-    {"name": "brow", "polarity": "unipolar", "caption": "brow", "region": "face"},
-    {"name": "cheeks", "polarity": "bipolar", "caption": "cheeks", "region": "face"},
-    {"name": "chin", "polarity": "bipolar", "caption": "chin", "region": "face"}
+    {"name": "head", "polarity": "bipolar", "caption": "head", "region": "face"}
   ],
   "proportion_groups": [
     {"name": "head_size", "caption": "head size", "region": "face", "joints": ["head"], "scale": 0.15},
@@ -119,11 +132,31 @@
     {"name": "hamstring", "generator": "bulge", "region": "thighs", "polarity": "unipolar", "caption": "hamstrings", "params": {"amplitude": 0.02, "along": 0.45, "sigma": 0.25, "direction": [0, 0, -1]}},
     {"name": "calf_muscle", "generator": "bulge", "region": "calves", "polarity": "unipolar", "caption": "calf muscle", "params": {"amplitude": 0.02, "along": 0.3, "sigma": 0.2, "direction": [0, 0, -1]}},
     {"name": "leg_weight", "generator": "blend_mask", "region": "legs", "polarity": "bipolar", "caption": "leg weight", "params": {"source": "weight"}},
-    {"name": "brow_ridge", "generator": "surface_offset", "region": "face", "polarity": "bipolar", "caption": "brow ridge", "params": {"amplitude": 0.006, "span": [0.42, 0.58], "falloff": 0.08, "direction": [0, 0, 1]}},
-    {"name": "forehead", "generator": "surface_offset", "region": "face", "polarity": "bipolar", "caption": "forehead", "params": {"amplitude": 0.008, "span": [0.6, 0.95], "falloff": 0.12, "direction": [0, 0, 1]}},
-    {"name": "cheekbone_l", "generator": "surface_offset", "region": "face", "polarity": "bipolar", "caption": "left cheekbone", "params": {"amplitude": 0.006, "span": [0.3, 0.48], "falloff": 0.08, "direction": [1, 0, 0.6]}},
-    {"name": "cheekbone_r", "generator": "mirror", "region": "face", "polarity": "bipolar", "caption": "right cheekbone", "params": {"source": "cheekbone_l"}},
-    {"name": "mouth", "generator": "surface_offset", "region": "face", "polarity": "bipolar", "caption": "mouth", "params": {"amplitude": 0.005, "span": [0.1, 0.24], "falloff": 0.06, "direction": [0, 0, 1]}},
+    {"name": "nose_length", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "nose length", "params": {"landmark": "nose_tip", "radius": 0.03, "translate": [0, 0, 0.001], "range": [-4, 6]}},
+    {"name": "nose_tip_height", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "nose tip height", "params": {"landmark": "nose_tip", "radius": 0.026, "translate": [0, 0.001, 0], "range": [-4, 3]}},
+    {"name": "nose_width", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "nose width", "params": {"landmark": "nose_tip", "radius": 0.032, "scale": [1, 0, 0], "range": [-0.4, 0.6]}},
+    {"name": "nose_bridge", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "nose bridge", "params": {"landmark": "nose_bridge", "radius": 0.025, "translate": [0, 0, 0.001], "range": [-3, 4]}},
+    {"name": "forehead_slope", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "forehead", "params": {"landmark": "forehead", "radius": 0.07, "translate": [0, 0, 0.001], "range": [-5, 5]}},
+    {"name": "mouth_width", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "mouth width", "params": {"landmark": "mouth", "radius": 0.05, "scale": [1, 0, 0], "range": [-0.25, 0.35]}},
+    {"name": "mouth_height", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "mouth height", "params": {"landmark": "mouth", "radius": 0.035, "translate": [0, 0.001, 0], "range": [-4, 4]}},
+    {"name": "lip_upper_fullness", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "upper lip", "params": {"landmark": "lip_upper", "radius": 0.018, "scale": [0, 1, 0.6], "range": [-0.3, 0.5]}},
+    {"name": "lip_lower_fullness", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "lower lip", "params": {"landmark": "lip_lower", "radius": 0.02, "scale": [0, 1, 0.6], "range": [-0.45, 0.65]}},
+    {"name": "chin_length", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "chin length", "params": {"landmark": "chin", "radius": 0.04, "translate": [0, -0.001, 0], "range": [-5, 8]}},
+    {"name": "chin_forward", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "chin forward", "params": {"landmark": "chin", "radius": 0.035, "translate": [0, 0, 0.001], "range": [-5, 6]}},
+    {"name": "chin_width", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "chin width", "params": {"landmark": "chin", "radius": 0.04, "scale": [1, 0, 0], "range": [-0.25, 0.35]}},
+    {"name": "eye_size", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "eye size", "params": {"landmark": "eye_l", "radius": 0.03, "scale": [1, 1, 0], "range": [-0.25, 0.35], "mirrored": true}},
+    {"name": "eye_spacing", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "eye spacing", "params": {"landmark": "eye_l", "radius": 0.028, "translate": [0.001, 0, 0], "range": [-3, 3], "mirrored": true}},
+    {"name": "eye_height", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "eye height", "params": {"landmark": "eye_l", "radius": 0.028, "translate": [0, 0.001, 0], "range": [-3, 3], "mirrored": true}},
+    {"name": "eye_slant", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "eye slant", "params": {"landmark": "eye_l", "radius": 0.028, "turn_deg": [0, 0, 1], "range": [-14, 14], "mirrored": true}},
+    {"name": "brow_height", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "brow height", "params": {"landmark": "brow_l", "radius": 0.03, "translate": [0, 0.001, 0], "range": [-3, 4], "mirrored": true}},
+    {"name": "brow_depth", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "brow depth", "params": {"landmark": "brow_l", "radius": 0.03, "translate": [0, 0, 0.001], "range": [-2, 4], "mirrored": true}},
+    {"name": "cheekbones", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "cheekbones", "params": {"landmark": "cheek_l", "radius": 0.035, "translate": [0.0006, 0, 0.0008], "range": [-3, 5], "mirrored": true}},
+    {"name": "nostril_flare", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "nostrils", "params": {"landmark": "nose_wing_l", "radius": 0.014, "translate": [0.001, 0, 0], "range": [-2, 3], "mirrored": true}},
+    {"name": "mouth_corners", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "mouth corners", "params": {"landmark": "mouth_corner_l", "radius": 0.018, "translate": [0, 0.001, 0], "range": [-2.5, 2.5], "mirrored": true}},
+    {"name": "jaw_width", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "jaw width", "params": {"landmark": "jaw_l", "radius": 0.045, "translate": [0.001, 0, 0], "range": [-5, 6], "mirrored": true}},
+    {"name": "ear_size", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "ear size", "params": {"landmark": "ear_l", "radius": 0.045, "scale": [0, 1, 1], "range": [-0.2, 0.3], "mirrored": true}},
+    {"name": "ear_angle", "generator": "landmark", "region": "face", "polarity": "bipolar", "caption": "ear angle", "params": {"landmark": "ear_l", "radius": 0.045, "turn_deg": [0, -1, 0], "range": [-10, 20], "mirrored": true}},
+    {"name": "ear_point", "generator": "landmark", "region": "face", "polarity": "unipolar", "caption": "ear tips", "params": {"landmark": "ear_top_l", "radius": 0.02, "translate": [0, 0.001, 0], "range": [0, 8], "mirrored": true}},
     {"name": "face_weight", "generator": "blend_mask", "region": "face", "polarity": "bipolar", "caption": "face weight", "params": {"source": "weight"}}
   ],
   "panel": [
@@ -134,9 +167,9 @@
     {"caption": "Legs", "regions": ["thighs", "calves", "feet", "legs"]}
   ],
   "presets": [
-    {"name": "slim", "sliders": [{"name": "face", "value": 1.0}, {"name": "weight", "value": -0.6}, {"name": "waist_girth", "value": -0.4}, {"name": "thigh_girth", "value": -0.3}, {"name": "upper_arm_girth", "value": -0.3}, {"name": "neck_girth", "value": -0.2}]},
-    {"name": "athletic", "sliders": [{"name": "face", "value": 1.0}, {"name": "muscle", "value": 0.7}, {"name": "shoulders", "value": 0.4}, {"name": "biceps", "value": 0.5}, {"name": "deltoid", "value": 0.4}, {"name": "pectoral", "value": 0.3}, {"name": "quad", "value": 0.4}, {"name": "calf_muscle", "value": 0.4}, {"name": "waist_girth", "value": -0.2}]},
-    {"name": "heavy", "sliders": [{"name": "face", "value": 1.0}, {"name": "weight", "value": 0.8}, {"name": "belly", "value": 0.6}, {"name": "belly_lower", "value": 0.5}, {"name": "waist_girth", "value": 0.6}, {"name": "thigh_girth", "value": 0.5}, {"name": "upper_arm_girth", "value": 0.4}, {"name": "neck_girth", "value": 0.4}, {"name": "cheeks", "value": 0.5}]},
-    {"name": "tall", "sliders": [{"name": "face", "value": 1.0}, {"name": "weight", "value": -0.2}], "proportions": [{"joint": "spine", "scale": 1.06}, {"joint": "chest", "scale": 1.06}, {"joint": "thigh_l", "length": 0.04}, {"joint": "thigh_r", "length": 0.04}, {"joint": "upper_arm_l", "length": 0.03}, {"joint": "upper_arm_r", "length": 0.03}]}
+    {"name": "slim", "sliders": [{"name": "weight", "value": -0.6}, {"name": "waist_girth", "value": -0.4}, {"name": "thigh_girth", "value": -0.3}, {"name": "upper_arm_girth", "value": -0.3}, {"name": "neck_girth", "value": -0.2}]},
+    {"name": "athletic", "sliders": [{"name": "muscle", "value": 0.7}, {"name": "shoulders", "value": 0.4}, {"name": "biceps", "value": 0.5}, {"name": "deltoid", "value": 0.4}, {"name": "pectoral", "value": 0.3}, {"name": "quad", "value": 0.4}, {"name": "calf_muscle", "value": 0.4}, {"name": "waist_girth", "value": -0.2}]},
+    {"name": "heavy", "sliders": [{"name": "weight", "value": 0.8}, {"name": "belly", "value": 0.6}, {"name": "belly_lower", "value": 0.5}, {"name": "waist_girth", "value": 0.6}, {"name": "thigh_girth", "value": 0.5}, {"name": "upper_arm_girth", "value": 0.4}, {"name": "neck_girth", "value": 0.4}, {"name": "cheekbones", "value": 0.5}]},
+    {"name": "tall", "sliders": [{"name": "weight", "value": -0.2}], "proportions": [{"joint": "spine", "scale": 1.06}, {"joint": "chest", "scale": 1.06}, {"joint": "thigh_l", "length": 0.04}, {"joint": "thigh_r", "length": 0.04}, {"joint": "upper_arm_l", "length": 0.03}, {"joint": "upper_arm_r", "length": 0.03}]}
   ]
 }

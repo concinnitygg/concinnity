@@ -16,7 +16,7 @@
 pub use crate::build_only::camera_shot::schema::CameraShot;
 pub use crate::build_only::character_model::character_schema::{
     CharacterSchema, KeyPolarity, PanelSection, ProportionGroup, SchemaJoint, SchemaKey,
-    SchemaRegion, ShapePreset, SynthParams, SynthesizedTarget,
+    SchemaLandmark, SchemaRegion, ShapePreset, SynthParams, SynthesizedTarget,
 };
 pub use crate::build_only::character_model::schema::CharacterModel;
 pub use crate::build_only::include::schema::Include;
