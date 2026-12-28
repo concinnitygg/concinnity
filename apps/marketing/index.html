@@ -203,11 +203,38 @@
             <li>
               <h3>Or write it yourself</h3>
               <p>
-                An app is a list of assets in plain text files, and <code>cn docs</code> has the
-                reference for every one.
+                <code>cn docs</code> has the reference for every asset, and <code>cn check</code>
+                finds mistakes before you run.
               </p>
             </li>
           </ul>
+        </div>
+      </section>
+
+      <section class="section" id="files">
+        <div class="wrap split wide-demo">
+          <div class="split-copy">
+            <h2>Your app is plain text.</h2>
+            <p class="section-lede">
+              Behind every app is a list of assets, one to a line. Edit it by hand, bring in your
+              own .fbx and .glb models, and keep it all in git.
+            </p>
+          </div>
+          <figure class="window">
+            <figcaption class="window-bar">
+              <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="window-title">rainy-street.jsonl</span>
+            </figcaption>
+            <pre class="code"><code><span class="line">[<span class="t">"AppConfig"</span>,<wbr>{<span class="k">"name"</span>:<span class="s">"Rainy Street"</span>}]</span>
+<span class="line">[<span class="t">"Camera3D"</span>,<wbr>{<span class="k">"position"</span>:[<span class="n">0</span>,<wbr><span class="n">1.6</span>,<wbr><span class="n">8</span>]}]</span>
+<span class="line">[<span class="t">"PointLight"</span>,<wbr>{<span class="k">"position"</span>:[<span class="n">3</span>,<wbr><span class="n">5</span>,<wbr><span class="n">0</span>],<wbr><span class="k">"color"</span>:[<span class="n">1.0</span>,<wbr><span class="n">0.7</span>,<wbr><span class="n">0.4</span>],<wbr><span class="k">"range"</span>:<span class="n">20.0</span>}]</span>
+<span class="line">[<span class="t">"Surface"</span>,<wbr>{<span class="k">"$id"</span>:<span class="s">"asphalt"</span>,<wbr><span class="k">"look"</span>:<span class="s">"concrete"</span>,<wbr><span class="k">"wear"</span>:<span class="n">0.8</span>}]</span>
+<span class="line">[<span class="t">"ProceduralMesh"</span>,<wbr>{<span class="k">"$id"</span>:<span class="s">"road"</span>,<wbr><span class="k">"generator"</span>:<span class="s">"box"</span>,<wbr><span class="k">"half_extents"</span>:[<span class="n">6</span>,<wbr><span class="n">0.1</span>,<wbr><span class="n">9</span>]}]</span>
+<span class="line">[<span class="t">"Prop"</span>,<wbr>{<span class="k">"mesh"</span>:<span class="s">"road"</span>,<wbr><span class="k">"material"</span>:<span class="s">"asphalt"</span>,<wbr><span class="k">"position"</span>:[<span class="n">0</span>,<wbr><span class="n">-0.1</span>,<wbr><span class="n">0</span>]}]</span>
+<span class="line">[<span class="t">"SceneImport"</span>,<wbr>{<span class="k">"$id"</span>:<span class="s">"car"</span>,<wbr><span class="k">"source"</span>:<span class="s">"assets/car.glb"</span>}]</span>
+<span class="line">[<span class="t">"AudioClip"</span>,<wbr>{<span class="k">"$id"</span>:<span class="s">"rain"</span>,<wbr><span class="k">"source"</span>:<span class="s">"assets/rain.wav"</span>}]</span>
+<span class="line">[<span class="t">"AudioEmitter"</span>,<wbr>{<span class="k">"clip"</span>:<span class="s">"rain"</span>,<wbr><span class="k">"volume"</span>:<span class="n">0.6</span>}]</span></code></pre>
+          </figure>
         </div>
       </section>
 
