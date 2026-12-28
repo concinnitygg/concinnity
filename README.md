@@ -49,6 +49,12 @@ Bug reports, ideas, docs fixes and code are all welcome. See [Contributing][cont
 
 Concinnity is released under the [MIT license][license].
 
+## Trademark
+
+The MIT license covers the code, not the Concinnity name and logo, which Concinnity Labs LLC claims as its trademarks.
+
+If you publish a fork, a modified version or a hosted service based on Concinnity, give it its own name and logo and say that it isn't affiliated with the project.
+
 [crates-img]: https://img.shields.io/crates/v/concinnity.svg?logo=rust&labelColor=30363d&color=145840
 [crates-link]: https://crates.io/crates/concinnity
 [docs-img]: https://img.shields.io/docsrs/concinnity?logo=docsdotrs&labelColor=30363d&color=145840
