@@ -72,17 +72,22 @@ mod tests {
             [0.0, -1.0, -1.0],
         ];
         let mut verts: Vec<_> = ridge.into_iter().map(|p| vertex(p, 0)).collect();
+        // The authored normal leans along the crest, where no face normal
+        // and no average of them points.
         for crest in [0, 1, 3, 4] {
-            verts[crest].normal = Some([0.0, 2.0, 0.0]);
+            verts[crest].normal = Some([3.0, 4.0, 0.0]);
         }
         let sk = vec![joint("bone", -1, [0.0, -1.0, 0.0])];
         let mut fx = Fixture::new(verts, vec![0, 2, 1, 3, 4, 5], &sk);
-        assert_ne!(fx.normals[0], fx.normals[3], "the faces differ");
         fx.params.amplitude = 0.1;
         fx.params.span = [-10.0, 10.0];
         fx.params.falloff = 0.1;
         let d = displace(&fx.input());
-        assert_eq!(d[0], [0.0, 0.1, 0.0]);
+        assert!(
+            vec3::length(vec3::sub(d[0], [0.06, 0.08, 0.0])) < 1e-6,
+            "{:?}",
+            d[0]
+        );
         assert_eq!(d[3], d[0]);
         // Without one, a vertex follows its own face.
         assert!((vec3::dot(d[2], fx.normals[2]) - 0.1).abs() < 1e-6);

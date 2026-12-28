@@ -15,6 +15,9 @@ use super::character_schema::CharacterSchema;
 /// model by this name exactly as it would a `SkinnedMesh`. Lower levels of
 /// detail come from `lod_levels`, as on a `SkinnedMesh`.
 ///
+/// With the `builtin:humanoid` schema and no `source`, the model is the
+/// humanoid body bundled with the build.
+///
 /// The source's extra shape keys (ones the schema does not list) are
 /// imported and appear under the shape panel's trailing "Other" section.
 ///
@@ -22,7 +25,7 @@ use super::character_schema::CharacterSchema;
 /// # use concinnity_cook::authoring::registry::build_only::CharacterModel;
 /// CharacterModel {
 ///     schema: "builtin:humanoid".into(),
-///     source: "./base_humanoid.glb".into(),
+///     source: "./hero.glb".into(),
 ///     lod_levels: 3,
 ///     ..Default::default()
 /// };
@@ -35,7 +38,8 @@ pub struct CharacterModel {
     /// The [`CharacterSchema`](#characterschema) the source conforms to, by
     /// asset name or the reserved `builtin:humanoid`.
     pub schema: NameRef<CharacterSchema>,
-    /// Path to the `.glb` / `.gltf` body.
+    /// Path to the `.glb` / `.gltf` body. Empty with the `builtin:humanoid`
+    /// schema means the bundled body.
     #[asset(file)]
     pub source: String,
     /// Which skinned mesh of `source` to import, in file order.

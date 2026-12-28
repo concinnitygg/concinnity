@@ -295,9 +295,10 @@ pub struct ShapePreset {
 /// mesh. At runtime they are indistinguishable from sculpted keys.
 ///
 /// The reserved name `builtin:humanoid` is the schema of the humanoid body
-/// the `customize_character` example ships (`base_humanoid.glb`), bundled
-/// with the build so any body with the same 25 joints and 21 shape keys
-/// conforms to it.
+/// bundled with the build, which a [`CharacterModel`](#charactermodel) gets
+/// when it names this schema and no `source`. Any body with the same 21
+/// required joints and 22 shape keys conforms to it; thumb, finger and toe
+/// joints are optional.
 ///
 /// ```rust
 /// # use concinnity_cook::authoring::registry::build_only::{CharacterSchema, SchemaJoint, SchemaRegion};
