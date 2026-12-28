@@ -1,5 +1,5 @@
 ["Window",{"title":"Planet","width":1600,"height":900,"resizable":true}]
-["GraphicsConfig",{"shadows":{"map_size":2048},"ambient_occlusion":{"enabled":true,"radius":0.5},"anti_aliasing":{"mode":"taa"},"exposure":{"ev":-4.0,"auto":true,"auto_max_ev":24.0,"auto_speed":4.0,"auto_night_ev":-3.0,"night_vision":1.0},"bloom":{"intensity":0.3,"threshold":1.2},"reflections":{"intensity":1.0}}]
+["GraphicsConfig",{"shadows":{"map_size":2048},"ambient_occlusion":{"enabled":true,"radius":0.5},"anti_aliasing":{"mode":"taa"},"exposure":{"ev":-1.53,"auto":true,"auto_max_ev":24.0,"auto_speed":4.0,"auto_night_ev":-3.0,"night_vision":1.0},"bloom":{"intensity":0.3,"threshold":1.2},"reflections":{"intensity":1.0},"relevance":{"min_bounce_light":0.111}}]
 ["DirectionalLight",{"color":[1.0,0.98,0.95],"direction":[1.0,0.0,0.35],"intensity":3.2}]
 ["SkyRotation",{"axis":[0.0,0.0,-1.0],"degrees_per_second":1.5,"angle_deg":20.0}]
 ["Cloud",{"$id":"cumulus","base":600.0,"thickness":1200.0,"coverage":0.45,"towering":0.6,"feature_size":2500.0,"seed":3}]

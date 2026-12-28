@@ -106,7 +106,7 @@ The frames buffered ahead of presentation.
 HDR display output.
 
 - **Options:** Off, On
-- **Overrides:** [`Display.hdr`](Display.md). A boolean. HDR display output. On a capable display, emits extended-range HDR instead of the standard tonemapped output. Falls back to standard output when the display or platform doesn't support HDR. Auto-exposure meters toward perceptual middle gray while it is on. Defaults to `false`. Applies at the next launch.
+- **Overrides:** [`Display.hdr`](Display.md). A boolean. HDR display output. On a capable display, emits extended-range HDR instead of the standard tonemapped output. Falls back to standard output when the display or platform doesn't support HDR. Defaults to `false`. Applies at the next launch.
 
 ### `hdr_pq`
 

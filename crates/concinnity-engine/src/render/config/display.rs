@@ -28,8 +28,7 @@
 pub struct Display {
     /// HDR display output. On a capable display, emits extended-range HDR
     /// instead of the standard tonemapped output. Falls back to standard output
-    /// when the display or platform doesn't support HDR. Auto-exposure meters
-    /// toward perceptual middle gray while it is on.
+    /// when the display or platform doesn't support HDR.
     #[asset(apply = restart)]
     pub hdr: bool,
     /// PQ (HDR10) output. When true, and `hdr` is on, and the display has HDR
