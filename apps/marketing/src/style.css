@@ -556,6 +556,12 @@ h2 {
   gap: 56px;
 }
 
+/* Wide enough for one line of a file to a row. */
+.split.wide-demo {
+  grid-template-columns: minmax(0, 0.55fr) minmax(0, 1fr);
+  gap: 48px;
+}
+
 .split.flip .split-copy {
   order: 1;
 }
@@ -583,6 +589,89 @@ h3 {
   margin-top: 6px;
   font-size: 0.95rem;
   color: var(--text-dim);
+}
+
+/* A file in its window */
+
+.window {
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 40px 90px -40px rgba(0, 0, 0, 0.9);
+}
+
+.window-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-raised);
+}
+
+.window-dots {
+  display: flex;
+  gap: 7px;
+}
+
+.window-dots i {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+
+.window-title {
+  font: 0.8rem var(--mono);
+  color: var(--text-dim);
+}
+
+.code {
+  margin: 0;
+  padding: 20px 0;
+  overflow-x: auto;
+  font-size: 0.84rem;
+  line-height: 1.9;
+  color: var(--text-faint);
+  white-space: normal;
+  counter-reset: line;
+}
+
+/* A long line wraps under its own start, clear of the line numbers. */
+.code .line {
+  position: relative;
+  display: block;
+  padding: 0 22px 0 52px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  counter-increment: line;
+}
+
+.code .line::before {
+  content: counter(line);
+  position: absolute;
+  left: 0;
+  width: 34px;
+  text-align: right;
+  color: rgba(134, 140, 137, 0.6);
+  user-select: none;
+}
+
+.code .t {
+  color: var(--accent-bright);
+}
+
+.code .k {
+  color: var(--text-dim);
+}
+
+.code .s {
+  color: var(--caution);
+}
+
+.code .n {
+  color: var(--info);
 }
 
 /* Cards */
@@ -840,7 +929,8 @@ h3 {
 
 @media (max-width: 900px) {
   .split,
-  .split.flip {
+  .split.flip,
+  .split.wide-demo {
     grid-template-columns: minmax(0, 1fr);
     gap: 52px;
   }
@@ -964,6 +1054,14 @@ h3 {
     border-top: 1px solid var(--border);
     border-radius: 0;
     background: none;
+  }
+
+  .code .line {
+    padding-left: 40px;
+  }
+
+  .code .line::before {
+    width: 24px;
   }
 }
 
