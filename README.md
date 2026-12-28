@@ -13,6 +13,9 @@ A 3D engine where AI agents build what you describe.
 
 </div>
 
+> [!WARNING]
+> Concinnity is in early development and will change a lot, with no backward compatibility before 1.0.
+
 ## Features
 
 - **Your own agents.** Use the Claude Code or Codex account you already have.

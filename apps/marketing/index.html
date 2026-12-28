@@ -3,18 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Concinnity: real-time 3D apps, built by your agent</title>
+    <title>Concinnity: a 3D engine where AI agents build what you describe</title>
     <meta
       name="description"
-      content="Concinnity is an open-source engine where an app is plain data. Describe what you want to a coding agent, or drop in a scene you already have, and export it for the desktop or the web."
+      content="Describe a 3D app and play it. AI agents build it on an open-source engine, from one page in your browser, with your own Claude Code or Codex account."
     />
     <meta name="theme-color" content="#08090a" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://concinnity.gg/" />
-    <meta property="og:title" content="Concinnity: real-time 3D apps, built by your agent" />
+    <meta property="og:title" content="Concinnity: a 3D engine where AI agents build what you describe" />
     <meta
       property="og:description"
-      content="An open-source engine where an app is plain data that you or a coding agent can write, check and run."
+      content="Describe a 3D app and play it. Make, play and change it from one page in your browser, with your own Claude Code or Codex account."
     />
     <meta property="og:image" content="https://concinnity.gg/og.jpg" />
     <meta property="og:image:width" content="1200" />
@@ -31,10 +31,6 @@
         <path
           d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.01.08-2.11 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.91.08 2.11.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.19c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"
         />
-      </symbol>
-      <symbol id="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
-        <rect x="5.5" y="5.5" width="8" height="8" rx="1.6" />
-        <path d="M10.5 3.2V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.2" />
       </symbol>
     </svg>
 
@@ -56,15 +52,14 @@
     </header>
 
     <main>
-      <section class="hero">
+      <section class="hero home">
         <div class="wrap hero-inner">
-          <h1>Real-time 3D apps,<br /><span class="grad">built by your agent.</span></h1>
+          <h1>Describe it.<br /><span class="grad">Then play it.</span></h1>
           <p class="lede">
-            Concinnity is an open-source engine where an app is plain data. Describe what you
-            want to a coding agent, or drop in a scene you already have, and export it for the
-            desktop or the web with one command.
+            Concinnity is a 3D engine where AI agents build what you describe. Make, play and
+            change your app from one page in your browser, with the Claude Code or Codex account
+            you already have.
           </p>
-
           <div class="hero-actions">
             <a class="button primary" href="/download/">Download</a>
             <a class="button" href="/docs/">
@@ -72,282 +67,147 @@
               <span aria-hidden="true">→</span>
             </a>
           </div>
-          <ul class="facts">
-            <li>Open source, MIT</li>
-            <li>macOS, Windows, Linux and web</li>
-          </ul>
-
-          <div class="stage">
+          <picture class="hero-shot">
+            <source media="(max-width: 720px)" srcset="/src/media/app-narrow.webp" width="1200" height="599" />
             <img
-              class="stage-shot"
-              src="/src/media/planet-hero.jpg"
-              width="1920"
-              height="1080"
-              alt="A chrome marble in a field of tall green grass under a blue sky with clouds, rendered by Concinnity."
+              src="/src/media/app.webp"
+              width="2240"
+              height="773"
+              alt="A finished app in Concinnity: a marble on a stone track beside a tiled water channel in a walled garden, with a Play button and the prompt that made it."
             />
-            <figure class="window terminal session" data-terminal>
-              <figcaption class="window-bar">
-                <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="window-title">Claude Code</span>
-                <button type="button" class="replay" data-replay>Replay</button>
-              </figcaption>
-              <div class="term">
-                <div class="term-row term-command" data-row="command">
-                  <span class="prompt" aria-hidden="true">$</span><code>claude</code>
-                </div>
-                <div class="term-row session-input" data-row="output" data-pause="700">
-                  <span class="prompt" aria-hidden="true">&gt;</span>
-                  <p>
-                    <span class="slash">/concinnity</span> Make a planet 100 km across with oceans,
-                    beaches and grassy continents, clouds drifting on the wind and a day that turns
-                    to night. Let me roll a chrome marble around it.
-                  </p>
-                </div>
-                <div class="term-row session-step" data-row="output" data-pause="1000">
-                  Skill(concinnity)
-                </div>
-                <div class="term-row session-step" data-row="output" data-pause="800">
-                  Bash(cn docs Planet)
-                </div>
-                <div class="term-row session-step" data-row="output" data-pause="1300">
-                  Write(planet.jsonl)
-                </div>
-                <div class="term-row session-step" data-row="output" data-pause="900">
-                  Bash(cn cook)
-                </div>
-                <div class="term-row session-step session-reply" data-row="output" data-pause="900">
-                  Your planet is built. Run cn run to roll around it.
-                </div>
-              </div>
-            </figure>
-          </div>
+          </picture>
         </div>
       </section>
 
-      <section class="section" id="agents">
-        <div class="wrap">
-          <div class="split-copy">
-            <h2>Built to be driven by an agent.</h2>
-            <p class="section-lede">
-              Agents are good at writing data and bad at guessing. Concinnity gives yours data to
-              write, a reference to read, a checker that says what is wrong, and a way to look at
-              the result.
-            </p>
-            <ul class="points columns">
-              <li>
-                <h3>A skill that teaches your agent</h3>
-                <p>
-                  <code>cn install-skill claude</code> installs a Claude Code skill, and
-                  <code>cn install-skill codex</code> one for Codex, so one prompt can become a
-                  running game.
-                </p>
-              </li>
-              <li>
-                <h3>A reference that never drifts</h3>
-                <p>
-                  <code>cn docs</code> prints the full reference for the version you have
-                  installed, so an agent never works from stale docs.
-                </p>
-              </li>
-              <li>
-                <h3>Eyes and hands over MCP</h3>
-                <p>
-                  <code>cn mcp</code> lets an agent open your app, run it and take screenshots,
-                  so it can see what it built.
-                </p>
-              </li>
-            </ul>
-            <p class="fine">
-              The skill is for Claude Code and Codex. <code>cn mcp</code> works with any MCP
-              client.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section class="section tint" id="export">
+      <section class="section tint" id="agents">
         <div class="wrap split flip">
           <div class="split-copy">
-            <h2>Export scenes effortlessly.</h2>
+            <h2>Watch it come together.</h2>
             <p class="section-lede">
-              Add the files you already have and export. Concinnity adds the camera, the sun and
-              the window, and hands you an app in a zip, ready to share.
-            </p>
-            <p class="fine">
-              Real output from a 4,740-asset scene on an M2 Max MacBook Pro, trimmed to the lines
-              that matter.
+              Put a whole team of agents on your idea, and choose how many work at once. Follow
+              along as your app takes shape.
             </p>
           </div>
-          <div class="demo">
-            <figure class="window terminal" data-terminal>
-              <figcaption class="window-bar">
-                <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="window-title">~/bistro</span>
-                <button type="button" class="replay" data-replay>Replay</button>
-              </figcaption>
-              <div class="term">
-                <div class="term-row term-command" data-row="command">
-                  <span class="prompt" aria-hidden="true">$</span><code>cn add assets/Bistro_v5_2/BistroExterior.fbx</code>
-                </div>
-                <div class="term-row" data-row="output">Added SceneImport 'BistroExterior'</div>
-                <div class="term-row term-command" data-row="command">
-                  <span class="prompt" aria-hidden="true">$</span><code>cn add assets/Bistro_v5_2/san_giuseppe_bridge_4k.hdr</code>
-                </div>
-                <div class="term-row" data-row="output">Added EnvironmentMap 'san_giuseppe_bridge_4k'</div>
-                <div class="term-row term-command" data-row="command">
-                  <span class="prompt" aria-hidden="true">$</span><code>cn export</code>
-                </div>
-                <div class="term-row term-stage" data-row="output" data-pause="520">
-                  <span class="ok">✓</span><b>Load</b><span class="what">3 entries → 4,740 assets<span class="extra"> · 2 defaults added</span></span
-                  ><span class="dur">3.5s</span>
-                </div>
-                <div class="term-row term-stage" data-row="output" data-pause="700">
-                  <span class="ok">✓</span><b>Import</b><span class="what">1,610 assets from 1 file</span
-                  ><span class="dur">5.4s</span>
-                </div>
-                <div class="term-row term-stage" data-row="output" data-pause="1200">
-                  <span class="ok">✓</span><b>Compile</b><span class="what">2,143 assets</span
-                  ><span class="dur">10.4s</span>
-                </div>
-                <div class="term-row term-stage" data-row="output" data-pause="260">
-                  <span class="ok">✓</span><b>Write</b><span class="what">1 blob</span
-                  ><span class="dur">610ms</span>
-                </div>
-                <div class="term-row term-stage" data-row="output" data-pause="520">
-                  <span class="ok">✓</span><b>Thumbnails</b><span class="what">3,114 rendered<span class="extra"> · 325 cached</span></span
-                  ><span class="dur">3.6s</span>
-                </div>
-                <div class="term-row" data-row="output" data-pause="160">
-                  <b class="ok">Finished</b> in 23.6s<span class="dur extra"> · 429.7 MiB written to data</span>
-                </div>
-                <div class="term-row term-result" data-row="output" data-pause="900">
-                  Wrote dist/bistro-0.1.0-mac.zip
-                </div>
-                <div class="term-row term-command" data-row="output" data-pause="400">
-                  <span class="prompt" aria-hidden="true">$</span><span class="caret"></span>
-                </div>
-              </div>
-            </figure>
-            <p class="caption">
-              You added two files. Concinnity added the camera, the sun and the window.
-            </p>
-          </div>
+          <img
+            class="shot"
+            src="/src/media/agents.webp"
+            width="1500"
+            height="1199"
+            loading="lazy"
+            alt="Four agents at work on the walled garden: the track, marble and camera; the water; the light and sky; and the planting. A fifth task, the brick walls, is done."
+          />
         </div>
       </section>
 
-      <section class="section" id="how">
+      <section class="section" id="change">
         <div class="wrap split">
           <div class="split-copy">
-            <h2>An app is a list.</h2>
+            <h2>Change anything. Just ask.</h2>
             <p class="section-lede">
-              Each line describes one thing in your app: a camera, a light, a material. Lines
-              refer to each other by name, and together they are the whole app.
+              Say what should be different in plain words, and the agents pick up where they left
+              off. If you don't like the result, undo it.
             </p>
-            <ol class="steps">
-              <li>
-                <h3>Write</h3>
-                <p>
-                  Add lines by hand, with the <code>cn</code> command, or have a coding agent
-                  write them.
-                </p>
-              </li>
-              <li>
-                <h3>Build</h3>
-                <p>
-                  Concinnity checks your app for mistakes and prepares everything it needs to
-                  run fast.
-                </p>
-              </li>
-              <li>
-                <h3>Run or export</h3>
-                <p>
-                  <code>cn run</code> opens it in its own window. <code>cn export</code> packages
-                  it to share.
-                </p>
-              </li>
-            </ol>
           </div>
-          <div class="demo">
-            <figure class="window">
-              <figcaption class="window-bar">
-                <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="window-title">quarry.jsonl</span>
-              </figcaption>
-              <pre class="code"><code><span class="line">[<span class="t">"AppConfig"</span>,{<span class="k">"name"</span>:<span class="s">"Quarry"</span>}]</span>
-<span class="line">[<span class="t">"Camera3D"</span>,{<span class="k">"position"</span>:[<span class="n">0.0</span>,<span class="n">4.0</span>,<span class="n">22.0</span>]}]</span>
-<span class="line">[<span class="t">"Texture"</span>,{<span class="k">"$id"</span>:<span class="s">"tex_stone"</span>,<span class="k">"generator"</span>:<span class="s">"stone"</span>}]</span>
-<span class="line">[<span class="t">"Material"</span>,{<span class="k">"$id"</span>:<span class="s">"mat_stone"</span>,<span class="k">"albedo"</span>:<span class="s">"tex_stone"</span>}]</span>
-<span class="line">[<span class="t">"ProceduralMesh"</span>,{<span class="k">"$id"</span>:<span class="s">"boulder"</span>,<span class="k">"generator"</span>:<span class="s">"sphere"</span>}]</span>
-<span class="line">[<span class="t">"Prop"</span>,{<span class="k">"mesh"</span>:<span class="s">"boulder"</span>,<span class="k">"material"</span>:<span class="s">"mat_stone"</span>}]</span>
-<span class="line">[<span class="t">"PointLight"</span>,{<span class="k">"position"</span>:[<span class="n">3.0</span>,<span class="n">5.0</span>,<span class="n">4.0</span>],<span class="k">"intensity"</span>:<span class="n">40.0</span>}]</span></code></pre>
-              <div class="window-run">
-                <span class="prompt" aria-hidden="true">$</span>
-                <code>cn run</code>
-              </div>
-            </figure>
+          <img
+            class="shot fade"
+            src="/src/media/change.webp"
+            width="1500"
+            height="420"
+            loading="lazy"
+            alt="The end of a finished prompt, with an Undo button, above a box to ask something or describe a change."
+          />
+        </div>
+      </section>
+
+      <section class="section tint" id="engine">
+        <div class="wrap">
+          <h2>A full 3D engine underneath.</h2>
+          <p class="section-lede">
+            Your agents don't start from nothing. All of this is built in, ready to use.
+          </p>
+          <div class="grid">
+            <article class="card">
+              <h3>Light and weather</h3>
+              <p>Sun, stars, drifting clouds, weather and fog, with ray-traced reflections.</p>
+            </article>
+            <article class="card">
+              <h3>Land and water</h3>
+              <p>Terrain, grass, waves and whole planets you can walk around.</p>
+            </article>
+            <article class="card">
+              <h3>Realistic materials</h3>
+              <p>Brick, stone, concrete, tile and more, made with wear and relief you can see.</p>
+            </article>
+            <article class="card">
+              <h3>People</h3>
+              <p>A human character is included, with sliders for the body, head and face.</p>
+            </article>
+            <article class="card">
+              <h3>Physics and sound</h3>
+              <p>Things fall, roll and collide, and sounds come from where they happen.</p>
+            </article>
+            <article class="card">
+              <h3>Fast on your hardware</h3>
+              <p>
+                Runs on Metal, DirectX 12 and Vulkan, with DLSS, FSR, XeSS and MetalFX upscaling.
+              </p>
+            </article>
           </div>
         </div>
       </section>
 
-      <section class="section tint" id="features">
+      <section class="section" id="share">
         <div class="wrap">
-          <h2>What you get.</h2>
-          <ul class="chips" aria-label="Included">
-            <li>Physics</li>
-            <li>Animation</li>
-            <li>Audio</li>
-            <li>UI</li>
-            <li>Particles</li>
-            <li>Water</li>
-            <li>Terrain</li>
-            <li>Weather</li>
-            <li>Fog</li>
-            <li>Ray-traced reflections</li>
+          <h2>Yours to share.</h2>
+          <ul class="points columns">
+            <li>
+              <h3>As an app</h3>
+              <p>
+                Export a standalone app for macOS, Windows or Linux. Whoever you send it to
+                doesn't need Concinnity.
+              </p>
+            </li>
+            <li>
+              <h3>On the web</h3>
+              <p>Export a folder that any web host can serve, and play it in a browser.</p>
+            </li>
+            <li>
+              <h3>With no strings</h3>
+              <p>Concinnity is open source under the MIT license, with no fees or royalties.</p>
+            </li>
           </ul>
-          <div class="grid">
-            <article class="card">
-              <h3>A real renderer</h3>
+        </div>
+      </section>
+
+      <section class="section tint" id="terminal">
+        <div class="wrap">
+          <h2>Prefer the terminal?</h2>
+          <p class="section-lede">
+            You can also build apps from the <code>cn</code> command, on your own or with an agent.
+          </p>
+          <ul class="points columns">
+            <li>
+              <h3>Teach your agent</h3>
               <p>
-                Metal, DirectX 12 and Vulkan under the hood, with DLSS, FSR, XeSS and MetalFX
-                upscaling.
+                <code>cn install-skill</code> adds a skill to Claude Code or Codex, so it can
+                build an app from your own session.
               </p>
-            </article>
-            <article class="card">
-              <h3>Desktop and web</h3>
+            </li>
+            <li>
+              <h3>Let it see the result</h3>
               <p>
-                One command exports a native app. One flag exports a folder any web host can
-                serve.
+                <code>cn mcp</code> lets any MCP client open your app, run it and take
+                screenshots.
               </p>
-            </article>
-            <article class="card">
-              <h3>Only what you use</h3>
+            </li>
+            <li>
+              <h3>Or write it yourself</h3>
               <p>
-                Add a sound and audio switches on. Leave physics out and it never runs. Nothing
-                needs to be turned on or off by hand.
+                An app is a list of assets in plain text files, and <code>cn docs</code> has the
+                reference for every one.
               </p>
-            </article>
-            <article class="card">
-              <h3>Checked before it runs</h3>
-              <p>
-                A misspelled name or a broken link between two parts of your app is caught when
-                you build, with a message that says where.
-              </p>
-            </article>
-            <article class="card">
-              <h3>Same result every run</h3>
-              <p>
-                At a fixed frame rate, physics, particles and camera moves replay exactly, so a
-                test an agent runs twice means something.
-              </p>
-            </article>
-            <article class="card">
-              <h3>Fast to start</h3>
-              <p>
-                The heavy work happens once, when you build. What you ship starts quickly and
-                carries nothing it does not need.
-              </p>
-            </article>
-          </div>
+            </li>
+          </ul>
         </div>
       </section>
 
@@ -357,12 +217,15 @@
           <h2>Your first app is one prompt away.</h2>
           <div class="closing-actions">
             <a class="button primary" href="/download/">Download</a>
-            <a class="button" href="/docs/">Read the docs</a>
             <a class="button" href="https://github.com/concinnitygg/concinnity">
               <svg aria-hidden="true"><use href="#icon-github" /></svg>
               View on GitHub
             </a>
           </div>
+          <p class="fine">
+            Concinnity is in early development and will change a lot, with no backward
+            compatibility before 1.0.
+          </p>
         </div>
       </section>
     </main>
