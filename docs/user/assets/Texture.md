@@ -25,7 +25,12 @@ Use the `generator` field for built-in patterns or supply a `source` file path.
 They hold color only. A [Surface](Surface.md) asset also brings bumps and
 shine.
 
-**Choosing a room texture**: for neutral indoor spaces prefer `plaster` (cream-white) or `concrete` (gray). `brick` is reddish-orange, only use it when you explicitly want that look. `stone` (dark gray-blue) suits dungeons or medieval rooms.
+**Choosing a room texture**: a [Room](Room.md) takes these generators by
+name. For neutral indoor spaces prefer `plaster` (cream-white) or
+`concrete` (gray). `brick` is reddish-orange, only use it when you
+explicitly want that look. `stone` (dark gray-blue) suits dungeons or
+medieval rooms. Wherever a [Material](Material.md) is named instead, such as
+on a [Prop](Prop.md), prefer a [Surface](Surface.md) of the same material.
 
 ## Parameters
 

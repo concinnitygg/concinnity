@@ -49,6 +49,20 @@ pub enum SurfaceKind {
     /// Troweled plaster. Wear cracks and stains it.
     #[vocab("plaster")]
     Plaster,
+    /// Clay bricks in mortar, their courses running along the texture's u
+    /// axis: level on a wall. Wear chips and spalls the bricks, soots them and
+    /// erodes the mortar.
+    #[vocab("brick")]
+    Brick,
+    /// Cast concrete, speckled and pitted, with faint lines from its
+    /// formwork along the texture's u axis. Wear cracks and stains it and
+    /// bares its aggregate.
+    #[vocab("concrete")]
+    Concrete,
+    /// Square glazed ceramic tiles in grout. Wear dirties the grout, dulls
+    /// and crazes the glaze, and cracks and chips some tiles.
+    #[vocab("tile")]
+    Tile,
 }
 
 /// The look of a patch of one material, one meter across and repeating
@@ -74,7 +88,7 @@ pub struct SurfaceLook {
     #[asset(default = 0.4)]
     pub wear: f32,
     /// How large the pattern is drawn, from 0.25 to 4 times its usual size.
-    /// Whole planks, blocks and threads fit the tile, so it is approximate.
+    /// Whole planks, bricks and threads fit the tile, so it is approximate.
     #[asset(default = 1.0)]
     pub size: f32,
     /// Seed of the pattern; two surfaces with different seeds never repeat

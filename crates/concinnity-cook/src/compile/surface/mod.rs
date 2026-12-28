@@ -2,6 +2,8 @@
 // albedo, roughness and metalness lying over it, encoded into a texture's
 // albedo (height in alpha), tangent-space normal or roughness-metalness map.
 
+mod brick;
+mod concrete;
 mod dirt;
 mod fabric;
 mod field;
@@ -10,6 +12,7 @@ mod metal;
 mod plaster;
 mod sand;
 mod stone;
+mod tile;
 mod wood;
 
 use crate::codec::srgb::linear_to_srgb;

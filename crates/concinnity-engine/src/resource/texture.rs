@@ -122,7 +122,12 @@ impl TextureTable {
 /// They hold color only. A [Surface](#surface) asset also brings bumps and
 /// shine.
 ///
-/// **Choosing a room texture**: for neutral indoor spaces prefer `plaster` (cream-white) or `concrete` (gray). `brick` is reddish-orange, only use it when you explicitly want that look. `stone` (dark gray-blue) suits dungeons or medieval rooms.
+/// **Choosing a room texture**: a [Room](#room) takes these generators by
+/// name. For neutral indoor spaces prefer `plaster` (cream-white) or
+/// `concrete` (gray). `brick` is reddish-orange, only use it when you
+/// explicitly want that look. `stone` (dark gray-blue) suits dungeons or
+/// medieval rooms. Wherever a [Material](#material) is named instead, such as
+/// on a [Prop](#prop), prefer a [Surface](#surface) of the same material.
 ///
 /// ```rust
 /// # use concinnity_engine::components::Texture;
