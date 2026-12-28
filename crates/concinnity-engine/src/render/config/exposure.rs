@@ -99,19 +99,13 @@ impl Exposure {
 
     /// Resolve the auto-exposure tunables into clamped `AutoExposureSettings`,
     /// or `None` when `auto` is off so the backend can skip the histogram
-    /// passes. `hdr_display` shifts the metering pivot from scene white to
-    /// perceptual middle gray, since an HDR panel applies no implicit tonemap.
-    pub fn auto_settings(&self, hdr_display: bool) -> Option<AutoExposureSettings> {
+    /// passes.
+    pub fn auto_settings(&self) -> Option<AutoExposureSettings> {
         self.auto.then(|| {
-            AutoExposureSettings::resolve(
-                self.auto_min_ev,
-                self.auto_max_ev,
-                self.auto_speed,
-                hdr_display,
-            )
-            .with_night_bias(self.auto_night_ev)
-            .with_night_vision(self.night_vision)
-            .with_highlight_headroom(self.auto_highlight_ev)
+            AutoExposureSettings::resolve(self.auto_min_ev, self.auto_max_ev, self.auto_speed)
+                .with_night_bias(self.auto_night_ev)
+                .with_night_vision(self.night_vision)
+                .with_highlight_headroom(self.auto_highlight_ev)
         })
     }
 }
@@ -147,7 +141,7 @@ mod tests {
 
     #[test]
     fn auto_settings_are_none_when_off() {
-        assert!(Exposure::default().auto_settings(false).is_none());
+        assert!(Exposure::default().auto_settings().is_none());
     }
 
     #[test]
@@ -159,7 +153,7 @@ mod tests {
             auto_speed: 2.0,
             ..Default::default()
         };
-        let s = cfg.auto_settings(false).expect("auto-exposure on");
+        let s = cfg.auto_settings().expect("auto-exposure on");
         assert_eq!(s.min_ev, -4.0);
         assert_eq!(s.max_ev, 6.0);
         assert_eq!(s.speed, 2.0);
@@ -169,7 +163,7 @@ mod tests {
             auto_night_ev: -3.0,
             ..Default::default()
         };
-        let s = night.auto_settings(false).expect("auto-exposure on");
+        let s = night.auto_settings().expect("auto-exposure on");
         assert_eq!(s.night_bias_ev, -3.0);
         assert_eq!(s.night_vision, 0.0);
         let rods = Exposure {
@@ -177,13 +171,13 @@ mod tests {
             night_vision: 1.0,
             ..Default::default()
         };
-        let s = rods.auto_settings(false).expect("auto-exposure on");
+        let s = rods.auto_settings().expect("auto-exposure on");
         assert_eq!(s.night_vision, 1.0);
         let over = Exposure {
             night_vision: 4.0,
             ..rods
         };
-        assert_eq!(over.auto_settings(false).unwrap().night_vision, 1.0);
+        assert_eq!(over.auto_settings().unwrap().night_vision, 1.0);
     }
 
     #[test]
@@ -193,15 +187,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(cfg.auto_highlight_ev, HIGHLIGHT_HEADROOM_EV);
-        let s = cfg.auto_settings(false).expect("auto-exposure on");
+        let s = cfg.auto_settings().expect("auto-exposure on");
         assert_eq!(s.highlight_headroom_ev, HIGHLIGHT_HEADROOM_EV);
         let wide = Exposure {
             auto_highlight_ev: 5.0,
             ..cfg
         };
-        assert_eq!(
-            wide.auto_settings(false).unwrap().highlight_headroom_ev,
-            5.0
-        );
+        assert_eq!(wide.auto_settings().unwrap().highlight_headroom_ev, 5.0);
     }
 }

@@ -90,8 +90,7 @@ impl AutoExposureState {
         } else {
             f32::INFINITY
         };
-        // The target EV puts the mean on the pivot: scene white for SDR, middle
-        // gray for HDR.
+        // The target EV puts the mean on middle gray.
         let target = settings
             .target_ev(avg_log_lum, ev_bias)
             .min(cap)
@@ -331,9 +330,18 @@ pub(crate) fn view_log_luminance(histogram: &[u32; HISTOGRAM_BINS]) -> f32 {
 mod tests {
     use super::*;
     use crate::gfx::auto_exposure::{
-        HDR_MIDDLE_GRAY_LOG2, HIGHLIGHT_FRACTION, LIT_FRACTION, METERED_RANGE_EV, NIGHT_BIAS_FULL,
+        HIGHLIGHT_FRACTION, LIT_FRACTION, METERED_RANGE_EV, NIGHT_BIAS_FULL,
     };
     use concinnity_core::math::SaturatingFrom;
+
+    // Settings that aim the mean at a luminance of 1, so an even scene settles
+    // at its log2 luminance negated.
+    fn unit(min_ev: f32, max_ev: f32, speed: f32) -> AutoExposureSettings {
+        AutoExposureSettings {
+            target_log_lum: 0.0,
+            ..AutoExposureSettings::resolve(min_ev, max_ev, speed)
+        }
+    }
 
     // A frame of one luminance throughout: its highlights are its mean.
     fn even(log_lum: f32) -> ExposureMeasurement {
@@ -391,7 +399,7 @@ mod tests {
 
     #[test]
     fn update_pulls_current_ev_toward_target() {
-        let settings = AutoExposureSettings::resolve(-8.0, 8.0, 4.0, false);
+        let settings = unit(-8.0, 8.0, 4.0);
         let mut state = AutoExposureState {
             current_ev: 0.0,
             adapted_log_lum: 0.0,
@@ -411,7 +419,7 @@ mod tests {
     // Brightening settles faster than darkening by the same number of stops.
     #[test]
     fn the_exposure_adapts_to_light_faster_than_to_dark() {
-        let settings = AutoExposureSettings::resolve(-8.0, 8.0, 4.0, false);
+        let settings = unit(-8.0, 8.0, 4.0);
         let frames_to_settle = |from: f32, to: f32| {
             let mut state = AutoExposureState {
                 current_ev: -from,
@@ -431,7 +439,7 @@ mod tests {
 
     #[test]
     fn update_clamps_to_settings_bounds() {
-        let settings = AutoExposureSettings::resolve(-1.0, 1.0, 5.0, false);
+        let settings = unit(-1.0, 1.0, 5.0);
         let mut state = AutoExposureState {
             current_ev: 0.0,
             adapted_log_lum: 0.0,
@@ -445,7 +453,7 @@ mod tests {
 
     #[test]
     fn update_short_circuits_non_finite_dt() {
-        let settings = AutoExposureSettings::resolve(-2.0, 2.0, 1.0, false);
+        let settings = unit(-2.0, 2.0, 1.0);
         let mut state = AutoExposureState {
             current_ev: 0.5,
             adapted_log_lum: 0.0,
@@ -458,7 +466,7 @@ mod tests {
 
     #[test]
     fn update_honors_ev_bias() {
-        let settings = AutoExposureSettings::resolve(-8.0, 8.0, 10.0, false);
+        let settings = unit(-8.0, 8.0, 10.0);
         let mut state = AutoExposureState {
             current_ev: 0.0,
             adapted_log_lum: 0.0,
@@ -474,7 +482,7 @@ mod tests {
     // day scene the same settings meet settles exactly on it.
     #[test]
     fn update_adds_the_night_bias_to_a_dark_scene() {
-        let settings = AutoExposureSettings::resolve(-8.0, 24.0, 10.0, false).with_night_bias(-3.0);
+        let settings = unit(-8.0, 24.0, 10.0).with_night_bias(-3.0);
         let settle = |avg: f32| {
             let mut state = AutoExposureState {
                 current_ev: 0.0,
@@ -489,52 +497,28 @@ mod tests {
         assert!((settle(-4.4) - (4.4 - 4.0)).abs() < 1.0e-3);
     }
 
+    // An even scene settles with its mean on middle gray, whatever its
+    // luminance.
     #[test]
-    fn resolve_defaults_to_scene_white_target_on_sdr() {
-        // SDR worlds keep the legacy "average → 1.0 linear" pivot so existing
-        // exposure authoring stays unchanged. ACES then squishes 1.0 down to
-        // the display mid-tone band.
-        let s = AutoExposureSettings::resolve(-8.0, 8.0, 1.5, false);
-        assert_eq!(s.target_log_lum, 0.0);
-    }
-
-    #[test]
-    fn resolve_shifts_to_middle_gray_on_hdr() {
-        // HDR worlds shift AE's pivot to perceptual middle-gray (0.18 linear)
-        // because there is no ACES tonemap to compress scene-white down. The
-        // pivot is `log2(0.18) ≈ -2.473`.
-        let s = AutoExposureSettings::resolve(-8.0, 8.0, 1.5, true);
-        assert!((s.target_log_lum - HDR_MIDDLE_GRAY_LOG2).abs() < 1.0e-6);
-    }
-
-    #[test]
-    fn update_shifts_target_by_target_log_lum_on_hdr() {
-        // With HDR-aware settings, the EV the EMA converges on is shifted
-        // ~2.47 stops DOWN compared to the SDR default, i.e. the scene gets
-        // darker post-exposure so the same input renders at middle-gray
-        // instead of scene-white.
-        let sdr = AutoExposureSettings::resolve(-8.0, 8.0, 10.0, false);
-        let hdr = AutoExposureSettings::resolve(-8.0, 8.0, 10.0, true);
-        let mut state_sdr = AutoExposureState {
-            current_ev: 0.0,
-            adapted_log_lum: 0.0,
-        };
-        let mut state_hdr = AutoExposureState {
-            current_ev: 0.0,
-            adapted_log_lum: 0.0,
-        };
-        for _ in 0..500 {
-            state_sdr.update(even(0.0), 0.0, &sdr, 1.0 / 60.0);
-            state_hdr.update(even(0.0), 0.0, &hdr, 1.0 / 60.0);
+    fn update_settles_the_mean_on_middle_gray() {
+        let settings = AutoExposureSettings::resolve(-8.0, 8.0, 10.0);
+        assert!((settings.target_log_lum - 0.18f32.log2()).abs() < 1.0e-3);
+        for log_lum in [0.0, -3.0] {
+            let mut state = AutoExposureState {
+                current_ev: 0.0,
+                adapted_log_lum: 0.0,
+            };
+            for _ in 0..500 {
+                state.update(even(log_lum), 0.0, &settings, 1.0 / 60.0);
+            }
+            let shown = exp2(log_lum + state.current_ev);
+            assert!((shown - 0.18).abs() < 1.0e-3, "{log_lum}: {shown}");
         }
-        // SDR settles at 0.0; HDR at log2(0.18) ≈ -2.47.
-        assert!(state_sdr.current_ev.abs() < 1.0e-3);
-        assert!((state_hdr.current_ev - HDR_MIDDLE_GRAY_LOG2).abs() < 1.0e-3);
     }
 
     #[test]
     fn adaptation_starts_mid_range_and_returns_linear_exposure() {
-        let settings = AutoExposureSettings::resolve(-4.0, 2.0, 10.0, false);
+        let settings = unit(-4.0, 2.0, 10.0);
         let mut adaptation = ExposureAdaptation::new(settings, 0.0);
         assert_eq!(adaptation.current_ev(), -1.0);
         let mut exposure = 0.0;
@@ -547,7 +531,7 @@ mod tests {
 
     #[test]
     fn adaptation_reads_a_non_finite_measurement_as_the_floor() {
-        let settings = AutoExposureSettings::resolve(-20.0, 20.0, 1000.0, false);
+        let settings = unit(-20.0, 20.0, 1000.0);
         let mut nan = ExposureAdaptation::new(settings, 0.0);
         let mut floor = nan;
         for measured in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
@@ -560,13 +544,13 @@ mod tests {
 
     #[test]
     fn adaptation_carries_the_bias_and_live_settings() {
-        let settings = AutoExposureSettings::resolve(-8.0, 8.0, 10.0, false);
+        let settings = unit(-8.0, 8.0, 10.0);
         let mut adaptation = ExposureAdaptation::new(settings, 1.0);
         for _ in 0..500 {
             adaptation.step(even(0.0), 1.0 / 60.0);
         }
         assert!((adaptation.current_ev() - 1.0).abs() < 1.0e-3);
-        adaptation.settings = AutoExposureSettings::resolve(-8.0, 0.5, 10.0, false);
+        adaptation.settings = unit(-8.0, 0.5, 10.0);
         adaptation.step(even(0.0), 1.0 / 60.0);
         assert!(adaptation.current_ev() <= 0.5);
     }
@@ -576,7 +560,7 @@ mod tests {
     // of it once a moonlit night has settled, never a jump in between.
     #[test]
     fn night_vision_follows_the_adapted_luminance() {
-        let settings = AutoExposureSettings::resolve(-8.0, 12.0, 2.0, false).with_night_vision(1.0);
+        let settings = unit(-8.0, 12.0, 2.0).with_night_vision(1.0);
         let mut adaptation = ExposureAdaptation::new(settings, -4.0);
         for _ in 0..600 {
             adaptation.step(even(-4.4), 1.0 / 60.0);
@@ -605,7 +589,7 @@ mod tests {
     // whose highlights already fit is untouched.
     #[test]
     fn update_holds_the_highlight_within_the_headroom() {
-        let settings = AutoExposureSettings::resolve(-8.0, 24.0, 10.0, false);
+        let settings = unit(-8.0, 24.0, 10.0);
         let settle = |measured: ExposureMeasurement, bias: f32| {
             let mut state = AutoExposureState {
                 current_ev: 0.0,
@@ -651,7 +635,7 @@ mod tests {
     #[test]
     fn a_sub_floor_highlight_never_caps() {
         for max_ev in [8.0, 16.0, 24.0] {
-            let settings = AutoExposureSettings::resolve(-8.0, max_ev, 1.0, false);
+            let settings = unit(-8.0, max_ev, 1.0);
             assert!(settings.highlight_cap(settings.histogram_floor()) > settings.max_ev);
         }
     }
@@ -792,7 +776,7 @@ mod tests {
     // meters whole leaves the two agreeing.
     #[test]
     fn the_eye_adapts_to_the_whole_view() {
-        let settings = AutoExposureSettings::resolve(-8.0, 24.0, 10.0, false);
+        let settings = unit(-8.0, 24.0, 10.0);
         let settle = |measured: ExposureMeasurement| {
             let mut adaptation = ExposureAdaptation::new(settings, -4.0);
             for _ in 0..600 {
@@ -832,13 +816,13 @@ mod tests {
             }
             adaptation.shown_light()
         };
-        let wide = AutoExposureSettings::resolve(-8.0, 24.0, 10.0, false);
+        let wide = unit(-8.0, 24.0, 10.0);
         assert!((settle(wide, 0.0, -1.0) - 1.0).abs() < 1e-3);
         assert!((settle(wide, -4.0, -1.0) - 1.0 / 16.0).abs() < 1e-4);
         let night = wide.with_night_bias(-3.0);
         let moonlit = settle(night, 0.0, -NIGHT_BIAS_FULL - 1.0);
         assert!((moonlit - 1.0 / 8.0).abs() < 1e-3, "{moonlit}");
-        let narrow = AutoExposureSettings::resolve(-2.0, 8.0, 10.0, false);
+        let narrow = unit(-2.0, 8.0, 10.0);
         let clamped = settle(narrow, 0.0, -12.0);
         assert!((clamped - exp2(-4.0)).abs() < 1e-4, "{clamped}");
         // Before any measurement it shows the target.
@@ -849,7 +833,7 @@ mod tests {
     // bright as its light, whatever the dark mean the exposure meters.
     #[test]
     fn the_shown_light_follows_the_lit_surfaces_not_the_mean() {
-        let night = AutoExposureSettings::resolve(-8.0, 24.0, 10.0, false).with_night_bias(-3.0);
+        let night = unit(-8.0, 24.0, 10.0).with_night_bias(-3.0);
         let mut adaptation = ExposureAdaptation::new(night, -4.0);
         let lamp = ExposureMeasurement {
             lit_log_lum: -NIGHT_BIAS_FULL - 1.0 + 6.0,
@@ -903,7 +887,7 @@ mod tests {
     // view measurement reads as the floor.
     #[test]
     fn the_eye_gain_eases_in() {
-        let settings = AutoExposureSettings::resolve(-8.0, 24.0, 2.0, false);
+        let settings = unit(-8.0, 24.0, 2.0);
         let mut adaptation = ExposureAdaptation::new(settings, 0.0);
         for _ in 0..600 {
             adaptation.step(even(0.0), 1.0 / 60.0);

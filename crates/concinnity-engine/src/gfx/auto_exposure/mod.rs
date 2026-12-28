@@ -33,12 +33,10 @@ const MAX_SPEED: f32 = 20.0;
 /// lit by starlight, about 7 orders of magnitude darker.
 pub const EV_LIMIT: f32 = 24.0;
 
-/// `log2(0.18)`: perceptual middle-gray in linear light. AE shifts the
-/// scene's geometric-mean luminance to this value on the HDR output path so
-/// the average pixel reads as a comfortable mid-tone instead of "scene
-/// white = SDR reference white = bright" (which only worked on the SDR path
-/// because the ACES tonemap implicitly compressed scene-white back down).
-const HDR_MIDDLE_GRAY_LOG2: f32 = -2.473;
+/// `log2(0.18)`: middle gray in linear light. Auto-exposure moves the
+/// scene's geometric-mean luminance to this value, so the average pixel shows
+/// as a mid-tone on SDR and HDR output alike.
+const MIDDLE_GRAY_LOG2: f32 = -2.473;
 
 /// Share of a frame's pixels, the black ones counted, that the highlight
 /// measurement takes as the frame's brightest.
@@ -97,12 +95,8 @@ pub struct AutoExposureSettings {
     /// EMA rate (per second). The exponential `1 - exp(-speed * dt)` step pulls
     /// the current EV toward the target each frame; higher = faster adaptation.
     pub speed: f32,
-    /// Log2 of the linear value AE aims the scene's geometric-mean luminance
-    /// at. `0.0` = scene-white (legacy SDR + ACES default, ACES then squishes
-    /// scene-white back down to a comfortable display mid-tone).
-    /// `HDR_MIDDLE_GRAY_LOG2` ≈ -2.47 = perceptual middle-gray, the correct
-    /// target on the HDR path where there is no ACES compression. Resolved
-    /// from `Display.hdr` at asset time.
+    /// Log2 of the linear value the scene's geometric-mean luminance is
+    /// exposed to: middle gray, `MIDDLE_GRAY_LOG2`.
     pub target_log_lum: f32,
     /// Stops added to the target of a dark scene, eased in by its measured
     /// mean luminance between `NIGHT_BIAS_START` and `NIGHT_BIAS_FULL`
@@ -122,11 +116,8 @@ pub struct AutoExposureSettings {
 impl AutoExposureSettings {
     /// Clamp the authored fields into a safe range. `min_ev` is forced to stay
     /// at-or-below `max_ev` so the adapted EV's clamp interval is non-empty.
-    /// `hdr_aware` shifts AE's middle-gray pivot down so the average pixel
-    /// reads at perceptual middle-gray on the HDR output path; SDR worlds
-    /// keep the legacy scene-white pivot to preserve existing exposure
-    /// authoring.
-    pub fn resolve(min_ev: f32, max_ev: f32, speed: f32, hdr_aware: bool) -> Self {
+    /// The target is middle gray.
+    pub fn resolve(min_ev: f32, max_ev: f32, speed: f32) -> Self {
         let min = min_ev.clamp(-EV_LIMIT, EV_LIMIT);
         let max = max_ev.clamp(-EV_LIMIT, EV_LIMIT);
         let (lo, hi) = if min <= max { (min, max) } else { (max, min) };
@@ -134,7 +125,7 @@ impl AutoExposureSettings {
             min_ev: lo,
             max_ev: hi,
             speed: speed.clamp(MIN_SPEED, MAX_SPEED),
-            target_log_lum: if hdr_aware { HDR_MIDDLE_GRAY_LOG2 } else { 0.0 },
+            target_log_lum: MIDDLE_GRAY_LOG2,
             night_bias_ev: 0.0,
             night_vision: 0.0,
             highlight_headroom_ev: HIGHLIGHT_HEADROOM_EV,
@@ -200,11 +191,11 @@ impl AutoExposureSettings {
         self.night_bias_ev * t * t * (3.0 - 2.0 * t)
     }
 
-    /// The darkest log2 luminance the histogram measures: two stops under
-    /// the darkest scene `max_ev` can lift to scene white, and never above
-    /// [`LUM_LOG2_MIN`], so the default range (`max_ev` 8) keeps its bins and
-    /// a night world that raises `max_ev` is measured where it sits rather
-    /// than dropped into the sub-floor bin.
+    /// The darkest log2 luminance the histogram measures: `max_ev + 2` stops
+    /// under 1, about half a stop above the darkest scene `max_ev` can lift
+    /// to middle gray, and never above [`LUM_LOG2_MIN`], so the default range
+    /// (`max_ev` 8) keeps its bins and a night world that raises `max_ev` is
+    /// measured where it sits rather than dropped into the sub-floor bin.
     pub fn histogram_floor(&self) -> f32 {
         LUM_LOG2_MIN.min(-self.max_ev - 2.0)
     }
@@ -215,14 +206,14 @@ mod tests {
     use super::*;
     #[test]
     fn resolve_clamps_speed_and_orders_ev_bounds() {
-        let s = AutoExposureSettings::resolve(8.0, -2.0, 0.0, false);
+        let s = AutoExposureSettings::resolve(8.0, -2.0, 0.0);
         // Inverted min/max swap so the clamp interval is non-empty.
         assert_eq!(s.min_ev, -2.0);
         assert_eq!(s.max_ev, 8.0);
         // Zero speed is floored to a tiny positive rate.
         assert!(s.speed >= MIN_SPEED);
 
-        let s = AutoExposureSettings::resolve(-100.0, 100.0, 1.0e9, false);
+        let s = AutoExposureSettings::resolve(-100.0, 100.0, 1.0e9);
         assert_eq!(s.min_ev, -EV_LIMIT);
         assert_eq!(s.max_ev, EV_LIMIT);
         assert_eq!(s.speed, MAX_SPEED);
@@ -232,7 +223,7 @@ mod tests {
     // a scene two stops under what the clamp can lift.
     #[test]
     fn the_night_bias_eases_in_as_the_scene_darkens() {
-        let s = AutoExposureSettings::resolve(-8.0, 24.0, 1.0, false).with_night_bias(-3.0);
+        let s = AutoExposureSettings::resolve(-8.0, 24.0, 1.0).with_night_bias(-3.0);
         // Day, dusk and the start of the ramp take none of it.
         for lum in [2.0, -4.4, -9.1, -13.3, -NIGHT_BIAS_START] {
             assert_eq!(s.night_bias(lum), 0.0, "{lum}");
@@ -251,7 +242,7 @@ mod tests {
         }
         // Off by default, and clamped to the exposure range.
         assert_eq!(
-            AutoExposureSettings::resolve(-8.0, 24.0, 1.0, false).night_bias(-30.0),
+            AutoExposureSettings::resolve(-8.0, 24.0, 1.0).night_bias(-30.0),
             0.0
         );
         assert_eq!(s.with_night_bias(-100.0).night_bias_ev, -EV_LIMIT);
@@ -259,7 +250,7 @@ mod tests {
 
     #[test]
     fn highlight_headroom_defaults_and_clamps() {
-        let s = AutoExposureSettings::resolve(-8.0, 24.0, 1.0, false);
+        let s = AutoExposureSettings::resolve(-8.0, 24.0, 1.0);
         assert_eq!(s.highlight_headroom_ev, HIGHLIGHT_HEADROOM_EV);
         assert_eq!(s.with_highlight_headroom(3.5).highlight_headroom_ev, 3.5);
         assert_eq!(s.with_highlight_headroom(-1.0).highlight_headroom_ev, 0.0);
@@ -277,7 +268,7 @@ mod tests {
 
     #[test]
     fn night_vision_is_off_by_default_and_clamped() {
-        let s = AutoExposureSettings::resolve(-8.0, 24.0, 1.0, false);
+        let s = AutoExposureSettings::resolve(-8.0, 24.0, 1.0);
         assert_eq!(s.night_vision, 0.0);
         assert_eq!(s.with_night_vision(0.4).night_vision, 0.4);
         assert_eq!(s.with_night_vision(3.0).night_vision, 1.0);
@@ -288,23 +279,19 @@ mod tests {
     #[test]
     fn the_histogram_floor_follows_the_max_ev() {
         assert_eq!(
-            AutoExposureSettings::resolve(-8.0, 8.0, 1.5, false).histogram_floor(),
+            AutoExposureSettings::resolve(-8.0, 8.0, 1.5).histogram_floor(),
             LUM_LOG2_MIN
         );
         assert_eq!(
-            AutoExposureSettings::resolve(-8.0, 8.0, 1.5, true).histogram_floor(),
+            AutoExposureSettings::resolve(-8.0, 3.0, 1.5).histogram_floor(),
             LUM_LOG2_MIN
         );
         assert_eq!(
-            AutoExposureSettings::resolve(-8.0, 3.0, 1.5, false).histogram_floor(),
-            LUM_LOG2_MIN
-        );
-        assert_eq!(
-            AutoExposureSettings::resolve(-8.0, 16.0, 1.5, false).histogram_floor(),
+            AutoExposureSettings::resolve(-8.0, 16.0, 1.5).histogram_floor(),
             -18.0
         );
         assert_eq!(
-            AutoExposureSettings::resolve(-8.0, 100.0, 1.5, false).histogram_floor(),
+            AutoExposureSettings::resolve(-8.0, 100.0, 1.5).histogram_floor(),
             -EV_LIMIT - 2.0
         );
     }

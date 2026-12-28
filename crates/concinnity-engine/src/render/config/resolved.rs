@@ -251,9 +251,9 @@ impl ResolvedGraphics {
         self.reflections.blur_divisor()
     }
 
-    /// Auto-exposure, metered for the display output, or `None` when off.
+    /// Auto-exposure, or `None` when off.
     pub fn auto_exposure(&self) -> Option<AutoExposureSettings> {
-        self.exposure.auto_settings(self.display.hdr)
+        self.exposure.auto_settings()
     }
 
     /// The exposure offset auto-exposure adds to the adapted EV.

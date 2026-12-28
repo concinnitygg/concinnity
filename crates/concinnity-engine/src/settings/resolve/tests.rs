@@ -975,31 +975,6 @@ fn a_slider_sets_its_section_field() {
     assert_eq!(g.ambient_intensity(), 3.0);
 }
 
-// Auto-exposure meters for the display output the user resolved, not only
-// the one the world authored.
-#[test]
-fn auto_exposure_meters_for_the_resolved_display() {
-    let world = authored(&GraphicsConfig {
-        display: DisplayOverrides {
-            hdr: Some(true),
-            ..Default::default()
-        },
-        exposure: crate::components::ExposureOverrides {
-            auto: Some(true),
-            ..Default::default()
-        },
-        ..Default::default()
-    });
-    let user = UserGraphicsSettings {
-        hdr_display: Some(false),
-        ..Default::default()
-    };
-    let g = SettingsLayers::new(&world, &QualityCeiling::NONE, &user)
-        .resolve()
-        .graphics;
-    assert_eq!(g.auto_exposure(), g.exposure.auto_settings(false));
-}
-
 // The authored night vision reaches the auto-exposure settings the backends
 // adapt with, and applies live.
 #[test]
