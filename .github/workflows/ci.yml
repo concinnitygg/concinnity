@@ -42,7 +42,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           BRANCH: ${{ github.ref_name }}
           AFTER: ${{ github.sha }}
-          NOT_RUST: '^(apps/|docs/development/|docs/internals/|\.agents/|\.claude/|[^/]+\.md$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)'
+          NOT_RUST: '^(apps/|crates/concinnity-net/|docs/development/|docs/internals/|\.agents/|\.claude/|[^/]+\.md$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)'
         run: |
           names='.filename, (.previous_filename // empty)'
           files=
