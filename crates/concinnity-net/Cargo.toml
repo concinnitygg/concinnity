@@ -5,11 +5,12 @@ edition = "2024"
 license = "MIT"
 rust-version = "1.100"
 repository = "https://github.com/concinnitygg/concinnity"
-description = "Multiplayer sessions for Concinnity: joining, leaving and returning to a hosted world"
+description = "Multiplayer sessions for Concinnity: joining, leaving and sharing a hosted world"
 readme = "README.md"
 publish = false
 
 [dependencies]
+concinnity-core = { path = "../concinnity-core" }
 getrandom = "0.4"
 postcard = { version = "1", default-features = false }
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }

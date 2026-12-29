@@ -3,19 +3,34 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::received::Received;
+use crate::rotation::Rotation;
+use crate::thing::{MAX_THING_BYTES, Motion, ThingId};
 use crate::token::ReturnToken;
 use crate::version::{AppFingerprint, EngineVersion};
 
-/// The largest message either side accepts. A connection can refuse a longer
-/// one before reading it.
+/// The largest message either side sends or accepts, on either lane. A
+/// connection can refuse a longer one before reading it. It fits a QUIC
+/// datagram on any internet path, which carries about 1,150 bytes.
 pub const MAX_MESSAGE_BYTES: usize = 1024;
 
-// Room for the longest message this crate sends: a `Hello` with the longest
+// Room for the longest message about the session: a `Hello` with the longest
 // engine version, a fingerprint, a token, and a few bytes of framing.
-const MAX_SENT_BYTES: usize = 128;
+const MAX_SESSION_BYTES: usize = 128;
 
-const _: () = assert!(EngineVersion::MAX_BYTES + 32 + 16 + 8 <= MAX_SENT_BYTES);
-const _: () = assert!(MAX_SENT_BYTES <= MAX_MESSAGE_BYTES);
+const _: () = assert!(EngineVersion::MAX_BYTES + 32 + 16 + 8 <= MAX_SESSION_BYTES);
+const _: () = assert!(MAX_SESSION_BYTES <= MAX_MESSAGE_BYTES);
+
+// What an `Update` holds besides its changes: its kind, two numbers of up to
+// 10 bytes, and a length.
+const UPDATE_FRAMING_BYTES: usize = 1 + 10 + 10 + 2;
+
+/// The most bytes of changes that fit in one update.
+pub(crate) const MAX_CHANGES_BYTES: usize = MAX_MESSAGE_BYTES - UPDATE_FRAMING_BYTES;
+
+// The longest change: a number, a kind, a life, a motion, a rotation, and a
+// thing's bytes with their length.
+const _: () = assert!(3 + 1 + 5 + 6 * 5 + 5 + 2 + MAX_THING_BYTES <= MAX_CHANGES_BYTES);
 
 /// How a message has to travel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +90,8 @@ pub(crate) enum ClientMessage<'a> {
     },
     KeepAlive,
     Leave,
+    /// Which updates have arrived.
+    Ack(Received),
 }
 
 /// The part of `Hello` that may change between engine versions.
@@ -90,7 +107,7 @@ pub(crate) struct JoinRequest {
 /// `Refused` stays first and keeps its layout, for the same reason as
 /// [`ClientMessage`].
 #[derive(Debug, Serialize, Deserialize)]
-pub(crate) enum HostMessage {
+pub(crate) enum HostMessage<'a> {
     Refused(Refusal),
     Welcome {
         player: PlayerId,
@@ -99,35 +116,87 @@ pub(crate) enum HostMessage {
     KeepAlive,
     Removed,
     Closed,
+    Update {
+        /// Counts the updates sent on this connection, from 1.
+        number: u64,
+        /// The host's time, in milliseconds since the world opened.
+        time: u64,
+        /// Encoded pairs of a [`ThingId`] and its [`Change`].
+        #[serde(borrow)]
+        changes: &'a [u8],
+    },
 }
 
-/// The bytes of one message to send.
+/// What one thing is now, whatever it was before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Change<'a> {
+    /// It only moved. Sent once the client is known to hold the rest.
+    Moved(Motion),
+    /// It turned, and may have moved.
+    Turned(Motion, Rotation),
+    Set {
+        /// Differs between two things that used the same number.
+        life: u32,
+        motion: Motion,
+        rotation: Rotation,
+        #[serde(borrow)]
+        bytes: &'a [u8],
+    },
+    Removed,
+}
+
+/// The bytes of one message about the session.
+pub(crate) type SessionMessage = Message<MAX_SESSION_BYTES>;
+
+/// The bytes of one update of the world.
+pub(crate) type UpdateMessage = Message<MAX_MESSAGE_BYTES>;
+
+/// The bytes of one message, at most `N`.
 #[derive(Clone, Copy)]
-pub struct Message {
+pub(crate) struct Message<const N: usize> {
     len: usize,
-    bytes: [u8; MAX_SENT_BYTES],
+    bytes: [u8; N],
 }
 
-impl Message {
-    /// The bytes to hand to the connection.
-    pub fn as_bytes(&self) -> &[u8] {
+impl<const N: usize> Message<N> {
+    pub(crate) const EMPTY: Self = Self {
+        len: 0,
+        bytes: [0; N],
+    };
+
+    pub(crate) fn as_bytes(&self) -> &[u8] {
         self.bytes.get(..self.len).unwrap_or_default()
     }
 
     pub(crate) fn encode(value: &impl Serialize) -> Self {
-        let mut bytes = [0; MAX_SENT_BYTES];
+        let mut bytes = [0; N];
         let written = postcard::to_slice(value, &mut bytes).map(|used| used.len());
-        debug_assert!(written.is_ok(), "a message outgrew MAX_SENT_BYTES");
+        debug_assert!(written.is_ok(), "a message outgrew its size limit");
         // An empty message is unreadable, so the other side refuses it.
         let len = written.unwrap_or(0);
         Self { len, bytes }
     }
 }
 
-impl fmt::Debug for Message {
+impl<const N: usize> fmt::Debug for Message<N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Message({} bytes)", self.len)
     }
+}
+
+/// Reads the changes in an update, ending with `None` at one that is malformed.
+pub(crate) fn decode_changes(
+    mut bytes: &[u8],
+) -> impl Iterator<Item = Option<(ThingId, Change<'_>)>> {
+    // Every change takes at least a byte, so this ends.
+    std::iter::from_fn(move || {
+        if bytes.is_empty() {
+            return None;
+        }
+        let read = postcard::take_from_bytes(bytes).ok();
+        bytes = read.map_or(&[], |(_, rest)| rest);
+        Some(read.map(|(change, _)| change))
+    })
 }
 
 /// Reads one whole message. `None` when it is too large, malformed, or
@@ -152,25 +221,26 @@ mod tests {
     // other that they differ.
     #[test]
     fn the_messages_that_cross_engine_versions_keep_their_layout() {
-        let hello = Message::encode(&ClientMessage::Hello {
+        let hello = SessionMessage::encode(&ClientMessage::Hello {
             engine: engine("1.2"),
             request: &[7, 8],
         });
         assert_eq!(hello.as_bytes(), b"\x00\x031.2\x02\x07\x08");
 
         let host = engine("1.2");
-        let refused = Message::encode(&HostMessage::Refused(Refusal::DifferentEngine { host }));
+        let refused =
+            SessionMessage::encode(&HostMessage::Refused(Refusal::DifferentEngine { host }));
         assert_eq!(refused.as_bytes(), b"\x00\x00\x031.2");
     }
 
     #[test]
     fn the_longest_hello_fits_and_reads_back() {
-        let request = Message::encode(&JoinRequest {
+        let request = SessionMessage::encode(&JoinRequest {
             app: AppFingerprint([255; 32]),
             token: ReturnToken::random(),
         });
         let longest = engine(&"9".repeat(EngineVersion::MAX_BYTES));
-        let hello = Message::encode(&ClientMessage::Hello {
+        let hello = SessionMessage::encode(&ClientMessage::Hello {
             engine: longest.clone(),
             request: request.as_bytes(),
         });
