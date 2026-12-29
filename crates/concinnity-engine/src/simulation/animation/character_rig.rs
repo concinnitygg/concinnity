@@ -149,7 +149,9 @@ impl CharacterRig {
     pub fn steer_tick(&mut self, dt: f32) -> [f32; 3] {
         let steer = self.steer;
         if steer.heading != [0.0; 3] {
-            let desired = math::heading_of(steer.heading);
+            // The authored yaw has already turned the front part of the way.
+            let [x, _, z] = steer.heading;
+            let desired = math::heading_of([-x, 0.0, -z]) - self.base_yaw;
             self.yaw = turn_toward(self.yaw, desired, steer.turn_speed * dt);
         }
         let decay = 1.0 - math::half_life_decay(dt, SPEED_HALF_LIFE);
@@ -158,11 +160,17 @@ impl CharacterRig {
             self.speed = 0.0;
         }
         if steer.direct {
-            let [x, _, z] = math::flat_forward(self.yaw);
+            let [x, _, z] = self.front();
             [x * self.speed, 0.0, z * self.speed]
         } else {
             [0.0; 3]
         }
+    }
+
+    // The level unit direction the character faces: its mesh's front, local
+    // +Z, turned by the authored yaw and the runtime one.
+    fn front(&self) -> [f32; 3] {
+        turn_by(self.base_yaw + self.yaw, [0.0, 0.0, 1.0])
     }
 
     /// The drawn model matrix: the authored rotation/scale, turned by the
@@ -254,23 +262,66 @@ mod tests {
         let dt = 1.0 / 60.0;
         let drive = rig.steer_tick(dt);
         assert!(
-            (rig.yaw + 0.1).abs() < 1e-6,
+            (rig.yaw - 0.1).abs() < 1e-6,
             "turned 6 rad/s for a tick: {}",
             rig.yaw
         );
         let eased = 2.0 * (1.0 - math::half_life_decay(dt, SPEED_HALF_LIFE));
         assert!((rig.speed - eased).abs() < 1e-6, "{}", rig.speed);
-        let [x, _, z] = math::flat_forward(rig.yaw);
+        let [x, _, z] = rig.front();
         assert_eq!(drive, [x * rig.speed, 0.0, z * rig.speed]);
 
         for _ in 0..60 {
             rig.steer_tick(dt);
         }
         assert!(
-            (rig.yaw + core::f32::consts::FRAC_PI_2).abs() < 1e-6,
+            (rig.yaw - core::f32::consts::FRAC_PI_2).abs() < 1e-6,
             "settles facing +X: {}",
             rig.yaw
         );
+    }
+
+    // Whichever way it was authored to face, a steered character turns its
+    // front, local +Z, to the heading and travels that way in either drive.
+    #[test]
+    fn a_steered_character_walks_front_first() {
+        let heading = [0.6, 0.0, -0.8];
+        for authored in [0.0, 90.0, 180.0, -135.0] {
+            let placed = Transform {
+                rotation_deg: [0.0, authored, 0.0],
+                ..Transform::default()
+            };
+            let mut rig = CharacterRig::new(
+                SkinnedMeshHandle::new(1),
+                SkinnedIndex(0),
+                placed.model_matrix(),
+                0.5,
+                0.3,
+            )
+            .with_base_yaw(f32::to_radians(authored));
+            rig.steer = RigSteer {
+                heading,
+                target_speed: 2.0,
+                turn_speed: 6.0,
+                direct: true,
+            };
+            let mut drive = [0.0; 3];
+            for _ in 0..120 {
+                drive = rig.steer_tick(1.0 / 60.0);
+            }
+            rig.drawn_yaw = rig.yaw;
+            let front = rig.model()[2];
+            let clip = rig.world_delta([0.0, 0.0, 1.0]);
+            for i in 0..3 {
+                assert!(
+                    (front[i] - heading[i]).abs() < 1e-4,
+                    "{authored}: {front:?}"
+                );
+                assert!((clip[i] - heading[i]).abs() < 1e-4, "{authored}: {clip:?}");
+                let traveled = heading[i] * rig.speed;
+                assert!((drive[i] - traveled).abs() < 1e-3, "{authored}: {drive:?}");
+            }
+        }
     }
 
     // Root-motion drive leaves travel to the clips, and an idle rig eases to
@@ -334,9 +385,8 @@ mod tests {
     }
 
     #[test]
-    fn yaw_turns_local_forward_to_the_heading() {
-        // Facing yaw pi/2: local -Z travel becomes world -X (the camera
-        // convention, where yaw 0 looks down -Z).
+    fn yaw_turns_the_front_about_the_vertical() {
+        // Yaw pi/2: travel along the front, local +Z, becomes world +X.
         let mut rig = CharacterRig::new(
             SkinnedMeshHandle::new(1),
             SkinnedIndex(0),
@@ -346,18 +396,17 @@ mod tests {
         );
         rig.yaw = core::f32::consts::FRAC_PI_2;
         rig.drawn_yaw = rig.yaw;
-        let d = rig.world_delta([0.0, 0.0, -1.0]);
-        assert!((d[0] + 1.0).abs() < 1e-4, "{d:?}");
+        let d = rig.world_delta([0.0, 0.0, 1.0]);
+        assert!((d[0] - 1.0).abs() < 1e-4, "{d:?}");
         assert!(d[1].abs() < 1e-4 && d[2].abs() < 1e-4, "{d:?}");
-        // The model matrix turns the same way: its third column (local +Z)
-        // lands on world +X.
+        // The model matrix turns the same way.
         let m = rig.model();
         assert!(
             (m[2][0] - 1.0).abs() < 1e-4 && m[2][2].abs() < 1e-4,
             "{m:?}"
         );
         // Yaw composes on top of the authored rotation: with a 90-degree
-        // authored yaw as well, local -Z ends up at world +Z (180 total).
+        // authored yaw as well, the front ends up at world -Z (180 total).
         let pose = crate::simulation::animation::skeleton::JointPose {
             translation: [0.0; 3],
             rotation_deg: [0.0, 90.0, 0.0],
@@ -371,8 +420,8 @@ mod tests {
             0.3,
         );
         rig.yaw = core::f32::consts::FRAC_PI_2;
-        let d = rig.world_delta([0.0, 0.0, -1.0]);
-        assert!((d[2] - 1.0).abs() < 1e-4, "{d:?}");
+        let d = rig.world_delta([0.0, 0.0, 1.0]);
+        assert!((d[2] + 1.0).abs() < 1e-4, "{d:?}");
         assert!(d[0].abs() < 1e-4 && d[1].abs() < 1e-4, "{d:?}");
     }
 

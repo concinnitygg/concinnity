@@ -574,8 +574,8 @@ mod tests {
 
         let rig = world.query::<CharacterRig>().next().unwrap();
         assert!(
-            (rig.yaw + core::f32::consts::FRAC_PI_2).abs() < 1e-3,
-            "heading turned to -pi/2 (world +X): {}",
+            (rig.yaw - core::f32::consts::FRAC_PI_2).abs() < 1e-3,
+            "front turned by pi/2 (to world +X): {}",
             rig.yaw
         );
         assert!(!rig.steer.direct, "root motion drives the capsule");

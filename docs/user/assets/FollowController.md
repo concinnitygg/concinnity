@@ -13,7 +13,7 @@ the pull: a [`Planet`](Planet.md)'s center, or `+Y`.
 
 ## Parameters
 
-- `target`: A string. Name of the followed [`SkinnedMesh`](SkinnedMesh.md). It must declare a `capsule`. Optional.
+- `target`: A string. Name of the followed [`SkinnedMesh`](SkinnedMesh.md). It must declare a `capsule`, and its mesh must face +Z, as glTF characters and the `humanoid` body do. Its `rotation_deg` picks the way it faces at first. Optional.
 - `prop`: A string. Name of the followed [Prop](Prop.md), in place of a `target`. Optional.
 - `distance`: A float. Orbit distance from the pivot to the camera, in world units. Defaults to `4.0`.
 - `height`: A float. Pivot height above the character's feet, or above a prop's center, in world units. Defaults to `1.5`.

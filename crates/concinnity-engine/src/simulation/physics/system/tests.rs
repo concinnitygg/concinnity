@@ -807,7 +807,7 @@ fn zero_tick_frames_draw_the_rig_facing_between_ticks() {
     let previous = the_rig(&mut world).yaw;
     physics.step(&mut world.context());
     let rig = the_rig(&mut world);
-    assert!(previous < 0.0 && rig.yaw < previous, "the rig turns");
+    assert!(previous > 0.0 && rig.yaw > previous, "the rig turns");
     assert_eq!(rig.drawn_yaw, rig.yaw, "alpha 1 draws the last tick");
 
     frame_clocks(&mut world, 0, 0.0);
