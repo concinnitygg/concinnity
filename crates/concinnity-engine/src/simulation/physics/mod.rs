@@ -51,6 +51,8 @@ mod off_ground;
 mod probes;
 // Prop bodies with their handle -> entity and tracked-entity indices.
 mod props;
+// The errors logged for colliders the body budget had no room for.
+mod refusals;
 // Root-motion character rigs: one kinematic capsule per `CharacterRig`.
 mod rig;
 // The solver: broadphase, narrowphase, islands, contacts, joints, CCD.

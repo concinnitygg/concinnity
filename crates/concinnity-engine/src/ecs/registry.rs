@@ -129,6 +129,7 @@ macro_rules! for_each_component {
                 RenderHandle      => $crate::components::RenderHandle { runtime },
                 Held              => $crate::components::Held { runtime },
                 Lifetime          => $crate::components::Lifetime { runtime },
+                SpawnedFrom       => $crate::components::SpawnedFrom { runtime },
                 Spawner           => $crate::components::Spawner { gen, external, args: Spawner },
                 DebugHud          => $crate::components::DebugHud { gen, external, renders },
                 AudioCue          => $crate::components::AudioCue { gen, external, useful_blank },

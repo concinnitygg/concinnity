@@ -8,9 +8,11 @@
 //! not hold, so the headless table takes the same entries as a rendering host.
 
 use alloc::boxed::Box;
+use alloc::string::String;
 
 use crate::audio::out::AudioOut;
 use crate::audio::system::AudioSystem;
+use crate::ecs::asset_id::AssetId;
 use crate::ecs::{Phase, System, SystemEntry, SystemTable, World, boxed};
 use crate::environment::planet::{PlanetSystem, StartBuilder, inline_ground};
 use crate::environment::sky::SkyRotationSystem;
@@ -74,6 +76,11 @@ pub trait SystemHost: 'static {
 
     /// Where a world's story saves are kept, or `None` to save nothing.
     fn story_store(_world: &World) -> Option<Box<dyn StoryStore>> {
+        None
+    }
+
+    /// The name `id` was declared under, or `None` for a host that keeps none.
+    fn asset_name(_id: AssetId) -> Option<String> {
         None
     }
 
@@ -161,7 +168,10 @@ impl<H: SystemHost> CoreSystems<H> {
         name: "PhysicsSystem",
         present_when: "the world declares a PhysicsConfig, RigidBody, PropBody, or TriggerVolume, or a skinned mesh bakes a character capsule",
         phase: Phase::Late,
-        gate: |world| boxed(PhysicsSystem::for_world(world).map(|s| s.with_pool(H::POOL))),
+        gate: |world| {
+            let system = PhysicsSystem::for_world(world)?;
+            boxed(Some(system.with_pool(H::POOL).with_names(H::asset_name)))
+        },
         after: &["OverlaySystem"],
         before: &["Camera3DSystem", "ThirdPersonSystem"],
     };

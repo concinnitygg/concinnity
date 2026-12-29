@@ -131,6 +131,6 @@ pub use super::{
     InteractEvent, Interactable, Keyframe, Lifetime, MeshRenderer, ModelRenderer, MorphKey,
     NavDirection, Parent, Pickup, PlayCue, PropInstance, RenderHandle, ReparentRequest,
     RollingControl, Room, RootMotionEvent, SceneCommand, SceneMember, ScreenCommand, ScreenShown,
-    SettingCommand, SettingOp, SkeletonPose, SpawnRequest, Spawner, StoryCommand, Transform,
-    VisibilityRequest, VolumeEvent, WakeRequest,
+    SettingCommand, SettingOp, SkeletonPose, SpawnRequest, SpawnedFrom, Spawner, StoryCommand,
+    Transform, VisibilityRequest, VolumeEvent, WakeRequest,
 };

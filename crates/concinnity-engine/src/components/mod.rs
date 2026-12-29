@@ -195,6 +195,7 @@ pub use crate::simulation::spawn::prop::{
 };
 pub use crate::simulation::spawn::reparent_request::ReparentRequest;
 pub use crate::simulation::spawn::spawn_request::SpawnRequest;
+pub use crate::simulation::spawn::spawned_from::SpawnedFrom;
 pub use crate::simulation::spawn::spawner::Spawner;
 pub use crate::simulation::spawn::visibility_request::VisibilityRequest;
 pub use crate::story::command::StoryCommand;

@@ -12,8 +12,9 @@ use crate::gfx::render_types::{DrawIndex, SkinnedIndex};
 use concinnity_core::memory::InlineVec;
 
 use crate::components::{
-    BodyDynamics, Collider, GlobalTransform, Lifetime, MeshRenderer, ModelRenderer, Pickup,
-    PropInstance, RenderHandle, SkeletonPose, SpawnRequest, Spawner, Transform,
+    BodyDynamics, Collider, GlobalTransform, Identity, Lifetime, MeshRenderer, ModelRenderer,
+    Pickup, PropInstance, RenderHandle, SkeletonPose, SpawnRequest, SpawnedFrom, Spawner,
+    Transform,
 };
 use crate::ecs::asset_id::AssetId;
 use crate::ecs::{Entity, FrameVec, PipelineContext};
@@ -57,6 +58,11 @@ pub fn spawn_from_template(
     let body_dynamics = ctx.get::<BodyDynamics>(template).copied();
     let pickup = ctx.get::<Pickup>(template).is_some();
     let prop_instance = ctx.get::<PropInstance>(template).is_some();
+    // A copy of a copy came from the placement the first one did.
+    let spawned_from = ctx
+        .get::<SpawnedFrom>(template)
+        .copied()
+        .or_else(|| ctx.get::<Identity>(template).map(|i| SpawnedFrom(i.id())));
 
     let entity = ctx.components.spawn();
     ctx.insert(entity, transform);
@@ -69,6 +75,9 @@ pub fn spawn_from_template(
     }
     if let Some(collider) = collider {
         ctx.insert(entity, collider);
+    }
+    if let Some(spawned_from) = spawned_from {
+        ctx.insert(entity, spawned_from);
     }
     if let Some(body_dynamics) = body_dynamics {
         ctx.insert(entity, body_dynamics);
@@ -241,6 +250,7 @@ mod tests {
                 },
             );
             ctx.insert(template, Pickup);
+            ctx.identify(template, AssetId(9));
 
             let mut alloc = DrawSlotAllocator::with_len(1);
             let spawned = spawn_from_template(
@@ -264,6 +274,26 @@ mod tests {
                 "the dynamic-body parameters are copied"
             );
             assert!(ctx.get::<Pickup>(spawned).is_some(), "the tag is copied");
+            assert_eq!(
+                ctx.get::<SpawnedFrom>(spawned).map(|from| from.0),
+                Some(AssetId(9)),
+                "the copy names its template"
+            );
+            ctx.identify(spawned, AssetId(10));
+            let again = spawn_from_template(
+                ctx,
+                spawned,
+                None,
+                Transform::default(),
+                None,
+                |_src, _model| Some(alloc.allocate().slot()),
+            )
+            .expect("spawn from the copy");
+            assert_eq!(
+                ctx.get::<SpawnedFrom>(again).map(|from| from.0),
+                Some(AssetId(9)),
+                "a copy of the copy names the same one"
+            );
         });
     }
 
@@ -477,8 +507,7 @@ mod tests {
 
             assert_eq!(ctx.entity_of(AssetId(42)), Some(spawned));
             assert_eq!(
-                ctx.get::<crate::components::Identity>(spawned)
-                    .map(|i| i.id()),
+                ctx.get::<Identity>(spawned).map(|i| i.id()),
                 Some(AssetId(42))
             );
         });

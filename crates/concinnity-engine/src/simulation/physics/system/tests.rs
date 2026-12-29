@@ -692,6 +692,13 @@ fn a_spawn_past_the_shipped_budget_is_refused() {
     assert_eq!(refused_y, 6.0, "a refused prop is not simulated at all");
     let live_y = world.get::<Transform>(authored).unwrap().position[1];
     assert!(live_y < 3.0, "the authored prop still falls");
+    assert_eq!(
+        physics
+            .refusals
+            .in_play(&world.context(), spawned, budget.body_cap()),
+        None,
+        "the step reported it"
+    );
 }
 
 // A rig capsule authored on the floor neither sinks nor lifts off.

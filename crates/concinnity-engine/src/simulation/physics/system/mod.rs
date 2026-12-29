@@ -5,7 +5,7 @@
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::environment::GRAVITY;
@@ -38,6 +38,7 @@ use super::index::SortedMap;
 use super::interp::PointInterp;
 use super::layers::{LAYER_CHARACTER, LAYER_PROP, LAYER_TRIGGER, LAYER_WORLD, LayerTable};
 use super::props::{PropBodies, PropCollSnap, STATIC_FRICTION};
+use super::refusals::Refusals;
 use super::terrain::build_terrain_colliders;
 use concinnity_core::fanout::{FanOut, Inline, Lent};
 
@@ -73,6 +74,8 @@ pub struct PhysicsSystem {
     rigs: Vec<super::rig::RigPhysics>,
     // One entry per Prop that carries a collider.
     props: PropBodies,
+    // Reports the entities the body budget had no room for.
+    refusals: Refusals,
     // Reader cursor over the `RootMotionEvent` event queue.
     root_cursor: EventCursor,
     // Reader cursor over the `WakeRequest` event queue.
@@ -174,6 +177,7 @@ impl PhysicsSystem {
             player: None,
             rigs: Vec::new(),
             props: PropBodies::default(),
+            refusals: Refusals::default(),
             root_cursor: EventCursor::default(),
             wake_cursor: EventCursor::default(),
             new_props: Vec::new(),
@@ -221,6 +225,14 @@ impl PhysicsSystem {
     #[must_use]
     pub fn with_pool<P: FanOut>(mut self, pool: Lent<P>) -> Self {
         self.fanout = Box::new(pool);
+        self
+    }
+
+    /// Name assets in errors by `name_of`, which has none for an id no name was
+    /// recorded for.
+    #[must_use]
+    pub fn with_names(mut self, name_of: fn(AssetId) -> Option<String>) -> Self {
+        self.refusals = Refusals::naming(name_of);
         self
     }
 
@@ -272,13 +284,10 @@ impl PhysicsSystem {
             let snap = prop_snap(ctx, entity, collider, transform);
             let id = ctx.get::<Identity>(entity).map(|identity| identity.id());
             let Some(handle) = self.props.add(&self.layers, world, entity, &snap) else {
-                tracing::error!(
-                    "physics: no body for the collider of asset {} at {:?}, so it neither moves \
-                     nor collides: all {} reserved bodies are in use",
-                    id.map_or_else(|| String::from("(no id)"), |id| id.to_string()),
-                    snap.position,
-                    self.body_cap
-                );
+                let error = self
+                    .refusals
+                    .at_start(ctx, entity, snap.position, self.body_cap);
+                tracing::error!("{error}");
                 continue;
             };
             if let Some(id) = id {
