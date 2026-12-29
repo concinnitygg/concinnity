@@ -22,7 +22,8 @@ once per frame on the main thread with the live world.
 | Run loop         | `run/`                    | `cn run` and `cn bench`, including the web run.                                          |
 | Sessions         | `session/`                | A world run in process and driven from another thread, one at a time.                    |
 | API              | `api/`                    | The tools `cn serve` and `cn mcp` serve, the server, and its transports.                 |
-| Page export      | `api/export/`             | The page's export of an app, run as `cn export` in its own process.                      |
+| Page export      | `api/export/`             | The page's export of an app, run in its own process.                                     |
+| Child processes  | `child/`                  | The processes a server starts, each this program run again, and what each one does.      |
 | Page agent       | `api/agent/`              | The page prompt: a coordinator, a planner and workers. See [Page agent](agent.md).      |
 | Hot reload       | `hot_reload/`             | Watches sources and world files and applies saves to the running world.                  |
 | Reference docs   | `docs/`                   | Generates the reference pages under `docs/user/` from the build.                         |
@@ -45,7 +46,10 @@ A reading verb answers from the snapshot `ApiHook::tick` takes each frame. A
 verb that needs the world, a system or the render backend queues a closure that
 runs on the engine thread, and waits a few frames at most for its result.
 
-The server opens each session in a child process (`api/host`).
+The server opens each session in a child process (`api/host`). It starts its own
+program again with a first argument that marks a child, as it does to export, to
+cook and to watch an agent. `child::run`, the first thing `main` calls, does what
+the rest of the arguments ask.
 
 To add a verb: declare it in the matching `api/verbs/` module, write its
 handler, test it, and regenerate the reference docs so `docs/user/api.md` picks it
@@ -98,7 +102,8 @@ nothing for them, so a save can add the first one.
 
 The `docs` module generates `docs/user/cli.md`, `docs/user/api.md` and
 `docs/user/assets/` from the clap command tree, the verb table and the asset
-schemas; `xtask` writes or checks the pages. How and when to regenerate them is in
+schemas. The command line's page comes from `cli/reference.rs`, which adds it to
+the topics. `xtask` writes or checks the pages. How and when to regenerate them is in
 [Building](../development/building.md#generated-docs).
 
 The site in `apps/marketing` publishes everything under `docs/user/` and

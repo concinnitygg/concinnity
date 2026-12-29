@@ -7,13 +7,11 @@
 //! stderr, and one waits for it to exit, so no child is left unreaped. The host
 //! never waits on the child itself, and is woken when something changes.
 //!
-//!   argv    the child's command line
 //!   spawn   starting the child, kept from outliving the server
 //!   exit    how a child exited, as a person reads it
 //!   group   a program run to its end, with all it starts
 //!   health  whether a child is well, and the steps of a stop
 
-mod argv;
 pub(in crate::api) mod exit;
 pub(in crate::api) mod group;
 pub(super) mod health;

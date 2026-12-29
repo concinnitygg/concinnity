@@ -1,6 +1,6 @@
-//! An export in a child process of the server: `cn export --control stdio`. It
-//! does nothing until the server's first line says to start, tells the server
-//! each step on stdout, and ends at once when the server is gone.
+//! An export in a child process of the server. It does nothing until the
+//! server's first line says to start, tells the server each step on stdout, and
+//! ends at once when the server is gone.
 
 use std::io::{self, BufReader, Write};
 use std::sync::{Arc, Mutex};

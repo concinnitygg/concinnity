@@ -33,7 +33,7 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `area`     | Area names and folders, and the applications the server starts.                                |
 | `scope`    | What any agent may reach and write at all: the project's folder, but for `.git`.               |
 | `sandbox`  | Whether a worker's commands run here, and what they may write: the scope, as the sandbox takes it. |
-| `watch`    | The `cn agent-watch` that starts an agent that runs commands on Unix, and ends all it started once it ends, is stopped or the server ends. |
+| `watch`    | The child process that starts an agent that runs commands on Unix, and ends all it started once it ends, is stopped or the server ends. |
 | `check`    | The server's check and cook after a task, and who each problem goes to.                        |
 | `problem`  | A problem a check found, and how a list of them is shown.                                      |
 | `used`     | Which asset files the applications use, and which none does.                                    |
@@ -234,8 +234,8 @@ own.
 The agent programs start each command in a process group, often a session, of
 its own, and a command may put a process in the background and exit, so the
 guard of a session's child does not reach what is left running. On Unix
-`process.rs` starts an agent that runs commands through `cn agent-watch --
-PROGRAM ARGS` (hidden from `cn --help`, in `watch.rs`), which starts the agent
+`process.rs` starts an agent that runs commands through a watcher, a child
+process of the server's (`child/`, running `watch.rs`), which starts the agent
 in a session of its own and stays its parent. Once the agent exits, a Stop
 sends the watcher `SIGTERM`, or the server is gone (`PR_SET_PDEATHSIG` on
 Linux, a kqueue `NOTE_EXIT` on macOS), it stops every process that is the

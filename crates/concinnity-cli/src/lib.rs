@@ -6,8 +6,9 @@
 //! bundle packaging, the server `cn serve` and `cn mcp` run, and the `cn run` /
 //! `cn bench` run loop.
 //!
-//! The binary declares the global allocator, resolves the project's state
-//! tree, installs the crash hooks, and hands the rest to [`cli::Invocation`].
+//! The binary declares the global allocator, does the work of a server's child
+//! when it is one ([`child::run`]), resolves the project's state tree, installs
+//! the crash hooks, and hands the rest to [`cli::Invocation`].
 
 /// The shader platform `cn` cooks a world for when it plays in this process:
 /// the backend this process renders with, so a world built here plays here.
@@ -31,6 +32,8 @@ mod bundle;
 // The API and the transports it is served over, hot reload, the session log,
 // and the run loop.
 mod api;
+// The processes a server starts to do its work, each this program run again.
+pub mod child;
 mod demo;
 mod download;
 mod frame_hook;

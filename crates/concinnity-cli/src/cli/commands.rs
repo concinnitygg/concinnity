@@ -3,10 +3,10 @@
 // `dispatch`.
 use std::path::Path;
 
-use concinnity_engine::launch::{LaunchArgs, Preferences};
+use concinnity_engine::launch::LaunchArgs;
 
 use super::launch_args::{BenchScope, HostScope, LaunchArgsArg, RunScope};
-use super::value_enums::{BundleFormatArg, ControlArg, RunPlatformArg, SkillTargetArg};
+use super::value_enums::{BundleFormatArg, RunPlatformArg, SkillTargetArg};
 use crate::project::Target;
 
 // Each command's rustdoc is its `--help` text and its section of the command
@@ -272,15 +272,6 @@ pub(crate) enum Commands {
     /// ```
     #[command(name = "version", verbatim_doc_comment)]
     Version,
-
-    /// Start an agent of `cn serve`, and end all it started once it ends, the
-    /// server asks or the server is gone
-    #[command(name = "agent-watch", hide = true)]
-    AgentWatch {
-        /// The agent program and its arguments.
-        #[arg(last = true, required = true)]
-        command: Vec<std::ffi::OsString>,
-    },
 }
 
 impl Commands {
@@ -303,13 +294,11 @@ impl Commands {
 
 impl Commands {
     // The launch of a command that runs an app here itself, which the tool's
-    // settings fill in: not in a browser, and not as a server's session.
+    // settings fill in: not in a browser.
     pub(crate) fn app_launch_mut(&mut self) -> Option<&mut LaunchArgs> {
         match self {
-            Self::Run(a) if a.platform.is_none() && a.control.control.is_none() => {
-                Some(&mut a.launch.args)
-            }
-            Self::Bench(a) if a.control.control.is_none() => Some(&mut a.launch.args),
+            Self::Run(a) if a.platform.is_none() => Some(&mut a.launch.args),
+            Self::Bench(a) => Some(&mut a.launch.args),
             _ => None,
         }
     }
@@ -321,11 +310,6 @@ impl Commands {
             Self::Bench(a) => a.state_dir.as_deref(),
             _ => None,
         }
-    }
-
-    // Whether a server started the command to export an app.
-    pub(crate) fn exports_for_a_server(&self) -> bool {
-        matches!(self, Self::Export(a) if a.control.is_some())
     }
 
     // Whether the command works on the project in the folder it runs in, as
@@ -386,7 +370,7 @@ pub(crate) struct RunArgs {
     pub(crate) target: TargetArg,
 
     /// Run in a web browser instead of here
-    #[arg(long, value_enum, conflicts_with = "control")]
+    #[arg(long, value_enum)]
     pub(crate) platform: Option<RunPlatformArg>,
 
     /// Serve the web export already in this folder
@@ -395,9 +379,6 @@ pub(crate) struct RunArgs {
 
     #[command(flatten)]
     pub(crate) launch: LaunchArgsArg<RunScope>,
-
-    #[command(flatten)]
-    pub(crate) control: ControlArgs,
 }
 
 #[derive(Debug, clap::Args)]
@@ -410,52 +391,8 @@ pub(crate) struct BenchArgs {
 
     /// Keep the settings, saves and caches of this run in DIR, a new folder or
     /// one an earlier run was given, and use none of your own or the project's
-    #[arg(long, value_name = "DIR", conflicts_with = "control")]
+    #[arg(long, value_name = "DIR")]
     pub(crate) state_dir: Option<std::path::PathBuf>,
-
-    #[command(flatten)]
-    pub(crate) control: ControlArgs,
-}
-
-// How the server that started a run as one of its sessions drives it. Hidden:
-// only the server passes them.
-#[derive(Debug, Clone, Default, PartialEq, Eq, clap::Args)]
-pub(crate) struct ControlArgs {
-    /// Take calls on stdin and answer them on stdout
-    #[arg(long, value_enum, hide = true)]
-    pub(crate) control: Option<ControlArg>,
-
-    /// The window's width and height when it opens, over the world's own
-    #[arg(long, value_name = "WxH", value_parser = window_size, hide = true, requires = "control")]
-    pub(crate) window_size: Option<[u32; 2]>,
-
-    /// What the person prefers for the app, as JSON
-    #[arg(long, value_name = "JSON", value_parser = preferences, hide = true, requires = "control")]
-    pub(crate) preferences: Option<Preferences>,
-
-    /// Draw frames only when asked for
-    #[arg(long, hide = true, requires = "control")]
-    pub(crate) gated: bool,
-
-    /// Show the application's cook in a loading window
-    #[arg(long, hide = true, requires = "control")]
-    pub(crate) loading: bool,
-
-    /// Start without the player's saves and settings, and store neither
-    #[arg(long, hide = true, requires = "control")]
-    pub(crate) fresh: bool,
-}
-
-fn preferences(value: &str) -> Result<Preferences, String> {
-    serde_json::from_str(value).map_err(|e| e.to_string())
-}
-
-// `WxH`, each side at least 1.
-fn window_size(value: &str) -> Result<[u32; 2], String> {
-    let bad = || format!("'{value}' is not WIDTHxHEIGHT");
-    let (width, height) = value.split_once('x').ok_or_else(bad)?;
-    let side = |side: &str| side.parse::<u32>().ok().filter(|&n| n > 0).ok_or_else(bad);
-    Ok([side(width)?, side(height)?])
 }
 
 #[derive(Debug, clap::Args)]
@@ -661,10 +598,6 @@ pub(crate) struct ExportArgs {
     /// Ship no precompiled shaders, leaving a native player to compile them
     #[arg(long, hide = true)]
     pub(crate) no_shaders: bool,
-
-    /// Take the server's word to start on stdin and tell it each step on stdout
-    #[arg(long, value_enum, hide = true)]
-    pub(crate) control: Option<ControlArg>,
 }
 
 // Argument-parsing tests. The engine-launching dispatch and the Metal re-exec

@@ -3,7 +3,7 @@
 //! it runs its folder is labeled unfinished; one that fails or is canceled is
 //! removed, and no earlier export is ever touched.
 //!
-//!   child    the export's side, `cn export --control stdio`
+//!   child    the export's side
 //!   process  running that process and reading what it tells
 //!   folder   the folder an export writes to, and the name it ends with
 
@@ -17,7 +17,6 @@ mod tests;
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -343,14 +342,8 @@ impl Shared {
         let program = self.system.program.as_ref();
         let program =
             program.ok_or_else(|| Cut::Failed("cn could not find its own program".to_string()))?;
-        let mut command = Command::new(program);
-        command
-            .arg("export")
-            .arg("-f")
-            .arg(&job.app.path)
-            .args(["--control", "stdio", "--format", job.format.key(), "--out"])
-            .arg(unfinished)
-            .current_dir(&job.root);
+        let command =
+            crate::child::export(program, &job.root, &job.app.path, job.format, unfinished);
         let name = process::run(command, &job.stop, &job.status)?;
         let named = folder::retried(|| {
             // Held, so a cancel comes before the export is done or finds it so.

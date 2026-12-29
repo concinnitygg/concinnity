@@ -1,41 +1,95 @@
-//! The command line a session's child runs: `cn run` or `cn bench`, driven
-//! over stdio, for the session a spec asks for.
+//! A session's spec as the one argument its child is given.
 
-use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
 
-use concinnity_engine::launch::Preferences;
+use concinnity_engine::launch::{LaunchArgs, Preferences};
+use serde::{Deserialize, Serialize};
 
 use crate::session::{SessionSpec, Source};
 
-/// The arguments after the program that open `spec` in a child. Its project is
-/// the child's working directory.
-pub(super) fn argv(spec: &SessionSpec) -> Vec<OsString> {
-    let mut argv: Vec<OsString> = vec![spec.launch.command.name().into()];
-    match &spec.source {
-        Source::File(path) => argv.extend(["-f".into(), path.into()]),
-        Source::App(Some(name)) => argv.extend(["--app".into(), name.into()]),
-        Source::App(None) => {}
-    }
-    argv.extend(spec.launch.to_args().into_iter().map(OsString::from));
-    argv.extend(["--control".into(), "stdio".into()]);
-    if let Some([width, height]) = spec.window_size {
-        argv.extend(["--window-size".into(), format!("{width}x{height}").into()]);
-    }
-    if spec.preferences != Preferences::default()
-        && let Ok(preferences) = serde_json::to_string(&spec.preferences)
-    {
-        argv.extend(["--preferences".into(), preferences.into()]);
-    }
-    if !spec.play {
-        argv.push("--gated".into());
-    }
-    if spec.loading {
-        argv.push("--loading".into());
-    }
-    if spec.fresh {
-        argv.push("--fresh".into());
-    }
-    argv
+// A spec as JSON, without its project, which is the child's working directory.
+#[derive(Serialize, Deserialize)]
+struct Written {
+    source: Opens,
+    window_size: Option<[u32; 2]>,
+    // The launch's command, then its flags.
+    launch: Vec<String>,
+    preferences: Preferences,
+    play: bool,
+    loading: bool,
+    fresh: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Opens {
+    File(PathBuf),
+    App(Option<String>),
+}
+
+/// `spec` as [`read`] takes it.
+///
+/// # Errors
+///
+/// When the file it names is not UTF-8.
+pub(super) fn write(spec: &SessionSpec) -> io::Result<String> {
+    // Every field is named, so one added later is not left out.
+    let SessionSpec {
+        project: _,
+        source,
+        window_size,
+        launch,
+        preferences,
+        play,
+        loading,
+        fresh,
+    } = spec;
+    let mut args = vec![launch.command.name().to_string()];
+    args.extend(launch.to_args());
+    let written = Written {
+        source: match source {
+            Source::File(path) => Opens::File(path.clone()),
+            Source::App(name) => Opens::App(name.clone()),
+        },
+        window_size: *window_size,
+        launch: args,
+        preferences: *preferences,
+        play: *play,
+        loading: *loading,
+        fresh: *fresh,
+    };
+    Ok(serde_json::to_string(&written)?)
+}
+
+/// The spec `written` holds, for the project in `project`.
+///
+/// # Errors
+///
+/// When [`write`] did not write it.
+pub(super) fn read(written: &str, project: &Path) -> io::Result<SessionSpec> {
+    let Written {
+        source,
+        window_size,
+        launch,
+        preferences,
+        play,
+        loading,
+        fresh,
+    } = serde_json::from_str(written)?;
+    Ok(SessionSpec {
+        project: project.to_path_buf(),
+        source: match source {
+            Opens::File(path) => Source::File(path),
+            Opens::App(name) => Source::App(name),
+        },
+        window_size,
+        launch: LaunchArgs::parse(launch).map_err(|e| super::invalid(e.to_string()))?,
+        preferences,
+        play,
+        loading,
+        fresh,
+    })
 }
 
 #[cfg(test)]
@@ -43,7 +97,6 @@ mod tests {
     use std::num::NonZeroU32;
     use std::path::Path;
 
-    use clap::Parser;
     use concinnity_core::platform::Platform;
     use concinnity_engine::components::AaMode;
     use concinnity_engine::launch::{LaunchArgs, LaunchCommand, ScreenshotAt};
@@ -51,16 +104,12 @@ mod tests {
     use concinnity_engine::window::WindowMode;
 
     use super::*;
-    use crate::cli::Cli;
 
     const PROJECT: &str = "/work/arena";
 
-    // The spec `cn` reads back from the command line `spec` is run with.
+    // The spec a child reads back from the argument `spec` is written as.
     fn parsed(spec: &SessionSpec) -> SessionSpec {
-        let cli = Cli::try_parse_from(std::iter::once("cn".into()).chain(argv(spec)))
-            .unwrap_or_else(|e| panic!("{e}"));
-        cli.session_spec(Path::new(PROJECT))
-            .expect("a controlled run")
+        read(&write(spec).unwrap(), Path::new(PROJECT)).unwrap()
     }
 
     #[test]
@@ -124,12 +173,5 @@ mod tests {
             ..SessionSpec::new(PROJECT, Source::App(None))
         };
         assert_eq!(parsed(&spec), spec);
-    }
-
-    #[test]
-    fn a_gated_session_says_so() {
-        let spec = SessionSpec::new(PROJECT, Source::App(None));
-        assert!(argv(&spec).contains(&"--gated".into()));
-        assert!(!spec.play);
     }
 }

@@ -1,5 +1,4 @@
-//! Starting a child, kept from outliving the server: a session's, this program
-//! run with the session's command line in its project, or any other.
+//! Starting a child, kept from outliving the server: a session's, or any other.
 //!
 //! On Windows the child is in a job object that kills it once the server's
 //! handle to the job closes, however the server ends. On Linux the kernel kills
@@ -12,15 +11,13 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 
 use super::super::wire;
-use super::argv::argv;
 use super::exit::Exit;
 use super::{Process, Spawned};
 use crate::session::SessionSpec;
 
 /// Start the child for `spec`.
 pub(in crate::api) fn spawn(spec: &SessionSpec) -> io::Result<Spawned> {
-    let mut command = Command::new(crate::installed::program()?);
-    command.args(argv(spec)).current_dir(&spec.project);
+    let command = crate::child::session(&crate::installed::program()?, spec)?;
     // The child waits for the start line before it does anything, so all it
     // starts is held by the guard.
     start(command, |input| {

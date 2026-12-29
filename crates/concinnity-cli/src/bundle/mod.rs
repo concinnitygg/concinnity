@@ -71,7 +71,9 @@ pub(crate) enum BundleFormat {
 }
 
 impl BundleFormat {
-    /// The format as `--format` takes it.
+    pub(crate) const ALL: [Self; 2] = [Self::Zip, Self::Dir];
+
+    /// The format's name, as `--format` takes it.
     pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Zip => "zip",

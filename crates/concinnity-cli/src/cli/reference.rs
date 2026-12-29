@@ -3,13 +3,26 @@
 // derives build from that rustdoc. The launch flags come from the engine's
 // launch table, which feeds the same tree.
 
+use std::collections::BTreeMap;
+
 use clap::{Arg, ArgAction, Command, CommandFactory};
 
-use super::page::AUTOGEN_MARKER;
-use crate::cli::Cli;
+use super::Cli;
+use crate::docs::{self, AUTOGEN_MARKER};
 
 // Where the page lands, relative to the directory given on the command line.
-pub(super) const PAGE: &str = "docs/user/cli.md";
+const PAGE: &str = "docs/user/cli.md";
+
+/// Every reference page this build generates, keyed by its `/`-separated path
+/// relative to the root of the reference tree: the command line's, and the
+/// asset, API and settings references with the JSON schema of a settings file.
+///
+/// Each markdown page opens with [`AUTOGEN_MARKER`].
+pub fn reference_pages() -> BTreeMap<String, String> {
+    let mut pages = docs::reference_pages();
+    pages.insert(PAGE.to_string(), render());
+    pages
+}
 
 /// The command line reference page.
 pub(super) fn render() -> String {
@@ -159,9 +172,9 @@ fn spelling(arg: &Arg, command: &Command) -> String {
 // a full stop.
 fn prose(help: &str) -> String {
     help.split("\n\n")
-        .map(super::prose::collapse_doc)
+        .map(docs::collapse_doc)
         .filter(|p| !p.is_empty())
-        .map(|p| super::prose::sentence(&p))
+        .map(|p| docs::sentence(&p))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -285,6 +298,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    // The docs a person and an agent read hold the page once it is added.
+    #[test]
+    fn the_page_is_a_topic_of_the_docs() {
+        docs::add_command_line(render);
+        assert_eq!(docs::topic_page("cli.md").unwrap(), render());
+        assert!(docs::topic_list().contains("\n  cli "));
+        let found = docs::search("install-skill").unwrap();
+        assert!(found.contains("\n  cli "), "{found}");
+        assert_eq!(reference_pages()[PAGE], render());
     }
 
     #[test]

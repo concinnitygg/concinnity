@@ -131,7 +131,7 @@ impl Agent {
 fn watched(program: &Path, cn: Option<&Path>) -> (Command, bool) {
     cn.map_or_else(
         || (Command::new(program), false),
-        |cn| (super::watch::command(cn, program), true),
+        |cn| (crate::child::watch(cn, program), true),
     )
 }
 

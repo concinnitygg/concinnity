@@ -58,10 +58,6 @@ pub(super) fn dispatch(
     if cli.command.launch_args(cli.quiet).is_some() {
         crate::vendor::use_staged_runtime();
     }
-    // A run the server started as one of its sessions.
-    if let Some(spec) = cli.session_spec(folder) {
-        return crate::api::control(spec);
-    }
     match &cli.command {
         Commands::Cook(args) => command::cook(
             args.target.target(),
@@ -122,9 +118,6 @@ pub(super) fn dispatch(
                 no_shaders: args.no_shaders,
                 status: Reporter::none(),
             };
-            if args.control.is_some() {
-                return crate::api::control_export(options);
-            }
             crate::bundle::export(&options).map(drop)
         }
         Commands::Serve(args) => crate::api::serve(
@@ -145,8 +138,6 @@ pub(super) fn dispatch(
             status: args.status,
         }),
         Commands::Update => crate::update::update(),
-        // Only Unix has watchers, and they never reach here.
-        Commands::AgentWatch { .. } => Ok(()),
         Commands::Version => {
             command::version();
             Ok(())

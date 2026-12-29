@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::{env, fs, io};
 
-use concinnity_cli::docs::{AUTOGEN_MARKER, reference_pages};
+use concinnity_cli::cli::reference_pages;
+use concinnity_cli::docs::AUTOGEN_MARKER;
 
 fn main() -> ExitCode {
     let check = match env::args().skip(1).collect::<Vec<_>>().as_slice() {

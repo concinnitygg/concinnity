@@ -15,7 +15,7 @@ struct Fixture {
 const FILE_ASKED: &str = "app.jsonl";
 
 // A project with one app, whose exports run `script` with `sh`: it is the file
-// `export` at the top of the project, the first argument `cn` would be given.
+// at the top of the project named as the first argument a child is given.
 // `$out` in it is the folder it is to write to.
 fn fixture(script: &str) -> Fixture {
     with_tools(script, || Ok(()))
@@ -25,7 +25,7 @@ fn with_tools(script: &str, tools: fn() -> Result<(), MissingTool>) -> Fixture {
     let dir = TempTree::new();
     dir.write(FILE_ASKED, br#"["AppConfig",{"name":"Star Arena"}]"#);
     let script = format!("read start\nfor out; do :; done\n{script}\n");
-    dir.write("export", script.as_bytes());
+    dir.write(crate::child::WORD, script.as_bytes());
     let feed = Feed::default();
     let settings = Arc::new(LiveSettings::new(
         ToolSettings::default(),

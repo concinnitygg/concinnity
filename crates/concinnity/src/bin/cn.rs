@@ -9,9 +9,16 @@ use std::path::PathBuf;
 use concinnity::player;
 
 fn main() -> std::process::ExitCode {
+    // A server starts this program again for each app it plays, exports or
+    // cooks, and for each agent it watches.
+    // SAFETY: the first thing `main` does, before any thread starts.
+    if let Some(exit) = unsafe { concinnity_cli::child::run() } {
+        return exit;
+    }
+
     // Parses argv, and on macOS may replace this process image to bring up
     // Metal validation, so nothing above it may spawn a thread.
-    // SAFETY: the first thing `main` does, before any thread starts.
+    // SAFETY: nothing above starts a thread unless it ends the process.
     let invocation = unsafe { concinnity_cli::cli::Invocation::from_args() };
 
     // Where this run reads and writes. Resolved before the crash hooks, so a

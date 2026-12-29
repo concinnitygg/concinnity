@@ -1,10 +1,12 @@
 //! The `cn` binary's argv face: the clap command tree, the value enums
 //! that mirror engine types so no other layer carries a clap dependency, and
-//! the dispatch that turns a parsed command into a call.
+//! the dispatch that turns a parsed command into a call, and the command line's
+//! reference page.
 
 mod commands;
 mod dispatch;
 mod launch_args;
+mod reference;
 #[cfg(test)]
 mod skill_tests;
 mod value_enums;
@@ -16,11 +18,10 @@ use std::path::Path;
 use clap::{Command, CommandFactory, FromArgMatches, Parser};
 
 pub(crate) use commands::Commands;
+pub use reference::reference_pages;
 
-use concinnity_engine::launch::LaunchArgs;
 use concinnity_host::store::paths::StateTree;
 
-use crate::session::{SessionSpec, Source};
 use crate::settings::ToolSettings;
 
 const BANNER: &str = r"
@@ -61,6 +62,7 @@ impl Invocation {
     /// It may set an environment variable, so call it before the process starts
     /// a thread, and before anything touches Metal.
     pub unsafe fn from_args() -> Self {
+        crate::docs::add_command_line(reference::render);
         let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
         let (argv, bare) = with_default_command(std::env::args_os().collect(), terminal);
         let mut command = terminal_help(Cli::command());
@@ -69,11 +71,6 @@ impl Invocation {
             .unwrap_or_else(|e| e.exit());
         let mut cli = Cli::from_arg_matches_mut(&mut matches)
             .unwrap_or_else(|e| e.format(&mut command).exit());
-        // A server's watcher of an agent touches nothing else.
-        #[cfg(unix)]
-        if let Commands::AgentWatch { command } = &cli.command {
-            crate::api::watch(command);
-        }
         // An update replaces the release it runs, so it holds none.
         if !matches!(cli.command, Commands::Update) {
             crate::installed::hold();
@@ -106,9 +103,8 @@ impl Invocation {
         self.cli.command.opens_project()
     }
 
-    /// The tree of the project in `folder` as the command uses it: its own, one
-    /// that writes to the folder the command line names, or one that builds
-    /// apart from every other command, for an export a server runs.
+    /// The tree of the project in `folder` as the command uses it: its own, or
+    /// one that writes to the folder the command line names.
     ///
     /// # Errors
     ///
@@ -117,9 +113,6 @@ impl Invocation {
     pub fn tree_for(&self, folder: &Path) -> std::io::Result<StateTree> {
         match self.cli.command.state_dir() {
             Some(dir) => crate::project::tree_kept_in(folder, dir),
-            None if self.cli.command.exports_for_a_server() => {
-                crate::project::tree_building_apart(folder)
-            }
             None => crate::project::tree_for(folder),
         }
     }
@@ -148,16 +141,12 @@ fn with_default_command(mut argv: Vec<OsString>, terminal: bool) -> (Vec<OsStrin
 
 // A command that works on the project in the folder it runs in refuses the
 // home directory and the tool's own folder, before anything reads a project's
-// settings out of it. A session a server started may be the demo's, which is
-// kept in the tool's folder.
+// settings out of it.
 fn refuse_home(cli: &Cli) -> std::io::Result<()> {
-    let here = Path::new(".");
-    if !cli.command.opens_project() {
-        Ok(())
-    } else if cli.session_spec(here).is_some() {
-        crate::per_user::refuse_home(here)
+    if cli.command.opens_project() {
+        crate::per_user::refuse_as_project(Path::new("."))
     } else {
-        crate::per_user::refuse_as_project(here)
+        Ok(())
     }
 }
 
@@ -165,9 +154,8 @@ fn refuse_home(cli: &Cli) -> std::io::Result<()> {
 // hosts sessions takes the person's alone, since each session reads its own
 // project's as it opens. One that runs, exports or adds to an app takes the
 // project's too, with a run's launch filled in from them. Any other command
-// reads none, and neither does a run kept apart from them, nor one a server
-// started, which was handed what it needs. With them is what to tell the person
-// of a project's that are ignored.
+// reads none, and neither does a run kept apart from them. With them is what to
+// tell the person of a project's that are ignored.
 fn settle_settings(cli: &mut Cli) -> std::io::Result<(ToolSettings, Option<String>)> {
     if let Some(host) = cli.command.host() {
         return Ok((ToolSettings::load(host.settings.as_deref())?, None));
@@ -212,37 +200,6 @@ pub(crate) struct Cli {
     /// Do not print log messages
     #[arg(short = 'q', long, global = true)]
     pub(crate) quiet: bool,
-}
-
-impl Cli {
-    // The session a run started with `--control` opens in `project`, `None`
-    // for any other command.
-    pub(crate) fn session_spec(&self, project: &Path) -> Option<SessionSpec> {
-        let (target, launch, control) = match &self.command {
-            Commands::Run(a) => (&a.target, &a.launch.args, &a.control),
-            Commands::Bench(a) => (&a.target, &a.launch.args, &a.control),
-            _ => return None,
-        };
-        control.control?;
-        let target = target.target();
-        let source = match target.file {
-            Some(file) => Source::File(file.into()),
-            None => Source::App(target.app.map(str::to_string)),
-        };
-        Some(SessionSpec {
-            project: project.to_path_buf(),
-            source,
-            window_size: control.window_size,
-            launch: LaunchArgs {
-                quiet: self.quiet,
-                ..launch.clone()
-            },
-            preferences: control.preferences.unwrap_or_default(),
-            play: !control.gated,
-            loading: control.loading,
-            fresh: control.fresh,
-        })
-    }
 }
 
 // The tree as a terminal shows it: each command's example blocks, which are

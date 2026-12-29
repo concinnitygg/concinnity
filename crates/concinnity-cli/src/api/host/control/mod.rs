@@ -1,4 +1,4 @@
-//! A session in a child process of the server: `cn run --control stdio`.
+//! A session in a child process of the server.
 //!
 //! The child does nothing until the server's first line says to start, and
 //! ends at once when its stdin ends before that. The app runs on the main

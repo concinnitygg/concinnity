@@ -65,10 +65,6 @@ pub(in crate::api) mod token;
 pub(crate) mod tools;
 mod used;
 pub(crate) mod watch;
-
-/// The hidden command that runs `cn` as an agent's watcher, as `watch` says.
-#[cfg(unix)]
-pub(crate) const WATCH: &str = "agent-watch";
 mod writes;
 
 use std::collections::BTreeSet;
