@@ -24,6 +24,7 @@ use std::sync::OnceLock;
 
 use concinnity_core::fanout::Lent;
 use concinnity_engine::audio::out::AudioOut;
+use concinnity_engine::ecs::asset_id::AssetId;
 use concinnity_engine::ecs::{Phase, PipelineContext, SystemEntry, SystemTable, World, boxed};
 use concinnity_engine::environment::planet::StartBuilder;
 use concinnity_engine::frame_report::RunReport;
@@ -46,8 +47,9 @@ mod resources;
 
 // What this host lends the engine's systems: the job pool, the planet's ground
 // workers, the kira audio output, gilrs gamepads, the file stores behind
-// behavior state, settings and story saves, and stdout for a benchmark's
-// report, with the file its launch asked for.
+// behavior state, settings and story saves, the asset names of the build this
+// thread ran, and stdout for a benchmark's report, with the file its launch
+// asked for.
 struct Host;
 
 impl SystemHost for Host {
@@ -81,6 +83,10 @@ impl SystemHost for Host {
     fn story_store(world: &World) -> Option<Box<dyn StoryStore>> {
         let place = Place::of(world.resource::<StateTree>())?;
         Some(crate::persist::story::for_session(&place, transient(world)))
+    }
+
+    fn asset_name(id: AssetId) -> Option<String> {
+        concinnity_host::thread::asset_id::name_of(id)
     }
 
     fn report(report: &RunReport, file: Option<&str>) {

@@ -25,7 +25,7 @@ use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::frame::feedback::FrameFeedback;
 use concinnity_engine::render::frame::snapshot::RenderSnapshot;
 use concinnity_host::clock::Instant;
-use concinnity_host::thread::set_current_thread_role;
+use concinnity_host::thread::{asset_id, set_current_thread_role};
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread::JoinHandle;
 
@@ -72,10 +72,13 @@ pub(crate) fn run_pipelined(mut runtime: Runtime) {
         }));
 
     let sim_shutdown = shutdown.clone();
+    // A system names assets through its thread's tables.
+    let tables = asset_id::current_tables();
     let sim = std::thread::Builder::new()
         .name("sim".to_string())
         .spawn(move || {
             set_current_thread_role(role);
+            asset_id::adopt_tables(tables);
             loop {
                 if sim_shutdown.is_canceled() {
                     return;

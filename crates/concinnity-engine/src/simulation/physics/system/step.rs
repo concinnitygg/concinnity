@@ -171,8 +171,12 @@ impl PhysicsSystem {
                 }),
         );
         for (entity, snap) in self.new_props.drain(..) {
-            self.props
+            let adopted = self
+                .props
                 .adopt(&self.layers, world, entity, &snap, self.body_cap);
+            if !adopted && let Some(error) = self.refusals.in_play(ctx, entity, self.body_cap) {
+                tracing::error!("{error}");
+            }
         }
 
         // Wake the bodies behaviors asked for, after the adopt so a copy

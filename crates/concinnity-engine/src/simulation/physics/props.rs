@@ -173,7 +173,8 @@ impl PropBodies {
     }
 
     // Add a body for an entity that appeared after init, unless the reserved
-    // budget is full. A refused entity is reported once and never retried.
+    // budget is full. Returns whether it got one; a refused entity is never
+    // retried.
     pub(crate) fn adopt(
         &mut self,
         layers: &LayerTable,
@@ -181,11 +182,13 @@ impl PropBodies {
         entity: Entity,
         snap: &PropCollSnap,
         body_cap: u32,
-    ) {
+    ) -> bool {
         let full = u32::saturating_from(world.body_count()) >= body_cap;
-        if full || self.add(layers, world, entity, snap).is_none() {
+        let added = !full && self.add(layers, world, entity, snap).is_some();
+        if !added {
             self.refused.insert(entity);
         }
+        added
     }
 
     // Drop the bodies of despawned entities, returning `held` remapped (`None`

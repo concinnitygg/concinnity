@@ -21,5 +21,6 @@ pub(crate) mod prop;
 pub(crate) mod prop_instance;
 pub(crate) mod reparent_request;
 pub(crate) mod spawn_request;
+pub(crate) mod spawned_from;
 pub(crate) mod spawner;
 pub(crate) mod visibility_request;
