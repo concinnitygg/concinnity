@@ -1,7 +1,7 @@
 //! `cn serve` and `cn mcp`: the server that hosts sessions on this
 //! machine, one per user, and the two ways in.
 //!
-//! The host runs on this thread, and each session in a child process it
+//! The backend runs on this thread, and each session in a child process it
 //! starts. The router answers HTTP beside it: the UI's page, which the server alone
 //! opens and hands its own token, and MCP for a client with the token in the
 //! server's record. `cn mcp` speaks MCP over stdio to the client that
@@ -25,27 +25,17 @@ use std::sync::{Arc, Mutex};
 use concinnity_engine::launch::LaunchArgs;
 use concinnity_host::thread::{ThreadRole, set_current_thread_role};
 
-use super::agent::Agents;
-use super::agent::sessions::Sessions;
 use super::agent::token::Token;
-use super::console::Console;
-use super::console::settings::LiveSettings;
-use super::export::Exports;
-use super::feed::{Event, Feed, now};
-use super::host::projects::Projects;
-use super::host::tools::{self, Defaults};
-use super::host::{Caller, Calls, Host, Spawned};
+use super::backend::{Backend, Options, Services, Stopped};
+use super::host::Calls;
 use super::router::gate::{DEV_PORT, Gate};
 use super::router::listen::{self, Port};
 use super::router::peer;
 use super::router::secrets::Secrets;
-use super::router::{Page, Router, Services};
+use super::router::{AGENT_PATH, Page, Router};
 use super::transport::server::{Executor, Server};
 use super::transport::{forward, stdio, stdout};
-use crate::log::Watching;
-use crate::session::SessionSpec;
 use crate::settings::{self, ToolSettings};
-use crate::vendor::Vendoring;
 use browser::Handoff;
 
 /// How the command line asks a server to host sessions.
@@ -61,9 +51,6 @@ pub(crate) struct Hosting {
     /// there is nowhere to keep it.
     pub(crate) settings_path: Option<PathBuf>,
 }
-
-// The folder, in the tool's per-user folder, the prompt's runs are kept in.
-const AGENT_DIR: &str = "agent";
 
 // The port Vite's dev server sends the page's calls to.
 const PROXIED_PORT: u16 = settings::DEFAULT_PORT;
@@ -145,19 +132,11 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, folder: &Path) -> 
     let token = Token::generate()?;
     let url = address(port, &token, dev);
     let page = page(port, dev)?;
-    let feed = Feed::default();
-    let _watching = watch_log(&feed);
-    let host = host(hosting, folder, feed.clone());
-    let (services, exports) = services(
-        &host,
-        &feed,
-        folder,
-        Arc::clone(&page) as Arc<dyn Page>,
-        port,
-    );
-    let agents = services.agents.clone();
-    serve_http(listener, &secrets, token, dev, services)?;
-    let _claim = record::claim(&record, port, &secrets, dev)?;
+    let backend = backend(hosting, folder, Some(port));
+    let gate = Gate::new(port, secrets.token.clone(), token, dev);
+    let shown = Arc::clone(&page) as Arc<dyn Page>;
+    serve_http(listener, gate, &secrets, backend.services().clone(), shown)?;
+    let claim = record::claim(&record, port, &secrets, dev)?;
     drop(startup);
 
     // The person's own terminal, which may be the only way to the page.
@@ -168,9 +147,10 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, folder: &Path) -> 
     {
         eprintln!("Could not open a browser ({e}); open the address above");
     }
-    run(host);
-    agents.end();
-    exports.end();
+    let stopped = run(backend);
+    stopped.end();
+    // Before `stopped`, so the feed carries the log until the record is gone.
+    drop(claim);
     Ok(())
 }
 
@@ -222,38 +202,38 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, folder: &Path) -> io::Res
         None => None,
     };
     let protocol = stdout::claim()?;
-    let feed = Feed::default();
-    let _watching = watch_log(&feed);
-    let host = host(hosting, &folder, feed.clone());
-    let served = match (listener, &record) {
-        (Some(listener), Some(record)) => {
-            let port = listener.local_addr()?.port();
+    let port = match &listener {
+        Some(listener) => Some(listener.local_addr()?.port()),
+        None => None,
+    };
+    let backend = backend(hosting, &folder, port);
+    let claim = match (listener, port, &record) {
+        (Some(listener), Some(port), Some(record)) => {
             let secrets = Secrets::generate()?;
             let token = Token::generate()?;
             let page = page(port, false)?;
-            let (services, exports) = services(&host, &feed, &folder, page, port);
-            serve_http(listener, &secrets, token, false, services)?;
+            let gate = Gate::new(port, secrets.token.clone(), token, false);
+            serve_http(listener, gate, &secrets, backend.services().clone(), page)?;
             let claim = record::claim(record, port, &secrets, false)?;
             // stderr, since stdout is the protocol's. The token stays out of
             // the client's log.
             eprintln!("Serving the Concinnity API on port {port}; `cn` opens its page");
-            Some((claim, exports))
+            Some(claim)
         }
         _ => None,
     };
     drop(startup);
-    let server = Server::new(tools::list(Caller::Mcp), host.calls(Caller::Mcp));
-    let calls = host.calls(Caller::Mcp);
+    let server = Arc::clone(&backend.services().mcp);
+    let stopper = backend.stopper();
     std::thread::Builder::new()
         .name("api-stdio".to_string())
         .spawn(move || {
             set_current_thread_role(ThreadRole::Background);
-            attend(&server, &calls, io::stdin().lock(), protocol);
+            attend(&server, || stopper.stop(), io::stdin().lock(), protocol);
         })?;
-    run(host);
-    if let Some((_claim, exports)) = served {
-        exports.end();
-    }
+    let stopped = run(backend);
+    stopped.end_export();
+    drop(claim);
     Ok(())
 }
 
@@ -270,132 +250,48 @@ fn listener(hosting: &Hosting) -> io::Result<Option<TcpListener>> {
     }
 }
 
-// Serve the client on `input`, and hang up once it is gone.
+// Serve the client on `input`, and `stop` once it is gone.
 pub(super) fn attend<E: Executor, R: BufRead, W: Write + Send + 'static>(
     server: &Server<E>,
-    calls: &Calls,
+    stop: impl FnOnce(),
     input: R,
     output: W,
 ) {
     stdio::serve(server, input, &Arc::new(Mutex::new(output)));
-    calls.hang_up();
+    stop();
 }
 
-// A host for the sessions `hosting` asks for, in the projects it knows, telling
-// `feed` of each. The project is each session's own. Started in the home
-// directory, which is no project, it knows only the ones the settings list.
-fn host(
-    hosting: &Hosting,
-    folder: &Path,
-    feed: Feed,
-) -> Host<impl FnMut(&SessionSpec) -> io::Result<Spawned>> {
-    crate::project::close();
-    let folder = folder.to_path_buf();
-    let start = (!crate::per_user::is_no_project(&folder)).then(|| folder.clone());
-    let projects = Projects::new(start);
-    projects.configure(&hosting.settings.projects);
-    Host::new(
-        Defaults {
-            project: folder,
-            launch: hosting.launch.clone(),
-            projects,
-            demo: crate::demo::fetch,
-            settings: Arc::new(LiveSettings::new(
-                hosting.settings.clone(),
-                hosting.settings_path.clone(),
-            )),
-            graphics_api: crate::session::graphics_api,
-            vendoring: Vendoring::here(),
-            tools: Vendoring::ensure_shader_tools,
-        },
-        super::host::spawn,
-        feed,
-    )
-}
-
-// Hand what the process logs to `feed` while the guard lives.
-fn watch_log(feed: &Feed) -> Watching {
-    let feed = feed.clone();
-    crate::log::watch(move |line| {
-        feed.publish(&Event::Log {
-            level: line.level.as_str(),
-            target: line.target,
-            message: line.message,
-            at: now(),
-        });
+// A backend for `folder`, whose agents reach their tools on `port`, the one
+// this process serves HTTP on, if any.
+fn backend(hosting: &Hosting, folder: &Path, port: Option<u16>) -> Backend {
+    Backend::start(Options {
+        folder: folder.to_path_buf(),
+        launch: hosting.launch.clone(),
+        settings: hosting.settings.clone(),
+        settings_path: hosting.settings_path.clone(),
+        agent_tools: port.map(|port| format!("http://127.0.0.1:{port}{AGENT_PATH}")),
     })
 }
 
-// What the router serves for `host` on `port`, and the page's exports, which
-// end with the server. The page's methods name `folder` as the one the server
-// started in.
-fn services<S: FnMut(&SessionSpec) -> io::Result<Spawned>>(
-    host: &Host<S>,
-    feed: &Feed,
-    folder: &Path,
-    page: Arc<dyn Page>,
-    port: u16,
-) -> (Services<Calls>, Exports) {
-    let settings = host.settings();
-    let agents = Agents::new(
-        feed.clone(),
-        Arc::clone(&settings),
-        host.projects(),
-        port,
-        crate::per_user::dir().map(|dir| dir.join(AGENT_DIR)),
-        Sessions::new(host.calls(Caller::Console), host.calls(Caller::Look)),
-    );
-    let exports = Exports::new(
-        feed.clone(),
-        Arc::clone(&settings),
-        host.projects(),
-        agents.clone(),
-    );
-    let console = Console::new(
-        Arc::clone(&settings),
-        host.projects(),
-        feed.clone(),
-        folder.to_path_buf(),
-        agents.clone(),
-        exports.clone(),
-    );
-    let services = Services {
-        mcp: Server::new(tools::list(Caller::Mcp), host.calls(Caller::Mcp)),
-        console: Server::new(tools::list(Caller::Console), host.calls(Caller::Console))
-            .with_methods(console),
-        feed: feed.clone(),
-        settings,
-        projects: host.projects(),
-        page,
-        agents,
-    };
-    (services, exports)
-}
-
-// Answer HTTP on `listener`, for MCP clients with the recorded token and for
-// the page with `page`, its own.
+// Answer HTTP on `listener` for whom `gate` admits: MCP clients, and the page
+// that `page` opens.
 fn serve_http(
     listener: TcpListener,
+    gate: Gate,
     secrets: &Secrets,
-    page: Token,
-    dev: bool,
     services: Services<Calls>,
+    page: Arc<dyn Page>,
 ) -> io::Result<()> {
-    let port = listener.local_addr()?.port();
-    let router = Router::new(
-        Gate::new(port, secrets.token.clone(), page, dev),
-        &secrets.proof,
-        services,
-    );
+    let router = Router::new(gate, &secrets.proof, services, page);
     files::allow();
     listen::spawn(listener, Arc::new(router))
 }
 
-// Answer calls until hung up on, by the client or by Ctrl+C.
-fn run<S: FnMut(&SessionSpec) -> io::Result<Spawned>>(host: Host<S>) {
-    let calls = host.calls(Caller::Mcp);
-    let _interrupts = concinnity_runtime::on_interrupt(move || calls.hang_up());
-    host.run();
+// Answer calls until stopped, by the client or by Ctrl+C.
+fn run(backend: Backend) -> Stopped {
+    let stopper = backend.stopper();
+    let _interrupts = concinnity_runtime::on_interrupt(move || stopper.stop());
+    backend.run()
 }
 
 // Where the page is served.

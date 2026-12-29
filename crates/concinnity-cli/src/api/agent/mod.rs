@@ -109,9 +109,6 @@ pub(in crate::api) use generated::{Files as MadeFiles, Generated, Made, leave_be
 pub(in crate::api) use journal::{hash_file, hex};
 pub(in crate::api) use problem::capped;
 
-/// The path the agent reaches its tools at.
-pub(in crate::api) const AGENT_PATH: &str = "/agent";
-
 // How many past runs the page is shown.
 const LISTED: usize = 20;
 
@@ -128,6 +125,9 @@ const RUN_FILES: &str = "run";
 // Why no prompt runs on a machine with no per-user folder.
 const NO_STORE: &str = "this machine has no per-user folder to keep runs in";
 
+// Why no prompt runs where nothing answers its agents.
+const NO_TOOLS: &str = "agents have no way to reach their tools here";
+
 // How long a tool waits for its run to answer, which a check can hold up.
 const RUN_WAIT: Duration = Duration::from_mins(20);
 
@@ -139,8 +139,8 @@ struct Shared {
     feed: Feed,
     settings: Arc<LiveSettings>,
     projects: Projects,
-    // Where the agent reaches its tools.
-    tools_url: String,
+    // Where the agent reaches its tools, `None` when nothing answers it there.
+    tools_url: Option<String>,
     // Where each project's runs are kept, `None` when this machine has no
     // per-user folder.
     store: Option<PathBuf>,
@@ -315,13 +315,13 @@ struct Live {
 }
 
 impl Agents {
-    /// Runs in `projects`, telling `feed`, whose agents reach their tools on
-    /// the server's `port`, are kept in `store` and are seen in `sessions`.
+    /// Runs in `projects`, telling `feed`, whose agents reach their tools at
+    /// `tools_url`, are kept in `store` and are seen in `sessions`.
     pub(in crate::api) fn new(
         feed: Feed,
         settings: Arc<LiveSettings>,
         projects: Projects,
-        port: u16,
+        tools_url: Option<String>,
         store: Option<PathBuf>,
         sessions: Sessions,
     ) -> Self {
@@ -329,7 +329,7 @@ impl Agents {
             feed,
             settings,
             projects,
-            tools_url: format!("http://127.0.0.1:{port}{AGENT_PATH}"),
+            tools_url,
             store,
             finder: Finder::REAL,
             live: Mutex::new(None),
@@ -519,6 +519,9 @@ impl Agents {
     fn refusal(&self, folder: &Path) -> Option<String> {
         if self.0.store.is_none() {
             return Some(NO_STORE.to_string());
+        }
+        if self.0.tools_url.is_none() {
+            return Some(NO_TOOLS.to_string());
         }
         match folder.metadata() {
             Ok(meta) if !meta.is_dir() => Some(format!("{} is not a folder", folder.display())),
@@ -762,7 +765,7 @@ impl Agents {
             make,
             started: None,
             layout: layout.clone(),
-            tools_url: self.0.tools_url.clone(),
+            tools_url: self.0.tools_url.clone().ok_or(NO_TOOLS)?,
             passes: Arc::default(),
             token_limit: settings
                 .agent_token_limit
@@ -1377,7 +1380,7 @@ mod tests {
             feed.clone(),
             settings,
             projects,
-            8777,
+            Some("http://127.0.0.1:8777/agent".to_string()),
             Some(store.path().to_path_buf()),
             host.sessions(),
         );

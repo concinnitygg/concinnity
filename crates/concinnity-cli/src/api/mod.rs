@@ -44,8 +44,10 @@
 //   upload     files the page uploads into a project and adds to it
 //   picture    pictures a session draws, made small to send on
 //   opener     the system's own program for an address or a folder
-//   instance   `cn serve` and `cn mcp`: the host with its transports
+//   backend    all of it together, as a front end starts, calls and stops it
+//   instance   `cn serve` and `cn mcp`: the backend with its transports
 pub(crate) mod agent;
+mod backend;
 mod call;
 pub(crate) mod catalog;
 mod console;

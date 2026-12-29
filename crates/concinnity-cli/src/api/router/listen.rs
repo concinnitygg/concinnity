@@ -131,10 +131,11 @@ mod tests {
     use serde_json::{Map, Value};
 
     use super::super::super::transport::server::{Reply, Server};
-    use super::super::Services;
+    use super::super::NoPage;
     use super::super::gate::Gate;
     use super::*;
     use crate::api::agent::token::Token;
+    use crate::api::backend::Services;
 
     struct Never;
 
@@ -154,6 +155,7 @@ mod tests {
                 Server::new(Vec::new(), Never),
                 Server::new(Vec::new(), Never),
             ),
+            Arc::new(NoPage),
         )
     }
 

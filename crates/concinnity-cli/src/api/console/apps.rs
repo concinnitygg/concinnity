@@ -876,7 +876,7 @@ mod tests {
             Feed::default(),
             settings,
             projects.clone(),
-            0,
+            None,
             None,
             Sessions::idle(),
         )
@@ -1487,7 +1487,7 @@ mod tests {
             Feed::default(),
             settings,
             projects.clone(),
-            0,
+            None,
             None,
             Sessions::new(host.clone(), host.clone()),
         );
@@ -1517,7 +1517,7 @@ mod tests {
             Feed::default(),
             Arc::new(LiveSettings::new(ToolSettings::default(), None)),
             projects.clone(),
-            0,
+            None,
             None,
             Sessions::none(),
         );

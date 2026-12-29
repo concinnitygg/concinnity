@@ -53,7 +53,7 @@ impl Fixture {
             Feed::default(),
             Arc::new(LiveSettings::new(ToolSettings::default(), None)),
             projects.clone(),
-            0,
+            None,
             None,
             Sessions::idle(),
         );

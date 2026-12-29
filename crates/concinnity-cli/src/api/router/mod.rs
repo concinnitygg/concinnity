@@ -32,13 +32,11 @@ use peer::Peer;
 use upload::UPLOAD_PATH;
 
 use super::agent::token::Token;
-use super::agent::{AGENT_PATH, Agents};
+use super::backend::Services;
 use super::console::announce;
-use super::console::settings::LiveSettings;
-use super::feed::Feed;
-use super::host::projects::{Grant, Projects};
+use super::host::projects::Grant;
 use super::transport::http::read_body;
-use super::transport::server::{Executor, Server};
+use super::transport::server::Executor;
 use crate::http::{Head, HeadError, decode_field, path_of, read_head, write_text};
 
 /// The path MCP is served at.
@@ -53,6 +51,9 @@ pub(in crate::api) const CLAIM_PATH: &str = "/claim";
 
 /// The path the page makes its calls at.
 pub(in crate::api) const API_PATH: &str = "/api";
+
+/// The path the prompt's agents reach their tools at.
+pub(in crate::api) const AGENT_PATH: &str = "/agent";
 
 /// The path the page reads the feed at.
 pub(in crate::api) const EVENTS_PATH: &str = "/events";
@@ -79,21 +80,6 @@ pub(in crate::api) trait Page: Send + Sync {
     fn claim(&self, code: &str, peer: Peer) -> bool;
 }
 
-/// What the router serves once a request is past the gate.
-pub(in crate::api) struct Services<E> {
-    /// The tools, for MCP clients.
-    pub(in crate::api) mcp: Server<E>,
-    /// The tools and the page's own methods, for the page.
-    pub(in crate::api) console: Server<E>,
-    pub(in crate::api) feed: Feed,
-    /// Whether MCP clients are admitted, among the rest of the tool's settings.
-    pub(in crate::api) settings: Arc<LiveSettings>,
-    pub(in crate::api) projects: Projects,
-    pub(in crate::api) page: Arc<dyn Page>,
-    /// The page's prompt, whose live agents reach their tools here.
-    pub(in crate::api) agents: Agents,
-}
-
 #[cfg(test)]
 pub(in crate::api) struct NoPage;
 
@@ -108,51 +94,27 @@ impl Page for NoPage {
     }
 }
 
-#[cfg(test)]
-impl<E> Services<E> {
-    /// `mcp` and `console` with MCP admitted, no folder known, and the default
-    /// settings kept nowhere.
-    pub(in crate::api) fn admitting(mcp: Server<E>, console: Server<E>) -> Self {
-        let feed = Feed::default();
-        let settings = Arc::new(LiveSettings::new(
-            crate::settings::ToolSettings::default(),
-            None,
-        ));
-        let projects = Projects::default();
-        let agents = Agents::new(
-            feed.clone(),
-            Arc::clone(&settings),
-            projects.clone(),
-            0,
-            None,
-            super::agent::sessions::Sessions::none(),
-        );
-        Self {
-            mcp,
-            console,
-            agents,
-            feed,
-            settings,
-            projects,
-            page: Arc::new(NoPage),
-        }
-    }
-}
-
 /// What the server answers each request with.
 pub(in crate::api) struct Router<E> {
     gate: Gate,
     // The proof header's line, sent with every answer to a token holder.
     proven: String,
     services: Services<E>,
+    page: Arc<dyn Page>,
 }
 
 impl<E: Executor> Router<E> {
-    pub(in crate::api) fn new(gate: Gate, proof: &Token, services: Services<E>) -> Self {
+    pub(in crate::api) fn new(
+        gate: Gate,
+        proof: &Token,
+        services: Services<E>,
+        page: Arc<dyn Page>,
+    ) -> Self {
         Self {
             gate,
             proven: format!("{PROOF_HEADER}: {}\r\n", proof.as_str()),
             services,
+            page,
         }
     }
 
@@ -239,7 +201,7 @@ impl<E: Executor> Router<E> {
             Ok(code) => code,
             Err((status, why)) => return write_text(output, status, "", why),
         };
-        if self.services.page.claim(code.trim(), peer) {
+        if self.page.claim(code.trim(), peer) {
             let token = self.gate.page_token().as_str();
             write_text(output, 200, "Cache-Control: no-store\r\n", token)
         } else {
@@ -259,7 +221,7 @@ impl<E: Executor> Router<E> {
             let fields = format!("{proven}Allow: POST\r\n");
             return write_text(output, 405, &fields, "opening the page takes a POST");
         }
-        match self.services.page.show() {
+        match self.page.show() {
             Ok(()) => write_text(output, 200, proven, "the page is opening"),
             Err(e) => write_text(
                 output,
@@ -351,10 +313,14 @@ mod tests {
     use concinnity_testing::TempTree;
     use serde_json::{Map, Value, json};
 
+    use super::super::agent::Agents;
     use super::super::agent::sessions::Sessions;
     use super::super::console::Console;
+    use super::super::console::settings::LiveSettings;
     use super::super::export::Exports;
-    use super::super::transport::server::Reply;
+    use super::super::feed::Feed;
+    use super::super::host::projects::Projects;
+    use super::super::transport::server::{Reply, Server};
     use super::super::transport::tools::text_result;
     use super::secrets::Secrets;
     use super::*;
@@ -413,7 +379,7 @@ mod tests {
             feed.clone(),
             Arc::clone(&settings),
             projects.clone(),
-            8777,
+            None,
             None,
             Sessions::none(),
         );
@@ -433,12 +399,11 @@ mod tests {
         let tools = || vec![json!({ "name": "ping" })];
         let shown = Shown::default();
         let services = Services {
-            mcp: Server::new(tools(), Always),
-            console: Server::new(tools(), Always).with_methods(console),
+            mcp: Arc::new(Server::new(tools(), Always)),
+            console: Arc::new(Server::new(tools(), Always).with_methods(console)),
             feed,
             settings,
             projects: projects.clone(),
-            page: Arc::new(shown.clone()),
             agents,
         };
         let page = Token::generate().unwrap();
@@ -446,6 +411,7 @@ mod tests {
             Gate::new(8777, secrets.token.clone(), page.clone(), false),
             &secrets.proof,
             services,
+            Arc::new(shown.clone()),
         );
         Fixture {
             router,

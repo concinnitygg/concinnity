@@ -22,6 +22,7 @@ once per frame on the main thread with the live world.
 | Run loop         | `run/`                    | `cn run` and `cn bench`, including the web run.                                          |
 | Sessions         | `session/`                | A world run in process and driven from another thread, one at a time.                    |
 | API              | `api/`                    | The tools `cn serve` and `cn mcp` serve, the server, and its transports.                 |
+| Backend          | `api/backend.rs`          | The sessions, prompt, exports and feed behind `cn serve` and `cn mcp`, apart from HTTP.  |
 | Page export      | `api/export/`             | The page's export of an app, run in its own process.                                     |
 | Child processes  | `child/`                  | The processes a server starts, each this program run again, and what each one does.      |
 | Page agent       | `api/agent/`              | The page prompt: a coordinator, a planner and workers. See [Page agent](agent.md).      |

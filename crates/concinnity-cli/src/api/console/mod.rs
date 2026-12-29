@@ -377,7 +377,7 @@ mod tests {
             feed.clone(),
             Arc::clone(&settings),
             projects.clone(),
-            0,
+            None,
             None,
             sessions,
         );
