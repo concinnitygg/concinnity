@@ -13,7 +13,7 @@ use crate::api::agent::run::{State, TurnEnd};
 use crate::api::agent::scope::Scope;
 use crate::api::agent::tools::Role;
 use crate::api::agent::used;
-use crate::command::title_from;
+use crate::project::title_from;
 
 // Why a prompt failed whose planner planned nothing and said nothing.
 const NO_PLAN: &str = "the planner ended its turn without a plan";

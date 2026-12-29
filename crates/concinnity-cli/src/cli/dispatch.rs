@@ -6,8 +6,9 @@
 use super::value_enums::RunPlatformArg;
 use super::{Cli, Commands};
 use crate::api::Hosting;
+use crate::build_status::Verbosity;
+use crate::bundle::ExportOptions;
 use crate::command;
-use crate::command::export::ExportOptions;
 use crate::settings::ToolSettings;
 use crate::status::Reporter;
 use concinnity_engine::launch::LaunchArgs;
@@ -65,9 +66,9 @@ pub(super) fn dispatch(
         Commands::Cook(args) => command::cook(
             args.target.target(),
             if args.verbose {
-                command::Verbosity::Verbose
+                Verbosity::Verbose
             } else {
-                command::Verbosity::Normal
+                Verbosity::Normal
             },
         ),
         Commands::Check(args) => command::check(args.file.as_deref()),
@@ -103,7 +104,7 @@ pub(super) fn dispatch(
         Commands::List(args) => command::list(args.target.target(), args.expanded, args.systems),
         Commands::Explain(args) => command::explain(&args.id, args.target.target()),
         Commands::Docs(args) => command::docs(args.topic.as_deref(), args.search.as_deref()),
-        Commands::InstallSkill(args) => command::write_skill(Path::new("."), args.target.into()),
+        Commands::InstallSkill(args) => crate::skill::write(Path::new("."), args.target.into()),
         Commands::Export(args) => {
             let options = ExportOptions {
                 target: args.target.target(),
@@ -124,7 +125,7 @@ pub(super) fn dispatch(
             if args.control.is_some() {
                 return crate::api::control_export(options);
             }
-            command::export::export(&options).map(drop)
+            crate::bundle::export(&options).map(drop)
         }
         Commands::Serve(args) => crate::api::serve(
             &hosting(args.port, &args.host.launch.args),

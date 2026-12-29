@@ -11,8 +11,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::api::agent::token::Token;
 use crate::api::router::OPEN_PATH;
-use crate::api::router::token::{Secrets, Token};
+use crate::api::router::secrets::Secrets;
 use crate::api::transport::client::{Answer, Client};
 
 /// The record's file, in the tool's per-user folder.

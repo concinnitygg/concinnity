@@ -1,7 +1,7 @@
 // The argv mirrors of engine types. The value-enum derives live here so no
 // layer below the command line carries a clap dependency.
-use crate::command::SkillTarget;
-use crate::command::export::BundleFormat;
+use crate::bundle::BundleFormat;
+use crate::skill::SkillTarget;
 
 // Where `run` runs an application other than this machine's own window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]

@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::command::app::{apps_under, no_application, select, stays_under};
-use crate::command::app_name::no_broken_link;
+use super::app::{apps_under, no_application, select, stays_under};
+use super::app_name::no_broken_link;
 
 /// What a command was pointed at: a file named with `-f`, or the project's
 /// application, picked by `--app` when there are several.
@@ -158,95 +158,5 @@ mod tests {
         );
         assert_eq!(found.unwrap(), app);
         assert_eq!(named.unwrap(), app);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn an_application_a_link_leads_out_is_read_but_not_changed() {
-        use std::os::unix::fs::symlink;
-
-        crate::test_support::own_process();
-        let dir = concinnity_testing::TempTree::new();
-        let text = "[\"AppConfig\",{\"name\":\"Arena\"}]\n[\"Window\",{\"$id\":\"hud\"}]\n";
-        dir.write("outside/arena.jsonl", text);
-        let root = dir.join("project");
-        let link = root.join("arena.jsonl");
-        std::fs::create_dir_all(&root).unwrap();
-        symlink("../outside/arena.jsonl", &link).unwrap();
-        crate::project::open_at(&root);
-        let read = Target::default().resolve();
-        let changed = Target::default().resolve_to_change();
-        let added =
-            crate::command::add(Target::default(), None, &["Logger".to_string()], None, None);
-        let removed = crate::command::rm(Target::default(), "hud");
-        let path = read.as_ref().unwrap().to_string_lossy().into_owned();
-        let named = Target::file(&path).resolve_to_change();
-        let window = ["Window".to_string()];
-        crate::command::add(Target::file(&path), Some("lamp"), &window, None, None).unwrap();
-        let there = std::fs::read_to_string(dir.join("outside/arena.jsonl")).unwrap();
-        crate::command::rm(Target::file(&path), "lamp").unwrap();
-        crate::test_support::isolate_state_dir();
-        assert!(there.contains("\"lamp\""), "{there}");
-
-        let err = changed.unwrap_err().to_string();
-        assert!(
-            err.contains("leads out of") && err.contains("`-f`"),
-            "{err}"
-        );
-        assert!(added.is_err() && removed.is_err());
-        assert_eq!(named.unwrap(), read.unwrap());
-        assert!(link.is_symlink());
-        let outside = dir.join("outside");
-        assert_eq!(
-            std::fs::read_to_string(outside.join("arena.jsonl")).unwrap(),
-            text
-        );
-        assert_eq!(std::fs::read_dir(outside).unwrap().count(), 1);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn an_application_linked_inside_the_project_is_changed_where_it_is() {
-        use std::os::unix::fs::symlink;
-
-        crate::test_support::own_process();
-        let dir = concinnity_testing::TempTree::new();
-        dir.write(
-            "assets/shared/real.jsonl",
-            "[\"AppConfig\",{\"name\":\"Arena\"}]\n",
-        );
-        let app = dir.join("app.jsonl");
-        symlink("assets/shared/real.jsonl", &app).unwrap();
-        crate::project::open_at(dir.path());
-        let window = ["Window".to_string()];
-        let added = crate::command::add(Target::default(), Some("hud"), &window, None, None);
-        let there = std::fs::read_to_string(dir.join("assets/shared/real.jsonl")).unwrap();
-        let removed = crate::command::rm(Target::default(), "hud");
-        crate::test_support::isolate_state_dir();
-
-        added.unwrap();
-        removed.unwrap();
-        assert!(there.contains("\"hud\""), "{there}");
-        assert!(app.is_symlink());
-        let now = std::fs::read_to_string(dir.join("assets/shared/real.jsonl")).unwrap();
-        assert!(!now.contains("\"hud\""), "{now}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn an_app_file_linked_to_nothing_is_named() {
-        crate::test_support::own_process();
-        let dir = concinnity_testing::TempTree::new();
-        let app = dir.write("x", "").with_file_name("app.jsonl");
-        std::os::unix::fs::symlink("gone.jsonl", &app).unwrap();
-        crate::project::open_at(dir.path());
-        let link = app.to_string_lossy().into_owned();
-        let found = crate::command::rm(Target::default(), "hud");
-        let named = crate::command::rm(Target::file(&link), "hud");
-        crate::test_support::isolate_state_dir();
-        for refused in [found, named] {
-            let err = refused.unwrap_err().to_string();
-            assert!(err.contains("app.jsonl is a link to nothing"), "{err}");
-        }
     }
 }

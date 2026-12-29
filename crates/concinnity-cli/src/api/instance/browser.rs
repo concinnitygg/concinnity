@@ -16,10 +16,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::api::agent::token::Token;
 use crate::api::opener;
 use crate::api::router;
 use crate::api::router::peer::Peer;
-use crate::api::router::token::Token;
 
 // How long the browser has to reach the page with its code.
 const CODE_LIFETIME: Duration = Duration::from_secs(60);

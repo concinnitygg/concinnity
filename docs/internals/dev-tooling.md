@@ -16,7 +16,8 @@ once per frame on the main thread with the live world.
 | ---------------- | ------------------------- | ---------------------------------------------------------------------------------------- |
 | Command tree     | `cli/commands.rs`         | Every subcommand and its arguments (clap). Parsing only.                                 |
 | Dispatch         | `cli/dispatch.rs`         | Routes a parsed command to its implementation.                                           |
-| Commands         | `command/`                | One module per subcommand. The only place that prints to stdout.                         |
+| Commands         | `command/`                | The subcommands that print what the rest of the crate answers.                           |
+| Projects         | `project/`                | A project's folder: its applications, their files and names, and its outputs.            |
 | Authoring        | `authoring/`              | The in-memory build and file edits that both commands and the API call.                  |
 | Run loop         | `run/`                    | `cn run` and `cn bench`, including the web run.                                          |
 | Sessions         | `session/`                | A world run in process and driven from another thread, one at a time.                    |
@@ -25,7 +26,8 @@ once per frame on the main thread with the live world.
 | Page agent       | `api/agent/`              | The page prompt: a coordinator, a planner and workers. See [Page agent](agent.md).      |
 | Hot reload       | `hot_reload/`             | Watches sources and world files and applies saves to the running world.                  |
 | Reference docs   | `docs/`                   | Generates the reference pages under `docs/user/` from the build.                         |
-| Agent skill      | `command/skill/SKILL.md`  | The skill `cn` installs into an app project for coding agents.                           |
+| Export           | `bundle/`                 | Packages an application with the player, for `cn export` and the page.                   |
+| Agent skill      | `skill/SKILL.md`          | The skill `cn` installs into an app project for coding agents.                           |
 
 Commands and API verbs share the authoring layer: it returns values and
 errors, and each front end formats them. Keep logic there, not in a command or

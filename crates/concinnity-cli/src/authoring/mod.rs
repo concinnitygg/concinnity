@@ -4,6 +4,7 @@
 // bridge, used by this crate's `command` layer and the API.
 
 mod add;
+mod application;
 mod build;
 mod check;
 mod directory;
@@ -12,6 +13,7 @@ mod rm;
 mod template_spec;
 
 pub(crate) use add::{EXTENSIONS, add_in, add_to_path};
+pub(crate) use application::{AppFile, add_to_app, add_to_project, app_config_line, app_file};
 pub(crate) use build::{
     build_world_and_assets, build_world_file_as, build_world_file_for, build_world_from_str,
     isolated, world_from_assets,

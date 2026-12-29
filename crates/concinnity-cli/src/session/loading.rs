@@ -330,7 +330,7 @@ mod tests {
             "[\"AppConfig\",{\"name\":\"tale\"}]\n[\"PhysicsConfig\",{\"$id\":\"phys\"}]\n",
         )
         .unwrap();
-        let target = crate::command::Target {
+        let target = crate::project::Target {
             file: None,
             app: None,
         };

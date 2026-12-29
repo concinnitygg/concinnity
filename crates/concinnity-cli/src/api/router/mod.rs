@@ -8,18 +8,20 @@
 //! Everything here works over a `BufRead` / `Write` pair, so the whole surface
 //! is exercised without a socket:
 //!   gate    the Host, Origin and token checks
-//!   token   the secrets each server start makes
+//!   secrets the secrets each server start makes
 //!   assets  the UI's files, built into the binary
 //!   events  the feed, streamed to the page
 //!   listen  the loopback listener that hands each connection here
 //!   peer    which user opened a connection
+//!   upload  the files the page uploads
 
 mod assets;
 mod events;
 pub(in crate::api) mod gate;
 pub(in crate::api) mod listen;
 pub(in crate::api) mod peer;
-pub(in crate::api) mod token;
+pub(in crate::api) mod secrets;
+mod upload;
 
 use std::io::{self, BufRead, Write};
 use std::path::Path;
@@ -27,8 +29,9 @@ use std::sync::Arc;
 
 use gate::{Gate, Holder};
 use peer::Peer;
-use token::Token;
+use upload::UPLOAD_PATH;
 
+use super::agent::token::Token;
 use super::agent::{AGENT_PATH, Agents};
 use super::console::announce;
 use super::console::settings::LiveSettings;
@@ -36,7 +39,6 @@ use super::feed::Feed;
 use super::host::projects::{Grant, Projects};
 use super::transport::http::read_body;
 use super::transport::server::{Executor, Server};
-use super::upload::{self, UPLOAD_PATH};
 use crate::http::{Head, HeadError, decode_field, path_of, read_head, write_text};
 
 /// The path MCP is served at.
@@ -354,7 +356,7 @@ mod tests {
     use super::super::export::Exports;
     use super::super::transport::server::Reply;
     use super::super::transport::tools::text_result;
-    use super::token::Secrets;
+    use super::secrets::Secrets;
     use super::*;
     use crate::settings::ToolSettings;
 

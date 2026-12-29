@@ -10,8 +10,8 @@ use concinnity_host::store::source::joined;
 
 use super::area;
 use crate::authoring::{includes, named, sourced_and_broken, top_files};
-use crate::command::apps_under;
 use crate::project::Layout;
+use crate::project::apps_under;
 
 /// The asset files of a project, by whether an application uses them.
 pub(super) struct Used {

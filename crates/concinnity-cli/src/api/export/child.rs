@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::host::control::started;
 use crate::api::host::end_now;
 use crate::api::transport::{stdio, stdout};
-use crate::command::export::{ExportOptions, export};
+use crate::bundle::{ExportOptions, export};
 use crate::status::Reporter;
 
 /// What the export tells the server, each a line of JSON.

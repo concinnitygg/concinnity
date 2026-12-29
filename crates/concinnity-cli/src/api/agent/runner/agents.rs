@@ -10,8 +10,8 @@ use super::{Drive, RunEvent};
 use crate::api::agent::process::Agent;
 use crate::api::agent::prompt::Who;
 use crate::api::agent::provider::{Activity, Adapter, Brief, Read, others_keys};
+use crate::api::agent::token::Token;
 use crate::api::agent::tools::Role;
-use crate::api::router::token::Token;
 
 // How long an agent whose input closed has to end before it is killed.
 const GRACE: Duration = Duration::from_secs(5);

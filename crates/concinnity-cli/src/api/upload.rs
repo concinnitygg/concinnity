@@ -1,8 +1,7 @@
 //! Files the page uploads into a project and adds to its application, as
-//! `cn add FILE` run there would. One file per `POST /upload`: its body is the
-//! file, streamed to disk under a size cap, and headers name the project, the
-//! file and whether it may replace one of the same name. The page asks
-//! `upload/clashes` first, so a refused name costs no upload.
+//! `cn add FILE` run there would. One file at a time, streamed to disk under a
+//! size cap, which may replace one of the same name when it says so. The page
+//! asks `upload/clashes` first, so a refused name costs no upload.
 //!
 //! A file lands in the project's assets folder under its own name, which must
 //! be a plain one: no folder, no hidden or reserved name. It is written beside
@@ -11,7 +10,7 @@
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use concinnity_host::store::atomic::create_afresh;
@@ -22,25 +21,11 @@ use serde_json::{Value, json};
 use super::agent::Generated;
 use super::console::settings::LiveSettings;
 use super::host::projects::Projects;
-use crate::authoring::validate;
-use crate::command::{add_to_project, app_file};
-use crate::http::{Head, decode_field, write_head};
+use crate::authoring::{add_to_project, app_file, validate};
 use crate::project::{assets_name, assets_of};
 
-/// The path the page uploads a file at.
-pub(in crate::api) const UPLOAD_PATH: &str = "/upload";
-
-/// The header that names the project folder.
-pub(in crate::api) const FOLDER_HEADER: &str = "concinnity-folder";
-
-/// The header that names the file.
-pub(in crate::api) const FILE_HEADER: &str = "concinnity-file";
-
-/// The header that lets the file replace one of the same name.
-pub(in crate::api) const REPLACE_HEADER: &str = "concinnity-replace";
-
 /// The largest file taken.
-pub(in crate::api) const MAX_FILE: u64 = 512 << 20;
+const MAX_FILE: u64 = 512 << 20;
 
 // The ending of the copy a file is written to before it takes its place.
 const PARTIAL: &str = "upload";
@@ -49,92 +34,158 @@ const PARTIAL: &str = "upload";
 // it is written to and kept as, `.{name}.upload-kept`, add.
 const MAX_NAME: usize = 240;
 
-/// Why an upload was refused, with the status that says so.
+/// What kept an upload out of the project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::api) enum Cause {
+    /// The folder is not a project the server knows.
+    Folder,
+    /// The name is not a plain file name.
+    Name,
+    /// The file is larger than the most taken.
+    Size,
+    /// A file of that name is there, which a replace would overwrite.
+    Clash,
+    /// The file did not arrive whole.
+    Cut,
+    /// The project or its application does not take the file.
+    Unfit,
+    /// The file could not be written.
+    Unwritten,
+}
+
+/// Why an upload was refused.
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::api) struct Refused {
-    pub(in crate::api) status: u16,
+    pub(in crate::api) cause: Cause,
     pub(in crate::api) why: String,
-    /// Whether a file of that name is there, which a replace would overwrite.
-    pub(in crate::api) clash: bool,
 }
 
 impl Refused {
-    fn new(status: u16, why: impl Into<String>) -> Self {
+    fn new(cause: Cause, why: impl Into<String>) -> Self {
         Self {
-            status,
+            cause,
             why: why.into(),
-            clash: false,
         }
     }
 }
 
-/// What one upload asks for.
-pub(in crate::api) struct Upload {
-    pub(in crate::api) folder: PathBuf,
-    pub(in crate::api) name: String,
-    pub(in crate::api) replace: bool,
-    pub(in crate::api) length: u64,
-}
+/// The folder of a project the server knows.
+pub(in crate::api) struct Known(PathBuf);
 
-impl Upload {
-    /// The upload `head` asks for, checked against the folders in `projects`.
+impl Known {
+    /// `folder`, when it is one of `projects`.
     ///
     /// # Errors
     ///
-    /// When a header is missing or malformed, the folder is not a project
-    /// the server knows, the name is not a plain file name, or the file is
-    /// too large.
-    pub(in crate::api) fn of(head: &Head, projects: &Projects) -> Result<Self, Refused> {
-        let field = |name: &str| {
-            head.header(name)
-                .and_then(decode_field)
-                .ok_or_else(|| Refused::new(400, format!("the {name} header is missing")))
-        };
-        let folder = PathBuf::from(field(FOLDER_HEADER)?);
-        if !projects.admits(&folder) {
-            return Err(Refused::new(
-                403,
+    /// When it is not a project the server knows.
+    pub(in crate::api) fn of(projects: &Projects, folder: PathBuf) -> Result<Self, Refused> {
+        if projects.admits(&folder) {
+            Ok(Self(folder))
+        } else {
+            Err(Refused::new(
+                Cause::Folder,
                 "that folder is not a project the server knows",
-            ));
+            ))
         }
-        let name = plain_name(&field(FILE_HEADER)?).map_err(|why| Refused::new(400, why))?;
-        let length = match head.header("content-length").map(str::parse::<u64>) {
-            Some(Ok(length)) => length,
-            Some(Err(_)) => return Err(Refused::new(400, "the Content-Length is not a number")),
-            None => return Err(Refused::new(411, "an upload needs a Content-Length")),
-        };
+    }
+
+    /// The place of a file called `name` in it.
+    ///
+    /// # Errors
+    ///
+    /// When the name is not a plain file name.
+    pub(in crate::api) fn file(self, name: &str) -> Result<Place, Refused> {
+        let name = plain_name(name).map_err(|why| Refused::new(Cause::Name, why))?;
+        Ok(Place {
+            folder: self.0,
+            name,
+        })
+    }
+}
+
+/// Where an upload goes: a project the server knows, and a plain file name.
+pub(in crate::api) struct Place {
+    folder: PathBuf,
+    name: String,
+}
+
+/// One file to put in a project.
+pub(in crate::api) struct Upload {
+    folder: PathBuf,
+    name: String,
+    replace: bool,
+    length: u64,
+}
+
+impl Upload {
+    /// The upload of `length` bytes to `place`, which may `replace` a file
+    /// there.
+    ///
+    /// # Errors
+    ///
+    /// When the file is too large.
+    pub(in crate::api) fn new(place: Place, replace: bool, length: u64) -> Result<Self, Refused> {
+        let Place { folder, name } = place;
         if length > MAX_FILE {
             return Err(Refused::new(
-                413,
+                Cause::Size,
                 format!("{name} is larger than {} MiB", MAX_FILE >> 20),
             ));
         }
         Ok(Self {
             folder,
             name,
-            replace: head.header(REPLACE_HEADER) == Some("1"),
+            replace,
             length,
         })
     }
 
-    /// Write the file the upload carries on `input` into its project's assets
-    /// folder, made when it is not there, and add it to the application; one
-    /// this starts gets a `.gitignore` with the folders in `ignore` too, or none
-    /// without any.
-    /// Returns what changed, a line each.
+    /// Put the file on `input` in the project and add it to the application.
+    /// `settings` say whether an application this starts is given a
+    /// `.gitignore`. Returns what changed, a line each.
     ///
     /// # Errors
     ///
-    /// When a file of its name is there and it may not replace it, the body is
-    /// short, or the file cannot be written or added; the project is then left
-    /// as it was.
-    pub(in crate::api) fn receive<R: Read>(
+    /// When the project's settings cannot be used, a file of its name is there
+    /// and it may not replace it, the file does not arrive whole, or it cannot
+    /// be written or added; the project is then left as it was.
+    pub(in crate::api) fn save<R: Read>(
+        &self,
+        settings: &LiveSettings,
+        input: &mut R,
+    ) -> Result<Vec<String>, Refused> {
+        // Only an application this starts is given a `.gitignore`.
+        let starts = app_file(&self.folder).is_ok_and(|app| !app.exists());
+        let ignore = if starts {
+            settings
+                .in_project(&self.folder)
+                .map_err(|why| Refused::new(Cause::Unfit, why))?
+                .ignored_folders()
+        } else {
+            None
+        };
+        let report = self.receive(input, ignore.as_deref())?;
+        // What an agent made there is the person's file now.
+        if let Ok(assets) = assets_name(&self.folder) {
+            Generated::of(&self.folder).change(|files| {
+                files.remove(&format!("{assets}/{}", self.name));
+            });
+        }
+        Ok(report)
+    }
+
+    // Write the file on `input` into the project's assets folder, made when it
+    // is not there, and add it to the application; one this starts gets a
+    // `.gitignore` with the folders in `ignore` too, or none without any.
+    // Returns what changed, a line each.
+    fn receive<R: Read>(
         &self,
         input: &mut R,
         ignore: Option<&[String]>,
     ) -> Result<Vec<String>, Refused> {
         // Read once, so the folder checked is the folder written.
-        let name = assets_name(&self.folder).map_err(|e| Refused::new(422, e.to_string()))?;
+        let name =
+            assets_name(&self.folder).map_err(|e| Refused::new(Cause::Unfit, e.to_string()))?;
         let assets = self.folder.join(&name);
         let made = !assets.exists();
         let received = self.receive_into(&name, &assets, input, ignore);
@@ -156,33 +207,40 @@ impl Upload {
     ) -> Result<Vec<String>, Refused> {
         let target = assets.join(&self.name);
         if is_app_file(&self.folder, &self.name) {
-            return Err(Refused::new(422, own_file(&self.name)));
+            return Err(Refused::new(Cause::Unfit, own_file(&self.name)));
         }
         // Moved aside, a folder would take what is in it out of the project.
         if target.is_dir() {
-            return Err(Refused::new(422, folder_there(&self.name)));
+            return Err(Refused::new(Cause::Unfit, folder_there(&self.name)));
         }
         let existed = is_taken(&target);
         if existed && !self.replace {
-            return Err(Refused {
-                clash: true,
-                ..Refused::new(409, format!("{} is already in the project", self.name))
-            });
+            return Err(Refused::new(
+                Cause::Clash,
+                format!("{} is already in the project", self.name),
+            ));
         }
         let staged = assets.join(format!(".{}.{PARTIAL}", self.name));
         let kept = assets.join(format!(".{}.{PARTIAL}-kept", self.name));
-        let failed = |status: u16, why: String| {
+        let failed = |cause: Cause, why: String| {
             drop(fs::remove_file(&staged));
-            Refused::new(status, why)
+            Refused::new(cause, why)
         };
         // A new project is given the folder with its first file.
         stay_in(&self.folder, Path::new(name))
             .and_then(|()| fs::create_dir_all(assets))
-            .map_err(|e| Refused::new(500, format!("the {name} folder: {e}")))?;
-        let written = write_body(input, self.length, &staged)
-            .map_err(|e| failed(400, format!("{} did not arrive whole: {e}", self.name)))?;
+            .map_err(|e| Refused::new(Cause::Unwritten, format!("the {name} folder: {e}")))?;
+        let written = write_body(input, self.length, &staged).map_err(|e| {
+            failed(
+                Cause::Cut,
+                format!("{} did not arrive whole: {e}", self.name),
+            )
+        })?;
         if written != self.length {
-            return Err(failed(400, format!("{} did not arrive whole", self.name)));
+            return Err(failed(
+                Cause::Cut,
+                format!("{} did not arrive whole", self.name),
+            ));
         }
         // A replaced file the application already uses must leave it as clean
         // as it was, so the application is kept to put back.
@@ -192,15 +250,19 @@ impl Upload {
             None
         };
         if existed {
-            fs::rename(&target, &kept)
-                .map_err(|e| failed(500, format!("{} could not be replaced: {e}", self.name)))?;
+            fs::rename(&target, &kept).map_err(|e| {
+                failed(
+                    Cause::Unwritten,
+                    format!("{} could not be replaced: {e}", self.name),
+                )
+            })?;
         }
         if let Err(e) = fs::rename(&staged, &target) {
             if existed {
                 drop(fs::rename(&kept, &target));
             }
             return Err(failed(
-                500,
+                Cause::Unwritten,
                 format!("{} could not be written: {e}", self.name),
             ));
         }
@@ -220,7 +282,7 @@ impl Upload {
             before.restore();
             drop(fs::rename(&kept, &target));
             return Err(Refused::new(
-                422,
+                Cause::Unfit,
                 format!(
                     "{} did not replace the file there: the app would fail check:\n{why}",
                     self.name
@@ -239,7 +301,7 @@ impl Upload {
                     drop(fs::remove_file(&target));
                 }
                 Err(Refused::new(
-                    422,
+                    Cause::Unfit,
                     format!("{} was not added: {e}", self.name),
                 ))
             }
@@ -310,53 +372,6 @@ fn is_app_file(root: &Path, name: &str) -> bool {
     app_file(root).is_ok_and(|app| app.exists() && app.file_name() == Some(OsStr::new(name)))
 }
 
-/// Answer the upload `head` opened, whose body is still on `input`. `busy`
-/// says why no upload may land now, such as a prompt's run. `settings` say
-/// whether an application it starts is given a `.gitignore`.
-pub(in crate::api) fn serve<R: BufRead, W: Write>(
-    head: &Head,
-    projects: &Projects,
-    busy: Option<&str>,
-    settings: &LiveSettings,
-    input: &mut R,
-    output: &mut W,
-) -> io::Result<()> {
-    if head.method != "POST" {
-        return write_json(output, 405, &json!({ "error": "an upload takes a POST" }));
-    }
-    let received = match busy {
-        Some(why) => Err(Refused::new(409, why)),
-        None => Upload::of(head, projects).and_then(|upload| {
-            // Only an application this starts is given a `.gitignore`.
-            let starts = app_file(&upload.folder).is_ok_and(|app| !app.exists());
-            let ignore = if starts {
-                settings
-                    .in_project(&upload.folder)
-                    .map_err(|why| Refused::new(422, why))?
-                    .ignored_folders()
-            } else {
-                None
-            };
-            let report = upload.receive(input, ignore.as_deref())?;
-            // What an agent made there is the person's file now.
-            if let Ok(assets) = assets_name(&upload.folder) {
-                Generated::of(&upload.folder).change(|files| {
-                    files.remove(&format!("{assets}/{}", upload.name));
-                });
-            }
-            Ok(report)
-        }),
-    };
-    match received {
-        Ok(report) => write_json(output, 200, &json!({ "report": report })),
-        Err(refused) => write_json(
-            output,
-            refused.status,
-            &json!({ "error": refused.why, "clash": refused.clash }),
-        ),
-    }
-}
-
 /// The page's `upload/clashes` method: which of `names` are already in the
 /// assets folder of the project `folder`, and why any of them cannot be
 /// uploaded at all.
@@ -422,18 +437,6 @@ fn write_body<R: Read>(input: &mut R, length: u64, path: &Path) -> io::Result<u6
     Ok(written)
 }
 
-fn write_json<W: Write>(output: &mut W, status: u16, body: &Value) -> io::Result<()> {
-    let text = body.to_string();
-    write_head(
-        output,
-        status,
-        "Content-Type: application/json\r\n",
-        text.len(),
-    )?;
-    output.write_all(text.as_bytes())?;
-    output.flush()
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
@@ -442,7 +445,6 @@ mod tests {
 
     use super::*;
     use crate::api::host::projects::Grant;
-    use crate::http::{encode_field, read_head};
     use crate::settings::ToolSettings;
 
     struct Fixture {
@@ -474,36 +476,16 @@ mod tests {
             assets_of(&self.folder()).unwrap()
         }
 
-        // Upload `body` as `name`, returning the status and the answer.
-        fn upload(&self, name: &str, body: &str, replace: bool) -> (u16, Value) {
-            let folder = encode_field(&self.folder().to_string_lossy());
-            let request = format!(
-                "POST {UPLOAD_PATH} HTTP/1.1\r\nHost: x\r\n{FOLDER_HEADER}: {folder}\r\n\
-                 {FILE_HEADER}: {}\r\n{}Content-Length: {}\r\n\r\n{body}",
-                encode_field(name),
-                if replace {
-                    "Concinnity-Replace: 1\r\n"
-                } else {
-                    ""
-                },
-                body.len(),
-            );
-            let mut input = Cursor::new(request.into_bytes());
-            let head = read_head(&mut input).unwrap().unwrap();
-            let mut output = Vec::new();
-            serve(
-                &head,
-                &self.projects,
-                None,
-                &self.settings,
-                &mut input,
-                &mut output,
-            )
-            .unwrap();
-            let text = String::from_utf8(output).unwrap();
-            let status = text[9..12].parse().unwrap();
-            let body = text.split_once("\r\n\r\n").unwrap().1;
-            (status, serde_json::from_str(body).unwrap())
+        // Upload `body` as `name`, returning what changed.
+        fn upload(&self, name: &str, body: &str, replace: bool) -> Result<Vec<String>, Refused> {
+            let length = body.len() as u64;
+            let place = Known::of(&self.projects, self.folder())?.file(name)?;
+            Upload::new(place, replace, length)?.save(&self.settings, &mut Cursor::new(body))
+        }
+
+        // Upload as [`upload`](Self::upload) does, returning why it was refused.
+        fn refused(&self, name: &str, body: &str, replace: bool) -> Refused {
+            self.upload(name, body, replace).unwrap_err()
         }
 
         fn app(&self) -> String {
@@ -523,9 +505,8 @@ mod tests {
     #[test]
     fn an_uploaded_file_lands_in_the_assets_folder_and_is_added() {
         let fixture = Fixture::new();
-        let (status, answer) = fixture.upload("intro note.txt", "Hello\n", false);
-        assert_eq!(status, 200, "{answer}");
-        assert_eq!(answer["report"][0], "Added TextLabel 'intro note'");
+        let report = fixture.upload("intro note.txt", "Hello\n", false).unwrap();
+        assert_eq!(report[0], "Added TextLabel 'intro note'");
         assert_eq!(
             fs::read_to_string(fixture.assets().join("intro note.txt")).unwrap(),
             "Hello\n"
@@ -552,8 +533,7 @@ mod tests {
                 "lamp/.concinnity/settings.json",
                 r#"{"export_dir":"packed"}"#,
             );
-            let (status, body) = fixture.upload("intro.txt", "Hello", false);
-            assert_eq!(status, 200, "{body}");
+            fixture.upload("intro.txt", "Hello", false).unwrap();
             let written = fs::read_to_string(fixture.folder().join(".gitignore")).ok();
             assert_eq!(written.is_some(), ignore);
             // The folder the project's own settings name.
@@ -568,7 +548,7 @@ mod tests {
         let kept = fixture.tree.write("kept", "mine");
         let staged = fixture.assets().join(format!(".intro.txt.{PARTIAL}"));
         std::os::unix::fs::symlink(&kept, staged).unwrap();
-        assert_eq!(fixture.upload("intro.txt", "Hello", false).0, 200);
+        fixture.upload("intro.txt", "Hello", false).unwrap();
         assert_eq!(fs::read(&kept).unwrap(), b"mine");
         assert_eq!(
             fs::read(fixture.assets().join("intro.txt")).unwrap(),
@@ -582,8 +562,8 @@ mod tests {
     fn settings_that_do_not_read_stop_an_upload() {
         let fixture = Fixture::new();
         fixture.tree.write("lamp/.concinnity/settings.json", "{");
-        let (status, answer) = fixture.upload("intro.txt", "Hello", false);
-        assert_eq!(status, 422, "{answer}");
+        let refused = fixture.refused("intro.txt", "Hello", false);
+        assert_eq!(refused.cause, Cause::Unfit, "{refused:?}");
         assert!(!fixture.folder().join("assets/intro.txt").exists());
     }
 
@@ -591,8 +571,7 @@ mod tests {
     fn a_clash_is_refused_unless_replacing_and_a_replaced_file_is_kept_in_use() {
         let fixture = Fixture::new();
         fixture.tree.write("lamp/assets/sky.hdr", "old");
-        let (status, answer) = fixture.upload("sky.hdr", "new", false);
-        assert_eq!((status, &answer["clash"]), (409, &json!(true)));
+        assert_eq!(fixture.refused("sky.hdr", "new", false).cause, Cause::Clash);
         assert_eq!(
             fs::read_to_string(fixture.assets().join("sky.hdr")).unwrap(),
             "old"
@@ -605,9 +584,11 @@ mod tests {
         assert_eq!(clashes["clashes"], json!(["sky.hdr"]));
         assert!(clashes["refused"]["../up.txt"].is_string());
         fixture.tree.write("lamp/assets/intro.txt", "Hi\n");
-        assert_eq!(fixture.upload("intro.txt", "Hi\n", false).0, 409);
-        let (status, answer) = fixture.upload("intro.txt", "Hello again\n", true);
-        assert_eq!(status, 200, "{answer}");
+        assert_eq!(
+            fixture.refused("intro.txt", "Hi\n", false).cause,
+            Cause::Clash
+        );
+        fixture.upload("intro.txt", "Hello again\n", true).unwrap();
         assert_eq!(fixture.left(), ["intro.txt", "sky.hdr"]);
     }
 
@@ -622,9 +603,9 @@ mod tests {
         let link = fixture.folder().join("arena.jsonl");
         std::os::unix::fs::symlink("../outside/arena.jsonl", link).unwrap();
         for (name, replace) in [("new.txt", false), ("old.txt", true)] {
-            let (status, answer) = fixture.upload(name, "Hello\n", replace);
-            assert_eq!(status, 422, "{name}: {answer}");
-            let why = answer["error"].as_str().unwrap();
+            let refused = fixture.refused(name, "Hello\n", replace);
+            assert_eq!(refused.cause, Cause::Unfit, "{name}: {refused:?}");
+            let why = refused.why;
             assert!(why.contains("leads out of"), "{name}: {why}");
         }
         let lamp = fixture.assets();
@@ -643,9 +624,9 @@ mod tests {
     fn assert_folder_kept(fixture: &Fixture, name: &str) {
         let before = fixture.left();
         for replace in [false, true] {
-            let (status, answer) = fixture.upload(name, "Hello\n", replace);
-            assert_eq!(status, 422, "{answer}");
-            let why = answer["error"].as_str().unwrap();
+            let refused = fixture.refused(name, "Hello\n", replace);
+            assert_eq!(refused.cause, Cause::Unfit, "{refused:?}");
+            let why = refused.why;
             assert!(why.contains("is a folder in the project"), "{why}");
             assert_eq!(fixture.left(), before);
         }
@@ -699,9 +680,9 @@ mod tests {
                 std::os::unix::fs::symlink("../outside/arena.jsonl", link).unwrap();
             }
             std::os::unix::fs::symlink("../../none", lamp.join(name)).unwrap();
-            for (replace, refused) in [(false, 409), (true, 422)] {
-                let (status, answer) = fixture.upload(name, body, replace);
-                assert_eq!(status, refused, "{name}: {answer}");
+            for (replace, cause) in [(false, Cause::Clash), (true, Cause::Unfit)] {
+                let refused = fixture.refused(name, body, replace);
+                assert_eq!(refused.cause, cause, "{name}: {refused:?}");
                 let to = fs::read_link(lamp.join(name)).unwrap();
                 assert_eq!(to, Path::new("../../none"), "{name}");
             }
@@ -715,11 +696,11 @@ mod tests {
     fn a_file_that_cannot_be_added_leaves_the_project_as_it_was() {
         let fixture = Fixture::new();
         let app = fixture.app();
-        let (status, answer) = fixture.upload("notes.xyz", "?", false);
-        assert_eq!(status, 422, "{answer}");
+        let refused = fixture.refused("notes.xyz", "?", false);
+        assert_eq!(refused.cause, Cause::Unfit, "{refused:?}");
         assert_eq!(fixture.left(), [""; 0]);
         fixture.tree.write("lamp/assets/old.xyz", "kept");
-        assert_eq!(fixture.upload("old.xyz", "new", true).0, 422);
+        assert_eq!(fixture.refused("old.xyz", "new", true).cause, Cause::Unfit);
         assert_eq!(
             fs::read_to_string(fixture.assets().join("old.xyz")).unwrap(),
             "kept"
@@ -731,13 +712,14 @@ mod tests {
     #[test]
     fn an_asset_file_is_included_and_the_applications_own_file_skipped() {
         let fixture = Fixture::new();
-        let (status, answer) = fixture.upload(
-            "props.jsonl",
-            "[\"TextLabel\",{\"content\":\"Hi\"}]\n",
-            false,
-        );
-        assert_eq!(status, 200, "{answer}");
-        assert_eq!(answer["report"][0], "Added Include");
+        let report = fixture
+            .upload(
+                "props.jsonl",
+                "[\"TextLabel\",{\"content\":\"Hi\"}]\n",
+                false,
+            )
+            .unwrap();
+        assert_eq!(report[0], "Added Include");
         assert!(fixture.app().contains("\"assets/props.jsonl\""));
         let asked = clashes(
             &fixture.projects,
@@ -750,9 +732,9 @@ mod tests {
         );
         assert_eq!(asked["clashes"], json!(["props.jsonl"]));
         let app = fixture.app();
-        let (status, answer) = fixture.upload("app.jsonl", "[\"AppConfig\",{}]\n", true);
-        assert_eq!(status, 422, "{answer}");
-        assert_eq!(answer["error"], "Skipped app.jsonl, your app's own file");
+        let refused = fixture.refused("app.jsonl", "[\"AppConfig\",{}]\n", true);
+        assert_eq!(refused.cause, Cause::Unfit, "{refused:?}");
+        assert_eq!(refused.why, "Skipped app.jsonl, your app's own file");
         assert_eq!(fixture.app(), app);
         assert_eq!(fixture.left(), ["props.jsonl"]);
     }
@@ -761,14 +743,11 @@ mod tests {
     fn a_replacement_that_breaks_a_clean_app_is_refused_and_the_old_file_kept() {
         let fixture = Fixture::new();
         let old = "[\"TextLabel\",{\"content\":\"Hi\"}]\n";
-        assert_eq!(fixture.upload("props.jsonl", old, false).0, 200);
+        fixture.upload("props.jsonl", old, false).unwrap();
         let app = fixture.app();
-        let (status, answer) = fixture.upload("props.jsonl", "[\"NoSuchType\",{}]\n", true);
-        assert_eq!(status, 422, "{answer}");
-        assert!(
-            answer["error"].as_str().unwrap().contains("NoSuchType"),
-            "{answer}"
-        );
+        let refused = fixture.refused("props.jsonl", "[\"NoSuchType\",{}]\n", true);
+        assert_eq!(refused.cause, Cause::Unfit, "{refused:?}");
+        assert!(refused.why.contains("NoSuchType"), "{refused:?}");
         assert_eq!(
             fs::read_to_string(fixture.assets().join("props.jsonl")).unwrap(),
             old
@@ -776,7 +755,7 @@ mod tests {
         assert_eq!(fixture.app(), app);
         assert_eq!(fixture.left(), ["props.jsonl"]);
         let new = "[\"TextLabel\",{\"content\":\"Hello\"}]\n";
-        assert_eq!(fixture.upload("props.jsonl", new, true).0, 200);
+        fixture.upload("props.jsonl", new, true).unwrap();
         assert_eq!(
             fs::read_to_string(fixture.assets().join("props.jsonl")).unwrap(),
             new
@@ -811,8 +790,18 @@ mod tests {
             assert_eq!(plain_name(name).as_deref(), Ok(name));
         }
         let fixture = Fixture::new();
-        assert_eq!(fixture.upload("../escape.txt", "x", false).0, 400);
+        assert_eq!(
+            fixture.refused("../escape.txt", "x", false).cause,
+            Cause::Name
+        );
         assert!(!fixture.tree.join("escape.txt").exists());
+    }
+
+    #[test]
+    fn a_folder_the_server_does_not_know_is_refused() {
+        let fixture = Fixture::new();
+        let asked = json!({ "folder": "/nowhere", "names": [] });
+        assert!(clashes(&fixture.projects, &asked).is_err());
     }
 
     #[test]
@@ -825,36 +814,12 @@ mod tests {
             length: 100,
         };
         let refused = upload.receive(&mut Cursor::new(b"only ten b".to_vec()), None);
-        assert_eq!(refused.unwrap_err().status, 400);
+        assert_eq!(refused.unwrap_err().cause, Cause::Cut);
         assert_eq!(fixture.left(), [""; 0]);
         // Nor the assets folder it made for a project with none.
         fs::remove_dir_all(fixture.assets()).unwrap();
         let refused = upload.receive(&mut Cursor::new(b"only ten b".to_vec()), None);
-        assert_eq!(refused.unwrap_err().status, 400);
+        assert_eq!(refused.unwrap_err().cause, Cause::Cut);
         assert!(!fixture.assets().exists());
-    }
-
-    #[test]
-    fn a_busy_server_and_an_unknown_folder_take_nothing() {
-        let fixture = Fixture::new();
-        let request = "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\n\r\nx";
-        let mut input = Cursor::new(request.as_bytes().to_vec());
-        let head = read_head(&mut input).unwrap().unwrap();
-        let mut output = Vec::new();
-        serve(
-            &head,
-            &fixture.projects,
-            Some("a prompt is running"),
-            &fixture.settings,
-            &mut input,
-            &mut output,
-        )
-        .unwrap();
-        assert!(String::from_utf8_lossy(&output).starts_with("HTTP/1.1 409"));
-        let unknown = clashes(
-            &fixture.projects,
-            &json!({ "folder": "/nowhere", "names": [] }),
-        );
-        assert!(unknown.is_err());
     }
 }

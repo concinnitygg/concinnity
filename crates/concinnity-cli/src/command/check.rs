@@ -7,8 +7,7 @@ use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use crate::authoring::{check_at_path, check_located, named, top_files};
-use crate::command::Target;
-use crate::command::app::project_files;
+use crate::project::{Target, project_files};
 
 /// Validate files of assets and report their errors without building blobs.
 ///

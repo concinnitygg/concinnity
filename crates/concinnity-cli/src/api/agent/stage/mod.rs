@@ -28,8 +28,8 @@ use sha2::{Digest, Sha256};
 use super::area;
 use super::journal::hex;
 use crate::authoring::named;
-use crate::command::apps_under;
 use crate::project::Layout;
+use crate::project::apps_under;
 
 // The longest name that spells its areas out; a longer one is hashed, well
 // within what a file system takes.

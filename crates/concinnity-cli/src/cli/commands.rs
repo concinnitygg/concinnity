@@ -7,10 +7,7 @@ use concinnity_engine::launch::{LaunchArgs, Preferences};
 
 use super::launch_args::{BenchScope, HostScope, LaunchArgsArg, RunScope};
 use super::value_enums::{BundleFormatArg, ControlArg, RunPlatformArg, SkillTargetArg};
-use crate::command::Target;
-
-/// Where `cn export` writes when no `--out` is given.
-pub(crate) const DEFAULT_EXPORT_DIR: &str = "dist";
+use crate::project::Target;
 
 // Each command's rustdoc is its `--help` text and its section of the command
 // line reference: the first line is the summary, and the ```sh block lists

@@ -8,9 +8,8 @@ use std::path::{Path, PathBuf};
 use concinnity_host::store::links::stay_in;
 use concinnity_host::store::source::Root;
 
-use super::assets_name;
+use super::{DataFiles, assets_name, project_files};
 use crate::authoring::named;
-use crate::command::{DataFiles, project_files};
 
 /// A project's folder and the assets folder in it, both where they really are.
 /// Every file of the project is named from the project's folder, as an

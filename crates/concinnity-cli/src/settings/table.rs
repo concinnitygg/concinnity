@@ -11,9 +11,8 @@ use concinnity_engine::launch::DEFAULT_SCREENSHOTS_DIR;
 use concinnity_engine::window::WindowMode;
 
 use super::field::{Choice, Field, FieldKind, Role, Scope, Tab};
-use super::{AgentSettings, MOST_AGENT_WORKERS, Theme};
-use crate::cli::DEFAULT_EXPORT_DIR;
-use crate::command::export::BundleFormat;
+use super::{AgentSettings, DEFAULT_EXPORT_DIR, MOST_AGENT_WORKERS, Theme};
+use crate::bundle::BundleFormat;
 
 // Each entry is `name: type = default, "description" { the rest of its Field }`.
 macro_rules! settings {
