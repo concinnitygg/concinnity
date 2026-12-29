@@ -1,12 +1,13 @@
-use crate::build_status::Verbosity;
-use crate::project::Target;
-use crate::status::Reporter;
+use concinnity_api::build_status::Verbosity;
+use concinnity_api::project::Target;
+use concinnity_api::status::Reporter;
 
 /// Compile the file `target` names to binary blobs and write `cook-lock.json`,
 /// showing each step's progress as it runs and the warnings the build raises.
 pub(crate) fn cook(target: Target<'_>, verbosity: Verbosity) -> std::io::Result<()> {
     let path = target.resolve()?;
-    crate::authoring::build_world_file_as(&path, &path, verbosity, &Reporter::none()).map(drop)
+    concinnity_api::authoring::build_world_file_as(&path, &path, verbosity, &Reporter::none())
+        .map(drop)
 }
 
 #[cfg(test)]

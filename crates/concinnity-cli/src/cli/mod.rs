@@ -22,7 +22,7 @@ pub use reference::reference_pages;
 
 use concinnity_host::store::paths::StateTree;
 
-use crate::settings::ToolSettings;
+use concinnity_api::settings::ToolSettings;
 
 const BANNER: &str = r"
    ______                                
@@ -62,7 +62,7 @@ impl Invocation {
     /// It may set an environment variable, so call it before the process starts
     /// a thread, and before anything touches Metal.
     pub unsafe fn from_args() -> Self {
-        crate::docs::add_command_line(reference::render);
+        concinnity_api::docs::add_command_line(reference::render);
         let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
         let (argv, bare) = with_default_command(std::env::args_os().collect(), terminal);
         let mut command = terminal_help(Cli::command());
@@ -73,7 +73,7 @@ impl Invocation {
             .unwrap_or_else(|e| e.format(&mut command).exit());
         // An update replaces the release it runs, so it holds none.
         if !matches!(cli.command, Commands::Update) {
-            crate::installed::hold();
+            concinnity_api::installed::hold();
         }
         let settled = refuse_home(&cli).and_then(|()| settle_settings(&mut cli));
         let (settings, ignored) = settled.unwrap_or_else(|e| {
@@ -85,7 +85,7 @@ impl Invocation {
             args.apply_window_policy();
             concinnity_runtime::reexec_with_metal_validation(args.graphics_validation);
             // SAFETY: the caller guarantees no other thread is running.
-            unsafe { crate::vendor::use_vendored_layers() };
+            unsafe { concinnity_api::vendor::use_vendored_layers() };
         }
         // After the launch, which may start this process over.
         if let Some(warning) = ignored {
@@ -112,8 +112,8 @@ impl Invocation {
     /// be read or used, or the folder named cannot be written to.
     pub fn tree_for(&self, folder: &Path) -> std::io::Result<StateTree> {
         match self.cli.command.state_dir() {
-            Some(dir) => crate::project::tree_kept_in(folder, dir),
-            None => crate::project::tree_for(folder),
+            Some(dir) => concinnity_api::project::tree_kept_in(folder, dir),
+            None => concinnity_api::project::tree_for(folder),
         }
     }
 
@@ -144,7 +144,7 @@ fn with_default_command(mut argv: Vec<OsString>, terminal: bool) -> (Vec<OsStrin
 // settings out of it.
 fn refuse_home(cli: &Cli) -> std::io::Result<()> {
     if cli.command.opens_project() {
-        crate::per_user::refuse_as_project(Path::new("."))
+        concinnity_api::per_user::refuse_as_project(Path::new("."))
     } else {
         Ok(())
     }

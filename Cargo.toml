@@ -10,6 +10,7 @@ keywords = ["gamedev", "graphics", "engine", "rendering", "3d"]
 categories = ["game-engines", "graphics", "rendering::engine"]
 
 [workspace.dependencies]
+concinnity-api = { path = "crates/concinnity-api", version = "=0.22.0" }
 concinnity-cli = { path = "crates/concinnity-cli", version = "=0.22.0" }
 concinnity-cook = { path = "crates/concinnity-cook", version = "=0.22.0" }
 concinnity-core = { path = "crates/concinnity-core", version = "=0.22.0" }

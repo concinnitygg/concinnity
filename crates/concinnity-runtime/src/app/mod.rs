@@ -1,6 +1,6 @@
 //! The run loop: the `Runtime` a host constructs, starts and steps, the serial
 //! and pipelined frame drivers, and the `cn run` and shipped-player entry
-//! points. The build / edit / debug / preview paths live in concinnity-cli.
+//! points. The build / edit / debug / preview paths live in concinnity-api.
 
 pub(crate) mod blob;
 // The role the frame threads take from the published thread budget.

@@ -7,18 +7,18 @@
 use concinnity_cook::authoring::world::entry_line;
 
 use crate::command::provenance;
-use crate::project::Target;
+use concinnity_api::project::Target;
 
 /// Print one asset's effective entry from the expanded assets, with where
 /// each value came from.
 pub(crate) fn explain(name: &str, target: Target<'_>) -> std::io::Result<()> {
     let json_path = target.resolve()?;
     let content = std::fs::read_to_string(&json_path)?;
-    let root = crate::project::root();
+    let root = concinnity_api::project::root();
     let source = concinnity_cook::WorldSource::file(&content, &json_path, root.as_ref());
 
     let loaded = concinnity_cook::prepare_world(source)
-        .map_err(|errs| crate::authoring::report_validation_errors(errs.diagnostics()))?;
+        .map_err(|errs| concinnity_api::authoring::report_validation_errors(errs.diagnostics()))?;
 
     let Some(asset) = loaded.assets.iter().find(|a| a.id == name) else {
         let mut close: Vec<&str> = loaded

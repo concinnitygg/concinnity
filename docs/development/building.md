@@ -165,7 +165,7 @@ A dependency both apps use has its version in the `catalog` in
 `pnpm-workspace.yaml`, and each app lists it as `catalog:`. One that only one
 app uses has its version in that app's `package.json`.
 
-The web UI builds into `crates/concinnity-cli/ui/dist`, which the CLI embeds;
+The web UI builds into `crates/concinnity-api/ui/dist`, which that crate embeds;
 a build without it serves a placeholder page.
 `pnpm --filter ./apps/web run build` builds it in. To work on it with hot
 reload, run `pnpm --filter ./apps/web run dev` and `cn serve --dev`, then open

@@ -1,7 +1,8 @@
 # concinnity-cli
 
-The [Concinnity](https://crates.io/crates/concinnity) dev tooling behind the
-`cn` binary: world authoring, the CLI commands, the server behind `cn serve`
-and `cn mcp`, docs generation, and export.
+The [Concinnity](https://crates.io/crates/concinnity) command line behind the
+`cn` binary, and the local server behind `cn serve` and `cn mcp`. What the
+commands and the server do is
+[concinnity-api](https://crates.io/crates/concinnity-api)'s.
 
 Development only: a shipped app never runs this crate's code.

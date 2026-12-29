@@ -5,7 +5,7 @@ use concinnity_cook::WorldSource;
 use concinnity_cook::authoring::world::{entry_handles, parse_world_jsonl};
 use concinnity_cook::build_only::include::resolve_includes;
 
-use crate::project::Target;
+use concinnity_api::project::Target;
 
 // Authoring metadata for a type name, whichever group of the registry it is in.
 fn registration_for(type_str: &str) -> Option<concinnity_cook::authoring::registry::Registration> {
@@ -30,7 +30,7 @@ pub(crate) fn list(target: Target<'_>, expanded: bool, systems: bool) -> std::io
         e
     })?;
 
-    let root = crate::project::root();
+    let root = concinnity_api::project::root();
     let source = WorldSource::file(&content, &json_path, root.as_ref());
     if systems {
         return list_systems(source, &json_path);
@@ -136,7 +136,7 @@ pub(crate) fn list(target: Target<'_>, expanded: bool, systems: bool) -> std::io
 // semantic validation), so the listing is exactly what lands in the blob.
 fn list_expanded(source: WorldSource<'_>, json_path: &Path) -> std::io::Result<()> {
     let loaded = concinnity_cook::prepare_world(source)
-        .map_err(|errs| crate::authoring::report_validation_errors(errs.diagnostics()))?;
+        .map_err(|errs| concinnity_api::authoring::report_validation_errors(errs.diagnostics()))?;
 
     if loaded.assets.is_empty() {
         println!("{} expands to no assets.", json_path.display());
@@ -185,7 +185,7 @@ fn list_expanded(source: WorldSource<'_>, json_path: &Path) -> std::io::Result<(
 // Print the system schedule this world runs, gated exactly as `World::start`
 // gates it.
 fn list_systems(source: WorldSource<'_>, json_path: &Path) -> std::io::Result<()> {
-    let mut world = crate::authoring::build_world_from_str(source)?;
+    let mut world = concinnity_api::authoring::build_world_from_str(source)?;
     complete(&mut world)?;
     let lines = manifest_lines(&mut world);
 
@@ -258,7 +258,7 @@ mod tests {
     // condition that includes it.
     #[test]
     fn manifest_lines_report_the_world_schedule_with_reasons() {
-        let mut world = crate::authoring::build_world_from_str(
+        let mut world = concinnity_api::authoring::build_world_from_str(
             "[\"Window\",{\"$id\":\"gfx\"}]\n\
              [\"Camera3D\",{\"$id\":\"cam\",\"controller\":{\"free_fly\":true}}]\n",
         )
@@ -280,7 +280,8 @@ mod tests {
     #[test]
     fn the_manifest_reports_systems_the_engine_defaults_turn_on() {
         let mut world =
-            crate::authoring::build_world_from_str("[\"Window\",{\"$id\":\"gfx\"}]\n").unwrap();
+            concinnity_api::authoring::build_world_from_str("[\"Window\",{\"$id\":\"gfx\"}]\n")
+                .unwrap();
         assert!(
             !manifest_lines(&mut world)
                 .join("\n")
@@ -472,7 +473,7 @@ mod tests {
 
     #[test]
     fn manifest_lines_of_an_empty_world_are_empty() {
-        let mut world = crate::authoring::build_world_from_str("").unwrap();
+        let mut world = concinnity_api::authoring::build_world_from_str("").unwrap();
         assert!(manifest_lines(&mut world).is_empty());
     }
 }

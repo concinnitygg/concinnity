@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use crate::vendor::Host;
+use concinnity_api::vendor::Host;
 
 /// The repository releases are published from.
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");

@@ -11,7 +11,7 @@ default-run = "xtask"
 
 [features]
 # Links the engine, for the `docs` binary alone; nothing else here may.
-docs = ["dep:concinnity-cli"]
+docs = ["dep:concinnity-api", "dep:concinnity-cli"]
 
 [[bin]]
 name = "docs"
@@ -19,6 +19,7 @@ required-features = ["docs"]
 
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
+concinnity-api = { workspace = true, optional = true }
 concinnity-cli = { workspace = true, optional = true }
 png = { workspace = true }
 pulldown-cmark = { workspace = true }

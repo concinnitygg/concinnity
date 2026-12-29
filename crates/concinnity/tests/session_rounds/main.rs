@@ -256,7 +256,7 @@ fn did_not_run(e: &io::Error) -> String {
 }
 
 fn no_project() -> Result<(), String> {
-    match concinnity_cli::project::tree() {
+    match concinnity_api::project::tree() {
         None => Ok(()),
         Some(tree) => Err(format!("a project is still open: {tree:?}")),
     }

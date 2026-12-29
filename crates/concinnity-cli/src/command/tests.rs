@@ -1,7 +1,7 @@
 //! What a link in a project does to the commands that change its application.
 
 use super::{add, rm};
-use crate::project::Target;
+use concinnity_api::project::Target;
 
 #[test]
 fn an_application_a_link_leads_out_is_read_but_not_changed() {
@@ -15,7 +15,7 @@ fn an_application_a_link_leads_out_is_read_but_not_changed() {
     let link = root.join("arena.jsonl");
     std::fs::create_dir_all(&root).unwrap();
     symlink("../outside/arena.jsonl", &link).unwrap();
-    crate::project::open_at(&root);
+    crate::test_support::open_at(&root);
     let read = Target::default().resolve();
     let changed = Target::default().resolve_to_change();
     let added = add(Target::default(), None, &["Logger".to_string()], None, None);
@@ -57,7 +57,7 @@ fn an_application_linked_inside_the_project_is_changed_where_it_is() {
     );
     let app = dir.join("app.jsonl");
     symlink("assets/shared/real.jsonl", &app).unwrap();
-    crate::project::open_at(dir.path());
+    crate::test_support::open_at(dir.path());
     let window = ["Window".to_string()];
     let added = add(Target::default(), Some("hud"), &window, None, None);
     let there = std::fs::read_to_string(dir.join("assets/shared/real.jsonl")).unwrap();
@@ -78,7 +78,7 @@ fn an_app_file_linked_to_nothing_is_named() {
     let dir = concinnity_testing::TempTree::new();
     let app = dir.write("x", "").with_file_name("app.jsonl");
     std::os::unix::fs::symlink("gone.jsonl", &app).unwrap();
-    crate::project::open_at(dir.path());
+    crate::test_support::open_at(dir.path());
     let link = app.to_string_lossy().into_owned();
     let found = rm(Target::default(), "hud");
     let named = rm(Target::file(&link), "hud");

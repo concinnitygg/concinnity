@@ -4,7 +4,7 @@ use clap::Parser;
 use clap::error::ErrorKind;
 
 use super::{Cli, Commands};
-use crate::skill::SkillTarget;
+use concinnity_api::skill::SkillTarget;
 
 // The footer's refresh command writes the same agent's skill.
 #[test]
@@ -48,7 +48,7 @@ fn command_lines(skill: &str) -> Vec<(&str, bool)> {
 fn every_command_the_skill_shows_parses() {
     for target in SkillTarget::ALL {
         let dir = tempfile::tempdir().unwrap();
-        crate::skill::write(dir.path(), target).unwrap();
+        concinnity_api::skill::write(dir.path(), target).unwrap();
         let folder = match target {
             SkillTarget::Claude => ".claude",
             SkillTarget::Codex => ".agents",

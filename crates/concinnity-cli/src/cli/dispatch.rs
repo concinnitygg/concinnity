@@ -5,12 +5,12 @@
 
 use super::value_enums::RunPlatformArg;
 use super::{Cli, Commands};
-use crate::api::Hosting;
-use crate::build_status::Verbosity;
-use crate::bundle::ExportOptions;
 use crate::command;
-use crate::settings::ToolSettings;
-use crate::status::Reporter;
+use crate::server::Hosting;
+use concinnity_api::build_status::Verbosity;
+use concinnity_api::bundle::ExportOptions;
+use concinnity_api::settings::ToolSettings;
+use concinnity_api::status::Reporter;
 use concinnity_engine::launch::LaunchArgs;
 use concinnity_host::store::paths::StateTree;
 use std::path::Path;
@@ -47,16 +47,16 @@ pub(super) fn dispatch(
         launch: launch(args),
         port,
         settings: settings.clone(),
-        settings_path: crate::settings::kept_at(
+        settings_path: concinnity_api::settings::kept_at(
             cli.command.host().and_then(|h| h.settings.as_deref()),
         ),
     };
     // Shaders compile with the dxc `cn vendor` pinned, and a launch
     // loads the runtime SDKs it staged, which the renderer has to know of
     // before anything probes a device.
-    crate::vendor::use_vendored_tools();
+    concinnity_api::vendor::use_vendored_tools();
     if cli.command.launch_args(cli.quiet).is_some() {
-        crate::vendor::use_staged_runtime();
+        concinnity_api::vendor::use_staged_runtime();
     }
     match &cli.command {
         Commands::Cook(args) => command::cook(
@@ -71,9 +71,9 @@ pub(super) fn dispatch(
         Commands::Run(args) => match args.platform {
             Some(RunPlatformArg::Web) => {
                 refuse_launch_flags(&args.launch.args)?;
-                crate::run_web(args.target.target(), args.from.as_deref())
+                crate::web::run_web(args.target.target(), args.from.as_deref())
             }
-            None => crate::run_app(
+            None => concinnity_api::run::run_app(
                 args.target.target(),
                 launch(&args.launch.args),
                 settings.preferences(),
@@ -81,8 +81,8 @@ pub(super) fn dispatch(
             ),
         },
         Commands::Bench(args) => {
-            let _gpu = crate::GpuLock::take()?;
-            crate::run_app(
+            let _gpu = concinnity_api::GpuLock::take()?;
+            concinnity_api::run::run_app(
                 args.target.target(),
                 launch(&args.launch.args),
                 settings.preferences(),
@@ -100,7 +100,9 @@ pub(super) fn dispatch(
         Commands::List(args) => command::list(args.target.target(), args.expanded, args.systems),
         Commands::Explain(args) => command::explain(&args.id, args.target.target()),
         Commands::Docs(args) => command::docs(args.topic.as_deref(), args.search.as_deref()),
-        Commands::InstallSkill(args) => crate::skill::write(Path::new("."), args.target.into()),
+        Commands::InstallSkill(args) => {
+            concinnity_api::skill::write(Path::new("."), args.target.into())
+        }
         Commands::Export(args) => {
             let options = ExportOptions {
                 target: args.target.target(),
@@ -118,25 +120,27 @@ pub(super) fn dispatch(
                 no_shaders: args.no_shaders,
                 status: Reporter::none(),
             };
-            crate::bundle::export(&options).map(drop)
+            concinnity_api::bundle::export(&options).map(drop)
         }
-        Commands::Serve(args) => crate::api::serve(
+        Commands::Serve(args) => crate::server::serve(
             &hosting(args.port, &args.host.launch.args),
             open && settings.open_browser,
             args.dev,
             folder,
         ),
-        Commands::Mcp(args) => crate::api::mcp(
+        Commands::Mcp(args) => crate::server::mcp(
             &hosting(args.port, &args.host.launch.args),
             args.standalone,
             folder,
         ),
-        Commands::Vendor(args) => crate::vendor::vendor(&crate::vendor::VendorRequest {
-            components: &args.components,
-            force: args.force,
-            accept_licenses: args.accept_licenses,
-            status: args.status,
-        }),
+        Commands::Vendor(args) => {
+            concinnity_api::vendor::vendor(&concinnity_api::vendor::VendorRequest {
+                components: &args.components,
+                force: args.force,
+                accept_licenses: args.accept_licenses,
+                status: args.status,
+            })
+        }
         Commands::Update => crate::update::update(),
         Commands::Version => {
             command::version();

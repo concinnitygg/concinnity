@@ -19,9 +19,9 @@ export default defineConfig({
       "/mcp": proxied,
     },
   },
-  // The CLI crate embeds the build and ships it in its package.
+  // The API crate embeds the build and ships it in its package.
   build: {
-    outDir: "../../crates/concinnity-cli/ui/dist",
+    outDir: "../../crates/concinnity-api/ui/dist",
     emptyOutDir: true,
   },
   test: {

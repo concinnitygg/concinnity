@@ -46,7 +46,7 @@ impl Aside {
         let new = beside(".new");
         Self {
             lock: beside(".lock"),
-            incoming: crate::vendor::staging_dir(&new),
+            incoming: concinnity_api::vendor::staging_dir(&new),
             new,
             old: beside(".old"),
         }

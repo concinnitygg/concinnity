@@ -1,6 +1,6 @@
 //! The implementations behind each `cn` subcommand: discovery and printing
-//! wrappers over this crate's authoring API and the concinnity-cook compile
-//! pipeline.
+//! wrappers over `concinnity-api`'s authoring API and the concinnity-cook
+//! compile pipeline.
 //!
 //! The authoring API returns values and errors; a command resolves which file
 //! was meant, calls it, and formats the result for a terminal. Keeping that

@@ -7,7 +7,7 @@ use concinnity_engine::launch::LaunchArgs;
 
 use super::launch_args::{BenchScope, HostScope, LaunchArgsArg, RunScope};
 use super::value_enums::{BundleFormatArg, RunPlatformArg, SkillTargetArg};
-use crate::project::Target;
+use concinnity_api::project::Target;
 
 // Each command's rustdoc is its `--help` text and its section of the command
 // line reference: the first line is the summary, and the ```sh block lists
@@ -502,7 +502,7 @@ pub(crate) struct CookArgs {
 #[derive(Debug, clap::Args)]
 pub(crate) struct VendorArgs {
     /// The components to fetch, every one when none is named
-    #[arg(value_parser = clap::builder::PossibleValuesParser::new(crate::vendor::NAMES))]
+    #[arg(value_parser = clap::builder::PossibleValuesParser::new(concinnity_api::vendor::NAMES))]
     pub(crate) components: Vec<String>,
 
     /// Download again over an existing copy
