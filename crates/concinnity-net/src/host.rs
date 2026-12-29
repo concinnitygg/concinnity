@@ -1,12 +1,17 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use crate::feed::{Feed, Pending};
 use crate::limit::PlayerLimit;
-use crate::message::decode;
-use crate::message::{ClientMessage, HostMessage, JoinRequest, Lane, Message, PlayerId, Refusal};
-use crate::timing::{JOIN_TIMEOUT, KEEP_ALIVE_INTERVAL, RETURN_WINDOW, SILENCE_TIMEOUT};
+use crate::message::{ClientMessage, HostMessage, JoinRequest, Lane, PlayerId, Refusal};
+use crate::message::{SessionMessage, UpdateMessage, decode};
+use crate::thing::{InvalidThing, Thing, ThingId};
+use crate::timing::{
+    JOIN_TIMEOUT, KEEP_ALIVE_INTERVAL, RETURN_WINDOW, SILENCE_TIMEOUT, UPDATE_INTERVAL,
+};
 use crate::token::ReturnToken;
 use crate::version::{EngineVersion, Version};
+use crate::world::World;
 
 // Connections that may be open without having joined yet.
 const MAX_WAITING: usize = 32;
@@ -15,6 +20,10 @@ const MAX_WAITING: usize = 32;
 // connection adds only a few outputs over its life, so this bounds the queue.
 const MAX_QUEUED: usize = 1024;
 
+// The most messages of world data one player is sent per update. With 20
+// updates a second it holds the upload to about 80 KB a second each.
+const MAX_UPDATE_MESSAGES: usize = 4;
+
 /// One connection to the host. The caller picks the number, and never uses the
 /// same one twice in a session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -22,15 +31,16 @@ pub struct ConnectionId(pub u64);
 
 /// What the host wants done, or what happened.
 #[derive(Clone, Copy, Debug)]
-pub enum HostOutput {
+pub enum HostOutput<'a> {
     /// Send this message.
     Send {
         /// Where to send it.
         connection: ConnectionId,
         /// How it has to travel.
         lane: Lane,
-        /// What to send.
-        message: Message,
+        /// The bytes to send, at most
+        /// [`MAX_MESSAGE_BYTES`](crate::MAX_MESSAGE_BYTES).
+        message: &'a [u8],
     },
     /// Close this connection, once the reliable messages sent before have
     /// been delivered. Limit that wait, because the other side may never
@@ -68,11 +78,22 @@ pub enum LeaveReason {
     BadMessage,
 }
 
-/// The host's side of a session: who is in the world, and who may join it.
+// What is waiting to go out, apart from world data, which is written when it
+// is asked for.
+#[derive(Debug)]
+enum Queued {
+    Send(ConnectionId, Lane, SessionMessage),
+    Close(ConnectionId),
+    Event(HostEvent),
+}
+
+/// The host's side of a session: what is in the world, who is in it, and who
+/// may join it.
 ///
-/// Each frame, pass in what arrived, call [`tick`](Self::tick), then drain
-/// [`next_output`](Self::next_output). Times are measured from any one fixed
-/// moment and must never go backward, or timeouts and keep-alives stall.
+/// Each frame, pass in what arrived and what changed in the world, call
+/// [`tick`](Self::tick), then drain [`next_output`](Self::next_output).
+/// Times are measured from any one fixed moment and must never go backward, or
+/// timeouts and keep-alives stall.
 #[derive(Debug)]
 pub struct Host {
     version: Version,
@@ -83,7 +104,25 @@ pub struct Host {
     seats: Vec<Seat>,
     next_player: u32,
     last_keep_alive: Duration,
-    outputs: VecDeque<HostOutput>,
+    outputs: VecDeque<Queued>,
+    // The message handed out last.
+    sent: SessionMessage,
+    sent_update: UpdateMessage,
+    world: World,
+    opened: Duration,
+    next_update: Duration,
+    round: Option<Round>,
+    // What the player whose turn it is still has to be sent.
+    pending: Vec<Pending>,
+}
+
+// One update of every player, as far as it has been drained.
+#[derive(Debug)]
+struct Round {
+    now: Duration,
+    // Seats are in the order of their players, so this marks the place.
+    player: PlayerId,
+    messages_left: usize,
 }
 
 // A connection that has not asked to join yet.
@@ -98,6 +137,8 @@ struct Seat {
     player: PlayerId,
     token: ReturnToken,
     presence: Presence,
+    // Belongs to the connection, so returning starts a new one.
+    feed: Feed,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -121,8 +162,10 @@ impl Seat {
 }
 
 impl Host {
-    /// Opens a world to players running the same `version`.
-    pub fn new(version: Version, limit: PlayerLimit, now: Duration) -> Self {
+    /// Opens a world to players running the same `version`. `start` is what
+    /// the app starts with, which every player already has.
+    pub fn new(version: Version, limit: PlayerLimit, mut start: World, now: Duration) -> Self {
+        start.mark_as_start();
         Self {
             version,
             limit,
@@ -132,7 +175,29 @@ impl Host {
             next_player: PlayerId::HOST.0 + 1,
             last_keep_alive: now,
             outputs: VecDeque::new(),
+            sent: SessionMessage::EMPTY,
+            sent_update: UpdateMessage::EMPTY,
+            world: start,
+            opened: now,
+            next_update: now,
+            round: None,
+            pending: Vec::new(),
         }
+    }
+
+    /// Puts a thing in the world, or updates the one with that number. Setting
+    /// what is already there costs nothing.
+    ///
+    /// # Errors
+    ///
+    /// When the thing cannot be shared. The world is left as it was.
+    pub fn set_thing(&mut self, id: ThingId, thing: Thing<'_>) -> Result<(), InvalidThing> {
+        self.world.set(id, thing)
+    }
+
+    /// Takes a thing out of the world. Returns `false` when it was not there.
+    pub fn remove_thing(&mut self, id: ThingId) -> bool {
+        self.world.remove(id)
     }
 
     /// Everyone in the world, the host first. Includes players whose place is
@@ -178,7 +243,7 @@ impl Host {
             if let Some(ClientMessage::Hello { engine, request }) = message {
                 self.answer(connection, &engine, request, now);
             } else {
-                self.outputs.push_back(HostOutput::Close(connection));
+                self.outputs.push_back(Queued::Close(connection));
             }
         } else if let Some(seat) = self.seat_on(connection) {
             let player = seat.player;
@@ -189,8 +254,16 @@ impl Host {
                         last_heard: now,
                     };
                 }
+                Some(ClientMessage::Ack(received)) if seat.feed.has_sent(received) => {
+                    if seat.feed.acknowledge(received) {
+                        seat.presence = Presence::Connected {
+                            connection,
+                            last_heard: now,
+                        };
+                    }
+                }
                 Some(ClientMessage::Leave) => self.vacate(player, LeaveReason::Left),
-                Some(ClientMessage::Hello { .. }) | None => {
+                Some(ClientMessage::Hello { .. } | ClientMessage::Ack(_)) | None => {
                     self.vacate(player, LeaveReason::BadMessage);
                 }
             }
@@ -208,7 +281,7 @@ impl Host {
         waiting.retain(|w| {
             let in_time = now.saturating_sub(w.since) < JOIN_TIMEOUT;
             if !in_time {
-                outputs.push_back(HostOutput::Close(w.connection));
+                outputs.push_back(Queued::Close(w.connection));
             }
             in_time
         });
@@ -219,8 +292,8 @@ impl Host {
             } => {
                 if now.saturating_sub(last_heard) >= SILENCE_TIMEOUT {
                     seat.presence = Presence::Away { since: now };
-                    outputs.push_back(HostOutput::Close(connection));
-                    outputs.push_back(HostOutput::Event(HostEvent::Dropped(seat.player)));
+                    outputs.push_back(Queued::Close(connection));
+                    outputs.push_back(Queued::Event(HostEvent::Dropped(seat.player)));
                 }
                 true
             }
@@ -228,21 +301,26 @@ impl Host {
                 let held = now.saturating_sub(since) < RETURN_WINDOW;
                 if !held {
                     let left = HostEvent::Left(seat.player, LeaveReason::DidNotReturn);
-                    outputs.push_back(HostOutput::Event(left));
+                    outputs.push_back(Queued::Event(left));
                 }
                 held
             }
         });
         if now.saturating_sub(self.last_keep_alive) >= KEEP_ALIVE_INTERVAL {
             self.last_keep_alive = now;
-            let message = Message::encode(&HostMessage::KeepAlive);
+            let message = SessionMessage::encode(&HostMessage::KeepAlive);
             for connection in seats.iter().filter_map(Seat::connection) {
-                outputs.push_back(HostOutput::Send {
-                    connection,
-                    lane: Lane::Datagram,
-                    message,
-                });
+                outputs.push_back(Queued::Send(connection, Lane::Datagram, message));
             }
+        }
+        if now >= self.next_update {
+            // Keeps the pace, unless a frame took longer than an update.
+            self.next_update = (self.next_update + UPDATE_INTERVAL).max(now);
+            self.round = Some(Round {
+                now,
+                player: PlayerId::HOST,
+                messages_left: 0,
+            });
         }
     }
 
@@ -262,13 +340,63 @@ impl Host {
         let seated = seated.iter().filter_map(Seat::connection);
         for connection in waiting.iter().map(|w| w.connection).chain(seated) {
             self.send(connection, &HostMessage::Closed);
-            self.outputs.push_back(HostOutput::Close(connection));
+            self.outputs.push_back(Queued::Close(connection));
         }
     }
 
-    /// The next thing to do, oldest first. Drain it every frame.
-    pub fn next_output(&mut self) -> Option<HostOutput> {
-        self.outputs.pop_front()
+    /// The next thing to do, oldest first, then the world data now due. Drain
+    /// it every frame.
+    pub fn next_output(&mut self) -> Option<HostOutput<'_>> {
+        match self.outputs.pop_front() {
+            Some(Queued::Send(connection, lane, message)) => {
+                self.sent = message;
+                Some(HostOutput::Send {
+                    connection,
+                    lane,
+                    message: self.sent.as_bytes(),
+                })
+            }
+            Some(Queued::Close(connection)) => Some(HostOutput::Close(connection)),
+            Some(Queued::Event(event)) => Some(HostOutput::Event(event)),
+            None => {
+                let connection = self.write_update()?;
+                Some(HostOutput::Send {
+                    connection,
+                    lane: Lane::Datagram,
+                    message: self.sent_update.as_bytes(),
+                })
+            }
+        }
+    }
+
+    // Writes the next message of world data, and returns who it is for.
+    fn write_update(&mut self) -> Option<ConnectionId> {
+        let round = self.round.as_mut()?;
+        let time = round.now.saturating_sub(self.opened);
+        for seat in &mut self.seats {
+            let Some(connection) = seat.connection() else {
+                continue;
+            };
+            if seat.player < round.player {
+                continue;
+            }
+            if seat.player > round.player {
+                round.player = seat.player;
+                round.messages_left = MAX_UPDATE_MESSAGES;
+                seat.feed.rank(&self.world, round.now, &mut self.pending);
+            }
+            if round.messages_left > 0
+                && let Some(message) =
+                    seat.feed
+                        .write(&self.world, &mut self.pending, time, round.now)
+            {
+                round.messages_left -= 1;
+                self.sent_update = message;
+                return Some(connection);
+            }
+        }
+        self.round = None;
+        None
     }
 
     fn answer(
@@ -285,7 +413,7 @@ impl Host {
             }
             Err(refusal) => {
                 self.send(connection, &HostMessage::Refused(refusal));
-                self.outputs.push_back(HostOutput::Close(connection));
+                self.outputs.push_back(Queued::Close(connection));
             }
         }
     }
@@ -296,7 +424,7 @@ impl Host {
         engine: &EngineVersion,
         request: &[u8],
         now: Duration,
-    ) -> Result<(HostEvent, HostMessage), Refusal> {
+    ) -> Result<(HostEvent, HostMessage<'static>), Refusal> {
         if *engine != self.version.engine {
             let host = self.version.engine.clone();
             return Err(Refusal::DifferentEngine { host });
@@ -316,9 +444,10 @@ impl Host {
                 .ok_or(Refusal::PlaceGone)?;
             let old = seat.connection();
             seat.presence = presence;
+            seat.feed = Feed::new(now);
             let player = seat.player;
             if let Some(old) = old {
-                self.outputs.push_back(HostOutput::Close(old));
+                self.outputs.push_back(Queued::Close(old));
             }
             let welcome = HostMessage::Welcome { player, token };
             return Ok((HostEvent::Returned(player), welcome));
@@ -337,6 +466,7 @@ impl Host {
             player,
             token,
             presence,
+            feed: Feed::new(now),
         });
         let welcome = HostMessage::Welcome { player, token };
         Ok((HostEvent::Joined(player), welcome))
@@ -352,7 +482,7 @@ impl Host {
             if reason == LeaveReason::Removed {
                 self.send(connection, &HostMessage::Removed);
             }
-            self.outputs.push_back(HostOutput::Close(connection));
+            self.outputs.push_back(Queued::Close(connection));
         }
         self.event(HostEvent::Left(player, reason));
     }
@@ -362,15 +492,13 @@ impl Host {
         seats.find(|seat| seat.connection() == Some(connection))
     }
 
-    fn send(&mut self, connection: ConnectionId, message: &HostMessage) {
-        self.outputs.push_back(HostOutput::Send {
-            connection,
-            lane: Lane::Reliable,
-            message: Message::encode(message),
-        });
+    fn send(&mut self, connection: ConnectionId, message: &HostMessage<'_>) {
+        let message = SessionMessage::encode(message);
+        self.outputs
+            .push_back(Queued::Send(connection, Lane::Reliable, message));
     }
 
     fn event(&mut self, event: HostEvent) {
-        self.outputs.push_back(HostOutput::Event(event));
+        self.outputs.push_back(Queued::Event(event));
     }
 }

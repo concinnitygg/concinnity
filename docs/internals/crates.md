@@ -19,7 +19,7 @@ their layering rules; this page maps them onto the workspace.
 | `concinnity-api`       | What the front ends share: authoring, the API and its tools, sessions, hot reload, the page agent, export, docs.       | yes   |
 | `concinnity-cli`       | The front ends themselves: the `cn` commands and the local server behind `cn serve` and `cn mcp`.                      | yes   |
 | `concinnity`           | The public facade and the two binaries, `cn` and the shipped player `concinnity`.                                     | yes   |
-| `concinnity-net`       | Multiplayer sessions, apart from any world: joining, leaving, returning, player limits. | yes   |
+| `concinnity-net`       | Multiplayer sessions, apart from any engine: joining, leaving, returning, player limits, sharing what is in a world. | yes   |
 | `concinnity-web`       | The player for `wasm32-unknown-unknown`.                                                                               | yes   |
 | `concinnity-toolchain` | Build-script support: backend cfg resolution, source hashing, the version stamp.                                       | yes   |
 | `concinnity-testing`   | Test scaffolding, a dev-dependency only. See [Testing](../development/testing.md).                                                    | yes   |
