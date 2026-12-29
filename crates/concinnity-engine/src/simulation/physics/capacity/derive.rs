@@ -9,6 +9,8 @@
 /// be compared for agreement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PhysicsCounts {
+    /// Terrains, plus one when the world declares a planet.
+    pub grounds: u32,
     /// Collider-bearing entities with no dynamics: walls, scenery, floors.
     pub static_colliders: u32,
     /// Collider-bearing entities that are freely simulated.
@@ -32,7 +34,9 @@ pub struct PhysicsCounts {
 /// against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PhysicsBudget {
-    /// Immovable bodies: static colliders plus the world's floor.
+    /// Ground bodies: one per terrain and planet, or the flat floor.
+    pub ground: u32,
+    /// Immovable bodies: the static colliders.
     pub fixed: u32,
     /// Freely simulated bodies.
     pub dynamic: u32,
@@ -52,11 +56,16 @@ impl PhysicsBudget {
     /// Derive the reservation for a world's `counts`, holding back
     /// `spawn_headroom` bodies for entities created at runtime.
     ///
-    /// The floor body is always built, so `fixed` is one past the static
-    /// collider count.
+    /// A world with no terrain or planet still builds a flat floor, so `ground`
+    /// is at least one.
     pub const fn derive(counts: &PhysicsCounts, spawn_headroom: u32) -> Self {
         Self {
-            fixed: counts.static_colliders.saturating_add(1),
+            ground: if counts.grounds == 0 {
+                1
+            } else {
+                counts.grounds
+            },
+            fixed: counts.static_colliders,
             dynamic: counts.dynamic_colliders,
             kinematic: counts.player_capsules.saturating_add(counts.rig_capsules),
             sensors: counts.trigger_volumes,
@@ -68,7 +77,8 @@ impl PhysicsBudget {
 
     /// Bodies the authored world builds at init.
     pub const fn body_total(&self) -> u32 {
-        self.fixed
+        self.ground
+            .saturating_add(self.fixed)
             .saturating_add(self.dynamic)
             .saturating_add(self.kinematic)
             .saturating_add(self.sensors)
@@ -90,7 +100,7 @@ mod tests {
     #[test]
     fn an_empty_world_still_reserves_its_floor() {
         let budget = PhysicsBudget::derive(&PhysicsCounts::default(), 0);
-        assert_eq!(budget.fixed, 1, "the floor body is always built");
+        assert_eq!(budget.ground, 1, "the floor body is always built");
         assert_eq!(budget.body_total(), 1);
         assert_eq!(budget.body_cap(), 1);
     }
@@ -98,6 +108,7 @@ mod tests {
     #[test]
     fn each_count_lands_in_its_own_category() {
         let counts = PhysicsCounts {
+            grounds: 3,
             static_colliders: 4,
             dynamic_colliders: 3,
             trigger_volumes: 2,
@@ -107,7 +118,8 @@ mod tests {
             rig_capsules: 6,
         };
         let budget = PhysicsBudget::derive(&counts, 0);
-        assert_eq!(budget.fixed, 5, "4 static colliders plus the floor");
+        assert_eq!(budget.ground, 3, "terrains replace the flat floor");
+        assert_eq!(budget.fixed, 4);
         assert_eq!(budget.dynamic, 3);
         assert_eq!(budget.kinematic, 7, "1 player capsule plus 6 rig capsules");
         assert_eq!(budget.sensors, 2);
@@ -115,7 +127,7 @@ mod tests {
         assert_eq!(budget.anchors, 2);
         // Joints constrain bodies rather than being ones, so they stay out of
         // the total; their hidden anchors do not.
-        assert_eq!(budget.body_total(), 5 + 3 + 7 + 2 + 2);
+        assert_eq!(budget.body_total(), 3 + 4 + 3 + 7 + 2 + 2);
     }
 
     #[test]

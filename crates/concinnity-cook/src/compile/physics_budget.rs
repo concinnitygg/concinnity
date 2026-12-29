@@ -75,6 +75,7 @@ pub(crate) fn count(assets: &[WorldJsonlAsset]) -> Option<PhysicsCounts> {
 
     for asset in assets {
         match asset.asset_type {
+            RegisteredType::Terrain => counts.grounds += 1,
             RegisteredType::TriggerVolume => counts.trigger_volumes += 1,
             RegisteredType::SkinnedMesh if has_capsule(asset) => counts.rig_capsules += 1,
             RegisteredType::PhysicsJoint => {
@@ -95,6 +96,14 @@ pub(crate) fn count(assets: &[WorldJsonlAsset]) -> Option<PhysicsCounts> {
             }
             _ => {}
         }
+    }
+
+    // A planet lays down one ground patch, on top of any terrains counted above.
+    if assets
+        .iter()
+        .any(|a| a.asset_type == RegisteredType::Planet)
+    {
+        counts.grounds += 1;
     }
 
     // Only the first declared camera can own the player capsule, and only when
@@ -143,6 +152,7 @@ pub(crate) fn compute(assets: &[WorldJsonlAsset]) -> Option<PhysicsBudgetRecord>
 // the inverse conversion in the engine's physics driver.
 fn record(budget: &PhysicsBudget) -> PhysicsBudgetRecord {
     PhysicsBudgetRecord {
+        ground: budget.ground,
         fixed: budget.fixed,
         dynamic: budget.dynamic,
         kinematic: budget.kinematic,
@@ -290,8 +300,21 @@ mod tests {
         assert_eq!(counts.dynamic_colliders, 0);
 
         let record = compute(&assets).expect("a budget");
-        assert_eq!(record.fixed, 1, "only the floor");
+        assert_eq!(record.ground, 1, "the floor");
+        assert_eq!(record.fixed, 0);
         assert_eq!(record.dynamic, 0);
+    }
+
+    #[test]
+    fn every_terrain_and_the_planet_are_counted_as_ground() {
+        let mut assets = vec![
+            physics_config(json_empty()),
+            asset("hill", RegisteredType::Terrain, json_empty()),
+            asset("dale", RegisteredType::Terrain, json_empty()),
+        ];
+        assert_eq!(count(&assets).expect("physics").grounds, 2);
+        assets.push(asset("globe", RegisteredType::Planet, json_empty()));
+        assert_eq!(count(&assets).expect("physics").grounds, 3);
     }
 
     #[test]
@@ -618,7 +641,7 @@ mod tests {
         ];
         let record = compute(&assets).expect("a budget");
         assert_eq!(record.spawn_headroom, 32);
-        assert_eq!(record.fixed, 2, "the wall plus the floor");
+        assert_eq!(record.fixed, 1, "the wall");
 
         // The record is exactly what the shared derivation produces, which is
         // the property the runtime asserts against its own scan.

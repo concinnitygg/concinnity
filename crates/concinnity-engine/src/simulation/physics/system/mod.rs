@@ -5,6 +5,7 @@
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::environment::GRAVITY;
@@ -269,11 +270,19 @@ impl PhysicsSystem {
     ) {
         for (entity, collider, transform) in ctx.join2::<Collider, Transform>() {
             let snap = prop_snap(ctx, entity, collider, transform);
+            let id = ctx.get::<Identity>(entity).map(|identity| identity.id());
             let Some(handle) = self.props.add(&self.layers, world, entity, &snap) else {
+                tracing::error!(
+                    "physics: no body for the collider of asset {} at {:?}, so it neither moves \
+                     nor collides: all {} reserved bodies are in use",
+                    id.map_or_else(|| String::from("(no id)"), |id| id.to_string()),
+                    snap.position,
+                    self.body_cap
+                );
                 continue;
             };
-            if let Some(identity) = ctx.get::<Identity>(entity) {
-                body_handles.insert(identity.id(), handle);
+            if let Some(id) = id {
+                body_handles.insert(id, handle);
             }
         }
     }

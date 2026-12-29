@@ -1411,3 +1411,44 @@ fn a_tracked_camera_keeps_the_pose_the_track_wrote() {
         "no gravity pulled it down"
     );
 }
+
+// Each terrain is a body of its own and none may take a prop's: with two of
+// them, the last declared ball still falls.
+#[test]
+fn a_ball_over_several_terrains_falls() {
+    use crate::components::Terrain;
+    use crate::environment::terrain::TerrainGrid;
+    use crate::environment::terrain::payload::TerrainPayload;
+    use crate::test_support::OneSection;
+
+    let extent = [8.0, 8.0];
+    let mut section = OneSection::default();
+    let locator = section.payload(
+        &TerrainPayload {
+            grid: TerrainGrid::new(4, extent, vec![0.0; 25]).unwrap(),
+            masks: Vec::new(),
+        }
+        .encode(),
+    );
+    let mut world = World::from_payloads(Box::new(section));
+    for x in [0.0, 16.0] {
+        world.push(Terrain {
+            center: [x, 0.0, 0.0],
+            extent,
+            resolution: 4,
+            locator: Some(locator.clone()),
+            ..Terrain::default()
+        });
+    }
+    let ball = spawn_prop(&mut world, AssetId(1), [0.0, 3.0, 0.0], false);
+    make_dynamic(&mut world, ball);
+
+    let mut physics = PhysicsSystem::new(&PhysicsConfig::default());
+    physics.init(&mut world.context());
+    assert_eq!(physics.physics_body_count(), 3, "two terrains and the ball");
+    for _ in 0..30 {
+        physics.step(&mut world.context());
+    }
+    let y = world.get::<Transform>(ball).unwrap().position[1];
+    assert!(y < 2.5, "the ball falls: {y}");
+}
