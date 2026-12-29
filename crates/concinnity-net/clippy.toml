@@ -1,0 +1,32 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+# Only src/local/address.rs may handle an IP address.
+disallowed-types = [
+    { path = "std::net::IpAddr", reason = "use local::address::Address" },
+    { path = "std::net::Ipv4Addr", reason = "use local::address::Address" },
+    { path = "std::net::Ipv6Addr", reason = "use local::address::Address" },
+    { path = "std::net::SocketAddr", reason = "use local::address::Address" },
+    { path = "std::net::SocketAddrV4", reason = "use local::address::Address" },
+    { path = "std::net::SocketAddrV6", reason = "use local::address::Address" },
+    { path = "if_addrs::Interface", reason = "use local::address::Networks", allow-invalid = true },
+    { path = "quinn::ConnectError", reason = "it can hold an IP address", allow-invalid = true },
+    { path = "socket2::SockAddr", reason = "use local::address::Address", allow-invalid = true },
+]
+disallowed-methods = [
+    { path = "quinn::Connecting::local_ip", reason = "use local::address", allow-invalid = true },
+    { path = "quinn::Connecting::remote_address", reason = "use local::address", allow-invalid = true },
+    { path = "quinn::Connection::local_ip", reason = "use local::address", allow-invalid = true },
+    { path = "quinn::Connection::remote_address", reason = "use local::address", allow-invalid = true },
+    { path = "quinn::Endpoint::connect", reason = "use local::address::dial", allow-invalid = true },
+    { path = "quinn::Endpoint::connect_with", reason = "use local::address::dial", allow-invalid = true },
+    { path = "quinn::Endpoint::local_addr", reason = "use local::address", allow-invalid = true },
+    { path = "quinn::Incoming::local_ip", reason = "use local::address", allow-invalid = true },
+    { path = "quinn::Incoming::remote_address", reason = "use local::address::caller", allow-invalid = true },
+    { path = "std::net::UdpSocket::local_addr", reason = "use local::address" },
+    { path = "std::net::UdpSocket::recv_from", reason = "use local::address::FindingSocket" },
+    { path = "tokio::net::UdpSocket::local_addr", reason = "use local::address", allow-invalid = true },
+    { path = "tokio::net::UdpSocket::recv_from", reason = "use local::address::FindingSocket", allow-invalid = true },
+]

@@ -13,8 +13,14 @@ use crate::token::ReturnToken;
 use crate::version::{EngineVersion, Version};
 use crate::world::World;
 
-// Connections that may be open without having joined yet.
+// Connections that may be open without having joined yet, in all and from one
+// machine. Past either, the one that has waited longest makes room.
 const MAX_WAITING: usize = 32;
+const MAX_WAITING_PER_MACHINE: usize = 2;
+
+// The most places one machine can have. The second lets a player whose app
+// crashed join again while their first place is still held.
+const MAX_SEATS_PER_MACHINE: usize = 2;
 
 // Once this much is waiting to be drained, new connections are turned away. A
 // connection adds only a few outputs over its life, so this bounds the queue.
@@ -28,6 +34,12 @@ const MAX_UPDATE_MESSAGES: usize = 4;
 /// same one twice in a session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ConnectionId(pub u64);
+
+/// The computer at the other end of a connection. The caller picks the number,
+/// the same one for every connection from that computer. The host uses it to
+/// limit what one computer can take up, and to keep a removed player out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MachineId(pub u64);
 
 /// What the host wants done, or what happened.
 #[derive(Clone, Copy, Debug)]
@@ -72,7 +84,8 @@ pub enum LeaveReason {
     Left,
     /// The host removed them.
     Removed,
-    /// They lost their connection and did not return in time.
+    /// They lost their connection and did not return in time, or their place
+    /// was given up for a player who joined or returned on their computer.
     DidNotReturn,
     /// They sent something no working client sends.
     BadMessage,
@@ -102,6 +115,8 @@ pub struct Host {
     waiting: Vec<Waiting>,
     // Every player but the host, whether or not they are connected.
     seats: Vec<Seat>,
+    // Machines whose player was removed.
+    removed: Vec<MachineId>,
     next_player: u32,
     last_keep_alive: Duration,
     outputs: VecDeque<Queued>,
@@ -129,6 +144,7 @@ struct Round {
 #[derive(Debug)]
 struct Waiting {
     connection: ConnectionId,
+    machine: MachineId,
     since: Duration,
 }
 
@@ -136,6 +152,7 @@ struct Waiting {
 struct Seat {
     player: PlayerId,
     token: ReturnToken,
+    machine: MachineId,
     presence: Presence,
     // Belongs to the connection, so returning starts a new one.
     feed: Feed,
@@ -172,6 +189,7 @@ impl Host {
             is_open: true,
             waiting: Vec::with_capacity(MAX_WAITING),
             seats: Vec::with_capacity(limit.get()),
+            removed: Vec::new(),
             next_player: PlayerId::HOST.0 + 1,
             last_keep_alive: now,
             outputs: VecDeque::new(),
@@ -209,15 +227,28 @@ impl Host {
     /// A connection opened. Returns `false` when the host has no room to hear
     /// it out, and the caller should close it.
     #[must_use = "a connection that was turned away has to be closed"]
-    pub fn connect(&mut self, connection: ConnectionId, now: Duration) -> bool {
-        let has_room = self.waiting.len() < MAX_WAITING && self.outputs.len() < MAX_QUEUED;
-        if self.is_open && has_room {
-            self.waiting.push(Waiting {
-                connection,
-                since: now,
-            });
+    pub fn connect(&mut self, connection: ConnectionId, machine: MachineId, now: Duration) -> bool {
+        if !self.is_open || self.outputs.len() >= MAX_QUEUED {
+            return false;
         }
-        self.is_open && has_room
+        let of_machine = |w: &Waiting| w.machine == machine;
+        let from_machine = self.waiting.iter().filter(|w| of_machine(w)).count();
+        // The list is in the order they opened, so the first is the oldest.
+        let crowded_out = if from_machine >= MAX_WAITING_PER_MACHINE {
+            self.waiting.iter().position(of_machine)
+        } else {
+            (self.waiting.len() >= MAX_WAITING).then_some(0)
+        };
+        if let Some(at) = crowded_out {
+            let oldest = self.waiting.remove(at);
+            self.outputs.push_back(Queued::Close(oldest.connection));
+        }
+        self.waiting.push(Waiting {
+            connection,
+            machine,
+            since: now,
+        });
+        true
     }
 
     /// A connection closed or failed.
@@ -239,9 +270,9 @@ impl Host {
             if matches!(message, Some(ClientMessage::KeepAlive)) {
                 return;
             }
-            self.waiting.swap_remove(at);
+            let Waiting { machine, .. } = self.waiting.remove(at);
             if let Some(ClientMessage::Hello { engine, request }) = message {
-                self.answer(connection, &engine, request, now);
+                self.answer(connection, machine, &engine, request, now);
             } else {
                 self.outputs.push_back(Queued::Close(connection));
             }
@@ -324,12 +355,18 @@ impl Host {
         }
     }
 
-    /// Takes a player out of the world, and tells them so. Returns `false` for
-    /// the host and for anyone not in the world.
+    /// Takes a player out of the world, and tells them so. Nobody can join
+    /// from their computer again this session. Returns `false` for the host and
+    /// for anyone not in the world.
     pub fn remove(&mut self, player: PlayerId) -> bool {
-        let is_seated = self.seats.iter().any(|seat| seat.player == player);
+        let Some(seat) = self.seats.iter().find(|seat| seat.player == player) else {
+            return false;
+        };
+        if !self.removed.contains(&seat.machine) {
+            self.removed.push(seat.machine);
+        }
         self.vacate(player, LeaveReason::Removed);
-        is_seated
+        true
     }
 
     /// Ends the session for everyone. Nobody can join after this.
@@ -402,11 +439,12 @@ impl Host {
     fn answer(
         &mut self,
         connection: ConnectionId,
+        machine: MachineId,
         engine: &EngineVersion,
         request: &[u8],
         now: Duration,
     ) {
-        match self.admit(connection, engine, request, now) {
+        match self.admit(connection, machine, engine, request, now) {
             Ok((event, message)) => {
                 self.send(connection, &message);
                 self.event(event);
@@ -421,6 +459,7 @@ impl Host {
     fn admit(
         &mut self,
         connection: ConnectionId,
+        machine: MachineId,
         engine: &EngineVersion,
         request: &[u8],
         now: Duration,
@@ -428,6 +467,9 @@ impl Host {
         if *engine != self.version.engine {
             let host = self.version.engine.clone();
             return Err(Refusal::DifferentEngine { host });
+        }
+        if self.removed.contains(&machine) {
+            return Err(Refusal::Removed);
         }
         let request: JoinRequest = decode(request).ok_or(Refusal::Unreadable)?;
         if request.app != self.version.app {
@@ -438,25 +480,25 @@ impl Host {
             last_heard: now,
         };
         if let Some(token) = request.token {
+            let returning = self.seats.iter().find(|seat| seat.token.matches(&token));
+            let player = returning.ok_or(Refusal::PlaceGone)?.player;
+            self.make_room(machine, Some(player))?;
             let mut seats = self.seats.iter_mut();
             let seat = seats
-                .find(|seat| seat.token.matches(&token))
+                .find(|seat| seat.player == player)
                 .ok_or(Refusal::PlaceGone)?;
             let old = seat.connection();
+            seat.machine = machine;
             seat.presence = presence;
             seat.feed = Feed::new(now);
-            let player = seat.player;
             if let Some(old) = old {
                 self.outputs.push_back(Queued::Close(old));
             }
             let welcome = HostMessage::Welcome { player, token };
             return Ok((HostEvent::Returned(player), welcome));
         }
-        // The host takes one of the places.
-        if self.seats.len() + 1 >= self.limit.get() {
-            return Err(Refusal::Full);
-        }
         let token = ReturnToken::random().ok_or(Refusal::Unavailable)?;
+        self.make_room(machine, None)?;
         let player = PlayerId(self.next_player);
         self.next_player = self
             .next_player
@@ -465,11 +507,37 @@ impl Host {
         self.seats.push(Seat {
             player,
             token,
+            machine,
             presence,
             feed: Feed::new(now),
         });
         let welcome = HostMessage::Welcome { player, token };
         Ok((HostEvent::Joined(player), welcome))
+    }
+
+    // Makes sure a player on `machine` can have a place, whether a new one or
+    // the one they are `returning` to. When there is no room, the place held
+    // for another player who dropped from the same machine is given up.
+    fn make_room(
+        &mut self,
+        machine: MachineId,
+        returning: Option<PlayerId>,
+    ) -> Result<(), Refusal> {
+        let is_other = |seat: &&Seat| seat.machine == machine && Some(seat.player) != returning;
+        let of_machine = || self.seats.iter().filter(is_other);
+        // The host takes one of the places.
+        let is_full = returning.is_none() && self.seats.len() + 1 >= self.limit.get();
+        let refusal = if is_full {
+            Refusal::Full
+        } else if of_machine().count() >= MAX_SEATS_PER_MACHINE {
+            Refusal::TooManyFromMachine
+        } else {
+            return Ok(());
+        };
+        let held = of_machine().find(|seat| seat.connection().is_none());
+        let player = held.ok_or(refusal)?.player;
+        self.vacate(player, LeaveReason::DidNotReturn);
+        Ok(())
     }
 
     // Gives up a player's place, and closes their connection if they have one.

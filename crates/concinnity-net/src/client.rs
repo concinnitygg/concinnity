@@ -135,7 +135,8 @@ impl Client {
         }
     }
 
-    /// What to pass to [`Client::new`] to return after losing the connection.
+    /// What to pass to [`Client::new`] to return after losing the connection,
+    /// or after a return that [`Refusal::TooManyFromMachine`] turned away.
     /// `None` when there is no place to return to.
     pub fn return_token(&self) -> Option<ReturnToken> {
         self.token
@@ -279,8 +280,15 @@ impl Client {
 
     fn end(&mut self, reason: EndReason) {
         self.state = State::Ended;
-        // After any other ending there is no place to return to.
-        if !matches!(reason, EndReason::ConnectionLost | EndReason::NoAnswer) {
+        // After any other ending the place is gone, or out of this computer's
+        // reach.
+        let keeps_place = matches!(
+            reason,
+            EndReason::ConnectionLost
+                | EndReason::NoAnswer
+                | EndReason::Refused(Refusal::TooManyFromMachine)
+        );
+        if !keeps_place {
             self.token = None;
         }
         self.outputs.push_back(Queued::Close);

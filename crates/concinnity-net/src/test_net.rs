@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::client::{Client, ClientEvent, ClientOutput, EndReason};
-use crate::host::{ConnectionId, Host, HostEvent, HostOutput};
+use crate::host::{ConnectionId, Host, HostEvent, HostOutput, MachineId};
 use crate::limit::PlayerLimit;
 use crate::link::Link;
 use crate::token::ReturnToken;
@@ -54,11 +54,21 @@ impl Net {
         }
     }
 
-    /// Opens a connection and returns the index of the client on it.
+    /// Opens a connection from a new machine and returns the index of the
+    /// client on it.
     pub(crate) fn join_as(&mut self, version: &Version, token: Option<ReturnToken>) -> usize {
+        self.join_on(MachineId(self.peers.len() as u64), version, token)
+    }
+
+    pub(crate) fn join_on(
+        &mut self,
+        machine: MachineId,
+        version: &Version,
+        token: Option<ReturnToken>,
+    ) -> usize {
         let index = self.peers.len();
         let connection = ConnectionId(index as u64);
-        assert!(self.host.connect(connection, self.now));
+        assert!(self.host.connect(connection, machine, self.now));
         self.peers.push(Peer {
             client: Client::new(version, token, self.now),
             connection,
