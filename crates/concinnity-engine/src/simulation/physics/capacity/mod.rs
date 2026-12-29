@@ -15,7 +15,8 @@ use core::num::NonZeroU64;
 
 use crate::blob::PhysicsBudgetRecord;
 use crate::components::{
-    BodyDynamics, Camera3D, CharacterRig, Collider, PhysicsJoint, Prop, Transform, TriggerVolume,
+    BodyDynamics, Camera3D, CharacterRig, Collider, PhysicsJoint, Planet, Prop, Terrain, Transform,
+    TriggerVolume,
 };
 use crate::ecs::asset_id::AssetId;
 use crate::ecs::{Entity, PipelineContext, Ref};
@@ -33,6 +34,7 @@ const CROSSINGS_PER_SENSOR: usize = 2;
 /// The budget a shipped record describes.
 pub(crate) fn budget_of(record: &PhysicsBudgetRecord) -> PhysicsBudget {
     PhysicsBudget {
+        ground: record.ground,
         fixed: record.fixed,
         dynamic: record.dynamic,
         kinematic: record.kinematic,
@@ -48,6 +50,7 @@ pub(crate) fn budget_of(record: &PhysicsBudgetRecord) -> PhysicsBudget {
 #[cfg(test)]
 pub(crate) fn record_of(budget: &PhysicsBudget) -> PhysicsBudgetRecord {
     PhysicsBudgetRecord {
+        ground: budget.ground,
         fixed: budget.fixed,
         dynamic: budget.dynamic,
         kinematic: budget.kinematic,
@@ -81,7 +84,12 @@ pub(crate) fn scan_counts(ctx: &PipelineContext<'_>) -> PhysicsCounts {
             .is_some_and(|entity| bodies.contains(&entity))
     };
 
+    // The planet is counted whether or not its patch was built, as cook cannot
+    // tell a camera that starts off the planet.
+    let planet = usize::from(ctx.query::<Planet>().next().is_some());
+
     let mut counts = PhysicsCounts {
+        grounds: u32::saturating_from(ctx.query::<Terrain>().count() + planet),
         static_colliders: u32::saturating_from(bodies.len()) - dynamic_colliders,
         dynamic_colliders,
         trigger_volumes: u32::saturating_from(ctx.query::<TriggerVolume>().count()),
@@ -150,8 +158,8 @@ pub(crate) struct DriverCapacities {
 impl DriverCapacities {
     /// Derive the reservations a budget implies.
     pub(crate) fn derive(budget: &PhysicsBudget) -> Self {
-        // The floor is a body the driver builds directly, not a prop.
-        let statics = budget.fixed.saturating_sub(1) as usize;
+        // The ground is built directly, not as props, so it is left out here.
+        let statics = budget.fixed as usize;
         let headroom = budget.spawn_headroom as usize;
         let dynamic = budget.dynamic as usize + headroom;
         Self {
@@ -222,6 +230,7 @@ mod tests {
     fn a_record_round_trips_through_the_budget_it_describes() {
         let original = budget(
             PhysicsCounts {
+                grounds: 2,
                 static_colliders: 7,
                 dynamic_colliders: 3,
                 trigger_volumes: 2,
@@ -239,6 +248,7 @@ mod tests {
     fn capacities_hold_the_authored_content_plus_the_headroom() {
         let caps = DriverCapacities::derive(&budget(
             PhysicsCounts {
+                grounds: 3,
                 static_colliders: 5,
                 dynamic_colliders: 2,
                 trigger_volumes: 3,
@@ -257,7 +267,7 @@ mod tests {
         assert!(caps.contacts > 0 && caps.sensor_crossings > 0);
     }
 
-    // The floor is built directly, so it must not inflate the prop containers.
+    // The ground is built directly, so it must not inflate the prop containers.
     #[test]
     fn an_empty_world_reserves_no_prop_capacity() {
         let caps = DriverCapacities::derive(&budget(PhysicsCounts::default(), 0));

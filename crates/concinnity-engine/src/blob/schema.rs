@@ -177,7 +177,9 @@ impl BlobMeta {
     crate::blob::BlobForm,
 )]
 pub struct PhysicsBudgetRecord {
-    /// Immovable bodies: the world's static colliders plus its floor.
+    /// Ground bodies: one per terrain and planet, or the flat floor.
+    pub ground: u32,
+    /// Immovable bodies: the world's static colliders.
     pub fixed: u32,
     /// Freely simulated bodies.
     pub dynamic: u32,
@@ -278,6 +280,7 @@ mod tests {
                 index_count: 36,
             }],
             physics_budget: Some(PhysicsBudgetRecord {
+                ground: 2,
                 fixed: 3,
                 dynamic: 2,
                 kinematic: 1,

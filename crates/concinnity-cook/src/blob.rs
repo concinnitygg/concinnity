@@ -556,6 +556,7 @@ mod tests {
 
         let defs = vec![component_def(3, None)];
         let budget = PhysicsBudgetRecord {
+            ground: 2,
             fixed: 3,
             dynamic: 2,
             kinematic: 1,
