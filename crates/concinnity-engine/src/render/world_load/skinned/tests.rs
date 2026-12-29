@@ -104,7 +104,8 @@ fn templates_spawn_posed_and_rigged_and_pickable() {
     spawn_skinned_templates(&mut world.context(), out.templates, &mut picks);
     let ctx = world.context();
     assert_eq!(ctx.query::<SkeletonPose>().count(), 2);
-    let rig = ctx.query::<CharacterRig>().next().expect("one rig");
+    let named = ctx.entity_of(AssetId(100)).expect("the mesh is named");
+    let rig = ctx.get::<CharacterRig>(named).expect("its entity's rig");
     assert_eq!(ctx.query::<CharacterRig>().count(), 1);
     assert_eq!(rig.radius, 0.05, "a thin capsule is clamped");
     assert_eq!(picks.len(), 2);
@@ -113,7 +114,7 @@ fn templates_spawn_posed_and_rigged_and_pickable() {
 
 // Under a pick index a template is placed by its authored Transform, so the
 // extracted index follows a move of it and the move reaches the skinned model
-// push; without one the template stays a bare pose.
+// push; without one only a template with no rig to place it has a Transform.
 #[test]
 fn a_pickable_template_follows_its_transform_into_the_index_and_the_model() {
     use crate::components::Transform;
@@ -152,10 +153,17 @@ fn a_pickable_template_follows_its_transform_into_the_index_and_the_model() {
     assert!(snap.skinned_models.iter().any(|(idx, _)| *idx == template));
     assert!(bb_min >= 7.0, "the index follows the move");
 
-    let out = assemble_skinned(&[geometry(0, 0, None)], &HashMap::new()).unwrap();
+    let mut rigged = geometry(1, 0, None);
+    rigged.mesh.capsule = Some(CharacterCapsule::default());
+    let out = assemble_skinned(&[geometry(0, 0, None), rigged], &HashMap::new()).unwrap();
     let mut world = World::new();
     let mut picks = Vec::new();
     spawn_skinned_templates(&mut world.context(), out.templates, &mut picks);
     assert!(picks.is_empty());
-    assert_eq!(world.context().query::<Transform>().count(), 0);
+    let ctx = world.context();
+    let placed = |id| {
+        let entity = ctx.entity_of(AssetId(id)).unwrap();
+        ctx.get::<Transform>(entity).is_some()
+    };
+    assert!(placed(100) && !placed(101));
 }

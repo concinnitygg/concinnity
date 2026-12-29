@@ -156,6 +156,7 @@ impl PhysicsSystem {
         self.held = self
             .props
             .reap(world, self.held, |entity| ctx.is_alive(entity));
+        rig::reap_rigs(world, ctx, &mut self.rigs);
 
         // Adopt collider-bearing entities spawned since init, seeding their
         // pose snapshots. The scan fills scratch since adopting mutates its set.
@@ -270,7 +271,7 @@ impl PhysicsSystem {
         // next tick to take them. Rig capsules whose entity moved externally
         // snap before any tick runs.
         rig::gather_motions(ctx, &mut self.root_cursor, &mut self.pending_motions);
-        rig::sync_rigs(ctx, &mut self.rigs, &mut self.pending_motions);
+        rig::sync_rigs(world, ctx, &mut self.rigs, &mut self.pending_motions);
         self.drives.gather(ctx, &self.props, tick_dt);
     }
 

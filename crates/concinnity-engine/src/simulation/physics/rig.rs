@@ -12,9 +12,13 @@ use crate::simulation::physics::{
 use crate::components::{CharacterRig, RootMotionEvent};
 use crate::ecs::{Entity, EventCursor, PipelineContext, SkinnedMeshHandle};
 use crate::simulation::animation::character_rig::blend_yaw;
-use concinnity_core::math::vec3::{add, scale};
+use concinnity_core::math::vec3::{add, length, scale, sub};
 
 use super::interp::PointInterp;
+
+// How far apart, in meters, rounding may leave one position carried through
+// the same frame moves twice, once move by move and once composed.
+const CARRY_SLACK: f32 = 0.002;
 
 // Physics-side state for one rig.
 #[derive(Debug)]
@@ -30,6 +34,9 @@ pub(crate) struct RigPhysics {
     pub vy: f32,
     // Authoritative simulated capsule center with its render blend snapshots.
     center: PointInterp,
+    // The rig's facing after its last tick. A component facing that differs
+    // was turned externally and is adopted with no blend.
+    ticked_yaw: f32,
     // The rig's facing before its last tick, the start of the render blend.
     previous_yaw: f32,
     // The rig position written back last frame. A component position that
@@ -38,15 +45,21 @@ pub(crate) struct RigPhysics {
 }
 
 impl RigPhysics {
-    // Carry the rig's capsule snapshots into another frame, with the rig
-    // component's position, already carried, as the one last written back.
+    // Carry the rig's capsule snapshots into another frame. `live` is the rig
+    // component's position, already carried: it stands for the one last written
+    // back when only rounding tells them apart, so an unmoved rig keeps its
+    // motion while one moved from outside since is still seen as moved.
     pub(crate) fn rebase(
         &mut self,
         rebase: &crate::environment::planet::Rebase,
-        written: Option<[f32; 3]>,
+        live: Option<[f32; 3]>,
     ) {
         self.center.rebase(rebase);
-        self.written_pos = written.or_else(|| self.written_pos.map(|p| rebase.apply_point(p)));
+        self.written_pos = self.written_pos.map(|p| {
+            let carried = rebase.apply_point(p);
+            live.filter(|&at| length(sub(at, carried)) <= CARRY_SLACK)
+                .unwrap_or(carried)
+        });
     }
 
     // The entity carrying this rig's component, looked up by `target` only when
@@ -95,6 +108,7 @@ pub(crate) fn init_rigs(
                     shape: CharacterCapsule::new(rig.half_height, rig.radius),
                     vy: 0.0,
                     center: PointInterp::new(center),
+                    ticked_yaw: rig.yaw,
                     previous_yaw: rig.yaw,
                     written_pos: Some(rig.position),
                 })
@@ -122,11 +136,33 @@ pub(crate) fn gather_motions(
     }
 }
 
+// Remove the capsule of every rig whose entity is gone.
+pub(crate) fn reap_rigs(
+    world: &mut Simulation,
+    ctx: &PipelineContext<'_>,
+    rigs: &mut Vec<RigPhysics>,
+) {
+    rigs.retain_mut(|rig_body| {
+        let alive = rig_body.resolve(ctx).is_some();
+        if !alive {
+            world.remove_body(rig_body.handle);
+        }
+        alive
+    });
+}
+
 // Adopt externally moved rig components before the frame's ticks run: a
 // position that differs from the one written back last frame was not ours,
 // so the capsule snaps to it with no blend across the jump, at rest, and
-// drops the root motion still waiting for a tick.
+// drops the root motion and the jump still waiting for a tick. The body is teleported, so
+// it neither pushes nor triggers anything between the two places. A facing
+// that differs from the last tick's is drawn at once too.
+#[expect(
+    clippy::float_cmp,
+    reason = "change detection: any other facing was written from outside"
+)]
 pub(crate) fn sync_rigs(
+    world: &mut Simulation,
     ctx: &mut PipelineContext<'_>,
     rigs: &mut [RigPhysics],
     pending: &mut Vec<RootMotionEvent>,
@@ -138,11 +174,18 @@ pub(crate) fn sync_rigs(
         else {
             continue;
         };
+        if rig_body.ticked_yaw != rig.yaw {
+            rig_body.ticked_yaw = rig.yaw;
+            rig_body.previous_yaw = rig.yaw;
+        }
         if rig_body.written_pos != Some(rig.position) {
-            rig_body.center.snap(center_of(rig));
+            let center = center_of(rig);
+            rig_body.center.snap(center);
+            world.teleport_body(rig_body.handle, center, [0.0; 3]);
             rig_body.previous_yaw = rig.yaw;
             rig_body.vy = 0.0;
             rig.speed = 0.0;
+            rig.jump_velocity = 0.0;
             pending.retain(|m| m.target != rig_body.target);
         }
     }
@@ -174,6 +217,7 @@ pub(crate) fn tick_rigs(
         // Root-motion displacement plus the steer's direct drive.
         rig_body.previous_yaw = rig.yaw;
         let drive = rig.steer_tick(dt);
+        rig_body.ticked_yaw = rig.yaw;
         let displacement = add(rig.world_delta(local), scale(drive, dt));
         // A one-shot jump only takes off from the ground; discard it either
         // way so a press cannot latch until the next landing.

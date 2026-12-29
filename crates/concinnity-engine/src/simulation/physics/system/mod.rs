@@ -362,11 +362,11 @@ impl PhysicsSystem {
                 control.heading = rebase.apply_vector(control.heading);
             }
             for rig in &mut self.rigs {
-                let written = rig
+                let live = rig
                     .resolve(ctx)
                     .and_then(|e| ctx.get::<crate::components::CharacterRig>(e))
                     .map(|r| r.position);
-                rig.rebase(&rebase, written);
+                rig.rebase(&rebase, live);
             }
         }
         if let Some(gravity) = ctx.resource::<PlanetGravity>() {

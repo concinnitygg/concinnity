@@ -28,7 +28,7 @@ float, not `{"int": 2}`.
 - `{"y": <BehaviorExpr>}`: A vector's `y` component.
 - `{"z": <BehaviorExpr>}`: A vector's `z` component.
 - `{"vec": [<BehaviorExpr>, <BehaviorExpr>, <BehaviorExpr>]}`: A vector built from three float expressions, `[x, y, z]`.
-- `{"position": <BehaviorExpr>}`: World-space position of an entity. A camera answers from its own pose, everything else from its transform.
+- `{"position": <BehaviorExpr>}`: World-space position of an entity. A camera answers from its own pose, a [`SkinnedMesh`](SkinnedMesh.md) with a `capsule` from where its capsule has carried it (its feet), everything else from its transform.
 - `{"distance": [<BehaviorExpr>, <BehaviorExpr>]}`: Distance between two entities, each located the way `position` locates one.
 - `{"first": "<name>"}`: The first entity of a declared query, or none when it is empty.
 - `{"count": "<name>"}`: How many entities a declared query matched.

@@ -1,13 +1,18 @@
-// Where a behavior finds an entity and how it moves one: the `Transform`, or
-// for a camera its `Camera3D` pose, so behaviors can reach and move the player.
+// Where a behavior finds an entity and how it moves one: a character's
+// `CharacterRig`, else the `Transform`, or for a camera its `Camera3D` pose, so
+// behaviors can reach and move the player. The rig comes first because a
+// character's `Transform`, when it has one, stays where it was authored.
 
-use crate::components::{Camera3D, CameraTrack, Transform};
+use crate::components::{Camera3D, CameraTrack, CharacterRig, Transform};
 use crate::ecs::asset_id::AssetId;
 use crate::ecs::{ComponentStorage, Entity, PipelineContext};
 
 /// The world-space position `entity` answers with, or `None` when nothing on
 /// it says where it is.
 pub(crate) fn of(components: &ComponentStorage, entity: Entity) -> Option<[f32; 3]> {
+    if let Some(rig) = components.get::<CharacterRig>(entity) {
+        return Some(rig.position);
+    }
     if let Some(transform) = components.get::<Transform>(entity) {
         return Some(transform.position);
     }
@@ -22,9 +27,13 @@ pub fn position_of(ctx: &PipelineContext<'_>, id: AssetId) -> Option<[f32; 3]> {
     of(ctx.components, ctx.entity_of(id)?)
 }
 
-/// The transform a `set_transform` on `entity` starts from: its own, or a
-/// camera's pose with pitch as the `x` rotation and yaw as the `y`.
+/// The transform a `set_transform` on `entity` starts from: its own, a
+/// character's place and facing, or a camera's pose with pitch as the `x`
+/// rotation and yaw as the `y`.
 pub(crate) fn transform_of(components: &ComponentStorage, entity: Entity) -> Option<Transform> {
+    if let Some(rig) = components.get::<CharacterRig>(entity) {
+        return Some(rig.placement());
+    }
     if let Some(transform) = components.get::<Transform>(entity) {
         return Some(*transform);
     }
@@ -38,11 +47,11 @@ pub(crate) fn transform_of(components: &ComponentStorage, entity: Entity) -> Opt
 /// What a `set_transform` moved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Moved {
-    /// The entity's own transform.
+    /// The entity's own transform, or the character it carries.
     Transform,
     /// The pose of the camera it carries.
     Camera,
-    /// Nothing: the entity has neither.
+    /// Nothing: the entity has none of them.
     Nothing,
 }
 
@@ -52,6 +61,10 @@ pub(crate) fn write(
     entity: Entity,
     transform: Transform,
 ) -> Moved {
+    if let Some(rig) = components.get_mut::<CharacterRig>(entity) {
+        rig.place(&transform);
+        return Moved::Transform;
+    }
     if let Some(current) = components.get_mut::<Transform>(entity) {
         *current = transform;
         return Moved::Transform;
@@ -128,6 +141,62 @@ mod tests {
             .expect("the camera is there")
             .position = [0.0, 0.0, -12.0];
         assert_eq!(of(&components, entity), Some([0.0, 0.0, -12.0]));
+    }
+
+    // A character answers from its rig, over a Transform left where it was
+    // authored, facing its authored yaw plus the turn it has made since.
+    #[test]
+    fn a_character_reads_and_writes_its_rig() {
+        use crate::ecs::SkinnedMeshHandle;
+        use crate::gfx::render_types::SkinnedIndex;
+        let authored = Transform {
+            position: [1.0, 0.0, 2.0],
+            rotation_deg: [0.0, 90.0, 0.0],
+            scale: [2.0; 3],
+        };
+        let mut rig = CharacterRig::new(
+            SkinnedMeshHandle::new(0),
+            SkinnedIndex(0),
+            authored.model_matrix(),
+            0.6,
+            0.3,
+        )
+        .with_base_yaw(90f32.to_radians());
+        rig.position = [5.0, 0.5, 6.0];
+        rig.yaw = 0.3;
+        let mut components = ComponentStorage::default();
+        let entity = components.spawn();
+        components.insert_typed(entity, authored);
+        components.insert_typed(entity, rig);
+        assert_eq!(of(&components, entity), Some([5.0, 0.5, 6.0]));
+
+        // A position alone keeps the exact facing.
+        let mut transform = transform_of(&components, entity).expect("a character's place");
+        assert!((transform.rotation_deg[1] - (90.0 + 0.3f32.to_degrees())).abs() < 1e-3);
+        transform.position = [7.0, 0.0, 8.0];
+        assert_eq!(write(&mut components, entity, transform), Moved::Transform);
+        let rig = components.get::<CharacterRig>(entity).expect("the rig");
+        assert_eq!((rig.position, rig.yaw), ([7.0, 0.0, 8.0], 0.3));
+        assert!(rig.moved, "the renderer is told");
+
+        // A rotation alone keeps the exact position, and only its yaw counts:
+        // the mesh is drawn as if it had been authored facing that way.
+        let mut transform = transform_of(&components, entity).expect("a character's place");
+        transform.rotation_deg = [20.0, 180.0, 30.0];
+        transform.scale = [9.0; 3];
+        write(&mut components, entity, transform);
+        let rig = components.get::<CharacterRig>(entity).expect("the rig");
+        assert_eq!(rig.position, [7.0, 0.0, 8.0]);
+        assert_eq!(rig.drawn_yaw, rig.yaw);
+        let expected = Transform {
+            position: [7.0, 0.0, 8.0],
+            rotation_deg: [0.0, 180.0, 0.0],
+            scale: [2.0; 3],
+        }
+        .model_matrix();
+        for (drawn, expected) in rig.model().iter().flatten().zip(expected.iter().flatten()) {
+            assert!((drawn - expected).abs() < 1e-5, "{drawn} vs {expected}");
+        }
     }
 
     // A camera that also carries a Transform answers from it, so the general

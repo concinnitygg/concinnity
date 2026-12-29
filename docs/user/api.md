@@ -176,7 +176,7 @@ Worker only. Play the whole application as a player does, as far as every task h
 - `seconds`: A number. How long to play, in the world's seconds, at most 30. Required.
 - `inputs`: An array of objects with `at`, `for`, `key`, `click`, `turn`. What the player does: each entry one of `key`, `click` or `turn`, at most 200, and several may go on at once. Defaults to nothing, which only watches.
 - `variables`: An array of strings. The world variables to read, by name. Defaults to none.
-- `positions`: An array of strings. The assets whose positions to read, by `$id` or `<Type>#<ordinal>`: what a behavior's `position` reads, so a prop or a camera. Defaults to none.
+- `positions`: An array of strings. The assets whose positions to read, by `$id` or `<Type>#<ordinal>`: what a behavior's `position` reads, so a prop, a character or a camera. Defaults to none.
 - `every`: A number. Seconds between samples, of which there are at most 60. Defaults to 0.5.
 - `pictures`: An array of numbers. The moments to see, in seconds from the start, at most three. Defaults to the end.
 
@@ -480,7 +480,7 @@ Play the running world for a while: press keys, click and look around as a playe
 - `seconds`: A number. How long to play, in the world's seconds, at most 30. Required.
 - `inputs`: An array of objects with `at`, `for`, `key`, `click`, `turn`. What the player does: each entry one of `key`, `click` or `turn`, at most 200, and several may go on at once. Defaults to nothing, which only watches.
 - `variables`: An array of strings. The world variables to read, by name. Defaults to none.
-- `positions`: An array of strings. The assets whose positions to read, by `$id` or `<Type>#<ordinal>`: what a behavior's `position` reads, so a prop or a camera. Defaults to none.
+- `positions`: An array of strings. The assets whose positions to read, by `$id` or `<Type>#<ordinal>`: what a behavior's `position` reads, so a prop, a character or a camera. Defaults to none.
 - `every`: A number. Seconds between samples, of which there are at most 60. Defaults to 0.5.
 - `pictures`: An array of objects with `at`, `path`. Frames to save as pictures, at most 16. Defaults to none.
 

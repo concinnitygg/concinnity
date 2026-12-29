@@ -42,7 +42,9 @@ use crate::ecs::{AnyAsset, AudioClipHandle, Ref};
 /// A `set_transform` node moves an entity: `entity` names it, and the optional
 /// `position`, `rotation_deg` (Euler degrees) and `scale` vectors replace
 /// those parts of its transform. It moves the [`Camera3D`](#camera3d) too, with
-/// `rotation_deg`'s `x` as the camera's pitch and `y` as its yaw. `"cut":
+/// `rotation_deg`'s `x` as the camera's pitch and `y` as its yaw, and a
+/// [`SkinnedMesh`](#skinnedmesh) with a `capsule`, which it puts at rest at the
+/// new place, facing `rotation_deg`'s `y`. `"cut":
 /// true` marks the move as a jump, of the camera or of what it follows: the
 /// first frame drawn afterwards starts afresh rather than blending with the
 /// frames before it.
@@ -273,7 +275,8 @@ pub enum BehaviorExpr {
     #[serde(rename = "vec")]
     MakeVec(Box<[Self; 3]>),
     /// World-space position of an entity. A camera answers from its own
-    /// pose, everything else from its transform.
+    /// pose, a [`SkinnedMesh`](#skinnedmesh) with a `capsule` from where its
+    /// capsule has carried it (its feet), everything else from its transform.
     Position(Box<Self>),
     /// Distance between two entities, each located the way `position` locates
     /// one.
@@ -449,6 +452,12 @@ pub enum BehaviorNode {
     /// [`CameraTrack`](#cameratrack) or a follow controller drives is put back on
     /// its path the next tick, so the write shows for one frame; move what it
     /// follows instead.
+    ///
+    /// A [`SkinnedMesh`](#skinnedmesh) with a `capsule` is moved with its
+    /// capsule: `position` is where its feet go, and `rotation_deg`'s `y` is
+    /// the way it faces, as authored on the mesh. It stays upright at the size
+    /// it was authored, so `x`, `z` and `scale` are ignored. A new position
+    /// puts it at rest there, its walk and its fall dropped.
     ///
     /// Writing the transform of an entity the simulation owns (one with a
     /// collider) teleports its body: it arrives at the written pose at rest,
