@@ -22,7 +22,7 @@ pub enum FollowDrive {
     /// The controller only writes the speed parameter and the facing; the
     /// character moves by the displacement its animation clips carry (clips
     /// baked with [`root_motion`](#animation)). Clips must travel along
-    /// local -Z so the facing yaw and the travel direction agree.
+    /// local +Z, the way the character faces.
     #[vocab("root_motion")]
     RootMotion,
     /// The controller moves the character capsule directly at the camera
@@ -53,7 +53,8 @@ pub enum FollowDrive {
 #[serde(default)]
 pub struct FollowController {
     /// Name of the followed [`SkinnedMesh`](#skinnedmesh). It must declare a
-    /// `capsule`.
+    /// `capsule`, and its mesh must face +Z, as glTF characters and the
+    /// `humanoid` body do. Its `rotation_deg` picks the way it faces at first.
     pub target: Option<SkinnedMeshHandle>,
     /// Name of the followed [Prop](#prop), in place of a `target`.
     pub prop: Option<Ref<Prop>>,
