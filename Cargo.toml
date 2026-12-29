@@ -111,6 +111,8 @@ resolver = "2"
 members = [
     "crates/*",
 ]
+# Nothing links to it, so it is built and tested from its own folder.
+exclude = ["crates/concinnity-net"]
 default-members = ["crates/concinnity"]
 
 [workspace.lints.rust]

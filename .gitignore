@@ -13,6 +13,7 @@
 /dist/
 /apps/marketing/dist/
 /crates/concinnity-api/ui/dist/
+/crates/concinnity-net/target/
 /logs/
 /out/
 /private/
