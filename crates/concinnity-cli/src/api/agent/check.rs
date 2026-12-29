@@ -5,7 +5,6 @@
 use concinnity_host::store::source::Root;
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -744,11 +743,7 @@ pub(super) fn cook(
     cooking: &Cooking,
 ) -> Result<(), CookFailed> {
     for app in apps_under(project) {
-        let mut command = Command::new(cn);
-        command
-            .args(["cook", "-f"])
-            .arg(&app.path)
-            .current_dir(project);
+        let command = crate::child::cook(cn, project, &app.path);
         let Spawned {
             pid,
             input,

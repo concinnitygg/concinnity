@@ -4,7 +4,7 @@
 use concinnity_cook::authoring::world::{entry_line, parse_entry};
 
 // Collapse a multi-line doc to a single line, for somewhere with room for one.
-pub(super) fn collapse_doc(doc: &str) -> String {
+pub(crate) fn collapse_doc(doc: &str) -> String {
     doc.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
@@ -13,7 +13,7 @@ pub(super) fn collapse_doc(doc: &str) -> String {
 }
 
 // A phrase as a sentence: with a capital and a full stop.
-pub(super) fn sentence(phrase: &str) -> String {
+pub(crate) fn sentence(phrase: &str) -> String {
     let mut chars = phrase.chars();
     let mut out: String = chars
         .next()

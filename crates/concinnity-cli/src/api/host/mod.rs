@@ -11,7 +11,7 @@
 //!
 //!   session  the open session's child, from its start to its end
 //!   child    a child as the host watches it
-//!   control  the child's side: `cn run --control stdio`
+//!   control  the child's side
 //!   running  the child's thread that drives its app
 //!   wire     what the host and a child say to each other
 

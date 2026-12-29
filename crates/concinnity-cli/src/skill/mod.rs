@@ -400,7 +400,8 @@ mod tests {
             .partition(|a| a.starts_with("--search "));
         assert!(topics.contains(&"PointLight"), "{topics:?}");
         assert!(!searches.is_empty(), "the skill shows no search");
-        for topic in topics {
+        // The command line adds its own page.
+        for topic in topics.into_iter().filter(|&topic| topic != "cli") {
             crate::docs::topic_page(topic).unwrap_or_else(|e| panic!("{topic}: {e}"));
         }
         for search in searches {

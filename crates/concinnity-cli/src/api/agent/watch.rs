@@ -19,8 +19,6 @@
 //! server, so there is no watcher there.
 
 #[cfg(unix)]
-pub(super) use unix::command;
-#[cfg(unix)]
 pub(crate) use unix::watch;
 
 #[cfg(unix)]
@@ -29,7 +27,6 @@ mod unix {
     use std::io;
     use std::os::fd::AsRawFd;
     use std::os::unix::process::CommandExt;
-    use std::path::Path;
     use std::process::Command;
     use std::time::Duration;
 
@@ -45,13 +42,6 @@ mod unix {
 
     // The signals it ignores, which the agent has as they were.
     const IGNORED: [i32; 3] = [libc::SIGINT, libc::SIGHUP, libc::SIGPIPE];
-
-    /// The command that starts `program` with the watcher `cn` as its parent.
-    pub(in crate::api::agent) fn command(cn: &Path, program: &Path) -> Command {
-        let mut command = Command::new(cn);
-        command.arg(super::super::WATCH).arg("--").arg(program);
-        command
-    }
 
     /// Start the agent `command` names, wait for it to exit, for the server's
     /// `SIGTERM` or for the server to be gone, then end all that is the

@@ -16,20 +16,22 @@ const API_SUMMARY: &str = "Every tool the concinnity server serves, by topic.";
 type Group<'a> = (&'a str, Vec<(&'a str, String)>);
 
 /// Every topic for the types in `docs`, grouped by kind under a heading, each
-/// with its summary in plain text.
-fn groups(docs: &[AssetDoc]) -> [Group<'_>; 5] {
+/// with its summary in plain text, `cli` among them for a program with a
+/// `command_line`.
+fn groups(docs: &[AssetDoc], command_line: bool) -> [Group<'_>; 5] {
+    let cli = command_line.then(|| ("cli", CLI_SUMMARY.to_string()));
     [
         ("Asset types", rows(docs, false)),
         ("Reference types", rows(docs, true)),
-        ("Command line", vec![("cli", CLI_SUMMARY.to_string())]),
+        ("Command line", cli.into_iter().collect()),
         ("API", vec![("api", API_SUMMARY.to_string())]),
         ("Settings", vec![("settings", SETTINGS_SUMMARY.to_string())]),
     ]
 }
 
-/// The topic list for the types in `docs`.
-pub(super) fn render(docs: &[AssetDoc]) -> String {
-    let groups = groups(docs);
+/// The topic list for the types in `docs`, and for a `command_line`.
+pub(super) fn render(docs: &[AssetDoc], command_line: bool) -> String {
+    let groups = groups(docs, command_line);
     let width = groups
         .iter()
         .flat_map(|(_, rows)| rows.iter().map(|(name, _)| name.len()))
@@ -78,7 +80,7 @@ mod tests {
             doc("Prop", "", false),
             doc("Mode", "A set of `named` values.", true),
         ];
-        let list = render(&docs);
+        let list = render(&docs, true);
         assert!(list.starts_with(INTRO), "{list}");
         let body = &list[INTRO.len()..];
         assert_eq!(
@@ -99,8 +101,9 @@ mod tests {
 
     #[test]
     fn an_empty_group_is_left_out() {
-        let list = render(&[doc("Prop", "A prop.", false)]);
+        let list = render(&[doc("Prop", "A prop.", false)], false);
         assert!(!list.contains("Reference types"), "{list}");
+        assert!(!list.contains("Command line"), "{list}");
         assert!(list.contains("\n  Prop      A prop.\n"), "{list}");
     }
 }

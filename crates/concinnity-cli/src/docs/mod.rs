@@ -1,9 +1,8 @@
-// The asset, command line and API references, all generated from what this
-// build compiled in: the pages `cn docs` prints and the tree under
-// `docs/user/` the checkout carries.
+// The asset, API and settings references, all generated from what this build
+// compiled in: the pages `cn docs` prints and the tree under `docs/user/` the
+// checkout carries. A program with a command line adds that one's page.
 
 mod api;
-mod cli;
 mod defaults;
 mod listing;
 mod page;
@@ -16,14 +15,31 @@ mod summary;
 mod tool_settings;
 
 pub use page::AUTOGEN_MARKER;
+pub(crate) use prose::{collapse_doc, sentence};
 
 use page::{IndexEntry, render_index, render_page};
 use reference::AssetDoc;
 use std::collections::BTreeMap;
 use std::io;
+use std::sync::OnceLock;
 
 // Where the asset pages sit, relative to the root of the reference tree.
 const PAGES_DIR: &str = "docs/user/assets";
+
+// What renders the reference page of the program's command line.
+type CommandLine = fn() -> String;
+
+static COMMAND_LINE: OnceLock<CommandLine> = OnceLock::new();
+
+/// Have the topic `cli` be the page `render` gives, for a program that has a
+/// command line. Without one there is no such topic. The first call wins.
+pub(crate) fn add_command_line(render: CommandLine) {
+    let _first = COMMAND_LINE.set(render);
+}
+
+fn command_line() -> Option<CommandLine> {
+    COMMAND_LINE.get().copied()
+}
 
 // The asset reference as markdown, keyed by page file name (`Prop.md`,
 // `index.md`).
@@ -57,19 +73,18 @@ fn asset_pages(docs: &[AssetDoc]) -> BTreeMap<String, String> {
     out
 }
 
-/// Every reference page this build generates, keyed by its `/`-separated path
+/// Every reference page but the command line's, keyed by its `/`-separated path
 /// relative to the root of the reference tree: the asset pages under
-/// `docs/user/assets/`, the command line, API and settings
-/// references, and the JSON schema of a settings file.
+/// `docs/user/assets/`, the API and settings references, and the JSON schema of
+/// a settings file.
 ///
 /// Each markdown page opens with [`AUTOGEN_MARKER`].
-pub fn reference_pages() -> BTreeMap<String, String> {
+pub(crate) fn reference_pages() -> BTreeMap<String, String> {
     let docs = reference::build(&reference::registry_assets());
     let mut pages: BTreeMap<String, String> = asset_pages(&docs)
         .into_iter()
         .map(|(file, page)| (format!("{PAGES_DIR}/{file}"), page))
         .collect();
-    pages.insert(cli::PAGE.to_string(), cli::render());
     pages.insert(api::PAGE.to_string(), api::render(&docs));
     pages.insert(tool_settings::PAGE.to_string(), tool_settings::render());
     pages.insert(
@@ -81,7 +96,8 @@ pub fn reference_pages() -> BTreeMap<String, String> {
 
 /// Every topic grouped by kind, each with a one-line summary.
 pub(crate) fn topic_list() -> String {
-    listing::render(&reference::build(&reference::registry_assets()))
+    let docs = reference::build(&reference::registry_assets());
+    listing::render(&docs, command_line().is_some())
 }
 
 /// The topics whose page mentions `word`, best match first, each with the
@@ -93,11 +109,11 @@ pub(crate) fn topic_list() -> String {
 /// mentions it.
 pub(crate) fn search(word: &str) -> io::Result<String> {
     let docs = reference::build(&reference::registry_assets());
-    search::render(&searchable_pages(&docs), word)
+    search::render(&searchable_pages(&docs, command_line()), word)
 }
 
 // Every page a topic other than the index names, keyed by that topic.
-fn searchable_pages(docs: &[AssetDoc]) -> Vec<(String, String)> {
+fn searchable_pages(docs: &[AssetDoc], command_line: Option<CommandLine>) -> Vec<(String, String)> {
     let mut pages: Vec<(String, String)> = asset_pages(docs)
         .into_iter()
         .filter_map(|(file, page)| {
@@ -105,7 +121,7 @@ fn searchable_pages(docs: &[AssetDoc]) -> Vec<(String, String)> {
             (topic != "index").then(|| (topic.to_string(), page))
         })
         .collect();
-    pages.push(("cli".to_string(), cli::render()));
+    pages.extend(command_line.map(|render| ("cli".to_string(), render())));
     pages.push(("api".to_string(), api::render(docs)));
     pages.push(("settings".to_string(), tool_settings::render()));
     pages
@@ -120,15 +136,22 @@ fn searchable_pages(docs: &[AssetDoc]) -> Vec<(String, String)> {
 ///
 /// Returns `NotFound` when no page has that name.
 pub(crate) fn topic_page(topic: &str) -> io::Result<String> {
-    find_topic(&reference::build(&reference::registry_assets()), topic)
+    let docs = reference::build(&reference::registry_assets());
+    find_topic(&docs, command_line(), topic)
 }
 
 const INDEX_TOPIC: &str = "assets";
 
-fn find_topic(docs: &[AssetDoc], topic: &str) -> io::Result<String> {
+fn find_topic(
+    docs: &[AssetDoc],
+    command_line: Option<CommandLine>,
+    topic: &str,
+) -> io::Result<String> {
     let name = topic_name(topic);
-    if name.eq_ignore_ascii_case("cli") {
-        return Ok(cli::render());
+    if name.eq_ignore_ascii_case("cli")
+        && let Some(render) = command_line
+    {
+        return Ok(render());
     }
     if name.eq_ignore_ascii_case("api") {
         return Ok(api::render(docs));
@@ -541,23 +564,29 @@ mod tests {
         let pages = asset_pages(&docs);
         for topic in ["Widget", "widget", "Widget.md", "assets/Widget.md"] {
             assert_eq!(
-                find_topic(&docs, topic).unwrap(),
+                find_topic(&docs, None, topic).unwrap(),
                 pages["Widget.md"],
                 "{topic}"
             );
         }
         for topic in ["assets", "Assets", "index", "index.md"] {
             assert_eq!(
-                find_topic(&docs, topic).unwrap(),
+                find_topic(&docs, None, topic).unwrap(),
                 pages["index.md"],
                 "{topic}"
             );
         }
-        assert_eq!(find_topic(&docs, "cli").unwrap(), cli::render());
-        assert_eq!(find_topic(&docs, "cli.md").unwrap(), cli::render());
-        assert_eq!(find_topic(&docs, "API").unwrap(), api::render(&docs));
+        let commands: CommandLine = || "# Commands".to_string();
+        for topic in ["cli", "cli.md"] {
+            assert_eq!(
+                find_topic(&docs, Some(commands), topic).unwrap(),
+                "# Commands"
+            );
+            assert!(find_topic(&docs, None, topic).is_err());
+        }
+        assert_eq!(find_topic(&docs, None, "API").unwrap(), api::render(&docs));
         assert_eq!(
-            find_topic(&docs, "settings.md").unwrap(),
+            find_topic(&docs, None, "settings.md").unwrap(),
             tool_settings::render()
         );
     }
@@ -565,12 +594,12 @@ mod tests {
     #[test]
     fn an_unknown_topic_is_not_found_and_suggests_near_names() {
         let docs = synthetic_reference();
-        let err = find_topic(&docs, "gadg").unwrap_err();
+        let err = find_topic(&docs, None, "gadg").unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
         assert!(err.to_string().contains("Gadget"), "{err}");
-        let err = find_topic(&docs, "Wigdet").unwrap_err();
+        let err = find_topic(&docs, None, "Wigdet").unwrap_err();
         assert!(err.to_string().contains("Close matches: Widget."), "{err}");
-        let err = find_topic(&docs, "nothing").unwrap_err();
+        let err = find_topic(&docs, None, "nothing").unwrap_err();
         assert!(!err.to_string().contains("Close matches"), "{err}");
         assert!(err.to_string().contains("--search"), "{err}");
     }
