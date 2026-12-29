@@ -25,6 +25,8 @@ pub fn cook_targets() -> concinnity_core::platform::PlatformSet {
 mod authoring;
 // The live status a world build shows on the terminal.
 mod build_status;
+// Packaging an application for distribution.
+mod bundle;
 
 // The API and the transports it is served over, hot reload, the session log,
 // and the run loop.
@@ -40,6 +42,7 @@ mod per_user;
 mod release_files;
 mod run;
 mod settings;
+mod skill;
 mod status;
 mod storage;
 mod update;
@@ -75,8 +78,7 @@ pub fn keep_tool_files_in(folder: &std::path::Path) {
 /// The `cn` command line: the arguments a run was given, and the command they
 /// name.
 pub mod cli;
-/// The implementations behind each `cn` subcommand, and the only place in this
-/// crate that writes to stdout.
+/// The `cn` subcommands that print what the rest of this crate answers.
 pub(crate) mod command;
 /// The asset, command line and API references, generated from what this build
 /// compiled in.

@@ -5,7 +5,7 @@ use concinnity_cook::WorldSource;
 use concinnity_cook::authoring::world::{entry_handles, parse_world_jsonl};
 use concinnity_cook::build_only::include::resolve_includes;
 
-use crate::command::Target;
+use crate::project::Target;
 
 // Authoring metadata for a type name, whichever group of the registry it is in.
 fn registration_for(type_str: &str) -> Option<concinnity_cook::authoring::registry::Registration> {

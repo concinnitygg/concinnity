@@ -6,7 +6,8 @@
 
 use concinnity_cook::authoring::world::entry_line;
 
-use crate::command::{Target, provenance};
+use crate::command::provenance;
+use crate::project::Target;
 
 /// Print one asset's effective entry from the expanded assets, with where
 /// each value came from.

@@ -9,8 +9,8 @@ use std::path::Path;
 use concinnity_engine::shutdown::ShutdownToken;
 use concinnity_host::scratch::Scratch;
 
-use crate::command::Target;
-use crate::command::export::export_web_folder;
+use crate::bundle::export_web_folder;
+use crate::project::Target;
 
 /// Serve the web export already in `from`, else export the application `target`
 /// names into a temporary folder and serve that, until Ctrl+C.

@@ -23,8 +23,8 @@ use crate::api::host::group::{Cut, end_group, read_all, start_group, wait_group}
 use crate::api::host::{Exit, Spawned};
 use crate::authoring::named;
 use crate::authoring::{locate, validate};
-use crate::command::apps_under;
 use crate::project::Layout;
+use crate::project::apps_under;
 
 // How long a cook may take before it is ended.
 const COOK_LIMIT: Duration = Duration::from_mins(15);

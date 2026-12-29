@@ -5,7 +5,7 @@ use std::io::{Error, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
 use crate::authoring::locate::{includes, top_files};
-use crate::command::data_files;
+use crate::project::data_files;
 
 /// The targets of an add with no directory left among them.
 #[derive(Default)]

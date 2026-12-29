@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::under;
 use crate::api::agent::{MadeFiles, hash_file};
 use crate::authoring::{named, slashed};
-use crate::command::{apps_under, data_files, project_files};
+use crate::project::{apps_under, data_files, project_files};
 
 /// The project an application is deleted from.
 pub(super) struct Place {

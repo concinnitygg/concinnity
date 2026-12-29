@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 ///
 /// Every crate in the workspace shares it, so it names the toolchain as a
 /// whole rather than any one library.
-pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // The commit the source was built from, empty when the tree was not a
 // checkout, and the date: the commit's when there is one, the build's when

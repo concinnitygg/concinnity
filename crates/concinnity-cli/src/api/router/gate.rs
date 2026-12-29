@@ -2,7 +2,7 @@
 //! from no page but its own, and carry a token for anything past the UI's own
 //! files: the client token for MCP, the page token for the page's calls.
 
-use super::token::Token;
+use crate::api::agent::token::Token;
 
 /// The port Vite's dev server serves the UI from, whose page the server
 /// answers under `--dev`.

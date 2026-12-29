@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use super::scope::{FOLDS_CASE, same};
 use super::writes::Writes;
+use crate::authoring::app_config_line;
 use crate::authoring::named;
-use crate::command::{App, app_at, app_config_line, apps_under, free_names};
+use crate::project::{App, app_at, apps_under, free_names};
 use crate::project::{Layout, archive_dir};
 
 // The folder, at the top of the assets folder, that holds a project's areas.

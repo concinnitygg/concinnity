@@ -133,8 +133,8 @@ mod tests {
     use super::super::super::transport::server::{Reply, Server};
     use super::super::Services;
     use super::super::gate::Gate;
-    use super::super::token::Token;
     use super::*;
+    use crate::api::agent::token::Token;
 
     struct Never;
 

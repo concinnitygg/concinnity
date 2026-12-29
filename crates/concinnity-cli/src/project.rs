@@ -28,10 +28,23 @@ use concinnity_host::store::source::{LIBRARY_MARKER, Root, TOOL_ARCHIVE_DIR};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+mod app;
+mod app_name;
+mod data_files;
+mod gitignore;
 mod layout;
 mod outputs;
 mod saves;
+mod target;
 
+pub(crate) use app::{
+    App, app_at, app_files, apps_under, no_application, project_files, select, stays_under,
+};
+#[cfg(test)]
+pub(crate) use app_name::folder_name;
+pub(crate) use app_name::{first_app, free_names, title_from};
+pub(crate) use data_files::{DATA_EXTENSION, DataFiles, data_files};
+pub(crate) use gitignore::write_gitignore;
 pub(crate) use layout::Layout;
 pub(crate) use outputs::{
     REBUILT, RECORD, clear_build_apart, kept_as, projects_in, recorded, tree_building_apart,
@@ -39,6 +52,7 @@ pub(crate) use outputs::{
 };
 pub use outputs::{tree_apart, tree_for};
 pub(crate) use saves::{kept as saves_kept, tree_running};
+pub(crate) use target::Target;
 
 /// The name of the folder of a project that holds what its applications are
 /// made of, the `.jsonl` files they include and the files those name, unless

@@ -35,6 +35,7 @@
 //!   generated the files agents made, and for which application
 //!   history  a project's past prompts and decisions
 //!   tools    the tools each role is offered
+//!   token    the secret an agent presents for its tools
 
 mod area;
 mod brief;
@@ -60,6 +61,7 @@ mod sandbox;
 mod scope;
 pub(in crate::api) mod sessions;
 mod stage;
+pub(in crate::api) mod token;
 pub(crate) mod tools;
 mod used;
 pub(crate) mod watch;
@@ -87,9 +89,10 @@ use super::feed::{Event, Feed, now};
 use super::host::projects::Projects;
 use super::transport::server::Server;
 use crate::authoring::named;
-use crate::command::{WebRole, apps_under};
 use crate::project::Layout;
+use crate::project::apps_under;
 use crate::settings::ToolSettings;
+use crate::skill::WebRole;
 use check::Routing;
 use history::{History, project_dir};
 use journal::{Journal, Wrote};
@@ -773,7 +776,7 @@ impl Agents {
             workers: usize::from(settings.agent_workers),
             undo_keep_days: settings.undo_keep_days,
             worker_system: {
-                let skill = crate::command::web_skill(WebRole::Worker);
+                let skill = crate::skill::web(WebRole::Worker);
                 let earlier = past::worker(&past);
                 let (decisions, starter) = (decisions.clone(), starter.clone());
                 let scope = Scope::of(layout.clone());
@@ -812,7 +815,7 @@ impl Agents {
                 })
             },
             planner_system: {
-                let skill = crate::command::web_skill(WebRole::Planner);
+                let skill = crate::skill::web(WebRole::Planner);
                 let earlier = past::planner(&past, app.as_deref());
                 let layout = layout.clone();
                 Box::new(move |app| {
@@ -1309,7 +1312,7 @@ fn parse<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T, String> {
 fn ignore_generated(folder: &Path, settings: &ToolSettings) {
     let written = settings.in_project(folder).and_then(|(settings, _)| {
         settings.ignored_folders().map_or(Ok(()), |folders| {
-            crate::command::write_gitignore(folder, &folders).map_err(|e| e.to_string())
+            crate::project::write_gitignore(folder, &folders).map_err(|e| e.to_string())
         })
     });
     if let Err(e) = written {

@@ -30,7 +30,7 @@ use concinnity_cook::platform::PlatformSet;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use crate::command::Target;
+use crate::project::Target;
 use crate::status::Reporter;
 
 pub(crate) use meta::slug;

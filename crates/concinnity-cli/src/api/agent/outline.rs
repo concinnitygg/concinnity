@@ -10,8 +10,8 @@ use concinnity_cook::authoring::world::{entry_id, entry_type_name, parse_world_l
 
 use super::area;
 use crate::authoring::named;
-use crate::command::apps_under;
 use crate::project::Layout;
+use crate::project::apps_under;
 
 // The most files the outline names, then how many more.
 const FILES: usize = 200;

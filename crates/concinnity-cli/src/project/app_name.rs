@@ -6,9 +6,8 @@ use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::command::app::{apps_under, stays_under};
-use crate::command::data_files::DATA_EXTENSION;
-use crate::command::folder_name;
+use super::app::{apps_under, stays_under};
+use super::data_files::DATA_EXTENSION;
 
 // The most characters of a file's name, before any number and its extension.
 const STEM_CHARS: usize = 48;
@@ -83,6 +82,14 @@ pub(crate) fn first_app(folder: &Path) -> std::io::Result<(PathBuf, AppName)> {
         .next()
         .ok_or_else(|| std::io::Error::other("no file is free for a new application"))?;
     Ok((folder.join(&name.file), name))
+}
+
+/// The name of the folder `dir`, which an application started in it takes.
+pub(crate) fn folder_name(dir: &Path) -> String {
+    std::fs::canonicalize(dir)
+        .ok()
+        .and_then(|dir| dir.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_default()
 }
 
 /// Check that no `.jsonl` file directly in the project's `folder` is a link to

@@ -80,7 +80,7 @@ name, alone in a file directly in the project's folder. From then on the prompt 
 about that file as if `app` had named it, and its `RunView` carries `app`, and
 `new_app`, the text the file was started with.
 
-The file is named by the server alone (`command/app_name.rs`, which names the
+The file is named by the server alone (`project/app_name.rs`, which names the
 one `cn add` starts too): the title in lower case with a dash between words, in
 the letters of any alphabet, at most 48 characters cut at a word. One that
 Windows keeps for itself gets `-app` at its end, and one with no letter or digit
@@ -1130,7 +1130,7 @@ its id in `agents`, so a new one adds no setting.
 
 - A new tool: declare it in `AGENT_TOOLS` in `tools.rs`, add it to its roles in
   `Role::tools`, and name it in the skill's role block
-  (`command/skill/SKILL.md`). Run `cargo xtask docs`.
+  (`skill/SKILL.md`). Run `cargo xtask docs`.
 - What an agent is told: `brief.rs` for the messages, `coordinator.md` for the
   coordinator's system text, and the skill's `{planner}` and `{worker}` blocks
   for the others'.

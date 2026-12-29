@@ -28,7 +28,7 @@ use crate::api::feed::now;
 use crate::api::host::projects::Projects;
 use crate::api::picture;
 use crate::authoring::named;
-use crate::command::{App, app_at, app_files, apps_under, stays_under};
+use crate::project::{App, app_at, app_files, apps_under, stays_under};
 use crate::project::{archive_dir, assets_name};
 pub(super) use assets::assets;
 use trashing::place;

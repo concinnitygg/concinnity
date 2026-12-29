@@ -14,10 +14,10 @@ use concinnity_runtime::Runtime;
 
 use super::spec::{SessionSpec, Source};
 use crate::api::ApiHook;
-use crate::command::Target;
 use crate::frame_hook::FrameHook;
 use crate::gpu_lock::GpuLock;
 use crate::log::{Attached, SessionLog};
+use crate::project::Target;
 use crate::run::RunSource;
 use crate::status::Reporter;
 

@@ -17,9 +17,10 @@ use concinnity_host::store::paths::StateTree;
 use concinnity_runtime::Runtime;
 use concinnity_runtime::runloop::RunEnd;
 
-use crate::command::{Target, Verbosity};
+use crate::build_status::Verbosity;
 use crate::frame_hook::FrameHook;
 use crate::hot_reload::{BuiltFrom, HotReloadDriver};
+use crate::project::Target;
 use crate::status::Reporter;
 use std::path::{Path, PathBuf};
 
@@ -51,7 +52,7 @@ impl RunSource {
             Some(path) if target.file.is_some() => Ok(Self::Named(path)),
             Some(path) => Ok(Self::CookFirst(path)),
             None if cooked => Ok(Self::Cooked),
-            None => Err(crate::command::no_application()),
+            None => Err(crate::project::no_application()),
         }
     }
 
@@ -90,7 +91,8 @@ impl RunSource {
     pub(crate) fn cook(&self, status: &Reporter) -> std::io::Result<Option<Vec<WorldJsonlAsset>>> {
         match self {
             Self::CookFirst(path) => {
-                crate::command::cook_path(path, Verbosity::Normal, status).map(Some)
+                crate::authoring::build_world_file_as(path, path, Verbosity::Normal, status)
+                    .map(Some)
             }
             Self::Named(_) | Self::Cooked => Ok(None),
         }

@@ -28,11 +28,13 @@ pub(crate) use project::{ProjectSettings, assets_dir_in};
 pub(crate) use schema::{SCHEMA_URL, render as render_schema};
 pub(crate) use table::{FIELDS, ToolSettings};
 
-use crate::cli::DEFAULT_EXPORT_DIR;
-
 /// The folder of a project that holds what a person authors, unless the
 /// project's settings name another.
 pub(crate) const DEFAULT_ASSETS_DIR: &str = "assets";
+
+/// Where `cn export` writes when no `--out` is given and the settings name no
+/// folder.
+pub(crate) const DEFAULT_EXPORT_DIR: &str = "dist";
 
 /// The port the server listens on unless something names another.
 pub(crate) const DEFAULT_PORT: u16 = 8777;

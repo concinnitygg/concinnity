@@ -27,6 +27,7 @@ use concinnity_host::thread::{ThreadRole, set_current_thread_role};
 
 use super::agent::Agents;
 use super::agent::sessions::Sessions;
+use super::agent::token::Token;
 use super::console::Console;
 use super::console::settings::LiveSettings;
 use super::export::Exports;
@@ -37,7 +38,7 @@ use super::host::{Caller, Calls, Host, Spawned};
 use super::router::gate::{DEV_PORT, Gate};
 use super::router::listen::{self, Port};
 use super::router::peer;
-use super::router::token::{Secrets, Token};
+use super::router::secrets::Secrets;
 use super::router::{Page, Router, Services};
 use super::transport::server::{Executor, Server};
 use super::transport::{forward, stdio, stdout};

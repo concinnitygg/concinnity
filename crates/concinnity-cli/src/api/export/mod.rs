@@ -32,8 +32,8 @@ use super::console::settings::LiveSettings;
 use super::feed::{Event, Feed};
 use super::host::projects::Projects;
 use super::opener;
-use crate::command::export::{BundleFormat, slug};
-use crate::command::{App, stays_under};
+use crate::bundle::{BundleFormat, slug};
+use crate::project::{App, stays_under};
 use crate::status::{Reporter, State as Stands};
 use crate::vendor::{MissingTool, Vendoring};
 

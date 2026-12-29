@@ -260,7 +260,7 @@ fn app_in(folder: &Path, app: Option<&str>) -> Option<String> {
     if let Ok(only) = area::application(folder, app) {
         return Some(only.path.file_name()?.to_str()?.to_string());
     }
-    let mut apps = crate::command::app_files(folder)
+    let mut apps = crate::project::app_files(folder)
         .into_iter()
         .filter_map(|path| Some(path.file_name()?.to_str()?.to_string()));
     apps.find(|file| file != "app.jsonl")

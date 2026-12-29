@@ -11,7 +11,7 @@ use std::{fs, io};
 use concinnity_host::store::atomic;
 use concinnity_host::store::links::stay_in;
 
-use super::version::VERSION;
+use crate::installed::VERSION;
 
 const TEMPLATE: &str = include_str!("SKILL.md");
 
@@ -50,8 +50,8 @@ impl SkillTarget {
     #[cfg(test)]
     pub(crate) const ALL: [Self; 2] = [Self::Claude, Self::Codex];
 
-    // The `install-skill` argument that refreshes this agent's copy.
-    fn name(self) -> &'static str {
+    /// The `install-skill` argument that refreshes this agent's copy.
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
@@ -178,9 +178,6 @@ fn write_to(path: &Path, skill: &str) -> io::Result<Outcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::{Cli, Commands};
-    use clap::Parser;
-    use clap::error::ErrorKind;
 
     fn parts(path: &Path) -> Vec<String> {
         path.iter()
@@ -327,43 +324,6 @@ mod tests {
         }
     }
 
-    // The footer's refresh command writes the same agent's skill.
-    #[test]
-    fn each_target_name_parses_back_to_its_target() {
-        for target in SkillTarget::ALL {
-            let cli = Cli::try_parse_from(["cn", "install-skill", target.name()]).unwrap();
-            let Commands::InstallSkill(a) = &cli.command else {
-                panic!("expected install-skill");
-            };
-            assert_eq!(SkillTarget::from(a.target), target);
-        }
-    }
-
-    // Every command line the skill shows, each with whether it is a whole
-    // example line rather than an inline span that may hold placeholders.
-    fn command_lines(skill: &str) -> Vec<(&str, bool)> {
-        let mut lines = Vec::new();
-        let mut fenced = false;
-        for line in skill.lines() {
-            let line = line.trim();
-            if line.starts_with("```") {
-                fenced = !fenced;
-            } else if fenced {
-                if line.starts_with("cn ") {
-                    lines.push((line, true));
-                }
-            } else {
-                let spans = line.split('`').skip(1).step_by(2);
-                lines.extend(
-                    spans
-                        .filter(|span| span.starts_with("cn "))
-                        .map(|span| (span, false)),
-                );
-            }
-        }
-        lines
-    }
-
     #[test]
     fn a_variant_keeps_its_own_blocks_and_the_shared_lines() {
         let template = "a\n{cli}\nb\n{web}\nc\n{planner}\ne\n{worker}\nf\n{end}\nd\n";
@@ -393,7 +353,9 @@ mod tests {
                 assert!(skill.contains(tool), "{role:?} {tool}");
             }
             assert!(!skill.contains(other), "{role:?} {other}");
-            assert!(command_lines(&skill).is_empty(), "{skill}");
+            assert!(!skill.contains("`cn "), "{skill}");
+            let mut lines = skill.lines();
+            assert!(!lines.any(|line| line.trim().starts_with("cn ")), "{skill}");
             for marker in [
                 CLI_BLOCK,
                 WEB_BLOCK,
@@ -409,26 +371,6 @@ mod tests {
             let cli = render(target);
             assert!(!cli.contains("`done`"), "{target:?}");
             assert!(!cli.contains(END_BLOCK), "{target:?}");
-        }
-    }
-
-    // A renamed command or flag fails here rather than in a user's project.
-    #[test]
-    fn every_command_the_skill_shows_parses() {
-        for target in SkillTarget::ALL {
-            let skill = render(target);
-            let lines = command_lines(&skill);
-            assert!(lines.len() > 10, "{lines:?}");
-            for (line, example) in lines {
-                if let Err(e) = Cli::try_parse_from(line.split_whitespace()) {
-                    // Prose may name a command without the arguments it needs.
-                    let names_only = !example && e.kind() == ErrorKind::MissingRequiredArgument;
-                    assert!(
-                        e.kind() == ErrorKind::DisplayHelp || names_only,
-                        "{line}: {e}"
-                    );
-                }
-            }
         }
     }
 
@@ -452,10 +394,9 @@ mod tests {
     // Each page the skill names exists, and each word it searches for finds one.
     #[test]
     fn every_page_and_search_the_skill_shows_finds_something() {
-        let (searches, topics): (Vec<&str>, Vec<&str>) = command_lines(TEMPLATE)
-            .into_iter()
-            .filter(|&(_, example)| example)
-            .filter_map(|(line, _)| line.strip_prefix("cn docs "))
+        let (searches, topics): (Vec<&str>, Vec<&str>) = TEMPLATE
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("cn docs "))
             .partition(|a| a.starts_with("--search "));
         assert!(topics.contains(&"PointLight"), "{topics:?}");
         assert!(!searches.is_empty(), "the skill shows no search");

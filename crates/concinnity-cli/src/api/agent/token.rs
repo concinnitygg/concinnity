@@ -1,6 +1,5 @@
-//! The secrets a server makes each time it starts: the token every client but
-//! a page loading the UI's own files has to present, and the proof the server
-//! answers a token holder with.
+//! A secret made of the operating system's randomness, such as the token each
+//! live agent presents for its tools.
 
 use std::io;
 
@@ -9,12 +8,12 @@ const BYTES: usize = 32;
 
 const DIGITS: &[u8; 16] = b"0123456789abcdef";
 
-/// A server's secret, as hex digits.
+/// A secret, as hex digits.
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::api) struct Token(String);
 
 impl Token {
-    /// A secret no other server has, from the operating system's randomness.
+    /// A new secret, from the operating system's randomness.
     ///
     /// # Errors
     ///
@@ -50,30 +49,6 @@ impl Token {
                 .zip(theirs)
                 .fold(0u8, |differ, (a, b)| differ | (a ^ b))
                 == 0
-    }
-}
-
-/// A server's two secrets.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::api) struct Secrets {
-    /// What a client presents.
-    pub(in crate::api) token: Token,
-    /// What the server answers a client that presented the token with, so the
-    /// client knows it reached the server that recorded both.
-    pub(in crate::api) proof: Token,
-}
-
-impl Secrets {
-    /// Two new secrets.
-    ///
-    /// # Errors
-    ///
-    /// When the operating system has no randomness to give.
-    pub(in crate::api) fn generate() -> io::Result<Self> {
-        Ok(Self {
-            token: Token::generate()?,
-            proof: Token::generate()?,
-        })
     }
 }
 

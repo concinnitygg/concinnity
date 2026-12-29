@@ -5,6 +5,8 @@
 mod commands;
 mod dispatch;
 mod launch_args;
+#[cfg(test)]
+mod skill_tests;
 mod value_enums;
 
 use std::ffi::OsString;
@@ -13,7 +15,7 @@ use std::path::Path;
 
 use clap::{Command, CommandFactory, FromArgMatches, Parser};
 
-pub(crate) use commands::{Commands, DEFAULT_EXPORT_DIR};
+pub(crate) use commands::Commands;
 
 use concinnity_engine::launch::LaunchArgs;
 use concinnity_host::store::paths::StateTree;

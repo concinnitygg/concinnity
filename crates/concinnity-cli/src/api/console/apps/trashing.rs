@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use super::{assets_in, there, under};
 use crate::api::agent::{Generated, Made};
 use crate::authoring::named;
-use crate::command::stays_under;
 use crate::project::archive_dir;
+use crate::project::stays_under;
 
 // The file in a gathered folder that says what is in it.
 const CONTENTS: &str = "restore.json";

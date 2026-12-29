@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime};
 use concinnity_cook::authoring::world::{Declared, declared_app};
 use concinnity_host::store::links::stay_in;
 
-use crate::command::data_files::{DataFiles, data_files, top_data_file, top_data_files};
+use super::data_files::{DataFiles, data_files, top_data_file, top_data_files};
 
 /// One application: the name its `AppConfig` declares, the file declaring it,
 /// and the preview image it names, if any.

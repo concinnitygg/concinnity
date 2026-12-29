@@ -7,7 +7,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::api::router::token::Secrets;
+use crate::api::router::secrets::Secrets;
 use crate::api::router::{MCP_PATH, PROJECT_HEADER, PROOF_HEADER};
 use crate::http::{encode_field, read_status};
 
