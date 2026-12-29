@@ -89,7 +89,7 @@ renders it into `docs/user/assets/`, and `cn docs` prints the same pages. So:
 6. Give it a consumer: a system whose gate looks for it (see
    [Systems](systems.md)) or a load-time pass.
 7. If a saved edit should apply to a running world without a restart, add an
-   applier under `concinnity-cli/src/hot_reload/appliers`. A type with no
+   applier under `concinnity-api/src/hot_reload/appliers`. A type with no
    applier reloads the world.
 8. Regenerate the reference docs.
 

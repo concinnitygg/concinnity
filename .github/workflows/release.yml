@@ -35,7 +35,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: webui
-          path: crates/concinnity-cli/ui/dist
+          path: crates/concinnity-api/ui/dist
           if-no-files-found: error
 
   package:
@@ -84,7 +84,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: webui
-          path: crates/concinnity-cli/ui/dist
+          path: crates/concinnity-api/ui/dist
 
       - name: Package
         shell: bash
@@ -170,7 +170,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: webui
-          path: crates/concinnity-cli/ui/dist
+          path: crates/concinnity-api/ui/dist
 
       - name: Package and Build Crates
         # The downloaded UI is ignored by git, which cargo counts as a dirty tree.
@@ -200,7 +200,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: webui
-          path: crates/concinnity-cli/ui/dist
+          path: crates/concinnity-api/ui/dist
 
       - name: Authenticate with crates.io
         id: auth

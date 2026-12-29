@@ -13,8 +13,8 @@ use std::time::{Duration, SystemTime};
 
 use super::install::{FOLDER_METADATA, Rename, clear, foreign_entry, names, with_path};
 use super::release::Version;
-use crate::installed::{Places, try_alone};
-use crate::release_files::program_file;
+use concinnity_api::installed::{Places, try_alone};
+use concinnity_api::release_files::program_file;
 
 // What a release on its way out is named, before its version.
 const RETIRED: &str = ".old-";
@@ -31,7 +31,7 @@ const ABANDONED: Duration = Duration::from_hours(24);
 /// When the command is something else.
 pub(super) fn check_command(places: &Places) -> io::Result<()> {
     let command = places.command();
-    if !crate::per_user::present(&command) || leads_to_a_release(places, &command) {
+    if !concinnity_api::per_user::present(&command) || leads_to_a_release(places, &command) {
         return Ok(());
     }
     Err(io::Error::other(format!(
@@ -93,7 +93,7 @@ pub(super) fn install(
 
 fn place(places: &Places, staged: &Path, version: &str, rename: Rename<'_>) -> io::Result<()> {
     let release = places.release(version);
-    if !crate::per_user::present(&release) {
+    if !concinnity_api::per_user::present(&release) {
         return rename(staged, &release).map_err(|e| with_path(&e, &release));
     }
     if same_tree(staged, &release)? {

@@ -190,10 +190,10 @@ pub mod player {
 /// in-process session a test drives. Requires the `cli` feature.
 #[cfg(feature = "cli")]
 pub mod dev {
-    pub use concinnity_cli::session::{
+    pub use concinnity_api::session::{
         Driver, LoggedError, Ran, Session, SessionEnd, SessionSpec, Source,
     };
-    pub use concinnity_cli::{GpuLock, keep_tool_files_in, use_vendored};
+    pub use concinnity_api::{GpuLock, keep_tool_files_in, use_vendored};
 }
 
 /// The heap figures the counting allocator keeps. `stats` is `None` in a

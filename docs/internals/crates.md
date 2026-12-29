@@ -19,7 +19,8 @@ that states its charter, so read that before adding to a crate.
 | `concinnity-device`    | The GPU backends (Metal, DirectX 12, Vulkan, WebGPU), windowing, presentation, upscaler SDKs.                          | yes   |
 | `concinnity-runtime`   | The run loop, the graphics driver, and the OS adapters lent to engine systems (audio out, gamepads, file stores, crash capture). | yes   |
 | `concinnity-cook`      | The build side: the authored model, expansion, validation, import, payload compile, packing.                         | yes   |
-| `concinnity-cli`       | Everything `cn` does: commands, the API server, sessions, hot reload, export, reference docs generation.               | yes   |
+| `concinnity-api`       | What the front ends share: authoring, the API and its tools, sessions, hot reload, the page agent, export, docs.       | yes   |
+| `concinnity-cli`       | The front ends themselves: the `cn` commands and the local server behind `cn serve` and `cn mcp`.                      | yes   |
 | `concinnity`           | The public facade and the two binaries, `cn` and the shipped player `concinnity`.                                     | yes   |
 | `concinnity-web`       | The player for `wasm32-unknown-unknown`.                                                                               | yes   |
 | `concinnity-toolchain` | Build-script support: backend cfg resolution, source hashing, the version stamp.                                       | yes   |
@@ -51,8 +52,9 @@ flowchart BT
     cook[cook] --> host
     cook --> shader
     cook --> engine
-    cli[cli] --> runtime
-    cli --> cook
+    api[api] --> runtime
+    api --> cook
+    cli[cli] --> api
     facade[concinnity] --> cli
 ```
 
@@ -66,6 +68,8 @@ The edges that matter:
   shipped player carries no build code.
 - Only `concinnity-device` names a graphics API. Everything above it drives a
   `Box<dyn RenderBackend>`.
+- `concinnity-api` depends on neither clap nor `concinnity-cli`, and serves no
+  HTTP.
 - In `concinnity-runtime`, kira is named only in `src/audio`, and gilrs only
   in `src/gamepad.rs`.
 
@@ -82,6 +86,7 @@ The edges that matter:
   `backend_webgpu`), which `concinnity-toolchain` resolves in each build
   script.
 - Dev-only behavior (anything `cn` does that a shipped player must not):
+  `concinnity-api`. Only arguments, what a command prints, and HTTP go in
   `concinnity-cli`.
 
 Keep visibility narrow, as the

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use clap::{Arg, ArgAction, Command, CommandFactory};
 
 use super::Cli;
-use crate::docs::{self, AUTOGEN_MARKER};
+use concinnity_api::docs::{self, AUTOGEN_MARKER};
 
 // Where the page lands, relative to the directory given on the command line.
 const PAGE: &str = "docs/user/cli.md";

@@ -1,4 +1,4 @@
-//! Target wrapper around `crate::authoring::add_to_path`.
+//! Target wrapper around `concinnity_api::authoring::add_to_path`.
 //!
 //! Adds to the file `-f` names, else the project's application. With no
 //! application, it starts one in a file at the top of the project named after
@@ -8,8 +8,8 @@
 
 use std::path::Path;
 
-use crate::authoring::{AppFile, add_to_app, add_to_path};
-use crate::project::Target;
+use concinnity_api::authoring::{AppFile, add_to_app, add_to_path};
+use concinnity_api::project::Target;
 
 /// Add the assets `targets` name to the file `target` names. An application
 /// this starts gets a `.gitignore` with the folders in `ignore` too, or none
@@ -24,7 +24,7 @@ pub(crate) fn add(
     if let Some(path) = target.find_to_change()? {
         return add_to_path(&path, name, targets, template);
     }
-    let folder = crate::project::folder_or_cwd();
+    let folder = concinnity_api::project::folder_or_cwd();
     let app = AppFile::first(&folder)?;
     let root = Path::new("");
     for line in add_to_app(&folder, root, &app, name, targets, template, ignore)? {

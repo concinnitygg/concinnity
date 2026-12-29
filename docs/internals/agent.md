@@ -5,7 +5,7 @@ coordinator agent reads it first and replies, sends a change straight to one
 worker, or passes it to a planner agent, which plans the work; workers carry out
 the tasks, several at once where the plan lets them, and the server owns
 everything in between. The code is
-`concinnity-cli/src/api/agent/`; its `mod.rs` lists the modules. The spec's
+`concinnity-api/src/agent/`; its `mod.rs` lists the modules. The spec's
 [API](spec.md#262-api) section says how `/agent` is reached and guarded, and
 the [API reference](../user/api.md#page-agent) lists the agents' tools.
 
@@ -473,7 +473,7 @@ It is extra, so it never costs the prompt what its tasks did:
 The agents work in the project's folder, and every file name they give or are
 given starts there, as an `Include` writes it: `assets/areas/market/market.jsonl`.
 The folder may be a whole repository, and the agents work in all of it, as a
-coding agent does. What they may reach is a **scope** (`api/agent/scope.rs`):
+coding agent does. What they may reach is a **scope** (`agent/scope.rs`):
 every file in the project's folder, judged by where it really is once links are
 followed, and none outside it; and no write lands in a `.git` folder.
 
@@ -608,7 +608,7 @@ session another task's looks opened, which only a look or a play uses.
 
 A worker's `play` tool (`look/play.rs`) tries what the task built: it opens the
 whole application, never the stage, and forwards to the `play` verb
-(`api/verbs/play/`), which presses keys, clicks and turns the camera for up to
+(`verbs/play/`), which presses keys, clicks and turns the camera for up to
 30 seconds of the world's time and answers with the variables and positions the
 worker named. A picture is taken at the end, or at up to three moments the
 worker names. The answer carries the errors the application logged.

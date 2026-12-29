@@ -2,7 +2,7 @@
 //!
 //! One file, owning what a process owns -- where the project keeps its state,
 //! and the crash hooks. The command line it reads and every command's actual
-//! work live in concinnity-cli.
+//! work live in concinnity-cli and concinnity-api.
 
 use std::path::PathBuf;
 
@@ -12,7 +12,7 @@ fn main() -> std::process::ExitCode {
     // A server starts this program again for each app it plays, exports or
     // cooks, and for each agent it watches.
     // SAFETY: the first thing `main` does, before any thread starts.
-    if let Some(exit) = unsafe { concinnity_cli::child::run() } {
+    if let Some(exit) = unsafe { concinnity_api::child::run() } {
         return exit;
     }
 
@@ -36,17 +36,17 @@ fn main() -> std::process::ExitCode {
         }
         Err(e) => {
             eprintln!("Warning: {e}; no project is opened here");
-            (concinnity_cli::project::tree_apart(&folder), false)
+            (concinnity_api::project::tree_apart(&folder), false)
         }
     };
     // The home directory is no project: a server started there has none until
     // the person opens one, and every command that needs one has refused.
-    let project = usable && !concinnity_cli::project::is_home(&folder);
+    let project = usable && !concinnity_api::project::is_home(&folder);
     // A project whose links lead what it generates elsewhere gets no report.
     let crash_log = (project && tree.check_generated().is_ok()).then(|| tree.crash_log_path());
     player::install_crash_hooks(crash_log.as_deref());
     if project {
-        concinnity_cli::project::open(tree.clone());
+        concinnity_api::project::open(tree.clone());
     }
 
     // Printed with Display rather than the Debug a returned error gets, so a
@@ -98,8 +98,8 @@ mod tests {
     #[test]
     fn no_output_lands_in_the_working_directory() {
         let home = concinnity_testing::TempTree::new();
-        concinnity_cli::keep_tool_files_in(home.path());
-        let tree = concinnity_cli::project::tree_for(&super::project_folder()).unwrap();
+        concinnity_api::keep_tool_files_in(home.path());
+        let tree = concinnity_api::project::tree_for(&super::project_folder()).unwrap();
         let (root, outputs) = (tree.content_root(), tree.build_root());
 
         assert!(root.is_absolute(), "{root:?} should be anchored to the cwd");

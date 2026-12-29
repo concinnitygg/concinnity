@@ -13,7 +13,7 @@ use crate::cmd;
 use crate::launch::removed;
 
 // Where the versions of the third-party tools `cn vendor` fetches are.
-const VENDOR_PINS: &str = "crates/concinnity-cli/src/vendor";
+const VENDOR_PINS: &str = "crates/concinnity-api/src/vendor";
 
 // The reference page of every flag, which the checks keep up to date, and the
 // flags of `cn bench` a comparison runs it with.

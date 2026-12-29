@@ -1,6 +1,6 @@
 //! The reference docs generator behind `cargo xtask docs`: writes the pages
-//! concinnity-cli generates into the checkout's docs/user/ tree, or with
-//! `--check`, checks that the tree already holds them.
+//! concinnity-api and concinnity-cli generate into the checkout's docs/user/
+//! tree, or with `--check`, checks that the tree already holds them.
 //!
 //! It is a binary of its own, behind the `docs` feature, because it links the
 //! engine; the `xtask` binary runs it through cargo.
@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::{env, fs, io};
 
+use concinnity_api::docs::AUTOGEN_MARKER;
 use concinnity_cli::cli::reference_pages;
-use concinnity_cli::docs::AUTOGEN_MARKER;
 
 fn main() -> ExitCode {
     let check = match env::args().skip(1).collect::<Vec<_>>().as_slice() {

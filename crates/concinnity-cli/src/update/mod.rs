@@ -10,10 +10,10 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::download;
-use crate::installed::{self, Places};
-use crate::release_files::program_file;
-use crate::vendor::Host;
+use concinnity_api::download;
+use concinnity_api::installed::{self, Places};
+use concinnity_api::release_files::program_file;
+use concinnity_api::vendor::Host;
 use install::Aside;
 use release::Version;
 
@@ -44,7 +44,7 @@ pub(crate) fn update() -> io::Result<()> {
     let in_use = if let Some(places) = places {
         update_installed(&places, &next)?
     } else {
-        update_folder(&crate::release_files::exe_dir()?, &next)?;
+        update_folder(&concinnity_api::release_files::exe_dir()?, &next)?;
         false
     };
     println!("Updated cn from {current} to {}", next.version);
@@ -89,7 +89,7 @@ fn update_installed(places: &Places, next: &Next<'_>) -> io::Result<bool> {
     install::clear_scratch(&aside.incoming)?;
 
     let version = next.version.to_string();
-    let rename = &mut crate::vendor::rename;
+    let rename = &mut concinnity_api::vendor::rename;
     let done = next
         .fetch(&aside.new)
         .and_then(|()| versions::install(places, &aside.new, &version, rename));
@@ -134,9 +134,14 @@ fn update_folder(dir: &Path, next: &Next<'_>) -> io::Result<()> {
     install::clear(&aside.new)?;
     install::clear_scratch(&aside.incoming)?;
 
-    let done = next
-        .fetch(&aside.new)
-        .and_then(|()| install::replace(dir, &aside.new, &aside.old, &mut crate::vendor::rename));
+    let done = next.fetch(&aside.new).and_then(|()| {
+        install::replace(
+            dir,
+            &aside.new,
+            &aside.old,
+            &mut concinnity_api::vendor::rename,
+        )
+    });
     let _removed = fs::remove_dir_all(&aside.new);
     done?;
     // On Windows the running `cn` cannot be deleted, so it stays until the
@@ -173,7 +178,7 @@ fn verify(sums: &[u8], zip: &str, archive: &[u8]) -> io::Result<()> {
 
 // Unpack the release into `into`, refusing one without both programs.
 fn stage(archive: &[u8], url: &str, into: &Path) -> io::Result<()> {
-    crate::vendor::unpack(archive, url, &program_file("cn"), into, None)
+    concinnity_api::vendor::unpack(archive, url, &program_file("cn"), into, None)
         .map_err(io::Error::other)?;
     let player = program_file("concinnity");
     if into.join(&player).is_file() {

@@ -14,7 +14,7 @@ description: >
 where one exists, or from a release of
 [concinnitygg/deps](https://github.com/concinnitygg/deps), which builds tools
 upstream publishes no build of from a pinned source commit. The engine pins
-every archive's sha256 in `crates/concinnity-cli/src/vendor/tools.rs`.
+every archive's sha256 in `crates/concinnity-api/src/vendor/tools.rs`.
 
 A deps release is never edited once published. To change a build, bump the
 component's release.
@@ -41,7 +41,7 @@ Read its `README.md` first; it is the source of truth for this half.
 
 ## 2. In the engine
 
-1. In `crates/concinnity-cli/src/vendor/tools.rs`, set the component's
+1. In `crates/concinnity-api/src/vendor/tools.rs`, set the component's
    `release`, and each host's sha256 from the release's `SHA256SUMS.txt`:
    ```sh
    gh release download <name>-<release> -R concinnitygg/deps -p SHA256SUMS.txt -O -

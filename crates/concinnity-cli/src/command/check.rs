@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use crate::authoring::{check_at_path, check_located, named, top_files};
-use crate::project::{Target, project_files};
+use concinnity_api::authoring::{check_at_path, check_located, named, top_files};
+use concinnity_api::project::{Target, project_files};
 
 /// Validate files of assets and report their errors without building blobs.
 ///
@@ -17,10 +17,10 @@ pub(crate) fn check(json_path: Option<&str>) -> std::io::Result<()> {
     match json_path {
         Some(file) => {
             let path = Target::file(file).resolve()?;
-            let root = crate::project::root();
+            let root = concinnity_api::project::root();
             check_at_path(&path, root.as_ref(), &path.display().to_string())
         }
-        None => check_tree(&crate::project::folder_or_cwd()),
+        None => check_tree(&concinnity_api::project::folder_or_cwd()),
     }
 }
 
@@ -29,7 +29,7 @@ pub(crate) fn check(json_path: Option<&str>) -> std::io::Result<()> {
 // files it includes within it. Fail when any file holds a problem or a directory
 // could not be read.
 fn check_tree(root: &Path) -> std::io::Result<()> {
-    let assets = crate::project::assets_name(root)?;
+    let assets = concinnity_api::project::assets_name(root)?;
     let found = project_files(root, &root.join(&assets));
     let total = found.files.len() + found.unreadable.len();
     if total == 0 {
@@ -46,7 +46,7 @@ fn check_tree(root: &Path) -> std::io::Result<()> {
     }
     // Each file holding a problem, once, by its canonical path.
     let mut failed: HashSet<PathBuf> = HashSet::new();
-    let held = crate::project::root_of(root);
+    let held = concinnity_api::project::root_of(root);
     for file in top_files(&found.files, &held) {
         let label = label(&file);
         match check_located(&file, Some(&held), &label) {

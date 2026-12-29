@@ -3308,7 +3308,7 @@ downloaded tools and the record of the server are never cleared from here.
 The [tool's settings](../user/settings.md) are in that file, or the one
 `--settings` names, and a project's own are in its `.concinnity/settings.json`,
 which the server reads each time it needs them. One table (`settings/table.rs`
-in `concinnity-cli`) defines every setting: the file's type, the page's form
+in `concinnity-api`) defines every setting: the file's type, the page's form
 (`settings/get` and `settings/set`, each for all projects or for one folder),
 the JSON schema and the user docs come from it. A project can set only what the
 table marks with `Scope::Project` or `Scope::ProjectOnly` (what only a project
@@ -3444,7 +3444,7 @@ The player is copied, never compiled, so packaging needs no compiler toolchain.
 Neither the cook cache nor a runtime cache ships: the compiled shaders an app
 needs travel in its blobs and `data/shaders` (13.2, 13.3).
 
-The page's Export (`api/export`) runs in a process of its own, with a
+The page's Export (`export`) runs in a process of its own, with a
 build folder of its own, so canceling it is immediate and no other build of the app
 mixes with it. Each export makes a new numbered folder in the export folder and
 replaces nothing. The folder's name says it is unfinished until the last step renames
