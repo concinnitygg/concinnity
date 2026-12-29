@@ -1,9 +1,12 @@
-//! concinnity-net: multiplayer sessions, apart from any engine or connection.
+//! concinnity-net: multiplayer sessions, apart from any engine.
 //!
 //! One player runs the [`Host`], and everyone else runs a [`Client`]. Neither
 //! does any I/O or reads a clock. The caller passes in each message that
 //! arrived and the current time, then drains `next_output` for what to send,
 //! which connections to close, and what happened.
+//!
+//! With the `local` feature, the `local` module carries those messages between
+//! computers on one local network.
 //!
 //! To this crate a world is a list of numbered things, each with a position, a
 //! velocity, a rotation and some bytes. The host keeps every client's copy of
@@ -18,6 +21,8 @@ mod host;
 mod limit;
 #[cfg(test)]
 mod link;
+#[cfg(feature = "local")]
+pub mod local;
 mod message;
 mod playback;
 mod received;
@@ -37,7 +42,7 @@ mod view;
 mod world;
 
 pub use client::{Client, ClientEvent, ClientOutput, EndReason};
-pub use host::{ConnectionId, Host, HostEvent, HostOutput, LeaveReason};
+pub use host::{ConnectionId, Host, HostEvent, HostOutput, LeaveReason, MachineId};
 pub use limit::{InvalidPlayerLimit, MAX_PLAYERS, PlayerLimit};
 pub use message::{Lane, MAX_MESSAGE_BYTES, PlayerId, Refusal};
 pub use thing::{

@@ -75,6 +75,12 @@ pub enum Refusal {
     /// The host could not set up a new player.
     #[error("the host could not take another player")]
     Unavailable,
+    /// The host removed a player who was on this computer.
+    #[error("the host removed this computer from the world")]
+    Removed,
+    /// This computer already has as many players as one may.
+    #[error("too many players are in this world from this computer")]
+    TooManyFromMachine,
 }
 
 /// What a client tells the host.
