@@ -15,11 +15,12 @@ use super::projects::Projects;
 use super::tools::{EnsureTools, GraphicsApi};
 use super::*;
 use crate::api::agent::token::Token;
+use crate::api::backend::Services;
 use crate::api::console::settings::LiveSettings;
 use crate::api::instance::attend;
 use crate::api::router::gate::Gate;
 use crate::api::router::listen::{self, Port};
-use crate::api::router::{Router, Services};
+use crate::api::router::{NoPage, Router};
 use crate::api::transport::server::Server;
 use crate::gpu_lock::GpuLock;
 use crate::session::{FakeApp, SessionEnd};
@@ -760,7 +761,7 @@ fn frames_that_keep_failing_are_named_as_the_end() {
 fn a_stdin_that_ends_ends_the_host() {
     let host = Hosted::opening([]);
     let server = Server::new(tools::list(Caller::Mcp), host.agent.clone());
-    attend(&server, &host.agent, io::empty(), io::sink());
+    attend(&server, || host.agent.hang_up(), io::empty(), io::sink());
     host.thread.join().expect("the host returned");
 }
 
@@ -775,7 +776,9 @@ impl Piped {
         let (read, input) = pipe().expect("stdin");
         let (output, write) = pipe().expect("stdout");
         let (server, calls) = (Arc::clone(server), calls.clone());
-        std::thread::spawn(move || attend(&server, &calls, BufReader::new(read), write));
+        std::thread::spawn(move || {
+            attend(&server, || calls.hang_up(), BufReader::new(read), write);
+        });
         Self {
             input,
             output: BufReader::new(output),
@@ -831,6 +834,7 @@ fn each_transport_gets_its_replies_and_a_long_call_holds_up_no_protocol_message(
             Server::new(tools::list(Caller::Mcp), host.agent.clone()),
             Server::new(tools::list(Caller::Mcp), host.agent.clone()),
         ),
+        Arc::new(NoPage),
     );
     listen::spawn(listener, Arc::new(router)).expect("listening");
     let mut client = Piped::connect(&server, &host.agent);

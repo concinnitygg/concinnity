@@ -36,7 +36,7 @@ fn with_tools(script: &str, tools: fn() -> Result<(), MissingTool>) -> Fixture {
         feed.clone(),
         Arc::clone(&settings),
         projects.clone(),
-        0,
+        None,
         None,
         Sessions::none(),
     );

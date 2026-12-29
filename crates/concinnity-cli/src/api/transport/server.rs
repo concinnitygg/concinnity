@@ -85,7 +85,7 @@ impl<E: Executor> Server<E> {
 
     /// Answer one message through `respond`, which is handed `None` when the
     /// sender expects no reply.
-    pub(super) fn handle(
+    pub(in crate::api) fn handle(
         &self,
         message: &str,
         respond: impl FnOnce(Option<Value>) + Send + 'static,

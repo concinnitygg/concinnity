@@ -265,7 +265,7 @@ mod tests {
             Feed::default(),
             Arc::new(LiveSettings::new(ToolSettings::default(), None)),
             Projects::new([]),
-            0,
+            None,
             Some(tools.join(PROMPTS)),
             sessions,
         )

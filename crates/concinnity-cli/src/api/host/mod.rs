@@ -35,7 +35,6 @@ use std::time::{Duration, Instant};
 use concinnity_core::platform::Platform;
 use serde_json::{Map, Value, json};
 
-use super::console::settings::LiveSettings;
 use super::feed::{Event as FeedEvent, Feed};
 use super::transport::server::{Executor, Reply};
 use super::transport::tools::{call_result, error_result};
@@ -324,16 +323,6 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
             caller,
             ..self.calls.clone()
         }
-    }
-
-    /// The folders its sessions may open.
-    pub(super) fn projects(&self) -> projects::Projects {
-        self.defaults.projects.clone()
-    }
-
-    /// The settings its sessions run under.
-    pub(super) fn settings(&self) -> Arc<LiveSettings> {
-        Arc::clone(&self.defaults.settings)
     }
 
     /// Answer calls on this thread until hung up on, then wait for the
