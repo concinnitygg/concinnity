@@ -365,8 +365,8 @@ impl FrameExtractor {
             }
             pose.updated = false;
         }
-        // Runtime-spawned skinned instances carry a Transform the model
-        // follows; the authored templates keep the model baked at load.
+        // A skinned mesh without a rig, authored or spawned, is drawn where
+        // its Transform puts it.
         for (_entity, pose, transform) in ctx.join2::<SkeletonPose, Transform>() {
             self.skinned_model_push.push_changed(
                 &mut snap.skinned_models,

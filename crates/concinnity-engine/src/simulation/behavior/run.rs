@@ -40,13 +40,13 @@ pub struct View<'a> {
     pub spatial: &'a dyn Fn(&Spatial<'_>) -> Option<Val>,
     /// Resolves a name to the entity carrying it.
     pub by_name: &'a dyn Fn(AssetId) -> Option<Entity>,
-    /// Reads where an entity is. A camera answers from its own pose, so
-    /// `position` and `distance` reach one; everything else answers from its
-    /// `Transform`.
+    /// Reads where an entity is. A camera answers from its own pose and a
+    /// character from its rig, so `position` and `distance` reach them;
+    /// everything else answers from its `Transform`.
     pub positions: &'a dyn Fn(Entity) -> Option<[f32; 3]>,
-    /// Reads the transform a `set_transform` node edits, a camera's pose
-    /// included. An entity with neither is not one this can move, so its
-    /// nodes yield no effect.
+    /// Reads the transform a `set_transform` node edits, a camera's pose and
+    /// a character's place included. An entity with none of them is not one
+    /// this can move, so its nodes yield no effect.
     pub transforms: &'a dyn Fn(Entity) -> Option<Transform>,
     /// Whether an entity still exists.
     pub alive: &'a dyn Fn(Entity) -> bool,

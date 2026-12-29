@@ -886,6 +886,153 @@ fn a_snapped_rig_drops_its_pending_root_motion() {
     assert!((x - 4.0).abs() < 1e-4, "{x}");
 }
 
+// A walking, falling rig moved from outside stands at rest where it was put,
+// its body teleported there; one only turned keeps its place and is drawn
+// facing the new way at once, even on a frame that runs no tick.
+#[test]
+fn a_rig_placed_from_outside_snaps_at_rest() {
+    let mut world = World::new();
+    standing_rig(&mut world);
+    if let Some(rig) = world.context().query_mut::<CharacterRig>().next() {
+        rig.position[1] = 50.0;
+        rig.steer = crate::components::RigSteer {
+            heading: [1.0, 0.0, 0.0],
+            target_speed: 4.0,
+            turn_speed: 6.0,
+            direct: true,
+        };
+    }
+    let mut physics = PhysicsSystem::new(&PhysicsConfig::default());
+    physics.init(&mut world.context());
+    frame_clocks(&mut world, 1, 1.0);
+    for _ in 0..30 {
+        physics.step(&mut world.context());
+    }
+    assert!(physics.rigs[0].vy < -1.0 && the_rig(&mut world).speed > 1.0);
+
+    let place = |world: &mut World, transform: &Transform| {
+        if let Some(rig) = world.context().query_mut::<CharacterRig>().next() {
+            rig.place(transform);
+        }
+    };
+    let start = Transform {
+        position: [3.0, 0.0, 4.0],
+        rotation_deg: [0.0, 90.0, 0.0],
+        ..Transform::default()
+    };
+    place(&mut world, &start);
+    frame_clocks(&mut world, 0, 0.5);
+    physics.step(&mut world.context());
+    let rig = the_rig(&mut world);
+    assert!((0..3).all(|i| (rig.position[i] - start.position[i]).abs() < 1e-5));
+    assert_eq!((physics.rigs[0].vy, rig.speed), (0.0, 0.0));
+    assert_eq!(rig.drawn_yaw, 90f32.to_radians());
+    let body = physics
+        .world
+        .as_ref()
+        .and_then(|w| w.body_pose_quat(physics.rigs[0].handle))
+        .expect("the capsule");
+    assert!((body.0[0] - 3.0).abs() < 1e-5, "{body:?}");
+
+    let turned = Transform {
+        rotation_deg: [0.0, -90.0, 0.0],
+        ..rig.placement()
+    };
+    place(&mut world, &turned);
+    physics.step(&mut world.context());
+    let after = the_rig(&mut world);
+    assert_eq!(after.position, rig.position);
+    assert_eq!(after.drawn_yaw, (-90f32).to_radians());
+}
+
+// A rig moved from outside drops a jump pressed before the move.
+#[test]
+fn a_snapped_rig_drops_its_pending_jump() {
+    let mut world = World::new();
+    standing_rig(&mut world);
+    let mut physics = PhysicsSystem::new(&PhysicsConfig::default());
+    physics.init(&mut world.context());
+    for _ in 0..5 {
+        physics.step(&mut world.context());
+    }
+    if let Some(rig) = world.context().query_mut::<CharacterRig>().next() {
+        assert!(rig.grounded);
+        rig.jump_velocity = 5.0;
+        rig.position[0] = 4.0;
+    }
+    physics.step(&mut world.context());
+    assert_eq!(the_rig(&mut world).jump_velocity, 0.0);
+    assert!(physics.rigs[0].vy <= 0.0, "{}", physics.rigs[0].vy);
+}
+
+// A falling rig keeps falling through frame moves, however the carried
+// positions round, while one moved from outside right after a frame move
+// stays where it was put.
+#[test]
+fn a_rig_moved_on_the_tick_of_a_frame_move_stays_there() {
+    use crate::environment::planet::{FrameRebases, Rebase};
+    let mut world = World::new();
+    standing_rig(&mut world);
+    if let Some(rig) = world.context().query_mut::<CharacterRig>().next() {
+        rig.position = [7.3, 50.0, -3.1];
+    }
+    let mut rebases = FrameRebases::default();
+    world.insert_resource(rebases.clone());
+    let mut physics = PhysicsSystem::new(&PhysicsConfig::default());
+    physics.init(&mut world.context());
+    physics.step(&mut world.context());
+
+    let mut recenter = |world: &mut World, angle: f32| {
+        let rebase = Rebase {
+            rotation: concinnity_core::math::quat_from_axis_angle([1.0, 0.0, 0.3], angle),
+            translation: [-8.1 * angle.signum(), 0.3, 4.2 * angle.signum()],
+        };
+        if let Some(rig) = world.context().query_mut::<CharacterRig>().next() {
+            rig.position = rebase.apply_point(rig.position);
+        }
+        rebases.push(rebase);
+        world.insert_resource(rebases.clone());
+    };
+    for i in 1_u8..=40 {
+        let falling = physics.rigs[0].vy;
+        let side = if i % 2 == 0 { -1.0 } else { 1.0 };
+        recenter(&mut world, side * 0.001 * f32::from(i));
+        physics.step(&mut world.context());
+        assert!(physics.rigs[0].vy < falling, "move {i} stopped the fall");
+    }
+
+    recenter(&mut world, 0.02);
+    let there = [5.0, 60.0, 7.0];
+    if let Some(rig) = world.context().query_mut::<CharacterRig>().next() {
+        rig.position = there;
+    }
+    frame_clocks(&mut world, 0, 1.0);
+    physics.step(&mut world.context());
+    let at = the_rig(&mut world).position;
+    assert!((0..3).all(|i| (at[i] - there[i]).abs() < 1e-3), "{at:?}");
+    assert_eq!(physics.rigs[0].vy, 0.0);
+}
+
+// The capsule of a despawned rig goes with it.
+#[test]
+fn a_despawned_rig_takes_its_capsule_along() {
+    let mut world = World::new();
+    standing_rig(&mut world);
+    let mut physics = PhysicsSystem::new(&PhysicsConfig::default());
+    physics.init(&mut world.context());
+    physics.step(&mut world.context());
+    let bodies = physics.physics_body_count();
+    let entity = world
+        .query_with_entity::<CharacterRig>()
+        .next()
+        .map(|(entity, _)| entity)
+        .expect("the rig");
+    world.despawn(entity);
+    physics.step(&mut world.context());
+    assert_eq!(physics.physics_body_count(), bodies - 1);
+    assert!(physics.rigs.is_empty());
+}
+
 // Resetting the player's motion stops its walk and its fall.
 #[test]
 fn reset_player_motion_brings_the_player_to_rest() {

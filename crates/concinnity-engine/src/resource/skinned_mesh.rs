@@ -187,7 +187,9 @@ pub struct SkinnedMesh {
     /// [Animation](#animation) clips (those with `root_motion` set): the
     /// capsule slides along obstacles and settles under gravity, and the
     /// rendered mesh follows it. The capsule stands on the mesh origin (its
-    /// feet), centered `half_height + radius` above it.
+    /// feet), centered `half_height + radius` above it. A
+    /// [Behavior](#behavior) reads where it has moved to with `position` and
+    /// moves it with `set_transform`.
     pub capsule: Option<CharacterCapsule>,
     /// Injected at load time from the compiled blob payload.
     #[serde(skip)]

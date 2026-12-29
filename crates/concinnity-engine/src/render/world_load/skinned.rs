@@ -339,9 +339,10 @@ pub fn assemble_skinned(
 }
 
 /// Spawn one posed template entity per skinned mesh, identified by its mesh's
-/// id so a runtime `SpawnRequest` can clone it, with a character rig when it
-/// declares a capsule. With a `PickIndex` published, each template is also
-/// placed by a Transform and joins `picks`.
+/// id so a runtime `SpawnRequest` can clone it. One that declares a capsule
+/// carries a character rig, which places it as it moves; any other is placed by
+/// a Transform. With a `PickIndex` published, every template has a Transform and
+/// joins `picks`.
 pub fn spawn_skinned_templates(
     ctx: &mut PipelineContext<'_>,
     templates: Vec<SkinnedTemplate>,
@@ -373,8 +374,10 @@ pub fn spawn_skinned_templates(
             entity,
             character_shape::seed_pose(handle, template_index, skeleton, layers),
         );
-        if want_pick {
+        if want_pick || capsule.is_none() {
             ctx.insert(entity, transform);
+        }
+        if want_pick {
             ctx.insert(entity, GlobalTransform(model));
             picks.push(PickCandidate {
                 asset_id: name_id,
@@ -387,13 +390,17 @@ pub fn spawn_skinned_templates(
         // The physics creates the kinematic capsule from the rig, and the
         // render transform follows it.
         if let Some((half_height, radius)) = capsule {
-            ctx.push(CharacterRig::new(
-                handle,
-                template_index,
-                model,
-                half_height.max(0.05),
-                radius.max(0.05),
-            ));
+            ctx.insert(
+                entity,
+                CharacterRig::new(
+                    handle,
+                    template_index,
+                    model,
+                    half_height.max(0.05),
+                    radius.max(0.05),
+                )
+                .with_base_yaw(transform.rotation_deg[1].to_radians()),
+            );
         }
     }
 }

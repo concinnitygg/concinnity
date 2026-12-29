@@ -1,6 +1,6 @@
 use crate::ecs::SkinnedMeshHandle;
 use crate::gfx::render_types::SkinnedIndex;
-use crate::transform::Mat4;
+use crate::transform::{Mat4, Transform};
 use concinnity_core::math::{self, sin_cos};
 
 // Seconds for the eased travel speed to close half the gap to its target.
@@ -33,8 +33,8 @@ fn turn_toward(current: f32, desired: f32, max_step: f32) -> f32 {
 
 /// Runtime-only link between a skinned mesh and its character capsule.
 ///
-/// The renderer publishes one `CharacterRig` per `SkinnedMesh` that
-/// declares a `capsule`, carrying the authored model transform and capsule
+/// The renderer puts one `CharacterRig` on the entity of each `SkinnedMesh`
+/// that declares a `capsule`, carrying the authored model transform and capsule
 /// dimensions. `PhysicsSystem` creates the kinematic capsule from it, then
 /// each frame consumes the target's `RootMotionEvent` events, resolves the
 /// displacement against the scene, and writes the new `position` back here;
@@ -51,6 +51,9 @@ pub struct CharacterRig {
     /// The mesh's authored model matrix. Root-motion deltas are mapped
     /// through its rotation/scale, and the moved mesh keeps its orientation.
     pub base_model: Mat4,
+    /// The yaw of the authored rotation in radians, already part of
+    /// `base_model`.
+    pub base_yaw: f32,
     /// Current mesh-origin position in world space. Seeded to the authored
     /// position; overwritten by `PhysicsSystem` as the capsule moves.
     pub position: [f32; 3],
@@ -76,7 +79,7 @@ pub struct CharacterRig {
     pub jump_velocity: f32,
     /// Whether the capsule rested on ground after the last move.
     pub grounded: bool,
-    /// Set by `PhysicsSystem` when `position` or `drawn_yaw` changed;
+    /// Set whenever `position` or `drawn_yaw` changes;
     /// cleared by the renderer once the render transform caught up.
     pub moved: bool,
 }
@@ -95,6 +98,7 @@ impl CharacterRig {
             target,
             skinned_index,
             base_model,
+            base_yaw: 0.0,
             position: [base_model[3][0], base_model[3][1], base_model[3][2]],
             half_height,
             radius,
@@ -106,6 +110,36 @@ impl CharacterRig {
             grounded: false,
             moved: false,
         }
+    }
+
+    /// The rig with `base_yaw`, for a mesh authored turned by it.
+    #[must_use]
+    pub fn with_base_yaw(mut self, base_yaw: f32) -> Self {
+        self.base_yaw = base_yaw;
+        self
+    }
+
+    /// Where the character stands and faces, as an upright transform: its
+    /// authored yaw plus the runtime one, in degrees, at unit scale.
+    pub fn placement(&self) -> Transform {
+        Transform {
+            position: self.position,
+            rotation_deg: [0.0, (self.base_yaw + self.yaw).to_degrees(), 0.0],
+            ..Transform::default()
+        }
+    }
+
+    /// Stand the character at `placement`'s position, facing its yaw. Its
+    /// pitch, roll and scale are ignored: a character stays upright.
+    #[expect(clippy::float_cmp, reason = "an unwritten yaw keeps the exact facing")]
+    pub fn place(&mut self, placement: &Transform) {
+        let yaw_deg = placement.rotation_deg[1];
+        if yaw_deg != self.placement().rotation_deg[1] {
+            self.yaw = yaw_deg.to_radians() - self.base_yaw;
+        }
+        self.position = placement.position;
+        self.drawn_yaw = self.yaw;
+        self.moved = true;
     }
 
     /// Advance the facing and the eased speed one tick of `dt` seconds toward

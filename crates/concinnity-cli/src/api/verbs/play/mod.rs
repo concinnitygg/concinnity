@@ -98,7 +98,7 @@ pub(in crate::api) const VARIABLES: Param = optional(
 pub(in crate::api) const POSITIONS: Param = optional(
     "positions",
     Kind::TextList,
-    "The assets whose positions to read, by `$id` or `<Type>#<ordinal>`: what a behavior's `position` reads, so a prop or a camera. Defaults to none.",
+    "The assets whose positions to read, by `$id` or `<Type>#<ordinal>`: what a behavior's `position` reads, so a prop, a character or a camera. Defaults to none.",
 );
 
 pub(in crate::api) const EVERY: Param = optional(

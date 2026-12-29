@@ -36,7 +36,9 @@ each expression inside another as one. Bind a long expression's parts with
 A `set_transform` node moves an entity: `entity` names it, and the optional
 `position`, `rotation_deg` (Euler degrees) and `scale` vectors replace
 those parts of its transform. It moves the [`Camera3D`](Camera3D.md) too, with
-`rotation_deg`'s `x` as the camera's pitch and `y` as its yaw. `"cut":
+`rotation_deg`'s `x` as the camera's pitch and `y` as its yaw, and a
+[`SkinnedMesh`](SkinnedMesh.md) with a `capsule`, which it puts at rest at the
+new place, facing `rotation_deg`'s `y`. `"cut":
 true` marks the move as a jump, of the camera or of what it follows: the
 first frame drawn afterwards starts afresh rather than blending with the
 frames before it.

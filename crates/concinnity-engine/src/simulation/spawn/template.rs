@@ -397,6 +397,35 @@ mod tests {
         });
     }
 
+    // A copy is placed by its own Transform, never by the template's rig.
+    #[test]
+    fn a_skinned_copy_of_a_character_has_no_rig() {
+        use crate::components::CharacterRig;
+        run(|ctx| {
+            let (mesh, index) = (SkinnedMeshHandle::new(10), SkinnedIndex(0));
+            let template = ctx.components.spawn();
+            ctx.insert(
+                template,
+                SkeletonPose::new(mesh, index, Skeleton::new(Vec::new())),
+            );
+            ctx.insert(
+                template,
+                CharacterRig::new(mesh, index, crate::transform::IDENTITY, 0.6, 0.3),
+            );
+            let copy = spawn_skinned_from_template(
+                ctx,
+                template,
+                None,
+                Transform::default(),
+                None,
+                |_template, _model| Some(SkinnedIndex(1)),
+            )
+            .expect("a skinned copy");
+            assert!(ctx.get::<CharacterRig>(copy).is_none());
+            assert!(ctx.get::<Transform>(copy).is_some());
+        });
+    }
+
     #[test]
     fn skinned_spawn_with_exhausted_pool_returns_none() {
         run(|ctx| {
