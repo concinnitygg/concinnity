@@ -754,10 +754,12 @@ pub(super) fn cook(
             .map_err(|e| CookFailed::Broken(format!("the cook did not start: {e}")))?;
         cooking.set(Some(pid));
         let _cooked = Cooked(cooking);
-        drop(input);
         drop(read_all(output));
         let stderr = read_all(errors);
-        let exit = wait_group(pid, process, stop, Some(COOK_LIMIT)).map_err(|cut| {
+        let waited = wait_group(pid, process, stop, Some(COOK_LIMIT));
+        // Kept open until here: its end tells the cook that the server is gone.
+        drop(input);
+        let exit = waited.map_err(|cut| {
             let why = match cut {
                 Cut::Stopped => "it was stopped",
                 Cut::TooLong => "it took longer than 15 minutes",
@@ -1682,6 +1684,30 @@ mod tests {
             stopped_ticking(&tree),
             "what the cook started was ended with it"
         );
+    }
+
+    // A cook reads its stdin closing as the server being gone.
+    #[cfg(unix)]
+    #[test]
+    fn a_cook_keeps_its_stdin_open_until_it_is_done() {
+        use std::os::unix::fs::PermissionsExt;
+        let tree = TempTree::new();
+        tree.write("app.jsonl", APP);
+        // It fails if its stdin ends while it works.
+        tree.write(
+            "cn",
+            "#!/bin/sh\nexec 3<&0\n(cat <&3; touch closed) &\nsleep 0.3\n\
+             kill $! 2>/dev/null\nwait\ntest ! -e closed\n",
+        );
+        let cn = tree.join("cn");
+        std::fs::set_permissions(&cn, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cooked = cook(
+            &cn,
+            tree.path(),
+            &AtomicBool::new(false),
+            &Cooking::default(),
+        );
+        assert!(cooked.is_ok(), "{cooked:?}");
     }
 
     #[test]

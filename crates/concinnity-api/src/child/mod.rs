@@ -8,7 +8,7 @@
 mod session;
 
 use std::ffi::{OsStr, OsString};
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -16,6 +16,8 @@ use concinnity_host::store::paths::StateTree;
 
 use crate::build_status::Verbosity;
 use crate::bundle::{BundleFormat, ExportOptions};
+use crate::host::group::end_group;
+use crate::host::{drop_death_signal, end_now};
 use crate::project::Target;
 use crate::session::SessionSpec;
 use crate::settings::ToolSettings;
@@ -229,6 +231,14 @@ fn run_export(file: &str, format: BundleFormat, out: String) -> io::Result<()> {
 }
 
 fn run_cook(file: &str) -> io::Result<()> {
+    on_close(io::stdin(), || {
+        // The server started this process as the leader of its group, which
+        // holds the shader compilers too. Where it leads none, it ends alone.
+        end_group(std::process::id());
+        end_now();
+    })?;
+    // Nothing is started yet, so a server gone before this leaves nothing.
+    drop_death_signal();
     crate::installed::hold();
     crate::per_user::refuse_as_project(Path::new("."))?;
     open(crate::project::tree_for(&project_folder())?);
@@ -238,8 +248,26 @@ fn run_cook(file: &str) -> io::Result<()> {
         .map(drop)
 }
 
+// Call `gone` on a thread of its own once `input`, which the server says
+// nothing on, closes: it does however the server ends.
+fn on_close(
+    mut input: impl Read + Send + 'static,
+    gone: impl FnOnce() + Send + 'static,
+) -> io::Result<()> {
+    std::thread::Builder::new()
+        .name("cook-control".to_string())
+        .spawn(move || {
+            drop(io::copy(&mut input, &mut io::sink()));
+            gone();
+        })
+        .map(drop)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    use std::time::Duration;
+
     use super::*;
 
     // What a child started by `command` reads it is to do.
@@ -282,6 +310,17 @@ mod tests {
         command.args(["--", "--help"]).arg(&odd);
         let agent = vec!["/bin/agent".into(), "--".into(), "--help".into(), odd];
         assert_eq!(read(&command).unwrap(), Task::Watch(agent));
+    }
+
+    #[test]
+    fn a_cook_is_told_the_server_is_gone_once_its_stdin_closes() {
+        let (input, server) = io::pipe().unwrap();
+        let (sender, gone) = channel();
+        on_close(input, move || sender.send(()).unwrap()).unwrap();
+        let early = gone.recv_timeout(Duration::from_millis(100));
+        assert_eq!(early, Err(RecvTimeoutError::Timeout));
+        drop(server);
+        assert_eq!(gone.recv_timeout(Duration::from_secs(20)), Ok(()));
     }
 
     #[test]

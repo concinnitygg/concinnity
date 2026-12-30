@@ -232,7 +232,7 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, folder: &Path) -> io::Res
             stdio::attend(&server, || stopper.stop(), io::stdin().lock(), protocol);
         })?;
     let stopped = run(backend);
-    stopped.end_export();
+    stopped.end();
     drop(claim);
     Ok(())
 }

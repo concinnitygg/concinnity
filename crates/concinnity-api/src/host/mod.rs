@@ -49,7 +49,7 @@ use tools::{Asked, Defaults, SessionCall};
 use vendor::Vendor;
 
 pub(crate) use child::exit::{Exit, end_now};
-pub(crate) use child::{Process, Spawned, group, spawn, start};
+pub(crate) use child::{Process, Spawned, drop_death_signal, group, spawn, start};
 pub(crate) use wire::START;
 
 const NO_SESSION: &str = "no session is open; call session-open first";

@@ -3,8 +3,10 @@
 //! On Windows the child is in a job object that kills it once the server's
 //! handle to the job closes, however the server ends. On Linux the kernel kills
 //! it once the thread that started it is gone, so the host's long-lived thread
-//! starts it. On macOS its stdin closing, however the server ends, has the
-//! child end itself.
+//! starts it. That reaches the child alone, so a cook has it undone
+//! ([`drop_death_signal`]) and goes by its stdin. On macOS its stdin closing,
+//! however the server ends, has the child end itself. So whoever starts one
+//! keeps its `input` until it is done.
 
 use std::io::{self, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -226,6 +228,20 @@ mod guard {
             // SAFETY: the guard owns the handle, which closes once, here.
             drop(unsafe { CloseHandle(self.0) });
         }
+    }
+}
+
+/// Have the kernel no longer kill this process, a child, once the server is
+/// gone: for one that ends its whole group itself when its stdin closes, which
+/// the kernel's kill would leave it no time for. Call it on the main thread,
+/// which holds the signal, once that is watched and before starting anything.
+/// Where the signal stays, it is the guard it was. Only Linux has one.
+pub(crate) fn drop_death_signal() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: `prctl` here takes only a signal number, none, and touches no
+    // memory.
+    unsafe {
+        libc::prctl(libc::PR_SET_PDEATHSIG, 0);
     }
 }
 

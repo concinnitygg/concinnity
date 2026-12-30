@@ -347,9 +347,9 @@ impl Agents {
         &self.0.sessions
     }
 
-    /// The server is stopping: stop the live run, and end its cook now, which
-    /// would outlive the server otherwise. The agent's own process ends with
-    /// the server, as its guard has it.
+    /// The server is stopping: stop the live run, and end its cook now, with
+    /// all it started. The agent's own process ends with the server, as its
+    /// guard has it.
     pub(crate) fn end(&self) {
         if let Some(live) = self.live().as_ref() {
             live.stopping.store(true, Ordering::Relaxed);
