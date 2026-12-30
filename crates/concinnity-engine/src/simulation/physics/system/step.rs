@@ -13,6 +13,7 @@ use crate::ecs::{Entity, PipelineContext};
 use crate::environment::planet::{LocalFrame, PlanetFrame};
 use crate::protocol::{ScheduleMode, SimBlend, SimTiming};
 use crate::simulation::controller::MoveCommand;
+use crate::simulation::physics::capacity::player_camera;
 use crate::simulation::physics::{CharacterMoveInput, Simulation, probes, rig};
 
 use super::drive;
@@ -170,10 +171,14 @@ impl PhysicsSystem {
                     (entity, prop_snap(ctx, entity, collider, transform))
                 }),
         );
+        // A camera without its capsule, as while a track drives it, keeps the
+        // body reserved for one.
+        let awaits_capsule = self.player.is_none() && player_camera(ctx).is_some();
+        let prop_cap = self.body_cap.saturating_sub(u32::from(awaits_capsule));
         for (entity, snap) in self.new_props.drain(..) {
             let adopted = self
                 .props
-                .adopt(&self.layers, world, entity, &snap, self.body_cap);
+                .adopt(&self.layers, world, entity, &snap, prop_cap);
             if !adopted && let Some(error) = self.refusals.in_play(ctx, entity, self.body_cap) {
                 tracing::error!("{error}");
             }

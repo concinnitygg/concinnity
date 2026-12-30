@@ -1,10 +1,11 @@
 // The camera's capsule: who gets one, and building it.
 
-use crate::components::{Camera3D, CameraTrack, RigidBody};
+use crate::components::{CameraTrack, RigidBody};
 use crate::ecs::PipelineContext;
 use crate::simulation::physics::{CharacterCapsule, Simulation};
 
 use super::PlayerPhysics;
+use crate::simulation::physics::capacity::player_camera;
 use crate::simulation::physics::interp::PointInterp;
 use crate::simulation::physics::layers::LayerMask;
 
@@ -27,15 +28,7 @@ pub(super) fn spawn(
     floor_y: &mut f32,
     mask: LayerMask,
 ) -> Option<PlayerPhysics> {
-    let cam_pos = ctx
-        .query::<Camera3D>()
-        .next()
-        .filter(|c| {
-            c.controller
-                .as_ref()
-                .is_none_or(|ctrl| ctrl.follow.is_none())
-        })
-        .map(|c| c.position)?;
+    let cam_pos = player_camera(ctx)?.position;
     let rb_opt = ctx.query::<RigidBody>().next().cloned();
     let has_gravity = rb_opt.is_some();
     let rb = rb_opt.unwrap_or_default();

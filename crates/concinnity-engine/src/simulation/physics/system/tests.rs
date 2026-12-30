@@ -1542,6 +1542,42 @@ fn only_a_camera_no_track_drives_is_collided_as_a_capsule() {
     assert_eq!(physics.physics_body_count(), bodies);
 }
 
+// A track leaves the player's body unused, but still reserved: a prop spawned
+// meanwhile is refused it, and the camera is collided once the track ends.
+#[test]
+fn a_spawn_during_a_track_leaves_the_player_its_body() {
+    use crate::components::{CameraTrack, CameraTrackArgs};
+    let mut world = World::new();
+    world.push(controlled_camera());
+    let track = world.push(CameraTrack::bake(CameraTrackArgs::default()));
+    let mut physics = PhysicsSystem::new(&PhysicsConfig {
+        spawn_headroom: 1,
+        ..PhysicsConfig::default()
+    });
+    physics.init(&mut world.context());
+
+    let fits = spawn_prop(&mut world, AssetId(1), [4.0, 6.0, 0.0], false);
+    let refused = spawn_prop(&mut world, AssetId(2), [8.0, 6.0, 0.0], false);
+    physics.step(&mut world.context());
+    assert!(physics.props.is_tracked(fits), "the headroom is a spawn's");
+    assert!(
+        physics.props.is_refused(refused),
+        "the player's body is not"
+    );
+    let body_cap = physics.body_cap;
+    assert_eq!(
+        physics
+            .refusals
+            .in_play(&world.context(), refused, body_cap),
+        None,
+        "the step reported it"
+    );
+
+    world.despawn(track);
+    physics.step(&mut world.context());
+    assert!(physics.player.is_some(), "the camera collides again");
+}
+
 // The physics never writes the pose of a camera a track drives.
 #[test]
 fn a_tracked_camera_keeps_the_pose_the_track_wrote() {

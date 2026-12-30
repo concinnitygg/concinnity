@@ -111,19 +111,22 @@ pub(crate) fn scan_counts(ctx: &PipelineContext<'_>) -> PhysicsCounts {
         }
     }
 
-    // The first declared camera owns the player capsule, unless it orbits a
-    // followed character instead.
-    let first_person = ctx.query::<Camera3D>().next().is_some_and(|camera| {
-        camera
-            .controller
-            .as_ref()
-            .is_none_or(|ctrl| ctrl.follow.is_none())
-    });
-    if first_person {
+    if player_camera(ctx).is_some() {
         counts.player_capsules = 1;
     }
 
     counts
+}
+
+/// The camera a player capsule is reserved for: the first declared one, unless
+/// it orbits a followed character instead.
+pub(crate) fn player_camera<'a>(ctx: &'a PipelineContext<'_>) -> Option<&'a Camera3D> {
+    ctx.query::<Camera3D>().next().filter(|camera| {
+        camera
+            .controller
+            .as_ref()
+            .is_none_or(|ctrl| ctrl.follow.is_none())
+    })
 }
 
 /// How many entries each of the driver's containers reserves for a budget.
