@@ -2,14 +2,14 @@
 // the server gives it, and adds and removes folders through the server, folding
 // the list each answers with into the feed's. A page's address opens the folder
 // it names, and one that names none is given the open one's. The settings load
-// over the folder of the page they were opened over, whatever another tab has
-// opened since.
+// over the folder opened from them, else that of the page they were opened over,
+// whatever another tab has opened since.
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { rpc } from "../api/client";
 import { useRouter } from "../router";
 import { useFeed } from "./context";
-import { pageAt } from "./entry";
+import { folderAt } from "./entry";
 import { FolderContext } from "./folderContext";
 import { OPEN_FOLDER_KEY, openFolder, type Added, type Folder, type Picked } from "./folders";
 import { SETTINGS, folderOf, folderRoute, homePath, newPath, settled, within } from "./routes";
@@ -17,12 +17,12 @@ import { SETTINGS, folderOf, folderRoute, homePath, newPath, settled, within } f
 export function FolderProvider({ children }: { children: ReactNode }) {
   const { state, know } = useFeed();
   const folders = state.projects ?? [];
-  const { path, entry, navigate, replace } = useRouter();
-  const [asked, setAsked] = useState(() => folderOf(pageAt({ path, entry })) ?? readOpen());
+  const { path, entry, navigate, replace, openUnder } = useRouter();
+  const [asked, setAsked] = useState(() => folderAt({ path, entry }) ?? readOpen());
   const [noDialog, setNoDialog] = useState<string | null>(null);
 
-  // The folder the address names, while it is listed.
-  const named = folderOf(path);
+  // The folder the tab's place names, while it is listed.
+  const named = folderAt({ path, entry });
   const routed = folders.some((folder) => folder.id === named) ? named : null;
   if (routed && routed !== asked) setAsked(routed);
   useEffect(() => {
@@ -44,10 +44,11 @@ export function FolderProvider({ children }: { children: ReactNode }) {
       keepOpen(id);
       // The page may have moved on while the folder dialog was open.
       const now = window.location.pathname;
-      if (within(now, SETTINGS) || folderOf(now) === id) return;
+      if (within(now, SETTINGS)) return openUnder(id);
+      if (folderOf(now) === id) return;
       navigate(folderRoute(now)?.asksNew ? newPath(id) : homePath(id));
     },
-    [navigate],
+    [navigate, openUnder],
   );
 
   // Call `method`, fold the list it answers with in, and open what it added.

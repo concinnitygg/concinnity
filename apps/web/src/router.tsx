@@ -18,15 +18,18 @@ interface Router extends Place {
   navigate: (to: string) => void;
   // Go to `to` in place of where the page is, which Back then skips.
   replace: (to: string) => void;
+  // Keep with the settings' entry the id of the folder opened from them.
+  openUnder: (folder: string) => void;
   // Go back to where the page was.
   back: () => void;
 }
 
 const RouterContext = createContext<Router>({
   path: "/",
-  entry: { id: "", under: null },
+  entry: { id: "", under: null, opened: null },
   navigate: () => {},
   replace: () => {},
+  openUnder: () => {},
   back: () => {},
 });
 
@@ -50,9 +53,16 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const replace = useCallback((to: string) => {
-    const entry = { id: crypto.randomUUID(), under: null };
+    const entry = { id: crypto.randomUUID(), under: null, opened: null };
     write(entry, to, true);
     setPlace({ path: to, entry });
+  }, []);
+
+  const openUnder = useCallback((folder: string) => {
+    const { path, entry } = here();
+    const next = { path, entry: { ...entry, opened: folder } };
+    write(next.entry, path, true);
+    setPlace(next);
   }, []);
 
   const back = useCallback(() => {
@@ -105,7 +115,7 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   }, [navigate]);
 
   return (
-    <RouterContext.Provider value={{ ...place, navigate, replace, back }}>
+    <RouterContext.Provider value={{ ...place, navigate, replace, openUnder, back }}>
       {children}
     </RouterContext.Provider>
   );
@@ -116,7 +126,7 @@ function here(): Place {
   const path = window.location.pathname;
   const kept = entryOf(window.history.state);
   if (kept) return { path, entry: kept };
-  const entry = { id: crypto.randomUUID(), under: null };
+  const entry = { id: crypto.randomUUID(), under: null, opened: null };
   write(entry, path, true);
   return { path, entry };
 }
