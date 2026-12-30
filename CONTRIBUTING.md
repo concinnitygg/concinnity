@@ -16,6 +16,13 @@ Bugs and ideas go in
 [GitHub issues](https://github.com/concinnitygg/concinnity/issues). Search the
 open issues first, since someone may have reported it already.
 
+### Not sure how to contribute?
+
+Making something faster is a good place to start. [Set up a
+checkout](#getting-set-up), open it in an AI coding agent, and ask it to run the
+[`dev-optimize` skill](.agents/skills/dev-optimize/SKILL.md) on a part of the
+engine that interests you.
+
 ## Reporting a bug
 
 A good report lets someone else see the bug on their own machine. Include:
@@ -120,9 +127,9 @@ merges.
 
 The engine is built to be driven by AI agents, and many changes to it are made
 with one. [AGENTS.md](AGENTS.md) gives an agent the project's rules, and the
-`dev-*` skills under `.agents/skills/` hold the shared procedures for
-reviewing and shipping a change. Whoever opens a pull request is responsible
-for it, however it was written.
+`dev-*` skills under `.agents/skills/` hold the shared procedures for working
+on the engine, such as reviewing and shipping a change. Whoever opens a pull
+request is responsible for it, however it was written.
 
 ## License
 
