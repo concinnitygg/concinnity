@@ -18,8 +18,8 @@
 use alloc::string::String;
 
 use crate::components::{
-    AnimationGraph, AnimationParams, Camera3D, CameraController, CameraProbe, CharacterRig,
-    ControlsCommand, FollowDrive, FrameInput, RigSteer, RollingControl, Transform,
+    AnimationGraph, AnimationParams, Camera3D, CameraController, CameraProbe, CameraTrack,
+    CharacterRig, ControlsCommand, FollowDrive, FrameInput, RigSteer, RollingControl, Transform,
 };
 use crate::ecs::SystemClock;
 use crate::ecs::asset_id::AssetId;
@@ -28,6 +28,7 @@ use crate::environment::planet::{FrameRebases, PlanetFrame, RebaseCursor};
 use crate::gfx::camera::view_axes;
 use crate::protocol::FrameTime;
 use crate::simulation::camera::probe::Followed;
+use crate::simulation::camera::track::camera_is_tracked;
 use concinnity_core::math;
 use concinnity_core::math::vec3::{add, length, scale, sub};
 
@@ -113,6 +114,8 @@ pub struct ThirdPersonSystem {
     carry: [f32; 3],
     rebases: RebaseCursor,
     controls_cursor: EventCursor,
+    // Whether it has taken the camera, which waits while a track drives it.
+    in_control: bool,
 }
 
 impl ThirdPersonSystem {
@@ -148,7 +151,40 @@ impl ThirdPersonSystem {
             carry: [0.0; 3],
             rebases: RebaseCursor::default(),
             controls_cursor: EventCursor::default(),
+            in_control: false,
         }
+    }
+
+    // Take the camera, with the player's stored look settings, and orbit from
+    // where what it follows is now.
+    fn take_control(&mut self, ctx: &mut PipelineContext<'_>) {
+        super::look_controls::apply_persisted(
+            ctx,
+            super::look_controls::Look {
+                mouse_sensitivity: &mut self.mouse_sensitivity,
+                gamepad_look_sensitivity: &mut self.gamepad_look_sensitivity,
+            },
+        );
+        self.rebases = RebaseCursor::at(ctx.resource::<FrameRebases>());
+        self.in_control = true;
+        let Some(followed) = self.followed else {
+            return;
+        };
+
+        // Seed the orbit pivot from where the followed thing stands.
+        if let Some(at) = followed.position(ctx) {
+            self.pivot = add(at, scale(up_at(ctx, at), self.height));
+        }
+
+        // Occlusion probe: PhysicsSystem raycasts pivot-to-camera each frame
+        // and reports the largest unobstructed distance, so walls never cut
+        // between the camera and what it follows.
+        ctx.push(CameraProbe {
+            followed,
+            pivot: self.pivot,
+            desired: self.pivot,
+            clearance: None,
+        });
     }
 
     // Resolve the speed parameter to its declaration index, while the
@@ -216,9 +252,9 @@ impl ThirdPersonSystem {
 
 impl System for ThirdPersonSystem {
     fn access(&self) -> Access {
-        Access::new()
+        let access = Access::new()
             .on_clock(SystemClock::Frame)
-            .reads_components(crate::component_mask![FrameInput, Transform])
+            .reads_components(crate::component_mask![CameraTrack, FrameInput, Transform])
             .writes_components(crate::component_mask![
                 Camera3D,
                 CharacterRig,
@@ -231,19 +267,16 @@ impl System for ThirdPersonSystem {
                 FrameTime,
                 PlanetFrame,
                 FrameRebases
-            ])
+            ]);
+        // Taking the camera adds its occlusion probe to the world.
+        if self.in_control {
+            access
+        } else {
+            access.exclusive()
+        }
     }
 
     fn init(&mut self, ctx: &mut PipelineContext<'_>) {
-        super::look_controls::apply_persisted(
-            ctx,
-            super::look_controls::Look {
-                mouse_sensitivity: &mut self.mouse_sensitivity,
-                gamepad_look_sensitivity: &mut self.gamepad_look_sensitivity,
-            },
-        );
-        self.rebases = RebaseCursor::at(ctx.resource::<FrameRebases>());
-
         self.followed = if let Some(target) = self.target {
             self.resolve_speed_parameter(ctx, target);
             Some(Followed::Rig(target))
@@ -259,27 +292,19 @@ impl System for ThirdPersonSystem {
             tracing::warn!("ThirdPersonSystem: follow has no target or prop, controller idle");
             None
         };
-        let Some(followed) = self.followed else {
-            return;
-        };
-
-        // Seed the orbit pivot from where the followed thing was placed.
-        if let Some(at) = followed.position(ctx) {
-            self.pivot = add(at, scale(up_at(ctx, at), self.height));
+        if !camera_is_tracked(ctx) {
+            self.take_control(ctx);
         }
-
-        // Occlusion probe: PhysicsSystem raycasts pivot-to-camera each frame
-        // and reports the largest unobstructed distance, so walls never cut
-        // between the camera and what it follows.
-        ctx.push(CameraProbe {
-            followed,
-            pivot: self.pivot,
-            desired: self.pivot,
-            clearance: None,
-        });
     }
 
     fn step(&mut self, ctx: &mut PipelineContext<'_>) -> StepResult {
+        if camera_is_tracked(ctx) {
+            return StepResult::Continue;
+        }
+        if !self.in_control {
+            self.take_control(ctx);
+        }
+
         // Live settings-menu changes sent this tick by the renderer, which runs
         // first. FOV is written in the camera loop below, which holds the
         // mutable Camera3D borrow.
@@ -460,6 +485,14 @@ mod tests {
     // publish it in a rendering world) and an AnimationGraph declaring the
     // speed parameter, which the test seeds the AnimationParams block for.
     fn follow_world(drive: FollowDrive, jump_height: f32, physics: bool) -> World {
+        let mut world = unstarted_follow_world(drive, jump_height, physics);
+        world
+            .start(crate::schedule::HEADLESS_SYSTEMS)
+            .expect("the test world starts");
+        world
+    }
+
+    fn unstarted_follow_world(drive: FollowDrive, jump_height: f32, physics: bool) -> World {
         let controller = follow_controller(drive, jump_height);
         let mut world = World::new();
         world.add_component(Camera3D {
@@ -487,9 +520,6 @@ mod tests {
         if physics {
             world.add_component(PhysicsConfig::default());
         }
-        world
-            .start(crate::schedule::HEADLESS_SYSTEMS)
-            .expect("the test world starts");
         world
     }
 
@@ -534,6 +564,40 @@ mod tests {
         // `distance` behind it along +Z (looking down -Z).
         assert!((camera.position[1] - (rig.position[1] + 1.5)).abs() < 1e-3);
         assert!((camera.position[2] - (rig.position[2] + 4.0)).abs() < 1e-3);
+    }
+
+    // A track the world starts with keeps the rig unsteered and the camera off
+    // its orbit. Once it is removed, the camera orbits the rig from where the
+    // rig is by then.
+    #[test]
+    fn the_follow_camera_takes_over_when_the_track_is_removed() {
+        let mut world = unstarted_follow_world(FollowDrive::Direct, 0.0, false);
+        let track = world.push(CameraTrack::default());
+        world
+            .start(crate::schedule::HEADLESS_SYSTEMS)
+            .expect("the test world starts");
+        let forward = FrameInput {
+            forward: true,
+            ..Default::default()
+        };
+        step_held(&mut world, forward, 4);
+        let rig = world.query_mut::<CharacterRig>().next().unwrap();
+        assert_eq!(rig.steer.target_speed, 0.0, "the track has the camera");
+        rig.position = [20.0, 0.0, 0.0];
+        assert_eq!(world.query::<CameraProbe>().count(), 0);
+
+        world.despawn(track);
+        world.step();
+        let rig = world.query::<CharacterRig>().next().unwrap();
+        assert_eq!(rig.steer.target_speed, 2.0, "the input steers the rig");
+        let camera = world.query::<Camera3D>().next().unwrap();
+        let expected = [20.0, 1.5, 4.0];
+        assert!(
+            length(sub(camera.position, expected)) < 1e-3,
+            "{:?}",
+            camera.position
+        );
+        assert_eq!(world.query::<CameraProbe>().count(), 1);
     }
 
     // Physics eases the rig's speed toward the steer, and the eased speed

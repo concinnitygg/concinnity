@@ -7,12 +7,15 @@
 use alloc::vec::Vec;
 
 use crate::components::{
-    Camera3D, CameraController, ControlsCommand, FrameInput, InteractEvent, Interactable, Transform,
+    Camera3D, CameraController, CameraTrack, ControlsCommand, FrameInput, InteractEvent,
+    Interactable, Transform,
 };
 use crate::ecs::{Access, Entity, EventCursor, PipelineContext, StepResult, System, SystemClock};
 use crate::environment::planet::{FrameRebases, RebaseCursor};
 use crate::gfx::camera;
 use crate::protocol::FrameTime;
+use crate::settings::StoredSettings;
+use crate::simulation::camera::track::camera_is_tracked;
 use crate::simulation::controller::MoveCommand;
 use concinnity_core::math;
 
@@ -51,6 +54,8 @@ pub struct Camera3DSystem {
     // How far the smoothed velocity has caught up with the moves of a planet
     // world's simulated frame.
     rebases: RebaseCursor,
+    // Whether it has taken the camera, which waits while a track drives it.
+    in_control: bool,
 }
 
 impl Camera3DSystem {
@@ -76,7 +81,21 @@ impl Camera3DSystem {
             interactable_entities: Vec::new(),
             controls_cursor: EventCursor::default(),
             rebases: RebaseCursor::default(),
+            in_control: false,
         }
+    }
+
+    // Take the camera, with the player's stored look settings.
+    fn take_control(&mut self, ctx: &mut PipelineContext<'_>) {
+        super::look_controls::apply_persisted(
+            ctx,
+            super::look_controls::Look {
+                mouse_sensitivity: &mut self.mouse_sensitivity,
+                gamepad_look_sensitivity: &mut self.gamepad_look_sensitivity,
+            },
+        );
+        self.rebases = RebaseCursor::at(ctx.resource::<FrameRebases>());
+        self.in_control = true;
     }
 
     /// Zero the smoothed free-fly velocity, so a camera an external source
@@ -90,6 +109,7 @@ impl System for Camera3DSystem {
     fn access(&self) -> Access {
         Access::new()
             .reads_components(crate::component_mask![
+                CameraTrack,
                 FrameInput,
                 crate::components::Identity
             ])
@@ -97,22 +117,17 @@ impl System for Camera3DSystem {
             .reads_resources(crate::resource_mask![
                 ControlsCommand,
                 FrameTime,
-                FrameRebases
+                FrameRebases,
+                StoredSettings
             ])
             .writes_resources(crate::resource_mask![InteractEvent, MoveCommand])
             .on_clock(SystemClock::Frame)
     }
 
     fn init(&mut self, ctx: &mut PipelineContext<'_>) {
-        super::look_controls::apply_persisted(
-            ctx,
-            super::look_controls::Look {
-                mouse_sensitivity: &mut self.mouse_sensitivity,
-                gamepad_look_sensitivity: &mut self.gamepad_look_sensitivity,
-            },
-        );
-
-        self.rebases = RebaseCursor::at(ctx.resource::<FrameRebases>());
+        if !camera_is_tracked(ctx) {
+            self.take_control(ctx);
+        }
         ctx.insert_resource(MoveCommand::default());
 
         // Collect interact targets: every entity carrying the Interactable tag.
@@ -131,6 +146,13 @@ impl System for Camera3DSystem {
     }
 
     fn step(&mut self, ctx: &mut PipelineContext<'_>) -> StepResult {
+        if camera_is_tracked(ctx) {
+            return StepResult::Continue;
+        }
+        if !self.in_control {
+            self.take_control(ctx);
+        }
+
         // Live settings-menu changes sent this tick by the renderer, which runs
         // first. FOV is written in the camera loop below, which holds the
         // mutable Camera3D borrow.

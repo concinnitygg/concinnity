@@ -65,14 +65,13 @@ fn a_camera_track_gates_the_track_system_only_beside_a_camera() {
     world.add_component(PhysicsConfig::default());
     assert_eq!(
         world.system_manifest(HEADLESS_SYSTEMS),
-        ["PhysicsSystem", "CameraTrackSystem"]
+        ["PhysicsSystem", "Camera3DSystem", "CameraTrackSystem"]
     );
 }
 
-// A declared track takes the camera off the input controller, so exactly one
-// system writes the pose.
+// Without a track, the input controller is all that drives the camera.
 #[test]
-fn a_camera_track_replaces_the_camera_controller() {
+fn a_camera_without_a_track_gates_only_its_controller() {
     let mut world = World::new();
     world.add_component(Camera3D::bake(Camera3DArgs::default()));
     world.add_component(PhysicsConfig::default());

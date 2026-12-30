@@ -12,6 +12,9 @@ physics.
 against one clock from the camera's authored pose. A list that runs out
 holds its last value. A leg marked `cut` jumps instead of moving.
 
+The track drives the camera until it is removed, as by a
+[Behavior](Behavior.md)'s `despawn`. The camera's `controller` then takes over.
+
 With a `subject`, the track films an unparented [Prop](Prop.md) in third
 person: `travel` carries the prop, `turn` aims the camera, and `boom` sets
 the camera's distance and framing.

@@ -206,7 +206,7 @@ impl<H: SystemHost> CoreSystems<H> {
         before: &[],
     };
 
-    /// A declared camera path, in place of the input controllers.
+    /// A declared camera path. The input controllers wait while it is there.
     pub const CAMERA_TRACK: SystemEntry = SystemEntry {
         name: "CameraTrackSystem",
         present_when: "the world declares a CameraTrack and the Camera3D it drives",
