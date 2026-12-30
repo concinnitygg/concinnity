@@ -33,7 +33,7 @@ use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::probe::bake::{self as bake, CAPTURE_FACES, ProbeBakeDevice};
 use concinnity_engine::render::probe::capture::{self, PrefilterPlan, ProbePlacement};
-use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
+use concinnity_engine::render::probe::radiance::FaceStorage;
 use concinnity_engine::render::scene_state::SceneState;
 use concinnity_engine::render::shader::programs::abi::cull::CULL_GROUP;
 
@@ -118,6 +118,15 @@ pub(in crate::vulkan) struct FacePacking<'a> {
     pub(in crate::vulkan) set: &'a PooledSet,
     pub(in crate::vulkan) lists: DrawLists,
     pub(in crate::vulkan) records: usize,
+}
+
+// One cull of a probe face or a mirror plane: the set its records and outputs
+// are bound in, where it packs, and the view it tests against.
+#[derive(Clone, Copy)]
+pub(in crate::vulkan) struct FaceCull<'a> {
+    pub(in crate::vulkan) set: &'a PooledSet,
+    pub(in crate::vulkan) packing: FacePacking<'a>,
+    pub(in crate::vulkan) view: CaptureCull<'a>,
 }
 
 impl FacePacking<'_> {
@@ -272,13 +281,20 @@ impl VkContext {
             );
         }
         let frustum = capture::face_frustum(eye, face, capture.capture_distance);
-        let view = CaptureCull {
-            frustum: &frustum,
-            eye,
-            exclude: [0, 0],
-            capture_tiles: None,
-        };
-        self.encode_probe_cull(&rec, cull_set, hiz_set, packing, view);
+        self.encode_probe_culls(
+            &rec,
+            hiz_set,
+            &[FaceCull {
+                set: cull_set,
+                packing,
+                view: CaptureCull {
+                    frustum: &frustum,
+                    eye,
+                    exclude: [0, 0],
+                    capture_tiles: None,
+                },
+            }],
+        );
         self.encode_main_into_face(
             &rec,
             &capture.bake.attachments(extent),
@@ -286,7 +302,6 @@ impl VkContext {
             FaceView {
                 global_set,
                 storage: FaceStorage::PROBE,
-                background: FaceBackground::Sky,
             },
             bindless_set,
             packing,
@@ -432,40 +447,41 @@ impl VkContext {
             .map_err(|e| super::error::map_vk_result(e, "probe convolve submit"))
     }
 
-    // Cull one probe face or mirror plane into the caller's indirect buffer. When
-    // the world runs Hi-Z, a set 1 with `hiz_enabled = 0` is bound because the
-    // layout references it. `bucket_count = 1` routes every record into the single
-    // region the capture draws, with default shading.
-    pub(in crate::vulkan) fn encode_probe_cull(
+    // Cull probe faces or a mirror plane, each into its own lists, sharing one
+    // set of barriers. When the world runs Hi-Z, a set 1 with `hiz_enabled = 0` is
+    // bound because the layout references it. `bucket_count = 1` routes every
+    // record into the single region the capture draws, with default shading.
+    pub(in crate::vulkan) fn encode_probe_culls(
         &self,
         rec: &Recorder<'_>,
-        cull_set: &PooledSet,
         hiz_set: Option<&PooledSet>,
-        packing: FacePacking<'_>,
-        view: CaptureCull<'_>,
+        culls: &[FaceCull<'_>],
     ) {
         let Some(kernels) = self.cull.cull_kernels.as_ref() else {
             return;
         };
         let (pipeline, layout) = (&kernels.pipelines.early, &kernels.layouts.kernels);
-        let records = packing.culled(self.state.draw.record_count());
+        let live = self.state.draw.record_count();
         let skinned_base = u32::saturating_from(self.state.draw.skinned_record_base());
-        let params = capture_cull_params(view, records, skinned_base);
         rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, pipeline);
-        rec.bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, layout, 0, [cull_set], &[]);
         if let Some(hs) = hiz_set {
             rec.bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, layout, 1, [hs], &[]);
         }
-        rec.push_constants(layout, vk::ShaderStageFlags::COMPUTE, 0, &params);
-        rec.dispatch_threads([records, 1, 1], CULL_GROUP);
-        self.encode_compaction(
+        for cull in culls {
+            let records = cull.packing.culled(live);
+            let params = capture_cull_params(cull.view, records, skinned_base);
+            rec.bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, layout, 0, [cull.set], &[]);
+            rec.push_constants(layout, vk::ShaderStageFlags::COMPUTE, 0, &params);
+            rec.dispatch_threads([records, 1, 1], CULL_GROUP);
+        }
+        self.encode_compactions(
             rec,
-            CompactPass {
-                set: packing.set,
-                lists: packing.lists,
-                params: capture_compact_params(records, skinned_base)
-                    .with_capture_tiles(view.capture_tiles),
-            },
+            culls.iter().map(|cull| CompactPass {
+                set: cull.packing.set,
+                lists: cull.packing.lists,
+                params: capture_compact_params(cull.packing.culled(live), skinned_base)
+                    .with_capture_tiles(cull.view.capture_tiles),
+            }),
         );
         let barrier = vk::MemoryBarrier::default()
             .src_access_mask(vk::AccessFlags::SHADER_WRITE)
@@ -495,33 +511,50 @@ impl VkContext {
         let FaceView {
             global_set,
             storage,
-            background,
         } = view;
+        let clear = vk::ClearValue {
+            color: vk::ClearColorValue {
+                float32: storage.clear_color(self.state.view.clear_color),
+            },
+        };
+        main_pass::begin(rec, at, MainOpen::Clear(clear), MainClose::Sampled);
+        let target = vk::Rect2D::default().extent(extent);
+        self.draw_face(rec, (target, at.area), [global_set, bindless_set], packing);
+        // A face is always rendered lit, whatever the viewport shows.
+        if self.draws_sky(concinnity_engine::gfx::view_modes::ViewMode::Lit) {
+            self.encode_sky(rec, global_set, self.current_frame);
+        }
+        main_pass::end(rec, at, MainClose::Sampled);
+    }
+
+    // Draw one probe face or mirror plane into an open main-pass scope: its
+    // projection mapped onto `target`, clipped to `clip`, from the lists
+    // `packing` packed, with the global and bindless sets.
+    pub(in crate::vulkan) fn draw_face(
+        &self,
+        rec: &Recorder<'_>,
+        (target, clip): (vk::Rect2D, vk::Rect2D),
+        sets: [&PooledSet; 2],
+        packing: FacePacking<'_>,
+    ) {
         let (Some(pipeline), Some(layout)) = (
             self.face_bindless_pipeline(),
             self.cull.bindless_pipeline_layout.as_ref(),
         ) else {
             return;
         };
-        let [r, g, b, a] = background.clear_color(storage, self.state.view.clear_color);
-        let clear_color = vk::ClearValue {
-            color: vk::ClearColorValue {
-                float32: [r, g, b, a],
-            },
-        };
         // Negative-height viewport (Y flip), matching the main pass so the captured
         // faces share the cube convention `face_view_projection` was built against.
-        let vp = vk::Viewport {
-            x: 0.0,
-            y: extent.height as f32,
-            width: extent.width as f32,
-            height: -(extent.height as f32),
+        let height = target.extent.height as f32;
+        rec.set_viewport(&vk::Viewport {
+            x: target.offset.x as f32,
+            y: target.offset.y as f32 + height,
+            width: target.extent.width as f32,
+            height: -height,
             min_depth: 0.0,
             max_depth: 1.0,
-        };
-        main_pass::begin(rec, at, MainOpen::Clear(clear_color), MainClose::Sampled);
-        rec.set_viewport(&vp);
-        rec.set_scissor(&at.area);
+        });
+        rec.set_scissor(&clip);
         let vertex_buffer = self.geometry.vertex_buffer.buffer();
         rec.bind_vertex_buffers(0, &[vertex_buffer], &[0]);
         rec.bind_index_buffer(
@@ -530,13 +563,7 @@ impl VkContext {
             vk::IndexType::UINT32,
         );
         rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, pipeline);
-        rec.bind_descriptor_sets(
-            vk::PipelineBindPoint::GRAPHICS,
-            layout,
-            0,
-            [global_set, bindless_set],
-            &[],
-        );
+        rec.bind_descriptor_sets(vk::PipelineBindPoint::GRAPHICS, layout, 0, sets, &[]);
         let records = packing.culled(self.state.draw.record_count());
         let face = StreamLayout {
             regions: &self.cull.variants.regions,
@@ -545,13 +572,6 @@ impl VkContext {
             records,
         };
         self.draw_stream(rec, packing.lists, 0, face.slots(0));
-        // A face is always rendered lit, whatever the viewport shows.
-        if background.draws_sky()
-            && self.draws_sky(concinnity_engine::gfx::view_modes::ViewMode::Lit)
-        {
-            self.encode_sky(rec, global_set, self.current_frame);
-        }
-        main_pass::end(rec, at, MainClose::Sampled);
     }
 }
 
@@ -643,7 +663,6 @@ impl ProbeBakeDevice for VkContext {
             pipelines,
             &PLAN,
             super::probe_prefilter::PrefilterTarget::probe(cubes, index, &PLAN)?,
-            super::probe_prefilter::CaptureFaces::Copied,
         )?;
 
         let rendering = RenderingBake {
@@ -760,13 +779,11 @@ impl ProbeBakeDevice for VkContext {
 }
 
 // The view an off-camera render draws from: the global set holding its view
-// block, the scale that block writes the face at, which its clear follows, and
-// what it shows behind its geometry.
+// block, and the scale that block writes the face at, which its clear follows.
 #[derive(Clone, Copy)]
 pub(in crate::vulkan) struct FaceView<'a> {
     pub(in crate::vulkan) global_set: &'a PooledSet,
     pub(in crate::vulkan) storage: FaceStorage,
-    pub(in crate::vulkan) background: FaceBackground,
 }
 
 // One in-flight probe's capture state while its six faces submit one per frame;

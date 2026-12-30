@@ -33,7 +33,7 @@ use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::planar_reflection::{
     self, MirrorFrame, MirrorView, PLANAR_CROP_MARGIN, PixelRect, PlanarFramePlan, PlanarReflectors,
 };
-use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
+use concinnity_engine::render::probe::radiance::FaceStorage;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
@@ -610,26 +610,27 @@ impl DxContext {
                     rtv: set.face_rtv(slot),
                     dsv: set.depth_dsv,
                 },
-                crate::directx::probe::FaceUniforms {
-                    view_gva: set.view_gvas[ring],
+                storage,
+                crate::directx::probe::FaceScene {
                     light_gva: params.light_gva,
                     shadow_ubo_gva: params.shadow_ubo_gva,
                     canopy_gva: self.canopy.gpu_va(params.frame_idx),
                     canopy_tables_gva: self.canopy.tables_gpu_va(params.frame_idx),
                     clusters: clustered[slot].then(|| set.cluster_grid(slot, params.frame_idx)),
-                    storage,
                     probes: None,
-                    background: FaceBackground::Sky,
-                },
-                crate::directx::probe::IndirectDraw {
-                    lists: set.lists(slot, params.frame_idx),
                     object_gva: frame_object_gva,
                     material_params_gva: self.material_params_gva(params.frame_idx),
                 },
-                crate::directx::probe::FaceExtent {
-                    width: set.width,
-                    height: set.height,
-                    area: Some(crop),
+                crate::directx::probe::FaceDraw {
+                    view_gva: set.view_gvas[ring],
+                    lists: set.lists(slot, params.frame_idx),
+                    target: PixelRect {
+                        x: 0,
+                        y: 0,
+                        width: set.width,
+                        height: set.height,
+                    },
+                    clip: crop,
                 },
             );
             set.end_plane(cmd, slot);

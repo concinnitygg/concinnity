@@ -2,13 +2,15 @@
 //! from the prop, rendered every frame from the frame's own records like a
 //! planar mirror, and their convolution into the probe's cube of the probe
 //! array. The faces leave the sky out, which the probe's readers add behind
-//! what the faces cover. The record and the plan are the shared `probe::prop`; this module
-//! owns the capture targets and encodes the `PropProbe` graph node.
+//! what the faces cover. The record and the plan are the shared `probe::prop`,
+//! and the faces, their layout and the order of the steps the shared
+//! `probe::prop_capture`; this module owns the capture targets and records each
+//! step.
 //!
-//! Each face culls into one more mirror slot with the prop's own records left
+//! Each face culls into a mirror slot of its own with the prop's records left
 //! out, and draws under the mirror's single stream. Everything the node writes
-//! is read later on the same queue (the next face's cull reuses the slot, the
-//! convolution reads the capture, the main pass reads the cube), which Metal's
+//! is read later on the same queue (the draws read the lists, the copy the
+//! atlas, the convolution the capture, the main pass the cube), which Metal's
 //! hazard tracking orders.
 
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -17,27 +19,30 @@ use concinnity_core::math::narrow_f32;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::probe::bake::CAPTURE_FACES;
 use concinnity_engine::render::probe::book::ProbeBook;
-use concinnity_engine::render::probe::capture::{self, PrefilterPlan};
+use concinnity_engine::render::probe::capture::PrefilterPlan;
 use concinnity_engine::render::probe::prop::prop_probe_plan;
+use concinnity_engine::render::probe::prop_capture::{PropAtlas, PropFaces, PropProbePass};
 use concinnity_engine::render::probe::prop_schedule::{PropProbeHost, PropProbeSchedule};
-use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
+use concinnity_engine::render::probe::radiance::FaceStorage;
 use concinnity_engine::render::render_graph::PassId;
-use concinnity_engine::render::shadow::probe::FaceShadow;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::ns_string;
-use objc2_metal::{MTLComputePassDescriptor, MTLTexture};
+use objc2_metal::{
+    MTLBlitCommandEncoder as _, MTLCommandBuffer as _, MTLComputePassDescriptor, MTLOrigin,
+    MTLSize, MTLTexture,
+};
 
 use super::context::MtlContext;
 use super::cull::MirrorCull;
-use super::draw::main::{FacePass, FaceTargets, GpuFrameBuffers};
+use super::draw::main::{FaceTargets, GpuFrameBuffers};
 use super::pass_timing::PassTimer;
 use super::probe::{make_face_color, make_face_depth};
 use super::probe_prefilter::{PrefilterGpu, create_capture_cube, encode_ggx_mip, encode_pyramid};
 
-// Encoders the node records: a cull and a render per face, then the
-// convolution.
-const PROP_PROBE_ENCODERS: usize = 2 * CAPTURE_FACES + 1;
+// Encoders the node records: a cull per face, the one render, the copy, then
+// the convolution.
+const PROP_PROBE_ENCODERS: usize = CAPTURE_FACES + 3;
 
 // The world's prop probe: where it captures this frame, and the capture it
 // renders into. `None` capture until the first frame that rides one.
@@ -48,13 +53,16 @@ pub(in crate::metal) struct PropProbe {
     capture: Option<PropCapture>,
 }
 
-// The targets the faces render into and the convolution from the capture into
-// the probe's cube. Rebuilt when the probe's size or the cube array changes.
+// The atlas the faces render into, the cube they are copied into, and the
+// convolution from it into the probe's cube. Rebuilt when the probe's size or
+// the cube array changes.
 struct PropCapture {
     resolution: u32,
     plan: PrefilterPlan,
     msaa_color: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
     depth: Retained<ProtocolObject<dyn MTLTexture>>,
+    // The finished tiles: drawn into at one sample, else resolved into.
+    atlas: Retained<ProtocolObject<dyn MTLTexture>>,
     capture: Retained<ProtocolObject<dyn MTLTexture>>,
     gpu: PrefilterGpu,
     // The cube array `gpu` writes into.
@@ -91,10 +99,13 @@ impl PropProbeHost for MtlContext {
             .ok_or_else(|| RenderError::Other("probe: no cube for the prop probe".into()))?;
         let plan = prop_probe_plan(resolution);
         let samples = self.targets.hdr.sample_count;
+        let tiles = PropAtlas::new(plan.face_size());
+        let size = [tiles.width(), tiles.height()];
         let msaa_color = (samples > 1)
-            .then(|| make_face_color(&self.hw.device, plan.face_size(), samples))
+            .then(|| make_face_color(&self.hw.device, size, samples))
             .transpose()?;
-        let depth = make_face_depth(&self.hw.device, plan.face_size(), samples)?;
+        let depth = make_face_depth(&self.hw.device, size, samples)?;
+        let atlas = make_face_color(&self.hw.device, size, 1)?;
         let capture = create_capture_cube(&self.hw.device, &plan)?;
         let gpu = PrefilterGpu::new(capture.clone(), cubes, cube, &plan)?;
         self.probe.prop.capture = Some(PropCapture {
@@ -102,6 +113,7 @@ impl PropProbeHost for MtlContext {
             plan,
             msaa_color,
             depth,
+            atlas,
             capture,
             gpu,
             cubes: objc2::Message::retain(cubes),
@@ -115,17 +127,28 @@ impl PropProbeHost for MtlContext {
 }
 
 impl MtlContext {
-    // The mirror slot the prop probe culls into: the one after the planar
-    // planes'.
-    pub(in crate::metal) fn prop_probe_cull_slot(&self) -> usize {
+    // The mirror slot the prop probe's first face culls into: the one after
+    // the planar planes'.
+    fn first_prop_slot(&self) -> usize {
         self.planar_reflection
             .as_ref()
             .map_or(0, |s| s.layout.planes().len())
     }
 
-    // The `PropProbe` node: the six faces, each culled without the prop and
-    // drawn from the frame's records, then the convolution into the probe's
-    // cube.
+    // The mirror slots the frame needs: one per planar plane, then one per
+    // face of the prop probe. The faces keep theirs for as long as the capture
+    // exists, so a prop going out of view and back rebuilds nothing.
+    pub(in crate::metal) fn mirror_slot_count(&self) -> usize {
+        let faces = self
+            .probe
+            .prop
+            .capture
+            .as_ref()
+            .map_or(0, |_| CAPTURE_FACES);
+        self.first_prop_slot() + faces
+    }
+
+    // The `PropProbe` node, whose steps the shared `PropProbePass` orders.
     pub(in crate::metal) fn encode_prop_probe(
         &self,
         cmd_buf: &ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
@@ -142,65 +165,20 @@ impl MtlContext {
         else {
             return Ok(());
         };
-        let eye = frame.eye();
         let shading = self.face_shading(
             narrow_f32(params.frame.elapsed),
             FaceStorage::PROBE,
             &self.state.view.daylight,
         );
-        let slot = self.prop_probe_cull_slot();
-        for face in 0..CAPTURE_FACES {
-            self.encode_mirror_cull(
-                cmd_buf,
-                MirrorCull {
-                    object_buffer,
-                    draw_args_buffer,
-                    frustum: &capture::face_frustum(eye, face, frame.capture_distance),
-                    eye,
-                    slot,
-                    timer: PassTimer::span(PassId::PropProbe, 2 * face, PROP_PROBE_ENCODERS),
-                    exclude: frame.records,
-                    capture_tiles: self.state.placement.capture_tiles,
-                },
-            )?;
-            let culled = self.cull.mirror_slots.get(slot);
-            self.encode_main_into_face(
-                cmd_buf,
-                FaceTargets {
-                    color_msaa: capture.msaa_color.as_deref(),
-                    depth: &capture.depth,
-                    resolve: &capture.capture,
-                    resolve_slice: face,
-                },
-                &shading.probe_face(eye, face),
-                GpuFrameBuffers {
-                    object_buffer: params.object_buffer,
-                    material_params: params.material_params,
-                    bindless_tex_args: params.bindless_tex_args,
-                    deformed_skinned: params.deformed_skinned,
-                    counts: self.draw_record_counts(),
-                    regions: self.cull.mirror_regions(culled),
-                },
-                FacePass {
-                    icb_override: culled.map(|s| s.icb.as_ref()),
-                    scissor: None,
-                    clusters: None,
-                    timer: PassTimer::span(PassId::PropProbe, 2 * face + 1, PROP_PROBE_ENCODERS),
-                    stand_ins: frame.stand_ins(),
-                    background: FaceBackground::Empty,
-                    shadow: FaceShadow::PropProbe,
-                },
-            )?;
-        }
-        self.encode_prop_convolution(
+        MtlPropPass {
+            ctx: self,
             cmd_buf,
+            params,
             capture,
-            PassTimer::span(
-                PassId::PropProbe,
-                PROP_PROBE_ENCODERS - 1,
-                PROP_PROBE_ENCODERS,
-            ),
-        )
+            object_buffer,
+            draw_args_buffer,
+        }
+        .encode(&frame.faces(&shading))
     }
 
     // The whole convolution of the capture into the probe's cube in one
@@ -212,7 +190,6 @@ impl MtlContext {
         capture: &PropCapture,
         timer: PassTimer,
     ) -> RenderResult<()> {
-        use objc2_metal::MTLCommandBuffer as _;
         let pipelines = self
             .probe
             .prefilter
@@ -242,5 +219,115 @@ impl MtlContext {
             );
         }
         Ok(())
+    }
+}
+
+// One frame's recording of the node: the command buffer it goes on, the
+// frame's records and the capture it fills.
+struct MtlPropPass<'a> {
+    ctx: &'a MtlContext,
+    cmd_buf: &'a ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
+    params: &'a super::graph_exec::GraphFrameParams<'a>,
+    capture: &'a PropCapture,
+    object_buffer: &'a ProtocolObject<dyn objc2_metal::MTLBuffer>,
+    draw_args_buffer: &'a ProtocolObject<dyn objc2_metal::MTLBuffer>,
+}
+
+impl PropProbePass for MtlPropPass<'_> {
+    fn cull_faces(&self, faces: &PropFaces) -> RenderResult<()> {
+        let first = self.ctx.first_prop_slot();
+        for (i, face) in faces.faces.iter().enumerate() {
+            self.ctx.encode_mirror_cull(
+                self.cmd_buf,
+                MirrorCull {
+                    object_buffer: self.object_buffer,
+                    draw_args_buffer: self.draw_args_buffer,
+                    frustum: &face.frustum,
+                    eye: faces.eye,
+                    slot: first + i,
+                    timer: PassTimer::span(PassId::PropProbe, i, PROP_PROBE_ENCODERS),
+                    exclude: faces.exclude,
+                    capture_tiles: self.ctx.state.placement.capture_tiles,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn draw_faces(&self, faces: &PropFaces) -> RenderResult<()> {
+        let ctx = self.ctx;
+        let encoder = ctx.begin_face_pass(
+            self.cmd_buf,
+            FaceTargets {
+                color_msaa: self.capture.msaa_color.as_deref(),
+                depth: &self.capture.depth,
+                resolve: &self.capture.atlas,
+                resolve_slice: 0,
+            },
+            PropAtlas::CLEAR,
+            PassTimer::None,
+        )?;
+        let first = ctx.first_prop_slot();
+        for (i, face) in faces.faces.iter().enumerate() {
+            let Some(slot) = ctx.cull.mirror_slots.get(first + i) else {
+                debug_assert!(false, "prop probe face {i} has no cull slot");
+                continue;
+            };
+            let gpu = GpuFrameBuffers {
+                object_buffer: self.params.object_buffer,
+                material_params: self.params.material_params,
+                bindless_tex_args: self.params.bindless_tex_args,
+                deformed_skinned: self.params.deformed_skinned,
+                counts: ctx.draw_record_counts(),
+                regions: ctx.cull.mirror_regions(Some(slot)),
+            };
+            ctx.encode_prop_face(&encoder, face, gpu, &slot.icb);
+        }
+        Ok(())
+    }
+
+    fn copy_faces(&self, faces: &PropFaces) -> RenderResult<()> {
+        let blit = super::scoped_encoder::ScopedEncoder::new(
+            self.cmd_buf.blitCommandEncoder().ok_or_else(|| {
+                RenderError::Other("probe: failed to get prop probe blit encoder".into())
+            })?,
+            ns_string!("prop probe copy"),
+        );
+        for (layer, face) in faces.faces.iter().enumerate() {
+            let tile = face.tile;
+            // SAFETY: the atlas and the capture share a format, the tile lies
+            // inside the atlas, and it is the size of the capture's top mip,
+            // which has a slice per face.
+            unsafe {
+                blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                    &self.capture.atlas,
+                    0,
+                    0,
+                    MTLOrigin { x: tile.x as usize, y: tile.y as usize, z: 0 },
+                    MTLSize {
+                        width: tile.width as usize,
+                        height: tile.height as usize,
+                        depth: 1,
+                    },
+                    &self.capture.capture,
+                    layer,
+                    0,
+                    MTLOrigin { x: 0, y: 0, z: 0 },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn convolve(&self) -> RenderResult<()> {
+        self.ctx.encode_prop_convolution(
+            self.cmd_buf,
+            self.capture,
+            PassTimer::span(
+                PassId::PropProbe,
+                PROP_PROBE_ENCODERS - 1,
+                PROP_PROBE_ENCODERS,
+            ),
+        )
     }
 }

@@ -287,8 +287,8 @@ pub(super) fn add_scene_inputs(
         far.write_texture(far_map)
     });
 
-    // The prop probe: one cube face lit like Main (after the shadows) from the
-    // frame's records (after Cull), and on the last face the convolution.
+    // The prop probe: its six cube faces lit like Main (after the shadows) from
+    // the frame's records (after Cull), then their convolution.
     let prop_probe = inputs.prop_probe_enabled.then(|| {
         let cube = b.import_texture("prop_probe", prop_probe_desc());
         let mut capture = b.add_pass(PassId::PropProbe, PassKind::Render);

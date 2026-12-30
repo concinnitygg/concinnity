@@ -5,6 +5,7 @@ pub mod bake;
 pub mod book;
 pub mod capture;
 pub mod prop;
+pub mod prop_capture;
 pub(crate) mod prop_reflection_probe;
 pub mod prop_schedule;
 pub mod radiance;

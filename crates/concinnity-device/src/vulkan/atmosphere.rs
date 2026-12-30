@@ -44,7 +44,7 @@ use super::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLay
 use super::pipeline_desc::{Blend, GraphicsPipelineDesc, compute_pipeline};
 use super::pipeline_env::VkPipelineEnv;
 use super::probe_prefilter::{
-    CaptureFaces, PrefilterGpu, PrefilterKernels, PrefilterTarget, ProbePrefilterPipelines,
+    PrefilterGpu, PrefilterKernels, PrefilterTarget, ProbePrefilterPipelines,
 };
 use super::probe_set::{self, CubeImage};
 use super::record::Recorder;
@@ -471,7 +471,6 @@ impl AtmosphereState {
                 first_mip: SKY_CUBE_PLAN.first_mip(),
                 mip_views: &sky_mip_views,
             },
-            CaptureFaces::Copied,
         )?;
         one_shot_submit(device, gpu.command_pool, gpu.queue, |rec| {
             // The sky cube and its capture rest sampled from the start, the

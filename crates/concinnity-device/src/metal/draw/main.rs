@@ -21,15 +21,16 @@ use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::environment::grass::frame::GrassPasses;
 use concinnity_engine::render::planar_reflection::PixelRect;
 use concinnity_engine::render::post::reflection_path::ReflectionPath;
-use concinnity_engine::render::probe::radiance::FaceBackground;
+use concinnity_engine::render::probe::prop_capture::PropFace;
 use concinnity_engine::render::shadow::probe::FaceShadow;
-use concinnity_engine::render::uniforms::{FaceCamera, StandIns, ViewUniforms};
+use concinnity_engine::render::uniforms::{FaceCamera, ViewUniforms};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::ns_string;
 use objc2_metal::{
     MTLBuffer, MTLClearColor, MTLCommandBuffer as _, MTLCommandEncoder as _, MTLLoadAction,
     MTLRenderCommandEncoder as _, MTLRenderPassDescriptor, MTLScissorRect, MTLStoreAction,
+    MTLViewport,
 };
 
 use crate::metal::context::{BINDLESS_TEXTURE_ARG_BUFFER_INDEX, MtlContext};
@@ -69,7 +70,7 @@ pub(in crate::metal) struct MainPassExtras<'a> {
     pub grass: Option<&'a GrassPasses>,
 }
 
-// Off-screen attachments `encode_main_into_face` renders into. At one sample
+// Off-screen attachments an off-camera pass renders into. At one sample
 // `color_msaa` is `None` and the pass draws straight into `resolve`.
 #[derive(Clone, Copy)]
 pub(in crate::metal) struct FaceTargets<'a> {
@@ -99,12 +100,15 @@ pub(in crate::metal) struct FacePass<'a> {
     pub scissor: Option<PixelRect>,
     pub clusters: Option<ClusterGrid<'a>>,
     pub timer: PassTimer,
-    // What the face's ground stands in for that the face does not draw.
-    pub stand_ins: StandIns,
-    // What the face shows behind its geometry.
-    pub background: FaceBackground,
-    // The sun shadow the face shades with.
-    pub shadow: FaceShadow,
+}
+
+fn scissor_rect(r: PixelRect) -> MTLScissorRect {
+    MTLScissorRect {
+        x: r.x as usize,
+        y: r.y as usize,
+        width: r.width as usize,
+        height: r.height as usize,
+    }
 }
 
 impl FacePass<'_> {
@@ -115,9 +119,6 @@ impl FacePass<'_> {
         scissor: None,
         clusters: None,
         timer: PassTimer::None,
-        stand_ins: StandIns::None,
-        background: FaceBackground::Sky,
-        shadow: FaceShadow::Frame,
     };
 }
 
@@ -262,16 +263,15 @@ impl MtlContext {
         Ok(draw_calls)
     }
 
-    // Render the main pass into one probe cube face or mirror target through
-    // `camera`, leaving the frame's camera state alone. Depth is discarded.
-    pub(in crate::metal) fn encode_main_into_face(
+    // Open an off-camera render pass over `face_targets`, the color cleared to
+    // `clear`. Depth is discarded.
+    pub(in crate::metal) fn begin_face_pass(
         &self,
         cmd_buf: &ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
         face_targets: FaceTargets<'_>,
-        camera: &FaceCamera,
-        gpu: GpuFrameBuffers<'_>,
-        pass: FacePass<'_>,
-    ) -> RenderResult<u32> {
+        clear: [f32; 4],
+        timer: PassTimer,
+    ) -> RenderResult<ScopedEncoder<dyn objc2_metal::MTLRenderCommandEncoder>> {
         let FaceTargets {
             color_msaa: face_color_msaa,
             depth: face_depth,
@@ -279,9 +279,7 @@ impl MtlContext {
             resolve_slice,
         } = face_targets;
         let desc = MTLRenderPassDescriptor::new();
-        let [r, g, b, a] = pass
-            .background
-            .clear_color(camera.shading.storage, self.state.view.clear_color);
+        let [r, g, b, a] = clear;
         // SAFETY: plain descriptor property setters; the subscripted slots are ones this descriptor
         // declares.
         unsafe {
@@ -311,27 +309,61 @@ impl MtlContext {
             da.setStoreAction(MTLStoreAction::DontCare);
         }
         if let Some(t) = &self.diagnostics.pass_timing {
-            t.attach_render_timer(&desc, pass.timer);
+            t.attach_render_timer(&desc, timer);
         }
-
-        let encoder = ScopedEncoder::new(
+        Ok(ScopedEncoder::new(
             cmd_buf
                 .renderCommandEncoderWithDescriptor(&desc)
                 .ok_or_else(|| {
                     RenderError::Other("failed to get probe render encoder".to_string())
                 })?,
-            ns_string!("probe face"),
-        );
+            ns_string!("off-camera pass"),
+        ))
+    }
+
+    // Draw one prop probe face into its tile of an open pass, from the lists
+    // its mirror slot was culled into.
+    pub(in crate::metal) fn encode_prop_face(
+        &self,
+        encoder: &ProtocolObject<dyn objc2_metal::MTLRenderCommandEncoder>,
+        face: &PropFace,
+        gpu: GpuFrameBuffers<'_>,
+        icb: &ProtocolObject<dyn objc2_metal::MTLIndirectCommandBuffer>,
+    ) -> u32 {
+        let tile = face.tile;
+        encoder.setViewport(MTLViewport {
+            originX: f64::from(tile.x),
+            originY: f64::from(tile.y),
+            width: f64::from(tile.width),
+            height: f64::from(tile.height),
+            znear: 0.0,
+            zfar: 1.0,
+        });
+        encoder.setScissorRect(scissor_rect(tile));
+        self.bind_clusters(encoder, None);
+        self.encode_main_geometry_into(encoder, &face.view, gpu, Some(icb), FaceShadow::PropProbe)
+    }
+
+    // Render the main pass into one probe cube face or mirror target through
+    // `camera`, leaving the frame's camera state alone.
+    pub(in crate::metal) fn encode_main_into_face(
+        &self,
+        cmd_buf: &ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
+        face_targets: FaceTargets<'_>,
+        camera: &FaceCamera,
+        gpu: GpuFrameBuffers<'_>,
+        pass: FacePass<'_>,
+    ) -> RenderResult<u32> {
+        let clear = camera
+            .shading
+            .storage
+            .clear_color(self.state.view.clear_color);
+        let encoder = self.begin_face_pass(cmd_buf, face_targets, clear, pass.timer)?;
         if let Some(r) = pass.scissor {
-            encoder.setScissorRect(MTLScissorRect {
-                x: r.x as usize,
-                y: r.y as usize,
-                width: r.width as usize,
-                height: r.height as usize,
-            });
+            encoder.setScissorRect(scissor_rect(r));
         }
 
-        let view_uniforms = ViewUniforms::face(camera).with_stand_ins(pass.stand_ins);
+        let view_uniforms = ViewUniforms::face(camera);
 
         self.bind_clusters(&encoder, pass.clusters);
         let draw_calls = self.encode_main_geometry_into(
@@ -339,12 +371,10 @@ impl MtlContext {
             &view_uniforms,
             gpu,
             pass.icb_override,
-            pass.shadow,
+            FaceShadow::Frame,
         );
         // A face is always rendered lit, whatever the viewport shows.
-        if pass.background.draws_sky()
-            && self.draws_sky(concinnity_engine::gfx::view_modes::ViewMode::Lit)
-        {
+        if self.draws_sky(concinnity_engine::gfx::view_modes::ViewMode::Lit) {
             self.encode_sky(&encoder, &view_uniforms);
         }
         Ok(draw_calls)

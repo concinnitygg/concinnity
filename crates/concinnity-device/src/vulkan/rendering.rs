@@ -236,16 +236,13 @@ impl ImageUse {
     }
 }
 
-// One image's move from one use to another, across every mip or one, and
-// every array layer or one.
+// One image's move from one use to another, across every mip or one.
 #[derive(Clone, Copy)]
 pub(in crate::vulkan) struct Transition {
     image: vk::Image,
     aspect: vk::ImageAspectFlags,
     // The one mip level moving, or every level.
     level: Option<u32>,
-    // The one array layer moving, or every layer.
-    layer: Option<u32>,
     // The move discards the contents, leaving from `UNDEFINED`: legal from any
     // layout, so also for an image never used before, while still waiting on
     // `from`'s stages.
@@ -261,7 +258,6 @@ impl Transition {
             image,
             aspect: vk::ImageAspectFlags::COLOR,
             level: None,
-            layer: None,
             discard: false,
             from,
             to,
@@ -297,14 +293,6 @@ impl Transition {
         Self { discard, ..self }
     }
 
-    // The same move of array layer `layer` alone.
-    pub(in crate::vulkan) fn at_layer(self, layer: u32) -> Self {
-        Self {
-            layer: Some(layer),
-            ..self
-        }
-    }
-
     pub(in crate::vulkan) fn barrier(&self) -> vk::ImageMemoryBarrier2<'static> {
         let (layout, src_stage, src_access) = self.from.state();
         let old = if self.discard {
@@ -314,9 +302,6 @@ impl Transition {
         };
         let (new, dst_stage, dst_access) = self.to.state();
         let (base, count) = self.level.map_or((0, vk::REMAINING_MIP_LEVELS), |l| (l, 1));
-        let (base_layer, layers) = self
-            .layer
-            .map_or((0, vk::REMAINING_ARRAY_LAYERS), |l| (l, 1));
         vk::ImageMemoryBarrier2::default()
             .src_stage_mask(src_stage)
             .src_access_mask(src_access)
@@ -332,8 +317,7 @@ impl Transition {
                     .aspect_mask(self.aspect)
                     .base_mip_level(base)
                     .level_count(count)
-                    .base_array_layer(base_layer)
-                    .layer_count(layers),
+                    .layer_count(vk::REMAINING_ARRAY_LAYERS),
             )
     }
 }
@@ -507,10 +491,8 @@ mod tests {
             ImageUse::ColorAttachment,
         )
         .at_level(2)
-        .at_layer(4)
         .barrier()
         .subresource_range;
         assert_eq!((one.base_mip_level, one.level_count), (2, 1));
-        assert_eq!((one.base_array_layer, one.layer_count), (4, 1));
     }
 }

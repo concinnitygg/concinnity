@@ -100,42 +100,6 @@ impl<'a> PrefilterTarget<'a> {
     }
 }
 
-/// How the six faces reach a capture, which sets what the capture is made for
-/// and where the pyramid build takes it from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CaptureFaces {
-    /// Copied or written in by a kernel, arriving in `TRANSFER_DST`.
-    Copied,
-    /// Rendered straight into its layers, arriving in
-    /// `SHADER_READ_ONLY_OPTIMAL` as the main pass leaves its color.
-    Rendered,
-}
-
-impl CaptureFaces {
-    fn usage(self) -> vk::ImageUsageFlags {
-        let arrival = match self {
-            Self::Copied => vk::ImageUsageFlags::TRANSFER_DST,
-            Self::Rendered => vk::ImageUsageFlags::COLOR_ATTACHMENT,
-        };
-        arrival | vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED
-    }
-
-    fn arrival(self) -> LayoutSide {
-        match self {
-            Self::Copied => LayoutSide {
-                layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                access: vk::AccessFlags::TRANSFER_WRITE,
-                stage: vk::PipelineStageFlags::TRANSFER,
-            },
-            Self::Rendered => LayoutSide {
-                layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                access: vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
-                stage: vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
-            },
-        }
-    }
-}
-
 /// The pipelines a probe bake convolves with, plus the layouts and the sampler
 /// they bind. Built once and reused by every bake.
 pub(super) struct ProbePrefilterPipelines {
@@ -246,8 +210,6 @@ pub(super) struct PrefilterGpu {
     capture: PooledImage,
     // The capture's top mip as six array layers.
     capture_top: vk::ImageView,
-    // How the faces reach the capture.
-    faces: CaptureFaces,
     // The image and the cube mips this convolution writes. Its owner holds the
     // storage views the sets below name and outlives the convolution: a probe
     // re-placement idles and drops every bake before replacing the array.
@@ -264,15 +226,14 @@ pub(super) struct PrefilterGpu {
 impl PrefilterGpu {
     /// Allocate the capture, its views and every descriptor set the
     /// convolution's dispatches bind, writing into `target`, whose views must
-    /// cover the plan's mips. The capture starts undefined; `faces` says how
-    /// its faces are put in.
+    /// cover the plan's mips. The capture starts undefined; its faces are copied
+    /// in, or written by a kernel.
     pub(super) fn new(
         device: &VkDevice,
         alloc: &DeviceAllocator,
         pipelines: &ProbePrefilterPipelines,
         plan: &PrefilterPlan,
         target: PrefilterTarget<'_>,
-        faces: CaptureFaces,
     ) -> RenderResult<Self> {
         let mips = plan.mips();
         let capture = probe_set::create_image(
@@ -281,7 +242,9 @@ impl PrefilterGpu {
                 face_size: plan.face_size(),
                 mips,
                 layers: 6,
-                usage: faces.usage(),
+                usage: vk::ImageUsageFlags::TRANSFER_DST
+                    | vk::ImageUsageFlags::STORAGE
+                    | vk::ImageUsageFlags::SAMPLED,
             },
         )
         .map_err(|e| e.context("probe capture cube"))?;
@@ -335,7 +298,6 @@ impl PrefilterGpu {
         Ok(Self {
             capture_top: capture_mip_views[0],
             capture,
-            faces,
             probe_image: target.image,
             probe_range: target.range(),
             mip0_set,
@@ -359,23 +321,6 @@ impl PrefilterGpu {
     /// Every mip and layer of the capture.
     pub(super) fn capture_range(&self) -> vk::ImageSubresourceRange {
         cube_range(0, self.mips)
-    }
-
-    /// A view of face `face` of the capture's top mip, for a face render to
-    /// draw that face into. It lives as long as the capture.
-    pub(super) fn capture_face_view(
-        &self,
-        device: &VkDevice,
-        face: u32,
-    ) -> RenderResult<vk::ImageView> {
-        let view = probe_set::create_view(
-            device,
-            self.capture.image(),
-            vk::ImageViewType::TYPE_2D,
-            probe_set::range(0, 1, face, 1),
-        )?;
-        self.capture.attach_view(view);
-        Ok(view)
     }
 }
 
@@ -405,7 +350,11 @@ impl super::context::VkContext {
             rec,
             gpu.capture.image(),
             cube_range(0, gpu.mips),
-            gpu.faces.arrival(),
+            LayoutSide {
+                layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                access: vk::AccessFlags::TRANSFER_WRITE,
+                stage: vk::PipelineStageFlags::TRANSFER,
+            },
             LayoutSide {
                 layout: vk::ImageLayout::GENERAL,
                 // The downsample dispatches WRITE mips 1..n as well as reading:

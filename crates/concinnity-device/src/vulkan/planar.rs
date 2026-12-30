@@ -29,7 +29,7 @@ use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::planar_reflection::{
     MirrorFrame, MirrorView, PLANAR_CROP_MARGIN, PlanarFramePlan, PlanarReflectors,
 };
-use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
+use concinnity_engine::render::probe::radiance::FaceStorage;
 
 use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::compact::DrawLists;
@@ -727,17 +727,19 @@ impl VkContext {
                 },
                 records: set.cull_count,
             };
-            self.encode_probe_cull(
+            self.encode_probe_culls(
                 rec,
-                &set.cull_sets[ring],
                 set.hiz_set.as_ref(),
-                packing,
-                super::probe::CaptureCull {
-                    frustum: &mirror.frustum,
-                    eye: m.eye,
-                    exclude: [0, 0],
-                    capture_tiles: None,
-                },
+                &[super::probe::FaceCull {
+                    set: &set.cull_sets[ring],
+                    packing,
+                    view: super::probe::CaptureCull {
+                        frustum: &mirror.frustum,
+                        eye: m.eye,
+                        exclude: [0, 0],
+                        capture_tiles: None,
+                    },
+                }],
             );
             let cluster_params = mirror.cluster_params(
                 &frame,
@@ -767,7 +769,6 @@ impl VkContext {
                 FaceView {
                     global_set: &set.global_sets[ring],
                     storage,
-                    background: FaceBackground::Sky,
                 },
                 bindless_set,
                 packing,

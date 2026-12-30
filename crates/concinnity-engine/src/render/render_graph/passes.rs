@@ -298,10 +298,11 @@ pass_ids! {
     /// `FrameGraphInputs::disocclusion_enabled` and an upscaler that reads the
     /// mask.
     Disocclusion => "disocclusion",
-    /// One cube face of the scene seen from the prop a prop reflection probe
-    /// rides on, its own draws left out, into the probe's capture; on the
-    /// cycle's sixth face the capture is convolved into the probe's cube of
-    /// the probe array. After the shadow maps and the cull, ahead of `Main`.
+    /// The six cube faces of the scene seen from the prop a prop reflection
+    /// probe rides on, its own draws left out, drawn in one render pass and
+    /// copied into the probe's capture, which is then convolved into the
+    /// probe's cube of the probe array. After the shadow maps and the cull,
+    /// ahead of `Main`.
     /// Gated on `FrameGraphInputs::prop_probe_enabled`.
     PropProbe => "prop_probe",
     /// The clouds marched at half resolution: a compute pass that walks each

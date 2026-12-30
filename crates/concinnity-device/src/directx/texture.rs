@@ -826,7 +826,7 @@ pub(super) fn create_rt_chain(
 
 // A color render target of `width` x `height` with `levels` mips, created in
 // `initial_state`.
-fn create_rt_resource(
+pub(super) fn create_rt_resource(
     device: &ID3D12Device,
     (width, height, levels): (u32, u32, u32),
     format: DXGI_FORMAT,

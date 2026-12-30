@@ -215,35 +215,18 @@ pub(in crate::directx) struct PrefilterGpu {
     // The cube of the probe cube array the convolution writes.
     cube: usize,
     mips: u32,
-    // Where the convolution's descriptors sit, and the state the faces leave
-    // the capture in.
+    // Where the convolution's descriptors sit.
     slots: PrefilterSlots,
-    arrival: D3D12_RESOURCE_STATES,
 }
 
-/// How a capture's faces reach it and where its convolution's descriptors sit.
+/// How a capture starts, which the per-face copies then write into, and where
+/// its convolution's descriptors sit.
 #[derive(Clone, Copy)]
 pub(in crate::directx) struct CaptureSetup {
     /// The descriptor block the convolution binds.
     pub slots: PrefilterSlots,
     /// The state the capture is created in.
     pub initial: D3D12_RESOURCE_STATES,
-    /// The state the faces leave it in, which the pyramid build takes it from.
-    pub arrival: D3D12_RESOURCE_STATES,
-    /// Whether the faces render straight into it.
-    pub render_target: bool,
-}
-
-impl CaptureSetup {
-    /// A capture the per-face copies write into, convolved through `slots`.
-    pub(in crate::directx) fn copied(slots: PrefilterSlots) -> Self {
-        Self {
-            slots,
-            initial: D3D12_RESOURCE_STATE_COPY_DEST,
-            arrival: D3D12_RESOURCE_STATE_COPY_DEST,
-            render_target: false,
-        }
-    }
 }
 
 impl PrefilterGpu {
@@ -277,7 +260,6 @@ impl PrefilterGpu {
                 mips,
                 cubes: 1,
                 state: setup.initial,
-                render_target: setup.render_target,
                 label: "probe capture cube",
             },
         )?;
@@ -297,7 +279,6 @@ impl PrefilterGpu {
             cube,
             mips,
             slots: setup.slots,
-            arrival: setup.arrival,
         })
     }
 
@@ -340,7 +321,7 @@ impl DxContext {
             })?;
         let mut barriers = vec![super::texture::transition_barrier(
             gpu.capture(),
-            gpu.arrival,
+            D3D12_RESOURCE_STATE_COPY_DEST,
             D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
         )];
         barriers.extend(self.probe.gpu.bound_cubes().cube_barriers(
