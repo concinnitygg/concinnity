@@ -47,7 +47,7 @@ use concinnity_engine::render::probe::bake::{
     self as bake, CAPTURE_FACES, ProbeBakeDevice, capture_ring_slot,
 };
 use concinnity_engine::render::probe::capture::{self, PrefilterPlan, ProbePlacement};
-use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
+use concinnity_engine::render::probe::radiance::FaceStorage;
 use concinnity_engine::render::scene_state::SceneState;
 use concinnity_engine::render::uniforms::DaylightBlock;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
@@ -141,42 +141,39 @@ pub(in crate::directx) struct FaceTargets {
     pub dsv: D3D12_CPU_DESCRIPTOR_HANDLE,
 }
 
-// GPU virtual addresses of the per-capture view / light / shadow constant
-// buffers, the cluster grid binned for the capture's viewpoint (`None`
-// shades every local light and probe), and the scale the view block writes
-// the face at, which its clear follows.
+// What every face of a capture draws with: the GPU virtual addresses of its
+// light and shadow constant buffers and of its records, and the cluster grid
+// binned for its viewpoint (`None` shades every local light and probe).
 #[derive(Clone, Copy)]
-pub(in crate::directx) struct FaceUniforms<'a> {
-    pub view_gva: u64,
+pub(in crate::directx) struct FaceScene<'a> {
     pub light_gva: u64,
     pub shadow_ubo_gva: u64,
     pub canopy_gva: u64,
     pub canopy_tables_gva: u64,
     pub clusters: Option<ClusterGrid<'a>>,
-    pub storage: FaceStorage,
     // The frame whose probes the face reflects, or `None` for the sky alone.
     pub probes: Option<usize>,
-    // What the face shows behind its geometry.
-    pub background: FaceBackground,
-}
-
-// The indirect draw for one capture region: the command buffer, its byte offset,
-// and the per-object buffer address for bindless rendering.
-#[derive(Clone, Copy)]
-pub(in crate::directx) struct IndirectDraw<'a> {
-    pub lists: crate::directx::compact::DrawLists<'a>,
     pub object_gva: u64,
     pub material_params_gva: u64,
 }
 
-// Render-target dimensions for the capture, and the texel rectangle of them the
-// render is cleared and drawn within (`None` for the whole target). Texels
-// outside the rectangle keep whatever they held.
+// One face's draw: its view block, the lists it was culled into, the texels of
+// the target its projection maps onto, and the ones it may write.
 #[derive(Clone, Copy)]
-pub(in crate::directx) struct FaceExtent {
-    pub width: u32,
-    pub height: u32,
-    pub area: Option<PixelRect>,
+pub(in crate::directx) struct FaceDraw<'a> {
+    pub view_gva: u64,
+    pub lists: crate::directx::compact::DrawLists<'a>,
+    pub target: PixelRect,
+    pub clip: PixelRect,
+}
+
+fn rect(r: PixelRect) -> windows::Win32::Foundation::RECT {
+    windows::Win32::Foundation::RECT {
+        left: i32::saturating_from(r.x),
+        top: i32::saturating_from(r.y),
+        right: i32::saturating_from(r.x + r.width),
+        bottom: i32::saturating_from(r.y + r.height),
+    }
 }
 
 impl DxContext {
@@ -257,7 +254,7 @@ impl DxContext {
             rtv,
             FaceStorage::PROBE.clear_color(self.state.view.clear_color),
         )?;
-        let depth = create_bake_depth(device, size, sample_count, dsv)?;
+        let depth = create_bake_depth(device, [size; 2], sample_count, dsv)?;
         // A single-sample resolve target only when MSAA is on.
         let resolve = if sample_count > 1 {
             Some(create_hdr_resolve_target(device, size, size)?)
@@ -340,9 +337,10 @@ impl DxContext {
             &PLAN,
             cubes,
             index,
-            super::probe_prefilter::CaptureSetup::copied(
-                super::probe_prefilter::PrefilterSlots::probes(self),
-            ),
+            super::probe_prefilter::CaptureSetup {
+                slots: super::probe_prefilter::PrefilterSlots::probes(self),
+                initial: D3D12_RESOURCE_STATE_COPY_DEST,
+            },
         )?;
 
         Ok(RenderingBake {
@@ -415,29 +413,31 @@ impl DxContext {
         let (rtv, dsv) = (bake.rtv, bake.dsv);
         let indirect = &self.cull.indirect_cmd_buffers[slot];
         let object_gva = com::gpu_va(&self.cull.object_buffer_resources[slot]);
+        let whole = PixelRect {
+            x: 0,
+            y: 0,
+            width: PROBE_FACE_SIZE,
+            height: PROBE_FACE_SIZE,
+        };
         self.encode_main_into_face(
             &cmd,
             FaceTargets { rtv, dsv },
-            FaceUniforms {
-                view_gva,
+            FaceStorage::PROBE,
+            FaceScene {
                 light_gva,
                 shadow_ubo_gva: shadow_gva,
                 canopy_gva: bake.canopy_gva,
                 canopy_tables_gva: bake.canopy_tables_gva,
                 clusters: None,
-                storage: FaceStorage::PROBE,
                 probes: None,
-                background: FaceBackground::Sky,
-            },
-            IndirectDraw {
-                lists: self.main_lists(indirect),
                 object_gva,
                 material_params_gva: self.material_params_gva(slot),
             },
-            FaceExtent {
-                width: PROBE_FACE_SIZE,
-                height: PROBE_FACE_SIZE,
-                area: None,
+            FaceDraw {
+                view_gva,
+                lists: self.main_lists(indirect),
+                target: whole,
+                clip: whole,
             },
         );
 
@@ -646,29 +646,63 @@ impl DxContext {
         Ok(())
     }
 
-    // Render the bindless static + instance prefix into an off-screen target from
-    // `slot`'s indirect buffer at `indirect_offset`, with a per-view CBV. No
-    // skinned geometry, SSAO or resolve. Shared by probe faces and planar mirrors.
+    // Render the bindless static + instance prefix into an off-screen target
+    // from one capture region, cleared at `storage`'s scale within the draw's
+    // clip, over the sky. No skinned geometry, SSAO or resolve. Shared by probe
+    // faces and planar mirrors.
     pub(in crate::directx) fn encode_main_into_face(
         &self,
         cmd: &ID3D12GraphicsCommandList,
         targets: FaceTargets,
-        uniforms: FaceUniforms<'_>,
-        draw: IndirectDraw<'_>,
-        extent: FaceExtent,
+        storage: FaceStorage,
+        scene: FaceScene<'_>,
+        draw: FaceDraw<'_>,
     ) {
-        let FaceTargets { rtv, dsv } = targets;
-        let FaceUniforms {
-            view_gva,
+        let clear = storage.clear_color(self.state.view.clear_color);
+        Self::open_face_targets(cmd, targets, clear, draw.clip);
+        self.bind_face_scene(cmd, scene);
+        self.draw_face(cmd, draw);
+        // A face is always rendered lit, whatever the viewport shows.
+        if self.draws_sky(concinnity_engine::gfx::view_modes::ViewMode::Lit) {
+            self.encode_sky(cmd, draw.view_gva, self.current_frame);
+        }
+    }
+
+    // Bind an off-camera capture's targets and clear them within `area`.
+    pub(in crate::directx) fn open_face_targets(
+        cmd: &ID3D12GraphicsCommandList,
+        FaceTargets { rtv, dsv }: FaceTargets,
+        clear: [f32; 4],
+        area: PixelRect,
+    ) {
+        let area = [rect(area)];
+        // SAFETY: the list is recording, and `rtv` and `dsv` address the face's live targets.
+        unsafe { cmd.OMSetRenderTargets(1, Some(&raw const rtv), false, Some(&raw const dsv)) };
+        // SAFETY: the list is recording, `rtv` is bound above, and the color and rect are locals.
+        unsafe { cmd.ClearRenderTargetView(rtv, &clear, Some(&area)) };
+        // SAFETY: the list is recording, `dsv` is bound above, and the rect is a live local.
+        unsafe {
+            cmd.ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, DEPTH_CLEAR, 0, Some(&area));
+        }
+    }
+
+    // Bind the bindless main pipeline and everything the faces of a capture
+    // share, which each `draw_face` after it draws with.
+    pub(in crate::directx) fn bind_face_scene(
+        &self,
+        cmd: &ID3D12GraphicsCommandList,
+        scene: FaceScene<'_>,
+    ) {
+        let FaceScene {
             light_gva,
             shadow_ubo_gva,
             canopy_gva,
             canopy_tables_gva,
             clusters,
-            storage,
             probes,
-            background,
-        } = uniforms;
+            object_gva,
+            material_params_gva,
+        } = scene;
         let (cluster_params_gva, cluster_list_gva) = match clusters {
             Some(grid) => (grid.params_gva, com::gpu_va(grid.lists)),
             None => (
@@ -676,70 +710,13 @@ impl DxContext {
                 self.cluster_list_gva(),
             ),
         };
-        let IndirectDraw {
-            lists,
-            object_gva,
-            material_params_gva,
-        } = draw;
-        let FaceExtent {
-            width,
-            height,
-            area,
-        } = extent;
-        let scissor = match area {
-            Some(r) => windows::Win32::Foundation::RECT {
-                left: i32::saturating_from(r.x),
-                top: i32::saturating_from(r.y),
-                right: i32::saturating_from(r.x + r.width),
-                bottom: i32::saturating_from(r.y + r.height),
-            },
-            None => windows::Win32::Foundation::RECT {
-                left: 0,
-                top: 0,
-                right: i32::saturating_from(width),
-                bottom: i32::saturating_from(height),
-            },
-        };
         let bindless_pso = self.face_bindless_pso().expect("bindless PSO is live");
         let bindless_root = self
             .cull
             .main_bindless_root_sig
             .as_ref()
             .expect("bindless root signature is live alongside its PSO");
-        let cull_sig = self
-            .cull
-            .cull_command_signature
-            .as_ref()
-            .expect("cull command signature is live alongside the bindless PSO");
         let local_lights_gva = com::gpu_va(&self.uniforms.local_light_buffer);
-
-        // SAFETY: the list is recording, and `rtv` and `dsv` address the face's live targets.
-        unsafe { cmd.OMSetRenderTargets(1, Some(&raw const rtv), false, Some(&raw const dsv)) };
-        let clear_color = background.clear_color(storage, self.state.view.clear_color);
-        // SAFETY: the list is recording, `rtv` is bound above, and the color and rect are locals.
-        unsafe { cmd.ClearRenderTargetView(rtv, &clear_color, Some(&[scissor])) };
-        // SAFETY: the list is recording, `dsv` is bound above, and the rect is a live local.
-        unsafe {
-            cmd.ClearDepthStencilView(
-                dsv,
-                D3D12_CLEAR_FLAG_DEPTH,
-                DEPTH_CLEAR,
-                0,
-                Some(&[scissor]),
-            );
-        }
-        let vp = D3D12_VIEWPORT {
-            TopLeftX: 0.0,
-            TopLeftY: 0.0,
-            Width: width as f32,
-            Height: height as f32,
-            MinDepth: 0.0,
-            MaxDepth: 1.0,
-        };
-        // SAFETY: the list is recording, and the viewport slice is a live local.
-        unsafe { cmd.RSSetViewports(&[vp]) };
-        // SAFETY: the list is recording, and the scissor slice is a live local.
-        unsafe { cmd.RSSetScissorRects(&[scissor]) };
 
         // SAFETY: the list is recording; setting the topology names no resource.
         unsafe { cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) };
@@ -758,8 +735,6 @@ impl DxContext {
         unsafe { cmd.SetPipelineState(bindless_pso) };
         // SAFETY: the list is recording, and the bindless root signature lives beside its PSO.
         unsafe { cmd.SetGraphicsRootSignature(bindless_root) };
-        // SAFETY: the bindless signature declares a CBV at 1, and the face's view block is live.
-        unsafe { cmd.SetGraphicsRootConstantBufferView(1, view_gva) };
         // SAFETY: the signature declares a CBV at 2, and the bake's light snapshot is live.
         unsafe { cmd.SetGraphicsRootConstantBufferView(2, light_gva) };
         // SAFETY: the signature declares a CBV at 3, and the bake's shadow snapshot is live.
@@ -836,6 +811,33 @@ impl DxContext {
                 self.probe.gpu.stand_in_records.gpu_va(),
             ),
         }
+    }
+
+    // Draw one face into the open targets with what `bind_face_scene` bound.
+    pub(in crate::directx) fn draw_face(
+        &self,
+        cmd: &ID3D12GraphicsCommandList,
+        draw: FaceDraw<'_>,
+    ) {
+        let cull_sig = self
+            .cull
+            .cull_command_signature
+            .as_ref()
+            .expect("cull command signature is live alongside the bindless PSO");
+        let vp = D3D12_VIEWPORT {
+            TopLeftX: draw.target.x as f32,
+            TopLeftY: draw.target.y as f32,
+            Width: draw.target.width as f32,
+            Height: draw.target.height as f32,
+            MinDepth: 0.0,
+            MaxDepth: 1.0,
+        };
+        // SAFETY: the list is recording, and the viewport slice is a live local.
+        unsafe { cmd.RSSetViewports(&[vp]) };
+        // SAFETY: the list is recording, and the scissor slice is a live local.
+        unsafe { cmd.RSSetScissorRects(&[rect(draw.clip)]) };
+        // SAFETY: the bindless signature declares a CBV at 1, and the face's view block is live.
+        unsafe { cmd.SetGraphicsRootConstantBufferView(1, draw.view_gva) };
         // The static + instance stream. Skinned tail omitted (not captured into
         // the probe in V1).
         let face = render_types::StreamLayout {
@@ -845,16 +847,10 @@ impl DxContext {
         self.inc_draw_calls(crate::directx::compact::execute_stream(
             cmd,
             cull_sig,
-            lists,
+            draw.lists,
             0,
             face.slots(0),
         ));
-        // A face is always rendered lit, whatever the viewport shows.
-        if background.draws_sky()
-            && self.draws_sky(concinnity_engine::gfx::view_modes::ViewMode::Lit)
-        {
-            self.encode_sky(cmd, view_gva, self.current_frame);
-        }
     }
 }
 
@@ -1019,13 +1015,13 @@ pub(in crate::directx) fn create_dsv_heap(
 // left there (only the bake uses it; it is cleared every face).
 pub(in crate::directx) fn create_bake_depth(
     device: &ID3D12Device,
-    size: u32,
+    [width, height]: [u32; 2],
     sample_count: u32,
     dsv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> RenderResult<ID3D12Resource> {
     DepthTarget {
-        width: size,
-        height: size,
+        width,
+        height,
         samples: sample_count,
         format: DXGI_FORMAT_D32_FLOAT,
         flags: D3D12_RESOURCE_FLAG_NONE,

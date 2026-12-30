@@ -20,12 +20,11 @@ pub(in crate::vulkan) const MAIN_FORMATS: PassFormats =
     PassFormats::color(HDR_FORMAT).with_depth(vk::Format::D32_SFLOAT);
 
 // One image a scope renders to: its view, and the image the scope's moves act
-// on, narrowed to mip 0 of one array layer when the view names only that.
+// on.
 #[derive(Clone, Copy)]
 pub(in crate::vulkan) struct Target {
     image: vk::Image,
     view: vk::ImageView,
-    layer: Option<u32>,
 }
 
 impl Target {
@@ -34,25 +33,11 @@ impl Target {
         Self {
             image: image.image,
             view: image.view,
-            layer: None,
-        }
-    }
-
-    // Mip 0 of `image`'s array layer `layer`, which `view` names.
-    pub(in crate::vulkan) fn layer(image: vk::Image, view: vk::ImageView, layer: u32) -> Self {
-        Self {
-            image,
-            view,
-            layer: Some(layer),
         }
     }
 
     fn color(self, from: ImageUse, to: ImageUse) -> Transition {
-        let t = Transition::color(self.image, from, to);
-        match self.layer {
-            Some(layer) => t.at_level(0).at_layer(layer),
-            None => t,
-        }
+        Transition::color(self.image, from, to)
     }
 }
 
@@ -105,11 +90,12 @@ pub(in crate::vulkan) enum MainOpen {
 }
 
 // Where a scope leaves a single-sample color: sampled for the passes after
-// it, or held as an attachment for a later scope that resumes it. A
-// multisampled color always stays an attachment, stored only when held.
+// it, copied from, or held as an attachment for a later scope that resumes it.
+// A multisampled color always stays an attachment, stored only when held.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::vulkan) enum MainClose {
     Sampled,
+    Copied,
     Held,
 }
 
@@ -161,13 +147,17 @@ fn entry_moves(at: &MainAttachments, open: MainOpen) -> ([Transition; 3], usize)
     }
 }
 
-// The move out of the scope, when the scene leaves it sampled.
+// The move out of the scope, when the scene leaves it sampled or copied.
 fn exit_move(at: &MainAttachments, close: MainClose) -> Option<Transition> {
-    let sampled = |t: Target| t.color(ImageUse::ColorAttachment, ImageUse::Sampled);
+    let to = match close {
+        MainClose::Copied => ImageUse::TransferSrc,
+        MainClose::Sampled | MainClose::Held => ImageUse::Sampled,
+    };
+    let leave = |t: Target| t.color(ImageUse::ColorAttachment, to);
     match at.resolve {
-        Some(resolve) => Some(sampled(resolve)),
-        None if close == MainClose::Sampled => Some(sampled(at.color)),
-        None => None,
+        Some(resolve) => Some(leave(resolve)),
+        None if close == MainClose::Held => None,
+        None => Some(leave(at.color)),
     }
 }
 
@@ -284,7 +274,6 @@ mod tests {
         Target {
             image: vk::Image::from_raw(n),
             view: vk::ImageView::from_raw(n + 100),
-            layer: None,
         }
     }
 
@@ -422,16 +411,26 @@ mod tests {
     }
 
     #[test]
-    fn an_off_camera_render_discards_its_depth_and_narrows_a_layer_target() {
+    fn an_off_camera_render_discards_its_depth() {
         let at = MainAttachments {
-            color: Target::layer(vk::Image::from_raw(7), vk::ImageView::from_raw(8), 4),
             discard_depth: true,
             ..scope(false)
         };
         let (moves, n) = entry_moves(&at, CLEAR);
         assert_eq!(layouts(&moves[..n])[1], (3, UNDEFINED, DEPTH));
-        let range = moves[0].barrier().subresource_range;
-        assert_eq!((range.base_array_layer, range.layer_count), (4, 1));
-        assert_eq!((range.base_mip_level, range.level_count), (0, 1));
+    }
+
+    // The copied image is the resolve when multisampled, whose color is not
+    // stored.
+    #[test]
+    fn a_copied_scope_leaves_its_single_sample_color_to_copy_from() {
+        let copy = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+        for (msaa, image) in [(false, 1), (true, 2)] {
+            let at = scope(msaa);
+            let exit = exit_move(&at, MainClose::Copied).expect("copied");
+            assert_eq!(layouts(&[exit]), [(image, COLOR, copy)]);
+            let (color, _) = attachments(&at, CLEAR, MainClose::Copied);
+            assert_eq!(color.store, !msaa);
+        }
     }
 }

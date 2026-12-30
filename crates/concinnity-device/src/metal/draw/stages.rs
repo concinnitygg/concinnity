@@ -480,10 +480,8 @@ impl MtlContext {
                 // Per-planar-slot mirror cull ICBs: one per distinct reflection
                 // plane, each sized to cull_count. A no-op (clears the slots) when
                 // the world has no planar set (RT on, or no flat reflectors).
-                // The prop probe culls into one more slot after the planes'.
-                let mirror_slots =
-                    self.prop_probe_cull_slot() + usize::from(self.probe.prop.schedule.capturing());
-                self.ensure_mirror_icb_capacity(mirror_slots, self.cull_count())?;
+                // The prop probe's faces cull into the slots after the planes'.
+                self.ensure_mirror_icb_capacity(self.mirror_slot_count(), self.cull_count())?;
             }
             let cull_draw_args = draw_args;
             let bindless_tex_args = if object_buffer.is_some() {

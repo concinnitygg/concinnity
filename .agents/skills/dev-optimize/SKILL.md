@@ -50,6 +50,9 @@ Look for:
 
 Tech debt counts when it costs speed, memory, load time or cook time.
 
+Before blaming one graphics backend, read how the others do the same thing.
+When they differ, the difference is the first suspect.
+
 Write down each suspect as the file and line, how often it runs, over how many
 items in a demanding world, and what would replace it. Then estimate: items
 times 1 to 10 ns each, against the frame time. Drop one now if that or the
@@ -102,17 +105,25 @@ the suspect. Take the first of these that can answer it, and stop once it has:
    It breaks down the slowest frames too, which is where a rare stall shows.
    For a pass, a second run with its effect off (`cn bench --help` lists the
    flags and the `--hide-pass` names) and another `--report` file gives what it
-   really costs. If no world uses the area, copy one to a scratch folder and
-   add what is missing.
+   really costs. When neither turns the pass off, skip it with a throwaway
+   patch. On Metal a pass's own time can read high, so trust the difference
+   between whole frames. If no world uses the area, copy one to a scratch
+   folder and add what is missing.
 4. **`cargo xtask ab`**, for a prototype whose effect only a whole frame can
    show. It is the slowest. [Capturing and
    comparing](../../../docs/development/building.md#capturing-and-comparing)
    says how to read it.
 
 3 and 4 need a GPU and a display; without them, mark GPU suspects untested.
-Run timings one at a time on a machine that is otherwise quiet, and run one
-again before trusting a small difference. Do not run the test suites: nothing
-is changing.
+Run timings one at a time on a machine that is otherwise quiet. For a small
+difference, alternate at least three short runs of each side. Compare a saved
+frame of a prototype with today's. Do not run the test suites: nothing is
+changing.
+
+A change to shared code should help overall, so test it on every backend it
+reaches. For a problem on one backend, test moving it to the structure the
+others already use before patching it in place: that can fix the cost and
+remove the drift at once.
 
 A fast function in a benchmark may still not matter in a frame. Turn per-item
 costs into time per frame at a realistic count before keeping a suspect.
@@ -138,9 +149,12 @@ most valuable first, each small enough for one PR:
 - **Proof**: the one command that will show it worked.
 - **Risk**: the size of the change, which backends it touches, and whether
   behavior or the picture changes.
+- **Backends**, when only one has the problem: whether the change moves it to
+  what the others do or patches it in place, and why. Do not widen the drift
+  without a measured reason.
 
 After those, list suspects you could not test, marked as guesses, and one line
 for each one you dropped with the reason. Say which machine and graphics API
-the numbers came from.
+the numbers came from, and list the backends you did not measure as untested.
 
 Stop there. The maintainer picks what goes ahead.

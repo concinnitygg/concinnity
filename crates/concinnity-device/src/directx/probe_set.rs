@@ -43,8 +43,6 @@ pub(in crate::directx) struct CubeResource<'a> {
     pub mips: u32,
     pub cubes: usize,
     pub state: D3D12_RESOURCE_STATES,
-    // Whether faces render straight into it, besides the kernels writing it.
-    pub render_target: bool,
     pub label: &'a str,
 }
 
@@ -60,18 +58,13 @@ pub(in crate::directx) fn create_cube_resource(
         mips,
         cubes,
         state,
-        render_target,
         label,
     } = shape;
     let desc = D3D12_RESOURCE_DESC {
         DepthOrArraySize: u16::try_from(6 * cubes)
             .map_err(|_| RenderError::Other(format!("{label}: {cubes} cubes exceed an array")))?,
         MipLevels: u16::saturating_from(mips),
-        Flags: if render_target {
-            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
-        } else {
-            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
-        },
+        Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
         ..texture_2d_desc(face_size, face_size, PROBE_CUBE_FORMAT)
     };
     create_committed_texture(device, &desc, state, None, label)
@@ -141,7 +134,6 @@ impl ProbeCubeArray {
                 mips,
                 cubes,
                 state: PROBE_CUBES_STATE,
-                render_target: false,
                 label: "probe cube array",
             },
         )?;

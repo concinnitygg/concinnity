@@ -328,8 +328,8 @@ pub(super) fn hdr_resolve_desc(inputs: &FrameGraphInputs) -> TextureDesc {
 }
 
 pub(super) fn prop_probe_desc() -> TextureDesc {
-    // Stands for the probe's cube face the pass renders, at the largest face
-    // it may capture; the backend owns the capture and the cube.
+    // Stands for the cube faces the pass renders, at the largest face it may
+    // capture; the backend owns the capture and the cube.
     use crate::render::probe::prop_reflection_probe::MAX_PROP_PROBE_RESOLUTION;
     TextureDesc::texture_2d(
         TextureSize::Absolute(MAX_PROP_PROBE_RESOLUTION),

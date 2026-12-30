@@ -3,24 +3,26 @@
 //! frame's own records like a planar mirror, and their convolution into the
 //! probe's cube of the probe array. The faces leave the sky out, which the
 //! probe's readers add behind what the faces cover. The record and the plan
-//! are the shared `probe::prop`; this module owns the capture and encodes the
-//! `PropProbe` graph node. Mirrors `metal::prop_probe`.
+//! are the shared `probe::prop`, and the faces, their layout and the order of
+//! the steps the shared `probe::prop_capture`; this module owns the capture and
+//! records each step. Mirrors `metal::prop_probe`.
 //!
-//! Each face culls into its own region of the frame's indirect buffer, all six
-//! before the first face draws, so no face's cull rewrites a list another face
-//! still reads. The faces render into the layers of the capture's top mip
-//! (through a shared multisampled target under MSAA), which the convolution
-//! then reads.
+//! Each face culls into its own region of the frame's indirect buffer, so the
+//! six culls share their barriers.
 
-use concinnity_core::math::{SaturatingFrom, narrow_f32, saturating_u32};
+use concinnity_core::math::{narrow_f32, saturating_u32};
 use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::planar_reflection::PixelRect;
 use concinnity_engine::render::probe::bake::CAPTURE_FACES;
 use concinnity_engine::render::probe::book::ProbeBook;
-use concinnity_engine::render::probe::capture::{self, PrefilterPlan};
+use concinnity_engine::render::probe::capture::PrefilterPlan;
 use concinnity_engine::render::probe::prop::prop_probe_plan;
+use concinnity_engine::render::probe::prop_capture::{
+    PropAtlas, PropFaces, PropProbePass, face_ring_index,
+};
 use concinnity_engine::render::probe::prop_schedule::{PropProbeHost, PropProbeSchedule};
-use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
+use concinnity_engine::render::probe::radiance::FaceStorage;
 use windows::Win32::Graphics::Direct3D12::*;
 
 use super::allocator::PooledBuffer;
@@ -32,11 +34,12 @@ use super::draw::ViewUniforms;
 use super::error::map_hresult;
 use super::graph_exec::GraphFrameParams;
 use super::probe::{
-    FaceExtent, FaceTargets, FaceUniforms, IndirectDraw, create_bake_depth, create_dsv_heap,
-    create_rtv_heap,
+    FaceDraw, FaceScene, FaceTargets, create_bake_depth, create_dsv_heap, create_rtv_heap,
 };
 use super::probe_prefilter::{CaptureSetup, PROBE_MAX_MIPS, PrefilterGpu, PrefilterSlots};
-use super::texture::{HDR_FORMAT, create_hdr_color_target, create_uav_buffer, transition_barrier};
+use super::texture::{
+    HDR_FORMAT, create_hdr_color_target, create_rt_resource, create_uav_buffer, transition_barrier,
+};
 
 /// Descriptors the prop probe's convolution reserves in the SRV heap.
 pub(in crate::directx) const PROP_PROBE_SLOTS: usize =
@@ -63,23 +66,25 @@ struct CaptureKey {
     samples: u32,
 }
 
-// The capture and the convolution into the probe's cube, the face targets,
+// The capture and the convolution into the probe's cube, the atlas targets,
 // and per frame in flight the face views and the six regions they cull into.
 struct PropProbeGpu {
     key: CaptureKey,
     plan: PrefilterPlan,
     prefilter: PrefilterGpu,
-    // The face targets: a view of each capture layer, or under MSAA the
-    // shared multisampled color resolved into them, and the shared depth.
+    // The color and depth every face renders into, a tile each, and under MSAA
+    // the image that color resolves into. The copies into the capture read the
+    // single-sample one. Between frames the color rests in RENDER_TARGET and
+    // the resolve in COPY_SOURCE.
     _rtv_heap: ID3D12DescriptorHeap,
     _dsv_heap: ID3D12DescriptorHeap,
-    face_rtvs: Vec<D3D12_CPU_DESCRIPTOR_HANDLE>,
-    msaa: Option<(ID3D12Resource, D3D12_CPU_DESCRIPTOR_HANDLE)>,
+    color: ID3D12Resource,
+    resolve: Option<ID3D12Resource>,
+    rtv: D3D12_CPU_DESCRIPTOR_HANDLE,
     _depth: ID3D12Resource,
     dsv: D3D12_CPU_DESCRIPTOR_HANDLE,
     frames: usize,
-    // Per (face, frame), at `face * frames + frame`: the face's mapped view
-    // block.
+    // Per face and frame, at `face_ring_index`: the face's mapped view block.
     _view_cbvs: Vec<PooledBuffer>,
     view_ptrs: Vec<*mut u8>,
     view_gvas: Vec<u64>,
@@ -96,7 +101,7 @@ struct PropProbeGpu {
 unsafe impl Send for PropProbeGpu {}
 // SAFETY: the only writes through a shared reference are the face views,
 // recorded by the one `PropProbe` pass a frame encodes. Each lands in its own
-// `face * frames + frame` entry, which the GPU last read a frames-in-flight
+// `face_ring_index` entry, which the GPU last read a frames-in-flight
 // fence ago.
 unsafe impl Sync for PropProbeGpu {}
 
@@ -172,10 +177,7 @@ impl PropProbeHost for DxContext {
 }
 
 impl DxContext {
-    // The `PropProbe` node: the culls of the six faces, each against its
-    // face's frustum with the prop left out, into the face's region; then each
-    // face drawn from its region into its layer of the capture; then the
-    // convolution of the capture into the probe's cube.
+    // The `PropProbe` node, whose steps the shared `PropProbePass` orders.
     pub(in crate::directx) fn encode_prop_probe(
         &self,
         cmd: &ID3D12GraphicsCommandList,
@@ -187,94 +189,209 @@ impl DxContext {
         ) else {
             return Ok(());
         };
-        let f = params.frame_idx % gpu.frames;
-        let eye = frame.eye();
-        let size = gpu.plan.face_size();
         let shading = self.face_shading(
             narrow_f32(params.frame.elapsed),
             FaceStorage::PROBE,
             &self.state.view.daylight,
         );
-        let mut culls = [RegionCull::EMPTY; CAPTURE_FACES];
-        for (face, cull) in culls.iter_mut().enumerate() {
-            let view = ViewUniforms::face(&shading.probe_face(eye, face))
-                .with_stand_ins(frame.stand_ins());
+        DxPropPass {
+            ctx: self,
+            cmd,
+            params,
+            gpu,
+            frame: params.frame_idx % gpu.frames,
+        }
+        .encode(&frame.faces(&shading))
+    }
+}
+
+// One frame's recording of the node: the list it goes on, the frame's records
+// and lighting, and the capture it fills.
+struct DxPropPass<'a> {
+    ctx: &'a DxContext,
+    cmd: &'a ID3D12GraphicsCommandList,
+    params: &'a GraphFrameParams<'a>,
+    gpu: &'a PropProbeGpu,
+    frame: usize,
+}
+
+impl PropProbePass for DxPropPass<'_> {
+    fn cull_faces(&self, faces: &PropFaces) -> RenderResult<()> {
+        let gpu = self.gpu;
+        let culls: [_; CAPTURE_FACES] = std::array::from_fn(|i| {
+            let face = &faces.faces[i];
             // SAFETY: the entry is this frame's own, sized for a `ViewUniforms`, and
             // written before the GPU reads it later on this list.
             unsafe {
                 std::ptr::copy_nonoverlapping(
-                    (&raw const view).cast::<u8>(),
-                    gpu.view_ptrs[face * gpu.frames + f],
+                    (&raw const face.view).cast::<u8>(),
+                    gpu.view_ptrs[face_ring_index(i, gpu.frames, self.frame)],
                     size_of::<ViewUniforms>(),
                 );
             }
-            *cull = RegionCull {
-                region: face,
-                frustum: capture::face_frustum(eye, face, frame.capture_distance),
-                eye,
-                exclude: frame.records,
-                capture_tiles: self.state.placement.capture_tiles,
+            RegionCull {
+                region: i,
+                frustum: face.frustum,
+                eye: faces.eye,
+                exclude: faces.exclude,
+                capture_tiles: self.ctx.state.placement.capture_tiles,
                 ..RegionCull::EMPTY
-            };
-        }
-        self.encode_planar_culls(
-            cmd,
-            params.frame_idx,
+            }
+        });
+        self.ctx.encode_planar_culls(
+            self.cmd,
+            self.params.frame_idx,
             &culls,
-            &gpu.indirect[f],
+            &gpu.indirect[self.frame],
             gpu.records,
-            gpu.packing(f),
+            gpu.packing(self.frame),
         );
+        Ok(())
+    }
 
-        let capture = gpu.prefilter.capture();
-        let arrival = if gpu.msaa.is_some() {
-            D3D12_RESOURCE_STATE_RESOLVE_DEST
-        } else {
-            D3D12_RESOURCE_STATE_RENDER_TARGET
-        };
-        // SAFETY: the command list is recording; the capture rests in `CAPTURE_REST`.
-        unsafe { cmd.ResourceBarrier(&[transition_barrier(capture, CAPTURE_REST, arrival)]) };
-        let object_gva = com::gpu_va(&self.cull.object_buffer_resources[params.frame_idx]);
-        for face in 0..CAPTURE_FACES {
-            let rtv = gpu
-                .msaa
-                .as_ref()
-                .map_or(gpu.face_rtvs[face], |(_, rtv)| *rtv);
-            self.encode_main_into_face(
-                cmd,
-                FaceTargets { rtv, dsv: gpu.dsv },
-                FaceUniforms {
-                    view_gva: gpu.view_gvas[face * gpu.frames + f],
-                    light_gva: params.light_gva,
-                    shadow_ubo_gva: params.probe_shadow_ubo_gva,
-                    canopy_gva: self.canopy.gpu_va(params.frame_idx),
-                    canopy_tables_gva: self.canopy.tables_gpu_va(params.frame_idx),
-                    clusters: None,
-                    storage: FaceStorage::PROBE,
-                    probes: Some(params.frame_idx),
-                    background: FaceBackground::Empty,
-                },
-                IndirectDraw {
-                    lists: gpu.lists(face, f),
-                    object_gva,
-                    material_params_gva: self.material_params_gva(params.frame_idx),
-                },
-                FaceExtent {
-                    width: size,
-                    height: size,
-                    area: None,
+    fn draw_faces(&self, faces: &PropFaces) -> RenderResult<()> {
+        let (ctx, gpu, params) = (self.ctx, self.gpu, self.params);
+        let atlas = PropAtlas::new(gpu.plan.face_size());
+        DxContext::open_face_targets(
+            self.cmd,
+            FaceTargets {
+                rtv: gpu.rtv,
+                dsv: gpu.dsv,
+            },
+            PropAtlas::CLEAR,
+            PixelRect {
+                x: 0,
+                y: 0,
+                width: atlas.width(),
+                height: atlas.height(),
+            },
+        );
+        ctx.bind_face_scene(
+            self.cmd,
+            FaceScene {
+                light_gva: params.light_gva,
+                shadow_ubo_gva: params.probe_shadow_ubo_gva,
+                canopy_gva: ctx.canopy.gpu_va(params.frame_idx),
+                canopy_tables_gva: ctx.canopy.tables_gpu_va(params.frame_idx),
+                clusters: None,
+                probes: Some(params.frame_idx),
+                object_gva: com::gpu_va(&ctx.cull.object_buffer_resources[params.frame_idx]),
+                material_params_gva: ctx.material_params_gva(params.frame_idx),
+            },
+        );
+        for (i, face) in faces.faces.iter().enumerate() {
+            ctx.draw_face(
+                self.cmd,
+                FaceDraw {
+                    view_gva: gpu.view_gvas[face_ring_index(i, gpu.frames, self.frame)],
+                    lists: gpu.lists(i, self.frame),
+                    target: face.tile,
+                    clip: face.tile,
                 },
             );
-            if let Some((color, _)) = gpu.msaa.as_ref() {
-                resolve_face(cmd, color, capture, face, gpu.plan.mips());
+        }
+        Ok(())
+    }
+
+    fn copy_faces(&self, faces: &PropFaces) -> RenderResult<()> {
+        let (cmd, gpu) = (self.cmd, self.gpu);
+        let capture = gpu.prefilter.capture();
+        let refill = transition_barrier(capture, CAPTURE_REST, D3D12_RESOURCE_STATE_COPY_DEST);
+        let atlas = if let Some(resolve) = &gpu.resolve {
+            let into_resolve = [
+                transition_barrier(
+                    &gpu.color,
+                    D3D12_RESOURCE_STATE_RENDER_TARGET,
+                    D3D12_RESOURCE_STATE_RESOLVE_SOURCE,
+                ),
+                transition_barrier(
+                    resolve,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    D3D12_RESOURCE_STATE_RESOLVE_DEST,
+                ),
+            ];
+            // SAFETY: the command list is recording; between frames the color rests in
+            // RENDER_TARGET and the resolve in COPY_SOURCE.
+            unsafe { cmd.ResourceBarrier(&into_resolve) };
+            // SAFETY: both images are `HDR_FORMAT` and one size, in the states the
+            // barriers above put them in.
+            unsafe { cmd.ResolveSubresource(resolve, 0, &gpu.color, 0, HDR_FORMAT) };
+            let into_copy = [
+                transition_barrier(
+                    &gpu.color,
+                    D3D12_RESOURCE_STATE_RESOLVE_SOURCE,
+                    D3D12_RESOURCE_STATE_RENDER_TARGET,
+                ),
+                transition_barrier(
+                    resolve,
+                    D3D12_RESOURCE_STATE_RESOLVE_DEST,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                ),
+                refill,
+            ];
+            // SAFETY: as above; the capture rests in `CAPTURE_REST`.
+            unsafe { cmd.ResourceBarrier(&into_copy) };
+            resolve
+        } else {
+            let into_copy = [
+                transition_barrier(
+                    &gpu.color,
+                    D3D12_RESOURCE_STATE_RENDER_TARGET,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                ),
+                refill,
+            ];
+            // SAFETY: the command list is recording; the color rests in RENDER_TARGET
+            // and the capture in `CAPTURE_REST`.
+            unsafe { cmd.ResourceBarrier(&into_copy) };
+            &gpu.color
+        };
+        let src = subresource_location(atlas, 0);
+        for (layer, face) in (0u32..).zip(&faces.faces) {
+            let dst = subresource_location(capture, layer * gpu.plan.mips());
+            let tile = D3D12_BOX {
+                left: face.tile.x,
+                top: face.tile.y,
+                front: 0,
+                right: face.tile.x + face.tile.width,
+                bottom: face.tile.y + face.tile.height,
+                back: 1,
+            };
+            // SAFETY: the atlas is in COPY_SOURCE and the capture in COPY_DEST; the tile lies
+            // inside the atlas and is the size of the capture's top mip, which `dst` names
+            // for this face.
+            unsafe {
+                cmd.CopyTextureRegion(
+                    &raw const dst,
+                    0,
+                    0,
+                    0,
+                    &raw const src,
+                    Some(&raw const tile),
+                );
             }
         }
-
-        self.encode_probe_pyramid(cmd, &gpu.prefilter, &gpu.plan)?;
-        for mip in 1..gpu.plan.mips() {
-            self.encode_probe_ggx_mip(cmd, &gpu.prefilter, &gpu.plan, mip)?;
+        if gpu.resolve.is_none() {
+            // SAFETY: the command list is recording; the copies above read the color in
+            // COPY_SOURCE.
+            unsafe {
+                cmd.ResourceBarrier(&[transition_barrier(
+                    &gpu.color,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    D3D12_RESOURCE_STATE_RENDER_TARGET,
+                )]);
+            }
         }
-        let barriers = self.probe.gpu.bound_cubes().cube_barriers(
+        Ok(())
+    }
+
+    fn convolve(&self) -> RenderResult<()> {
+        let (ctx, cmd, gpu) = (self.ctx, self.cmd, self.gpu);
+        ctx.encode_probe_pyramid(cmd, &gpu.prefilter, &gpu.plan)?;
+        for mip in 1..gpu.plan.mips() {
+            ctx.encode_probe_ggx_mip(cmd, &gpu.prefilter, &gpu.plan, mip)?;
+        }
+        let barriers = ctx.probe.gpu.bound_cubes().cube_barriers(
             gpu.prefilter.cube(),
             D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
             super::probe_set::PROBE_CUBES_STATE,
@@ -286,59 +403,15 @@ impl DxContext {
     }
 }
 
-// Resolve the shared multisampled color into face `face` of the capture's top
-// mip, and put the color back to render the next face.
-fn resolve_face(
-    cmd: &ID3D12GraphicsCommandList,
-    color: &ID3D12Resource,
-    capture: &ID3D12Resource,
-    face: usize,
-    mips: u32,
-) {
-    // SAFETY: the command list is recording; the color rests in RENDER_TARGET.
-    unsafe {
-        cmd.ResourceBarrier(&[transition_barrier(
-            color,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-            D3D12_RESOURCE_STATE_RESOLVE_SOURCE,
-        )]);
-    }
-    let dst = u32::saturating_from(face) * mips;
-    // SAFETY: the color is in RESOLVE_SOURCE and the capture in RESOLVE_DEST, both
-    // `HDR_FORMAT`, and `dst` is face `face`'s top mip.
-    unsafe { cmd.ResolveSubresource(capture, dst, color, 0, HDR_FORMAT) };
-    // SAFETY: as above, the color is in RESOLVE_SOURCE.
-    unsafe {
-        cmd.ResourceBarrier(&[transition_barrier(
-            color,
-            D3D12_RESOURCE_STATE_RESOLVE_SOURCE,
-            D3D12_RESOURCE_STATE_RENDER_TARGET,
-        )]);
-    }
-}
-
-// Write a render-target view of face `face` of a cube resource's top mip.
-fn write_face_rtv(
-    device: &ID3D12Device,
-    resource: &ID3D12Resource,
-    face: usize,
-    rtv: D3D12_CPU_DESCRIPTOR_HANDLE,
-) {
-    let desc = D3D12_RENDER_TARGET_VIEW_DESC {
-        Format: HDR_FORMAT,
-        ViewDimension: D3D12_RTV_DIMENSION_TEXTURE2DARRAY,
-        Anonymous: D3D12_RENDER_TARGET_VIEW_DESC_0 {
-            Texture2DArray: D3D12_TEX2D_ARRAY_RTV {
-                MipSlice: 0,
-                FirstArraySlice: u32::saturating_from(face),
-                ArraySize: 1,
-                PlaneSlice: 0,
-            },
+// One subresource of `resource`, as a copy's source or destination.
+fn subresource_location(resource: &ID3D12Resource, index: u32) -> D3D12_TEXTURE_COPY_LOCATION {
+    D3D12_TEXTURE_COPY_LOCATION {
+        pResource: com::borrowed(resource),
+        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+            SubresourceIndex: index,
         },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and
-    // the destination addresses a slot of a heap the caller owns.
-    unsafe { device.CreateRenderTargetView(resource, Some(&raw const desc), rtv) };
+    }
 }
 
 impl PropProbeGpu {
@@ -359,8 +432,6 @@ impl PropProbeGpu {
             .prop_cube()
             .ok_or_else(|| missing("cube"))?;
         let plan = prop_probe_plan(key.resolution);
-        let size = plan.face_size();
-        let multisampled = key.samples > 1;
         let prefilter = PrefilterGpu::new(
             ctx,
             &plan,
@@ -372,43 +443,31 @@ impl PropProbeGpu {
                     plan.mips(),
                 ),
                 initial: CAPTURE_REST,
-                arrival: if multisampled {
-                    D3D12_RESOURCE_STATE_RESOLVE_DEST
-                } else {
-                    D3D12_RESOURCE_STATE_RENDER_TARGET
-                },
-                render_target: true,
             },
         )?;
 
-        let rtv_count = CAPTURE_FACES + usize::from(multisampled);
-        let rtv_heap = create_rtv_heap(device, u32::saturating_from(rtv_count))?;
+        let rtv_heap = create_rtv_heap(device, 1)?;
         let dsv_heap = create_dsv_heap(device)?;
         // SAFETY: a property query on a live descriptor heap; it only reads.
-        let rtv_base = unsafe { rtv_heap.GetCPUDescriptorHandleForHeapStart() };
+        let rtv = unsafe { rtv_heap.GetCPUDescriptorHandleForHeapStart() };
         // SAFETY: a property query on a live descriptor heap; it only reads.
         let dsv = unsafe { dsv_heap.GetCPUDescriptorHandleForHeapStart() };
-        // SAFETY: a property query on a live device; it only reads.
-        let rtv_stride =
-            unsafe { device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV) }
-                as usize;
-        let rtv_at = |i: usize| D3D12_CPU_DESCRIPTOR_HANDLE {
-            ptr: rtv_base.ptr + i * rtv_stride,
-        };
-        let face_rtvs: Vec<_> = (0..CAPTURE_FACES).map(rtv_at).collect();
-        for (face, &rtv) in face_rtvs.iter().enumerate() {
-            write_face_rtv(device, prefilter.capture(), face, rtv);
-        }
-        let clear =
-            FaceBackground::Empty.clear_color(FaceStorage::PROBE, ctx.state.view.clear_color);
-        let msaa = multisampled
+        let atlas = PropAtlas::new(plan.face_size());
+        let (width, height) = (atlas.width(), atlas.height());
+        let color =
+            create_hdr_color_target(device, width, height, key.samples, rtv, PropAtlas::CLEAR)?;
+        let resolve = (key.samples > 1)
             .then(|| {
-                let rtv = rtv_at(CAPTURE_FACES);
-                create_hdr_color_target(device, size, size, key.samples, rtv, clear)
-                    .map(|color| (color, rtv))
+                create_rt_resource(
+                    device,
+                    (width, height, 1),
+                    HDR_FORMAT,
+                    PropAtlas::CLEAR,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                )
             })
             .transpose()?;
-        let depth = create_bake_depth(device, size, key.samples, dsv)?;
+        let depth = create_bake_depth(device, [width, height], key.samples, dsv)?;
 
         let frames = alloc.frames_in_flight();
         let ring = CAPTURE_FACES * frames;
@@ -455,8 +514,9 @@ impl PropProbeGpu {
             prefilter,
             _rtv_heap: rtv_heap,
             _dsv_heap: dsv_heap,
-            face_rtvs,
-            msaa,
+            color,
+            resolve,
+            rtv,
             _depth: depth,
             dsv,
             frames,

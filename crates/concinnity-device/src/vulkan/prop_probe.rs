@@ -3,24 +3,27 @@
 //! frame's own records like a planar mirror, and their convolution into the
 //! probe's cube of the probe array. The faces leave the sky out, which the
 //! probe's readers add behind what the faces cover. The record and the plan
-//! are the shared `probe::prop`; this module owns the capture and encodes the
-//! `PropProbe` graph node. Mirrors `metal::prop_probe`.
+//! are the shared `probe::prop`, and the faces, their layout and the order of
+//! the steps the shared `probe::prop_capture`; this module owns the capture and
+//! records each step. Mirrors `metal::prop_probe`.
 //!
-//! The faces share one cull slot per frame in flight: each face's cull and
-//! packing rewrite the slot's lists after the previous face's indirect draw has
-//! read them, which an explicit barrier orders. The faces render straight into
-//! the layers of the capture's top mip, which the convolution then reads.
+//! Each face has a cull slot of its own per frame in flight, so the six culls
+//! share their barriers and the six draws one rendering scope.
 
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::render_types::{GpuDrawArgs, GpuObjectData};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::planar_reflection::PixelRect;
 use concinnity_engine::render::probe::bake::CAPTURE_FACES;
 use concinnity_engine::render::probe::book::ProbeBook;
-use concinnity_engine::render::probe::capture::{self, PrefilterPlan};
+use concinnity_engine::render::probe::capture::PrefilterPlan;
 use concinnity_engine::render::probe::prop::prop_probe_plan;
+use concinnity_engine::render::probe::prop_capture::{
+    PropAtlas, PropFaces, PropProbePass, face_ring_index,
+};
 use concinnity_engine::render::probe::prop_schedule::{PropProbeHost, PropProbeSchedule};
-use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
+use concinnity_engine::render::probe::radiance::FaceStorage;
 
 use super::allocator::PooledBuffer;
 use super::compact::{CompactBuffers, DrawLists};
@@ -29,17 +32,14 @@ use super::descriptor_layout::{PROBE_RECORDS_SSBO_BINDING, PoolSizes, global_set
 use super::draw::ViewUniforms;
 use super::global_set::{GlobalBindings, GlobalSetContents};
 use super::graph_exec::GraphFrameParams;
-use super::probe::{CaptureCull, FacePacking, FaceView};
-use super::probe_prefilter::{CaptureFaces, PrefilterGpu, PrefilterTarget};
+use super::probe::{CaptureCull, FaceCull, FacePacking};
+use super::probe_prefilter::{PrefilterGpu, PrefilterTarget};
 use super::set_writes::SetWrites;
-use super::texture::{
-    GpuImage, ImageSpec, LayoutTransition, SubresourceRange, create_image, create_image_view,
-    one_shot_submit, transition_image_layout_range,
-};
-use crate::vulkan::main_pass::{MainAttachments, Target};
+use super::texture::{GpuImage, ImageSpec, create_image, create_image_view};
+use crate::vulkan::main_pass::{self, MainAttachments, MainClose, MainOpen, Target};
 use crate::vulkan::owned::VkDevice;
 use crate::vulkan::record::Recorder;
-use crate::vulkan::rendering::ImageUse;
+use crate::vulkan::rendering::{ImageUse, Transition};
 use crate::vulkan::set_pool::PooledSet;
 
 const FACE_DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
@@ -63,25 +63,25 @@ struct CaptureKey {
     hiz: Option<vk::ImageView>,
 }
 
-// The capture and the convolution into the probe's cube, the face targets,
-// and per frame in flight the cull slot every face shares and each face's view.
+// The capture and the convolution into the probe's cube, the targets the faces
+// share, and per face and frame in flight a cull slot and a view.
 struct PropProbeGpu {
     key: CaptureKey,
     plan: PrefilterPlan,
     prefilter: PrefilterGpu,
-    // The multisampled color (with MSAA) and the depth every face renders
-    // through, and each face's layer of the capture, which the face renders or
-    // resolves into.
+    // The finished tiles, which the copies into the capture read, the
+    // multisampled color that resolves into them (with MSAA), and the depth.
+    atlas: GpuImage,
     color: Option<GpuImage>,
     depth: GpuImage,
-    face_views: Vec<vk::ImageView>,
     frames: usize,
-    // Per (face, frame), at `face * frames + frame`: the face's view block and
-    // the global set binding it with that frame's lighting and probes.
+    // Everything below is per face and frame, at `face_ring_index`. The face's
+    // view block and the global set binding it with that frame's lighting and
+    // probes.
     view_bufs: Vec<PooledBuffer>,
     global_sets: Vec<PooledSet>,
-    // Per frame: the cull set reading that frame's records, the packing set,
-    // and the lists, status and group counts they write.
+    // The cull set reading that frame's records, the packing set, and the
+    // lists, status and group counts they write.
     cull_sets: Vec<PooledSet>,
     compact_sets: Vec<PooledSet>,
     indirect_bufs: Vec<PooledBuffer>,
@@ -92,15 +92,23 @@ struct PropProbeGpu {
     _hiz_ubo: Option<PooledBuffer>,
 }
 
-// The prop probe's pool: per (face, frame) a global set, per frame a cull and
-// a packing set, and one Hi-Z set (an image and a UBO) when the world runs
-// Hi-Z.
-fn prop_pool_sizes(frames: u32, has_hiz: u32) -> PoolSizes {
-    let faces = u32::saturating_from(CAPTURE_FACES);
+// The size of the target the faces of `plan` share.
+fn atlas_extent(plan: &PrefilterPlan) -> vk::Extent2D {
+    let atlas = PropAtlas::new(plan.face_size());
+    vk::Extent2D {
+        width: atlas.width(),
+        height: atlas.height(),
+    }
+}
+
+// The prop probe's pool: a global set, a cull set and a packing set for each
+// of the `ring` faces, and one Hi-Z set (an image and a UBO) when the world
+// runs Hi-Z.
+fn prop_pool_sizes(ring: u32, has_hiz: u32) -> PoolSizes {
     PoolSizes::default()
-        .sets(&global_set(), faces * frames)
-        .sets(&super::init::main_cull_set(), frames)
-        .sets(&super::compact::compact_set(), frames)
+        .sets(&global_set(), ring)
+        .sets(&super::init::main_cull_set(), ring)
+        .sets(&super::compact::compact_set(), ring)
         .add(vk::DescriptorType::UNIFORM_BUFFER, has_hiz)
         .add(vk::DescriptorType::SAMPLED_IMAGE, has_hiz)
 }
@@ -217,10 +225,7 @@ impl VkContext {
         })
     }
 
-    // The `PropProbe` node: the prop probe's six faces, each culled against
-    // the face's frustum with the prop left out and drawn from the frame's
-    // records into its layer of the capture, then the convolution of the
-    // capture into the probe's cube.
+    // The `PropProbe` node, whose steps the shared `PropProbePass` orders.
     pub(in crate::vulkan) fn encode_prop_probe(
         &self,
         rec: &Recorder<'_>,
@@ -235,103 +240,168 @@ impl VkContext {
         let Some(bindless_set) = self.cull.bindless_sets.get(params.frame_idx) else {
             return Ok(());
         };
-        let f = params.frame_idx % gpu.frames;
-        let eye = frame.eye();
-        let size = gpu.plan.face_size();
-        let extent = vk::Extent2D {
-            width: size,
-            height: size,
-        };
         let shading = self.face_shading(
             concinnity_core::math::narrow_f32(params.frame.elapsed),
             FaceStorage::PROBE,
             &self.state.view.daylight,
         );
-        let packing = FacePacking {
-            set: &gpu.compact_sets[f],
+        VkPropPass {
+            ctx: self,
+            rec,
+            gpu,
+            bindless_set,
+            frame: params.frame_idx % gpu.frames,
+        }
+        .encode(&frame.faces(&shading))
+    }
+}
+
+// One frame's recording of the node: the command buffer it goes on, the
+// capture it fills, and the frame slot its records and textures come from.
+struct VkPropPass<'a> {
+    ctx: &'a VkContext,
+    rec: &'a Recorder<'a>,
+    gpu: &'a PropProbeGpu,
+    bindless_set: &'a PooledSet,
+    frame: usize,
+}
+
+impl VkPropPass<'_> {
+    // Where face `face` of this frame sits in the per-face rings.
+    fn ring(&self, face: usize) -> usize {
+        face_ring_index(face, self.gpu.frames, self.frame)
+    }
+
+    fn packing(&self, face: usize) -> FacePacking<'_> {
+        let ring = self.ring(face);
+        FacePacking {
+            set: &self.gpu.compact_sets[ring],
             lists: DrawLists {
-                buffer: gpu.indirect_bufs[f].buffer(),
-                commands: gpu.key.records,
+                buffer: self.gpu.indirect_bufs[ring].buffer(),
+                commands: self.gpu.key.records,
             },
-            records: gpu.key.records,
-        };
-        for face in 0..CAPTURE_FACES {
-            let ring = face * gpu.frames + f;
-            let view = ViewUniforms::face(&shading.probe_face(eye, face))
-                .with_stand_ins(frame.stand_ins());
-            gpu.view_bufs[ring].write_val(0, &view);
-            if face > 0 {
-                Self::order_prop_face_cull(rec);
+            records: self.gpu.key.records,
+        }
+    }
+}
+
+impl PropProbePass for VkPropPass<'_> {
+    fn cull_faces(&self, faces: &PropFaces) -> RenderResult<()> {
+        let culls: [_; CAPTURE_FACES] = std::array::from_fn(|i| {
+            let face = &faces.faces[i];
+            self.gpu.view_bufs[self.ring(i)].write_val(0, &face.view);
+            FaceCull {
+                set: &self.gpu.cull_sets[self.ring(i)],
+                packing: self.packing(i),
+                view: CaptureCull {
+                    frustum: &face.frustum,
+                    eye: faces.eye,
+                    exclude: faces.exclude,
+                    capture_tiles: self.ctx.state.placement.capture_tiles,
+                },
             }
-            self.encode_probe_cull(
-                rec,
-                &gpu.cull_sets[f],
-                gpu.hiz_set.as_ref(),
-                packing,
-                CaptureCull {
-                    frustum: &capture::face_frustum(eye, face, frame.capture_distance),
-                    eye,
-                    exclude: frame.records,
-                    capture_tiles: self.state.placement.capture_tiles,
-                },
-            );
-            self.encode_main_into_face(
-                rec,
-                &gpu.attachments(face, extent),
-                extent,
-                FaceView {
-                    global_set: &gpu.global_sets[ring],
-                    storage: FaceStorage::PROBE,
-                    background: FaceBackground::Empty,
-                },
-                bindless_set,
-                packing,
-            );
-        }
-        self.encode_probe_pyramid(rec, &gpu.prefilter, &gpu.plan)?;
-        for mip in 1..gpu.plan.mips() {
-            self.encode_probe_ggx_mip(rec, &gpu.prefilter, &gpu.plan, mip)?;
-        }
-        Self::encode_probe_cube_readable(rec, &gpu.prefilter);
+        });
+        self.ctx
+            .encode_probe_culls(self.rec, self.gpu.hiz_set.as_ref(), &culls);
         Ok(())
     }
 
-    // Order the next face's cull and packing, which rewrite the slot's status,
-    // group counts and lists, after the previous face's packing wrote them and
-    // its indirect draw read them.
-    fn order_prop_face_cull(rec: &Recorder<'_>) {
-        let barrier = vk::MemoryBarrier::default()
-            .src_access_mask(vk::AccessFlags::SHADER_WRITE | vk::AccessFlags::INDIRECT_COMMAND_READ)
-            .dst_access_mask(vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE);
-        rec.pipeline_barrier(
-            vk::PipelineStageFlags::COMPUTE_SHADER | vk::PipelineStageFlags::DRAW_INDIRECT,
-            vk::PipelineStageFlags::COMPUTE_SHADER,
-            std::slice::from_ref(&barrier),
-            &[],
-            &[],
+    fn draw_faces(&self, faces: &PropFaces) -> RenderResult<()> {
+        let at = self.gpu.attachments();
+        let clear = vk::ClearValue {
+            color: vk::ClearColorValue {
+                float32: PropAtlas::CLEAR,
+            },
+        };
+        main_pass::begin(self.rec, &at, MainOpen::Clear(clear), MainClose::Copied);
+        for (i, face) in faces.faces.iter().enumerate() {
+            let tile = vk::Rect2D {
+                offset: tile_offset(face.tile),
+                extent: vk::Extent2D {
+                    width: face.tile.width,
+                    height: face.tile.height,
+                },
+            };
+            self.ctx.draw_face(
+                self.rec,
+                (tile, tile),
+                [&self.gpu.global_sets[self.ring(i)], self.bindless_set],
+                self.packing(i),
+            );
+        }
+        main_pass::end(self.rec, &at, MainClose::Copied);
+        Ok(())
+    }
+
+    fn copy_faces(&self, faces: &PropFaces) -> RenderResult<()> {
+        let capture = self.gpu.prefilter.capture_image();
+        // The last convolution sampled the capture, which the copies and the
+        // pyramid build refill whole.
+        self.rec.transition(&[Transition::color(
+            capture,
+            ImageUse::Sampled,
+            ImageUse::TransferDst,
+        )
+        .discarding()]);
+        let top = vk::ImageSubresourceLayers::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .layer_count(1);
+        let copies: [_; CAPTURE_FACES] = std::array::from_fn(|i| {
+            let tile = faces.faces[i].tile;
+            let vk::Offset2D { x, y } = tile_offset(tile);
+            vk::ImageCopy::default()
+                .src_subresource(top)
+                .src_offset(vk::Offset3D { x, y, z: 0 })
+                .dst_subresource(top.base_array_layer(u32::saturating_from(i)))
+                .extent(vk::Extent3D {
+                    width: tile.width,
+                    height: tile.height,
+                    depth: 1,
+                })
+        });
+        self.rec.copy_image(
+            self.gpu.atlas.image,
+            ImageUse::TransferSrc.layout(),
+            capture,
+            ImageUse::TransferDst.layout(),
+            &copies,
         );
+        Ok(())
+    }
+
+    fn convolve(&self) -> RenderResult<()> {
+        let (ctx, rec, gpu) = (self.ctx, self.rec, self.gpu);
+        ctx.encode_probe_pyramid(rec, &gpu.prefilter, &gpu.plan)?;
+        for mip in 1..gpu.plan.mips() {
+            ctx.encode_probe_ggx_mip(rec, &gpu.prefilter, &gpu.plan, mip)?;
+        }
+        VkContext::encode_probe_cube_readable(rec, &gpu.prefilter);
+        Ok(())
+    }
+}
+
+fn tile_offset(tile: PixelRect) -> vk::Offset2D {
+    vk::Offset2D {
+        x: i32::saturating_from(tile.x),
+        y: i32::saturating_from(tile.y),
     }
 }
 
 impl PropProbeGpu {
-    // The images face `face` renders over, all of `extent`: the shared color
-    // resolving into the face's capture layer with MSAA, else that layer itself.
-    fn attachments(&self, face: usize, extent: vk::Extent2D) -> MainAttachments {
-        let layer = Target::layer(
-            self.prefilter.capture_image(),
-            self.face_views[face],
-            u32::saturating_from(face),
-        );
+    // The images the faces render over: the atlas, or the multisampled color
+    // that resolves into it.
+    fn attachments(&self) -> MainAttachments {
+        let atlas = Target::of(&self.atlas);
         let (color, resolve) = match &self.color {
-            Some(color) => (Target::of(color), Some(layer)),
-            None => (layer, None),
+            Some(color) => (Target::of(color), Some(atlas)),
+            None => (atlas, None),
         };
-        // The last convolution sampled the capture.
+        // The last frame copied out of the atlas.
         MainAttachments::off_camera(
             (color, resolve),
-            ImageUse::Sampled,
+            ImageUse::TransferSrc,
             &self.depth,
-            vk::Rect2D::default().extent(extent),
+            vk::Rect2D::default().extent(atlas_extent(&self.plan)),
         )
     }
 
@@ -367,7 +437,6 @@ impl PropProbeGpu {
             .as_ref()
             .ok_or_else(|| missing("packing"))?;
         let plan = prop_probe_plan(key.resolution);
-        let size = plan.face_size();
         let frames = ctx.cull.object_buffers.len();
 
         let prefilter = PrefilterGpu::new(
@@ -376,33 +445,9 @@ impl PropProbeGpu {
             pipelines,
             &plan,
             PrefilterTarget::probe(cubes, cube, &plan)?,
-            CaptureFaces::Rendered,
-        )?;
-        // The capture rests sampled between frames, the layout the pyramid
-        // build takes it from; its faces' renders discard the top mip.
-        one_shot_submit(
-            device,
-            ctx.commands.command_pool,
-            ctx.hw.graphics_queue,
-            |rec| {
-                transition_image_layout_range(
-                    rec,
-                    prefilter.capture_image(),
-                    LayoutTransition {
-                        old_layout: vk::ImageLayout::UNDEFINED,
-                        new_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                        aspect: vk::ImageAspectFlags::COLOR,
-                    },
-                    SubresourceRange {
-                        base_layer: 0,
-                        layer_count: 6,
-                        base_mip: 0,
-                        mip_count: plan.mips(),
-                    },
-                );
-            },
         )?;
 
+        let vk::Extent2D { width, height } = atlas_extent(&plan);
         let target = |format, usage, samples| -> RenderResult<GpuImage> {
             let aspect = if format == FACE_DEPTH_FORMAT {
                 vk::ImageAspectFlags::DEPTH
@@ -412,8 +457,8 @@ impl PropProbeGpu {
             let pooled = create_image(
                 alloc,
                 &ImageSpec {
-                    width: size,
-                    height: size,
+                    width,
+                    height,
                     format,
                     tiling: vk::ImageTiling::OPTIMAL,
                     usage,
@@ -435,14 +480,16 @@ impl PropProbeGpu {
                 )
             })
             .transpose()?;
+        let atlas = target(
+            HDR_FORMAT,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
+            vk::SampleCountFlags::TYPE_1,
+        )?;
         let depth = target(
             FACE_DEPTH_FORMAT,
             vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
             key.samples,
         )?;
-        let face_views = (0..CAPTURE_FACES)
-            .map(|face| prefilter.capture_face_view(device, u32::saturating_from(face)))
-            .collect::<RenderResult<Vec<_>>>()?;
 
         let host = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
         let ring = CAPTURE_FACES * frames;
@@ -462,17 +509,17 @@ impl PropProbeGpu {
         let status_size = (records * size_of::<u32>()).max(4) as u64;
         let group_count_size = super::compact::group_count_bytes(records);
         let device_local = vk::MemoryPropertyFlags::DEVICE_LOCAL;
-        let per_frame = |bytes, usage| {
-            (0..frames)
+        let per_face = |bytes, usage| {
+            (0..ring)
                 .map(|_| alloc.create_buffer(bytes, usage, device_local))
                 .collect::<RenderResult<Vec<_>>>()
         };
-        let indirect_bufs = per_frame(
+        let indirect_bufs = per_face(
             super::compact::indirect_buffer_bytes(records),
             super::compact::INDIRECT_USAGE,
         )?;
-        let status_bufs = per_frame(status_size, vk::BufferUsageFlags::STORAGE_BUFFER)?;
-        let group_counts = per_frame(group_count_size, vk::BufferUsageFlags::STORAGE_BUFFER)?;
+        let status_bufs = per_face(status_size, vk::BufferUsageFlags::STORAGE_BUFFER)?;
+        let group_counts = per_face(group_count_size, vk::BufferUsageFlags::STORAGE_BUFFER)?;
         super::compact::zero_indirect_buffers(
             device,
             ctx.commands.command_pool,
@@ -481,13 +528,13 @@ impl PropProbeGpu {
         )?;
 
         let has_hiz = u32::from(key.hiz.is_some());
-        let frame_sets = u32::saturating_from(frames);
-        let sizes = prop_pool_sizes(frame_sets, has_hiz).build();
+        let ring_sets = u32::saturating_from(ring);
+        let sizes = prop_pool_sizes(ring_sets, has_hiz).build();
         let pool = device
             .create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
                     .pool_sizes(&sizes)
-                    .max_sets(u32::saturating_from(ring) + 2 * frame_sets + has_hiz),
+                    .max_sets(3 * ring_sets + has_hiz),
             )
             .map_err(|e| super::error::map_vk_result(e, "prop probe descriptor pool"))?;
 
@@ -496,28 +543,29 @@ impl PropProbeGpu {
         for (i, set) in global_sets.iter().enumerate() {
             face_contents(&bindings, view_bufs[i].buffer(), i % frames).write(device, set);
         }
-        let cull_sets = pool.alloc(kernels.set_layout.handle(), frames)?;
-        let compact_sets = pool.alloc(compact.set_layout.handle(), frames)?;
-        for f in 0..frames {
+        let cull_sets = pool.alloc(kernels.set_layout.handle(), ring)?;
+        let compact_sets = pool.alloc(compact.set_layout.handle(), ring)?;
+        for i in 0..ring {
+            let f = i % frames;
             let variants = ctx.cull.variant_buffers[f].buffer();
             let draw_args = ctx.cull.draw_args_buffers[f].buffer();
-            SetWrites::new(&cull_sets[f])
+            SetWrites::new(&cull_sets[i])
                 .storage_buffer(0, ctx.cull.object_buffers[f].buffer(), object_range)
                 .storage_buffer(1, draw_args, args_range)
-                .storage_buffer(2, group_counts[f].buffer(), group_count_size)
-                .storage_buffer(3, status_bufs[f].buffer(), status_size)
+                .storage_buffer(2, group_counts[i].buffer(), group_count_size)
+                .storage_buffer(3, status_bufs[i].buffer(), status_size)
                 .storage_buffer(4, variants, super::init::VARIANT_BUFFER_BYTES)
                 .apply(device);
             super::compact::write_compact_set(
                 device,
-                &compact_sets[f],
+                &compact_sets[i],
                 &CompactBuffers {
                     variants: (variants, super::init::VARIANT_BUFFER_BYTES),
                     draw_args: (draw_args, args_range),
-                    status: (status_bufs[f].buffer(), status_size),
-                    group_counts: (group_counts[f].buffer(), group_count_size),
+                    status: (status_bufs[i].buffer(), status_size),
+                    group_counts: (group_counts[i].buffer(), group_count_size),
                     lists: DrawLists {
-                        buffer: indirect_bufs[f].buffer(),
+                        buffer: indirect_bufs[i].buffer(),
                         commands: records,
                     },
                 },
@@ -541,9 +589,9 @@ impl PropProbeGpu {
             key,
             plan,
             prefilter,
+            atlas,
             color,
             depth,
-            face_views,
             frames,
             view_bufs,
             global_sets,
@@ -565,14 +613,13 @@ mod tests {
     // The pool holds every binding of every set the prop probe allocates.
     #[test]
     fn the_prop_probe_pool_covers_its_sets() {
-        let faces = u32::saturating_from(CAPTURE_FACES);
         let cull = super::super::init::main_cull_set();
         let compact = super::super::compact::compact_set();
-        for frames in [1, 2, 3] {
-            assert!(prop_pool_sizes(frames, 1).covers(&[
-                (&global_set(), faces * frames),
-                (&cull, frames),
-                (&compact, frames),
+        for ring in [6, 12, 18] {
+            assert!(prop_pool_sizes(ring, 1).covers(&[
+                (&global_set(), ring),
+                (&cull, ring),
+                (&compact, ring),
             ]));
         }
     }

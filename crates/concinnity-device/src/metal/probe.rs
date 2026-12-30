@@ -234,9 +234,9 @@ impl MtlContext {
         // single-sample world skips the color attachment entirely.
         let samples = self.targets.hdr.sample_count;
         let msaa_color = (samples > 1)
-            .then(|| make_face_color(&self.hw.device, PLAN.face_size(), samples))
+            .then(|| make_face_color(&self.hw.device, [PLAN.face_size(); 2], samples))
             .transpose()?;
-        let depth = make_face_depth(&self.hw.device, PLAN.face_size(), samples)?;
+        let depth = make_face_depth(&self.hw.device, [PLAN.face_size(); 2], samples)?;
         let capture = create_capture_cube(&self.hw.device, &PLAN)?;
 
         Ok(RenderingBake {
@@ -491,19 +491,26 @@ impl ProbeBakeDevice for MtlContext {
     }
 }
 
-// Multisample HDR color face: RGBA16Float, render-target only -- matches the
-// main pipeline's attachment format + sample count so `self.pipeline_state`
-// binds. Built only when the world resolved to more than one sample.
+fn face_target_kind(sample_count: u32) -> MTLTextureType {
+    if sample_count > 1 {
+        MTLTextureType::Type2DMultisample
+    } else {
+        MTLTextureType::Type2D
+    }
+}
+
+// HDR color face target: RGBA16Float, render-target only -- matches the main
+// pipeline's attachment format + sample count so `self.pipeline_state` binds.
 pub(in crate::metal) fn make_face_color(
     device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
-    size: u32,
+    [width, height]: [u32; 2],
     sample_count: u32,
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLTexture>>> {
     let desc = TextureDesc {
-        kind: MTLTextureType::Type2DMultisample,
+        kind: face_target_kind(sample_count),
         format: MTLPixelFormat::RGBA16Float,
-        width: size as usize,
-        height: size as usize,
+        width: width as usize,
+        height: height as usize,
         sample_count: sample_count as usize,
         usage: MTLTextureUsage::RenderTarget,
         ..Default::default()
@@ -518,18 +525,14 @@ pub(in crate::metal) fn make_face_color(
 // count. Cleared per face and discarded -- the probe consumes only the color.
 pub(in crate::metal) fn make_face_depth(
     device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
-    size: u32,
+    [width, height]: [u32; 2],
     sample_count: u32,
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLTexture>>> {
     let desc = TextureDesc {
-        kind: if sample_count > 1 {
-            MTLTextureType::Type2DMultisample
-        } else {
-            MTLTextureType::Type2D
-        },
+        kind: face_target_kind(sample_count),
         format: MTLPixelFormat::Depth32Float,
-        width: size as usize,
-        height: size as usize,
+        width: width as usize,
+        height: height as usize,
         sample_count: sample_count as usize,
         usage: MTLTextureUsage::RenderTarget,
         ..Default::default()
