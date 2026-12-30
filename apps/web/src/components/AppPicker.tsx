@@ -13,7 +13,7 @@ import { useDismiss } from "../views/useDismiss";
 import { Caret } from "./Caret";
 import { Picture } from "./Picture";
 
-const WORK = { running: "Running", changing: "Changing" };
+const WORK = { running: "Running", changing: "Changing", asking: "Needs your answer" };
 
 export function AppPicker({
   folder,

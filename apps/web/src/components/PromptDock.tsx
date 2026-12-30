@@ -4,6 +4,7 @@
 // page that asks for a new application, which says what it is about. Its text
 // is kept by whoever shows it.
 
+import { WAIT_FOR_RUN } from "../state/agent";
 import type { App } from "../state/apps";
 import type { Starter } from "../state/starters";
 import { waitFor } from "../state/upload";
@@ -18,6 +19,9 @@ export type Asking = { app: App } | { starter: Starter | null };
 interface Props {
   prompt: Prompt;
   asking: Asking;
+  // That the prompt going on waits for an answer its page does not ask for, or
+  // null.
+  unanswered: string | null;
   // What is typed in it.
   text: string;
   onText: (text: string) => void;
@@ -51,6 +55,7 @@ export function PromptDock(props: Props) {
 export function PromptAsk({
   prompt,
   asking,
+  unanswered,
   text,
   onText,
   onSending,
@@ -63,6 +68,7 @@ export function PromptAsk({
   const { agent, uploads, uploadBlocked, exporting } = prompt;
   const about = "app" in asking ? asking.app : null;
   const starter = "app" in asking ? null : (asking.starter?.label ?? null);
+  const blocked = agent.blocked === WAIT_FOR_RUN ? (unanswered ?? WAIT_FOR_RUN) : agent.blocked;
   return (
     <PromptBar
       about={about}
@@ -71,7 +77,7 @@ export function PromptAsk({
       text={text}
       onText={onText}
       pick={agent.pick}
-      blocked={waitFor(agent.blocked ?? exporting, uploads.busy)}
+      blocked={waitFor(blocked ?? exporting, uploads.busy)}
       hushed={agent.hushed}
       busy={agent.busy}
       onSend={async (text) => {

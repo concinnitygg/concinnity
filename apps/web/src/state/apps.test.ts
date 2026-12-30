@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RunView } from "./agent";
 import {
+  answerWait,
   appOf,
   appsRev,
   caption,
@@ -12,6 +13,7 @@ import {
   opens,
   phaseOf,
   placesKey,
+  reportsOn,
   sessionName,
   startBlocked,
   workOf,
@@ -51,6 +53,25 @@ describe("appOf", () => {
     expect(on({ demo: true, app: "Arena" })).toBeNull();
     expect(on({ look: true, file: "arena.jsonl" })).toBeNull();
     expect(appOf(null, "/work", APPS)).toBeNull();
+  });
+});
+
+describe("reportsOn", () => {
+  const on = (session: object, file: string, prompting = false) =>
+    reportsOn({ open: true, project: "/work", ...session }, "/work", APPS, file, prompting);
+
+  it("is for the page of the application the session runs or last ran alone", () => {
+    for (const open of [true, false]) {
+      expect(on({ open, app: "Arena" }, ARENA.file)).toBe(true);
+      expect(on({ open, app: "Arena" }, GARDEN.file, true)).toBe(false);
+    }
+    expect(on({ project: "/other", app: "Arena" }, ARENA.file)).toBe(false);
+  });
+
+  it("is for the prompt's own application while its agent looks", () => {
+    expect(on({ look: true }, ARENA.file, true)).toBe(true);
+    expect(on({ look: true }, ARENA.file)).toBe(false);
+    expect(on({ look: true, open: false }, ARENA.file, true)).toBe(false);
   });
 });
 
@@ -164,6 +185,26 @@ describe("placesKey", () => {
   });
 });
 
+// What a run has while its planner asks something.
+const ASKS = { state: "asking", asker: "1.plan", planner: { id: "1.plan", asked: { question: "Which?" } } };
+
+describe("answerWait", () => {
+  const wait = (change: object, file: string | null) =>
+    answerWait({ a: { id: "1", folder: "/work", ...ASKS, ...change } as unknown as RunView }, "/work", APPS, file);
+
+  it("names the application whose agent asks, but on its own page", () => {
+    expect(wait({ app: ARENA.file }, GARDEN.file)).toBe("Arena needs your answer");
+    expect(wait({ app: ARENA.file }, null)).toBe("Arena needs your answer");
+    expect(wait({ app: ARENA.file }, ARENA.file)).toBeNull();
+    expect(wait({ app: ARENA.file, folder: "/other" }, ARENA.file)).toMatch(/another project/);
+    expect(wait({ new: true }, ARENA.file)).toBe("Your new app needs your answer");
+  });
+
+  it("is none while no agent asks", () => {
+    expect(wait({ app: ARENA.file, state: "working", asker: undefined }, GARDEN.file)).toBeNull();
+  });
+});
+
 describe("workOf", () => {
   const run = (change: object) =>
     ({ id: "1", folder: "/work", state: "working", files: [{ path: "arena.jsonl" }], ...change }) as unknown as RunView;
@@ -185,6 +226,12 @@ describe("workOf", () => {
   it("marks what a running task has written beside what the prompt is about", () => {
     const work = workOf(null, { a: run({ app: ARENA.file, files: [], changing: [GARDEN.file] }) }, "/work", APPS);
     expect([...work.keys()].sort()).toEqual([ARENA.file, GARDEN.file]);
+  });
+
+  it("marks what a prompt waits for an answer about, before that it runs", () => {
+    const session = { open: true, project: "/work", app: "Arena" };
+    const work = workOf(session, { a: run({ app: ARENA.file, ...ASKS }) }, "/work", APPS);
+    expect([...work]).toEqual([[ARENA.file, "asking"]]);
   });
 
   it("leaves out an area's file of an application's name", () => {

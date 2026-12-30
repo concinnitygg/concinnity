@@ -848,7 +848,8 @@ select:disabled {
   background: var(--accent);
 }
 
-.app-picker-work.is-changing::before {
+.app-picker-work.is-changing::before,
+.app-picker-work.is-asking::before {
   background: var(--warn);
 }
 

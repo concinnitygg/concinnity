@@ -3,8 +3,9 @@
 // is open those that restart and stop it. All that is one slim row while a prompt
 // goes on, to leave the page to its agents. Under it are the prompts: the one
 // going on now, with its agents, or its own latest and how that ended. The
-// prompt that changes it is at the bottom of the page.
-// A session on another application is shown over these, to be stopped.
+// prompt that changes it is at the bottom of the page. Another application's
+// prompt or session errors are never shown here, but a session open on one is
+// named over these, to be stopped, as only one is open at a time.
 
 import { useEffect, useRef, type RefObject } from "react";
 import { AppMenu } from "../components/AppMenu";
@@ -16,16 +17,15 @@ import { RestartButton, StartButton, StopButton } from "../components/SessionBut
 import { SessionNotices } from "../components/SessionNotices";
 import { SessionPanel } from "../components/SessionPanel";
 import { askingAgent, isLive, type RunView } from "../state/agent";
-import type { App } from "../state/apps";
+import { reportsOn, type App } from "../state/apps";
 import type { Folder } from "../state/folders";
-import { appPath } from "../state/routes";
-import { baseName } from "../utils";
 import type { Prompt } from "./usePrompt";
 import { useKeptFocus } from "./useKeptFocus";
 import { appState, type SessionControl } from "./useSession";
 
 export function AppView({
   folder,
+  file,
   app,
   run,
   earlier,
@@ -40,11 +40,13 @@ export function AppView({
   onChanged,
 }: {
   folder: Folder;
+  // The file its address names.
+  file: string;
   // Null while the folder does not list it, as when its prompt only started or
   // left nothing.
   app: App | null;
-  // The prompt the page shows, if any, and those about the application before
-  // it.
+  // The prompt about the application that the page shows, if any, and those
+  // before it.
   run: RunView | null;
   earlier: RunView[];
   // The folder's applications, this one among them.
@@ -65,8 +67,6 @@ export function AppView({
   // Told once the application has been archived or trashed.
   onChanged: () => void;
 }) {
-  // The prompt going on now may be about another application, which is named.
-  const other = app && run?.app && run.app !== app.file ? run.app : null;
   // A question asked while the page is open is brought into sight. What the
   // page opened with, once the runs are read, is left where it is.
   const asker = run && askingAgent(run);
@@ -80,13 +80,18 @@ export function AppView({
     if (had !== undefined && asking !== null && asking !== had) pointed.current?.scrollIntoView({ block: "nearest" });
   }, [known, asking, pointed]);
 
+  const { session, failed, failedStart } = control;
+  const reports = reportsOn(session, folder.path, apps, file, run !== null && isLive(run.state));
+  // Why a start failed is for the page of what was started.
+  const elsewhere = failedStart !== null && (failedStart.folder !== folder.path || failedStart.file !== file);
+
   // One still being made has nothing to show or play yet.
-  const making = run !== null && isLive(run.state) && run.new_app !== undefined && !other;
+  const making = run !== null && isLive(run.state) && run.new_app !== undefined;
   const head = app && !making && (
     <AppHead
       folder={folder}
       app={app}
-      run={other ? null : run}
+      run={run}
       slim={run !== null && isLive(run.state)}
       apps={apps}
       picture={picture}
@@ -97,7 +102,7 @@ export function AppView({
   );
   return (
     <div className="stage is-app">
-      <SessionNotices session={control.session} failed={control.failed} />
+      <SessionNotices session={reports ? session : null} failed={elsewhere ? null : failed} />
       {(!head || app.file !== on) && <SessionPanel control={control} />}
       {run ? (
         <RunSection
@@ -105,11 +110,8 @@ export function AppView({
           pointed={pointed}
           prompt={prompt}
           run={run}
-          about={
-            other && <a href={appPath(folder.id, other)}>{apps.find((a) => a.file === other)?.name ?? baseName(other)}</a>
-          }
-          // One about this application is stopped from the header and the bar.
-          stops={app !== null && run.app !== app.file}
+          // It is stopped from the header and the bar.
+          stops={false}
           earlier={earlier}
           onRetried={onRetried}
           onDismissed={app ? undefined : onLeft}

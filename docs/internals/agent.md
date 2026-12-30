@@ -1083,8 +1083,10 @@ where Stop is beside that, why an Undo or a Dismiss did on the ended line, and
 why a prompt was not sent over the bar. A failed answer is also said under the
 prompt's text until `agent/status` has been read for the folder. The page
 scrolls a question into sight when one is asked while the page is open. The
-prompt it shows is the one going on now, whatever it is about, else the latest
-about that application (`shownRunOf` in `state/agent.ts`). Those before that,
+prompt it shows is the latest about that application (`ownRunOf` in
+`state/agent.ts`), never another's: while another's goes on the bar says that a
+prompt is running, or which application needs an answer (`answerWait` in
+`state/apps.ts`), as the application switcher does too. Those before that,
 closed ones too, are folded in one line over it (`EarlierRuns.tsx`), which opens
 to a line each, the newest last, and each of those to all of the prompt and what
 came of it. A prompt that started an application and was stopped with

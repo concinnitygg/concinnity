@@ -16,7 +16,6 @@ import {
   runWait,
   runsOf,
   shownRun,
-  shownRunOf,
   spendText,
   tallyText,
   shownState,
@@ -472,23 +471,26 @@ describe("shownRun", () => {
   });
 });
 
-describe("shownRunOf", () => {
+describe("ownRunOf among other applications' prompts", () => {
   const ARENA = "arena.jsonl";
   const about = (id: string, app: string | undefined, state: RunView["state"] = "done"): RunView =>
     run(id, 1, { app, state });
 
   it("is the application's own latest prompt, passing by the others'", () => {
     const runs = [about("4", "garden.jsonl"), about("3", undefined), about("2", ARENA), about("1", ARENA)];
-    expect(shownRunOf(runs, ARENA)?.id).toBe("2");
-    expect(shownRunOf(runs, "bench.jsonl")).toBeNull();
+    expect(ownRunOf(runs, ARENA)?.id).toBe("2");
+    expect(ownRunOf(runs, "bench.jsonl")).toBeNull();
   });
 
-  it("is the prompt going on now, whatever it is about", () => {
-    const runs = [about("3", "garden.jsonl", "working"), about("2", ARENA)];
-    expect(shownRunOf(runs, ARENA)?.id).toBe("3");
+  it("is never the prompt going on about another application, or about none yet", () => {
+    for (const app of ["garden.jsonl", undefined]) {
+      const live = about("3", app, "working");
+      expect(ownRunOf([live, about("2", ARENA)], ARENA)?.id).toBe("2");
+      expect(ownRunOf([live], ARENA)).toBeNull();
+    }
   });
 
   it("is none once the person closed the application's latest", () => {
-    expect(shownRunOf([{ ...about("2", ARENA), dismissed: true }, about("1", ARENA)], ARENA)).toBeNull();
+    expect(ownRunOf([{ ...about("2", ARENA), dismissed: true }, about("1", ARENA)], ARENA)).toBeNull();
   });
 });

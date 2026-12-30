@@ -364,16 +364,10 @@ export function unmadeRunOf(runs: RunView[]): RunView | null {
 }
 
 // The run the page of the application in `file` shows of `runs`, a folder's
-// with the newest first: the one going on now, whatever it is about, as it is
-// answered and stopped there too; else its own.
-export function shownRunOf(runs: RunView[], file: string): RunView | null {
-  const latest = runs[0];
-  return latest && isLive(latest.state) ? latest : ownRunOf(runs, file);
-}
-
-// The latest of `runs` about the application in `file`, when it is worth
-// showing. One that started the application is until the user closes it, as an
-// application gone with it leaves nothing else to say what became of it.
+// with the newest first: the latest about that application, when it is worth
+// showing, and never another's, even while that goes on. One that started the
+// application is until the user closes it, as an application gone with it leaves
+// nothing else to say what became of it.
 export function ownRunOf(runs: RunView[], file: string): RunView | null {
   const own = runs.find((run) => run.app === file);
   if (!own) return null;
