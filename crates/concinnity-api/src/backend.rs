@@ -196,12 +196,6 @@ impl Stopped {
     /// wrote to be removed.
     pub fn end(&self) {
         self.agents.end();
-        self.end_export();
-    }
-
-    /// [`end`](Self::end), but for the prompt: its agents end with this
-    /// process, and its cook does not.
-    pub fn end_export(&self) {
         self.exports.end();
     }
 }

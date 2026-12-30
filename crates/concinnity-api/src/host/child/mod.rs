@@ -35,7 +35,7 @@ use crate::transport::tools::call_result;
 use exit::Exit;
 use health::{Health, State};
 
-pub(crate) use spawn::{spawn, start};
+pub(crate) use spawn::{drop_death_signal, spawn, start};
 
 // How many of the lines a child wrote to stderr are kept.
 const STDERR_LINES: usize = 200;

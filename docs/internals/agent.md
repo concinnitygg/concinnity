@@ -716,8 +716,12 @@ either, it goes to one that wrote in the area its id is in (`<area>.`), else the
 worker that just wrote. One of an area a failed task wrote in is noted as
 `elsewhere`. A task whose turn was over is told within its own retries, so two
 that keep breaking each other's work both end. A cook ends with Stop or after 15
-minutes, which fails the task. Cooking after each task is what lets a cook error
-reach the worker that caused it.
+minutes, which fails the task. It also ends with the server, however that ends:
+the server holds its stdin open, and once that closes the cook ends itself and
+all it started. On Linux it first undoes the kernel's kill that guards every
+child (`PR_SET_PDEATHSIG`), which would end it alone and leave its shader
+compilers running. Cooking after each task is what lets a cook error reach the
+worker that caused it.
 
 ### The last look
 

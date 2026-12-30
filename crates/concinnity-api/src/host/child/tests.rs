@@ -429,3 +429,16 @@ fn only_the_last_lines_of_stderr_are_kept() {
     assert_eq!(kept[0], "line 1");
     child.exit(Exit::Code(0));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_child_can_undo_the_kernels_kill() {
+    // SAFETY: `prctl` takes only a signal number here and touches no memory.
+    let set = unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) };
+    assert_eq!(set, 0);
+    drop_death_signal();
+    let mut signal = -1;
+    // SAFETY: `prctl` writes one int here, to `signal`, which outlives the call.
+    let read = unsafe { libc::prctl(libc::PR_GET_PDEATHSIG, &raw mut signal) };
+    assert_eq!((read, signal), (0, 0));
+}
