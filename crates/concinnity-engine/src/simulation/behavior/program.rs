@@ -181,7 +181,7 @@ pub enum COp {
         scale: [f32; 3],
         /// Seconds the copy lives, or zero for no limit.
         lifetime: f32,
-        /// Binding slot the copy would land in, once it exists.
+        /// Binding slot the copy is named by.
         bind: Option<u16>,
     },
     /// Request an entity's removal.

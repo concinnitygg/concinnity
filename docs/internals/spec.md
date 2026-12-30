@@ -2483,8 +2483,11 @@ dragging a setting that is not a slider) is a build error.
 `Spawner` clones a template at an interval with a lifetime. The cook rejects an
 interval under 0.01 seconds, and a spawner emits at most 16 copies a tick,
 dropping any more that were due. Behaviors and the
-API spawn and despawn by name. The spawn system drains spawn, despawn,
-reparent, and visibility requests before graphics each tick. Despawning removes
+API spawn and despawn by name. The spawn system drains despawn, spawn,
+visibility, and reparent requests, in that order, before graphics each tick. A
+copy a behavior binds to a name gets its entity when the behavior's effects
+apply, so later effects can address it before the spawn system fills it in; if
+no copy can be made, that entity is despawned. Despawning removes
 the whole subtree and frees its GPU draw slots; hiding tags the entity hidden.
 
 ---

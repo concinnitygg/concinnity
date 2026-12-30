@@ -18,24 +18,56 @@ use crate::components::{
 };
 use crate::ecs::asset_id::AssetId;
 use crate::ecs::{Entity, FrameVec, PipelineContext};
+use crate::render::frame::queues::ActiveRenderQueues;
 
-/// Instantiate a runtime copy of `template`'s renderable: clone each of its
-/// backend draw slots at `transform` through `clone_slot`, then build a new
-/// entity carrying the cloned slots, a copy of the template's renderer, the
-/// placement, and an optional Lifetime.
+/// Make the entity a copy will be built on ahead of its [`SpawnRequest`], at
+/// `transform`, so it can be addressed and moved before the copy exists. `None`
+/// in a world with no renderer, where nothing creates copies.
+pub fn reserve_copy(ctx: &mut PipelineContext<'_>, transform: Transform) -> Option<Entity> {
+    ActiveRenderQueues::get(ctx.resources)?;
+    let entity = ctx.components.spawn();
+    ctx.insert(entity, transform);
+    Some(entity)
+}
+
+// Where the copy `request` asks for goes. `None` when its reserved entity has
+// been despawned, so there is nothing left to copy into.
+fn placement(ctx: &PipelineContext<'_>, request: &SpawnRequest) -> Option<Transform> {
+    match request.entity {
+        Some(entity) => ctx.get::<Transform>(entity).copied(),
+        None => Some(request.transform),
+    }
+}
+
+// The copy's entity, placed at `transform`: the reserved one, or a new one.
+fn placed_entity(
+    ctx: &mut PipelineContext<'_>,
+    request: &SpawnRequest,
+    transform: Transform,
+) -> Entity {
+    request.entity.unwrap_or_else(|| {
+        let entity = ctx.components.spawn();
+        ctx.insert(entity, transform);
+        entity
+    })
+}
+
+/// Instantiate the runtime copy of `template`'s renderable `request` asks for:
+/// clone each of its backend draw slots at the copy's placement through
+/// `clone_slot`, then build an entity carrying the cloned slots, a copy of the
+/// template's renderer, the placement, and an optional Lifetime.
 ///
 /// `clone_slot(src_draw_idx, model)` returns the new backend slot index (a
 /// vacated slot reused, or a freshly appended one); it is the seam a host wires
-/// to its own allocator. When `name` is Some the new entity is identified by it
+/// to its own allocator. When the request has a name the new entity is identified by it
 /// (see `PipelineContext::identify`) so it can later be addressed like an
-/// authored placement; transient spawns (a Spawner's churn) pass None. Returns the new entity, or None when the template has no draw slots to
-/// copy or a clone fails.
+/// authored placement; transient spawns (a Spawner's churn) have none. Returns the
+/// copy's entity, or None when the template has no draw slots to copy, a clone
+/// fails, or the request's reserved entity is gone.
 pub fn spawn_from_template(
     ctx: &mut PipelineContext<'_>,
     template: Entity,
-    name: Option<AssetId>,
-    transform: Transform,
-    lifetime: Option<f32>,
+    request: &SpawnRequest,
     mut clone_slot: impl FnMut(DrawIndex, [[f32; 4]; 4]) -> Option<DrawIndex>,
 ) -> Option<Entity> {
     let src_slots: InlineVec<DrawIndex> =
@@ -43,6 +75,7 @@ pub fn spawn_from_template(
     if src_slots.is_empty() {
         return None;
     }
+    let transform = placement(ctx, request)?;
     let model = transform.model_matrix();
     let mut draws = InlineVec::new();
     for src in src_slots {
@@ -64,8 +97,7 @@ pub fn spawn_from_template(
         .copied()
         .or_else(|| ctx.get::<Identity>(template).map(|i| SpawnedFrom(i.id())));
 
-    let entity = ctx.components.spawn();
-    ctx.insert(entity, transform);
+    let entity = placed_entity(ctx, request, transform);
     ctx.insert(entity, GlobalTransform(model));
     ctx.insert(entity, RenderHandle { draws });
     if let Some(renderer) = mesh_renderer {
@@ -88,35 +120,35 @@ pub fn spawn_from_template(
     if prop_instance {
         ctx.insert(entity, PropInstance);
     }
-    if let Some(secs) = lifetime {
+    if let Some(secs) = request.lifetime_secs {
         ctx.insert(entity, Lifetime { remaining: secs });
     }
-    if let Some(name) = name {
+    if let Some(name) = request.name {
         ctx.identify(entity, name);
     }
     Some(entity)
 }
 
-/// Instantiate a runtime copy of a skinned `template` (a `SkinnedMesh`'s
-/// `SkeletonPose` entity) at `transform`.
+/// Instantiate the runtime copy of a skinned `template` (a `SkinnedMesh`'s
+/// `SkeletonPose` entity) `request` asks for.
 ///
 /// Unlike the static path, a skinned instance is not a cloned draw slot: it
 /// claims one of the template's pre-reserved hidden bind-pose copies through
 /// `acquire_slot`, which reveals it and returns its skinned index. The new
 /// entity carries its own `SkeletonPose` (so an animation system drives it, keyed
 /// on the shared mesh id, in lockstep with the template), a Transform (so the
-/// per-frame model push can move it), and an optional Lifetime. When `name` is
-/// Some the instance is identified by it so it can be addressed (e.g.
-/// despawned). Returns the new entity, or None when the template is not skinned or
-/// its instance pool is exhausted.
+/// per-frame model push can move it), and an optional Lifetime. When the request
+/// has a name the instance is identified by it so it can be addressed (e.g.
+/// despawned). Returns the copy's entity, or None when the template is not
+/// skinned, its instance pool is exhausted, or the request's reserved entity is
+/// gone.
 pub fn spawn_skinned_from_template(
     ctx: &mut PipelineContext<'_>,
     template: Entity,
-    name: Option<AssetId>,
-    transform: Transform,
-    lifetime: Option<f32>,
+    request: &SpawnRequest,
     mut acquire_slot: impl FnMut(SkinnedIndex, [[f32; 4]; 4]) -> Option<SkinnedIndex>,
 ) -> Option<Entity> {
+    let transform = placement(ctx, request)?;
     let template_pose = ctx.get::<SkeletonPose>(template)?;
     let model = transform.model_matrix();
     let skinned_index = acquire_slot(template_pose.skinned_index, model)?;
@@ -124,16 +156,15 @@ pub fn spawn_skinned_from_template(
 
     let prop_instance = ctx.get::<PropInstance>(template).is_some();
 
-    let entity = ctx.components.spawn();
-    ctx.insert(entity, transform);
+    let entity = placed_entity(ctx, request, transform);
     ctx.insert(entity, pose);
     if prop_instance {
         ctx.insert(entity, PropInstance);
     }
-    if let Some(secs) = lifetime {
+    if let Some(secs) = request.lifetime_secs {
         ctx.insert(entity, Lifetime { remaining: secs });
     }
-    if let Some(name) = name {
+    if let Some(name) = request.name {
         ctx.identify(entity, name);
     }
     Some(entity)
@@ -173,6 +204,7 @@ pub fn tick_spawners<'a>(ctx: &mut PipelineContext<'a>, dt: f32) -> FrameVec<'a,
             due.push(SpawnRequest {
                 template,
                 name: None,
+                entity: None,
                 transform,
                 lifetime_secs: (lifetime > 0.0).then_some(lifetime),
             });
@@ -253,15 +285,11 @@ mod tests {
             ctx.identify(template, AssetId(9));
 
             let mut alloc = DrawSlotAllocator::with_len(1);
-            let spawned = spawn_from_template(
-                ctx,
-                template,
-                None,
-                Transform::default(),
-                None,
-                |_src, _model| Some(alloc.allocate().slot()),
-            )
-            .expect("spawn");
+            let spawned =
+                spawn_from_template(ctx, template, &SpawnRequest::default(), |_src, _model| {
+                    Some(alloc.allocate().slot())
+                })
+                .expect("spawn");
 
             assert_eq!(
                 ctx.get::<Collider>(spawned).map(|c| c.0.radius),
@@ -280,15 +308,11 @@ mod tests {
                 "the copy names its template"
             );
             ctx.identify(spawned, AssetId(10));
-            let again = spawn_from_template(
-                ctx,
-                spawned,
-                None,
-                Transform::default(),
-                None,
-                |_src, _model| Some(alloc.allocate().slot()),
-            )
-            .expect("spawn from the copy");
+            let again =
+                spawn_from_template(ctx, spawned, &SpawnRequest::default(), |_src, _model| {
+                    Some(alloc.allocate().slot())
+                })
+                .expect("spawn from the copy");
             assert_eq!(
                 ctx.get::<SpawnedFrom>(again).map(|from| from.0),
                 Some(AssetId(9)),
@@ -325,9 +349,11 @@ mod tests {
             let first = spawn_from_template(
                 ctx,
                 template,
-                Some(AssetId(1)),
-                Transform::default(),
-                Some(0.5),
+                &SpawnRequest {
+                    name: Some(AssetId(1)),
+                    lifetime_secs: Some(0.5),
+                    ..SpawnRequest::default()
+                },
                 |_src, _model| Some(alloc.allocate().slot()),
             )
             .expect("first spawn");
@@ -353,9 +379,10 @@ mod tests {
             let second = spawn_from_template(
                 ctx,
                 template,
-                Some(AssetId(2)),
-                Transform::default(),
-                None,
+                &SpawnRequest {
+                    name: Some(AssetId(2)),
+                    ..SpawnRequest::default()
+                },
                 |_src, _model| Some(alloc.allocate().slot()),
             )
             .expect("second spawn");
@@ -389,9 +416,11 @@ mod tests {
             let first = spawn_skinned_from_template(
                 ctx,
                 template,
-                Some(AssetId(11)),
-                Transform::default(),
-                Some(0.5),
+                &SpawnRequest {
+                    name: Some(AssetId(11)),
+                    lifetime_secs: Some(0.5),
+                    ..SpawnRequest::default()
+                },
                 |template_idx, _model| pool.acquire(template_idx),
             )
             .expect("first skinned spawn");
@@ -413,9 +442,7 @@ mod tests {
             let second = spawn_skinned_from_template(
                 ctx,
                 template,
-                None,
-                Transform::default(),
-                None,
+                &SpawnRequest::default(),
                 |template_idx, _model| pool.acquire(template_idx),
             )
             .expect("second skinned spawn");
@@ -445,9 +472,7 @@ mod tests {
             let copy = spawn_skinned_from_template(
                 ctx,
                 template,
-                None,
-                Transform::default(),
-                None,
+                &SpawnRequest::default(),
                 |_template, _model| Some(SkinnedIndex(1)),
             )
             .expect("a skinned copy");
@@ -473,9 +498,7 @@ mod tests {
             let spawned = spawn_skinned_from_template(
                 ctx,
                 template,
-                None,
-                Transform::default(),
-                None,
+                &SpawnRequest::default(),
                 |template_idx, _model| pool.acquire(template_idx),
             );
             assert!(spawned.is_none(), "an exhausted pool drops the spawn");
@@ -498,9 +521,10 @@ mod tests {
             let spawned = spawn_from_template(
                 ctx,
                 template,
-                Some(AssetId(42)),
-                Transform::default(),
-                None,
+                &SpawnRequest {
+                    name: Some(AssetId(42)),
+                    ..SpawnRequest::default()
+                },
                 |_src, _model| Some(alloc.allocate().slot()),
             )
             .expect("spawn");

@@ -17,7 +17,7 @@ loop and no recursion, so a behavior body always terminates.
   - `query`: A string. The declared query iterated.
   - `bind`: A string. The name each entity is bound to.
   - `do`: An array of strings or single-key objects (see [BehaviorNode](BehaviorNode.md)). Nodes run per entity. Defaults to `[]`.
-- `{"after": {...}}`: Runs `do` once, `seconds` of simulated time after this node is reached. The names bound when the node was reached are still bound when the body runs, so a deferred block sees the `let` and `for_each` bindings that led to it. The delay is not persisted: a world reloaded before it elapses does not run the block.
+- `{"after": {...}}`: Runs `do` once, `seconds` of simulated time after this node is reached. The names bound when the node was reached are still bound when the body runs, so a deferred block sees the `let`, `for_each` and `spawn` bindings that led to it. The delay is not persisted: a world reloaded before it elapses does not run the block.
   - `seconds`: A string or single-key object (see [BehaviorExpr](BehaviorExpr.md)). Seconds of simulated time to wait.
   - `do`: An array of strings or single-key objects (see [BehaviorNode](BehaviorNode.md)). Nodes run once the wait elapses. Defaults to `[]`.
 - `{"let": {...}}`: Binds an expression to a name for the rest of the body.
@@ -37,7 +37,7 @@ loop and no recursion, so a behavior body always terminates.
   - `rotation_deg`: A string or single-key object (see [BehaviorExpr](BehaviorExpr.md)). New Euler rotation in degrees. Optional.
   - `scale`: A string or single-key object (see [BehaviorExpr](BehaviorExpr.md)). New scale. Optional.
   - `cut`: A boolean. The move is a jump in what the camera sees: moving the camera itself, or the character it follows, somewhere it did not travel to. The first frame drawn afterwards starts afresh rather than blending with the frames before the jump. Leave it off for a move that continues smoothly from frame to frame. Defaults to `false`.
-- `{"spawn": {...}}`: Creates a copy of an existing placement at a world position. Binding `bind` makes the copy addressable for the rest of the body.
+- `{"spawn": {...}}`: Creates a copy of an existing placement at a world position. Binding `bind` makes the copy addressable for the rest of the body. The nodes after it can move, hide, reparent, wake or despawn the copy in the same tick, and its `position` reads as the one it was spawned at. Queries first find it on the next frame. When no copy can be made, those nodes do nothing, and `alive` on the name is `false` from the next frame.
   - `template`: A string. The placement copied (e.g. a [Prop](Prop.md)). Optional.
   - `position`: An array of 3 floats. World-space position of the copy. Defaults to `[0.0, 0.0, 0.0]`.
   - `rotation_deg`: An array of 3 floats. Euler rotation of the copy in degrees. Defaults to `[0.0, 0.0, 0.0]`.

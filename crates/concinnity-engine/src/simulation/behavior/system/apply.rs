@@ -1,18 +1,20 @@
 // The write phase of a tick: land one body's effects on the world.
 //
 // Nothing here reads the world back, so the runs apply in job order and each
-// sees exactly what the one before it left.
+// sees exactly what the one before it left. A copy a body bound gets its entity
+// here, and the run's later effects are pointed at it.
 
 use super::eval::Resume;
 use super::instance::{self, Instance};
 use super::{BehaviorSystem, Deferred};
 use crate::components::{
-    DespawnRequest, PlayCue, ReparentRequest, SceneCommand, ScreenCommand, SpawnRequest,
+    Collider, DespawnRequest, PlayCue, ReparentRequest, SceneCommand, ScreenCommand, SpawnRequest,
     StoryCommand, StoryPlayback, VisibilityRequest, WakeRequest,
 };
 use crate::ecs::{Entity, PipelineContext};
 use crate::protocol::{HistoryResetCauses, PendingHistoryReset};
-use crate::simulation::behavior::{Effect, Val, position};
+use crate::simulation::behavior::{Effect, Val, pending, position};
+use crate::simulation::spawn::reserve_copy;
 use concinnity_core::math::SaturatingFrom;
 
 impl BehaviorSystem {
@@ -27,6 +29,7 @@ impl BehaviorSystem {
         captured: &[Option<Val>],
     ) -> bool {
         let mut save_requested = false;
+        self.spawned.clear();
         for effect in effects {
             match effect {
                 Effect::SetVar { slot, value, add } => {
@@ -60,7 +63,12 @@ impl BehaviorSystem {
                     // back, so a steady stream of deferrals allocates nothing.
                     let mut bindings = self.spare_frames.pop().unwrap_or_default();
                     bindings.clear();
-                    bindings.extend_from_slice(captured.get(frame).unwrap_or_default());
+                    let frame = captured.get(frame).unwrap_or_default();
+                    bindings.extend(
+                        frame
+                            .iter()
+                            .map(|v| pending::resolve_val(&self.spawned, (*v)?)),
+                    );
                     // A non-positive wait would run the block on the next tick
                     // rather than this one, which reads as a bug rather than as
                     // "immediately"; the countdown handles it either way, so it
@@ -77,6 +85,9 @@ impl BehaviorSystem {
                     transform,
                     cut,
                 } => {
+                    let Some(entity) = pending::resolve(&self.spawned, entity) else {
+                        continue;
+                    };
                     let moved = position::write(ctx.components, entity, transform);
                     if moved == position::Moved::Camera {
                         self.report_driven_camera(ctx, entity);
@@ -86,25 +97,51 @@ impl BehaviorSystem {
                     }
                 }
                 Effect::Spawn(spawn) => {
+                    // Effects apply in job order, so the entity a copy gets
+                    // does not depend on which worker ran its body.
+                    let entity = if spawn.bound {
+                        let entity = reserve_copy(ctx, spawn.transform);
+                        self.spawned.push(entity);
+                        entity
+                    } else {
+                        None
+                    };
                     ctx.events_mut::<SpawnRequest>().send(SpawnRequest {
                         template: spawn.template,
                         name: None,
+                        entity,
                         transform: spawn.transform,
                         lifetime_secs: spawn.lifetime,
                     });
                 }
                 Effect::Despawn(entity) => {
+                    let Some(entity) = pending::resolve(&self.spawned, entity) else {
+                        continue;
+                    };
                     ctx.events_mut::<DespawnRequest>().send(DespawnRequest {
                         target: entity.into(),
                     });
                 }
                 Effect::Reparent { child, parent } => {
+                    let Some(child) = pending::resolve(&self.spawned, child) else {
+                        continue;
+                    };
+                    let parent = match parent {
+                        Some(parent) => match pending::resolve(&self.spawned, parent) {
+                            Some(parent) => Some(parent),
+                            None => continue,
+                        },
+                        None => None,
+                    };
                     ctx.events_mut::<ReparentRequest>().send(ReparentRequest {
                         child: child.into(),
                         parent: parent.map(Into::into),
                     });
                 }
                 Effect::Visible(entity, visible) => {
+                    let Some(entity) = pending::resolve(&self.spawned, entity) else {
+                        continue;
+                    };
                     ctx.events_mut::<VisibilityRequest>()
                         .send(VisibilityRequest {
                             target: entity.into(),
@@ -112,6 +149,15 @@ impl BehaviorSystem {
                         });
                 }
                 Effect::Wake(entity) => {
+                    let Some(entity) = pending::resolve(&self.spawned, entity) else {
+                        continue;
+                    };
+                    // A copy has no collider until the spawn system builds it
+                    // at the end of the frame, after every tick has run.
+                    if ctx.get::<Collider>(entity).is_none() {
+                        self.wakes.push(entity);
+                        continue;
+                    }
                     ctx.events_mut::<WakeRequest>()
                         .send(WakeRequest { target: entity });
                 }
@@ -178,8 +224,8 @@ fn add_vals(current: Val, delta: Val) -> Val {
 mod tests {
     use super::*;
     use crate::components::{
-        Behavior, BehaviorLiteral, BehaviorLocal, BehaviorSource, Camera3D, CueKind, PropInstance,
-        Transform,
+        Behavior, BehaviorLiteral, BehaviorLocal, BehaviorSource, Camera3D, CueKind, PropCollider,
+        PropInstance, Transform,
     };
     use crate::ecs::{AudioClipHandle, EventCursor, System, World, asset_id::AssetId};
     use crate::simulation::behavior::SpawnEffect;
@@ -308,6 +354,7 @@ mod tests {
     fn each_request_effect_sends_its_own_event() {
         let (mut sys, mut world, prop) = started(BehaviorLiteral::Int(0));
         let entity = world.push(PropInstance);
+        world.insert(entity, Collider(PropCollider::default()));
         let saved = apply(
             &mut sys,
             &mut world,
@@ -317,6 +364,7 @@ mod tests {
                     template: AssetId(1),
                     transform: Transform::default(),
                     lifetime: Some(2.0),
+                    bound: false,
                 }),
                 Effect::Despawn(entity),
                 Effect::Reparent {

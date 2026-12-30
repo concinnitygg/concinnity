@@ -10,6 +10,7 @@ use core::ops::Range;
 use crate::components::{PlayCue, SceneTransition, StoryPlayback, Transform};
 use crate::ecs::{Entity, asset_id::AssetId};
 use crate::input::held_keys::HeldKeys;
+use crate::simulation::behavior::pending;
 use crate::simulation::behavior::program::{CExpr, CNode, COp};
 use crate::simulation::behavior::value::{Arith, Cmp, Val};
 
@@ -32,6 +33,10 @@ pub struct View<'a> {
     /// each [`Effect::After`] names its own span. The caller reuses it, so a
     /// capture allocates nothing once it has grown to the run's need.
     pub captured: &'a mut Vec<Option<Val>>,
+    /// Where this run's bound spawns put their copies, in body order: what a
+    /// read of a copy that does not exist yet answers from. Empty when a run
+    /// starts, and reused like `captured`.
+    pub spawned: &'a mut Vec<Transform>,
     /// The entities each declared query selected this tick, in slot order.
     pub queries: &'a [Vec<Entity>],
     /// Answers a spatial question about a declared query's entities: the one
@@ -55,6 +60,32 @@ pub struct View<'a> {
     /// Node ids executed this run, recorded only while tracing is requested
     /// (`None` costs one branch per node).
     pub trace: &'a mut Option<Vec<u32>>,
+}
+
+impl View<'_> {
+    // The placement of a copy this run asked for, or `None` for an entity the
+    // world already holds.
+    fn requested(&self, entity: Entity) -> Option<&Transform> {
+        self.spawned.get(pending::index(entity)?)
+    }
+
+    fn position_of(&self, entity: Entity) -> Option<[f32; 3]> {
+        match self.requested(entity) {
+            Some(copy) => Some(copy.position),
+            None => (self.positions)(entity),
+        }
+    }
+
+    fn transform_of(&self, entity: Entity) -> Option<Transform> {
+        match self.requested(entity) {
+            Some(copy) => Some(*copy),
+            None => (self.transforms)(entity),
+        }
+    }
+
+    fn is_alive(&self, entity: Entity) -> bool {
+        self.requested(entity).is_some() || (self.alive)(entity)
+    }
 }
 
 /// A spatial question a body asked of a declared query's entities.
@@ -169,7 +200,8 @@ pub enum Effect {
     },
 }
 
-/// A requested copy of a template.
+/// A requested copy of a template. A later effect of the same run addresses a
+/// `bound` copy by a stand-in handle, which means nothing outside that run.
 #[derive(Debug, Clone)]
 pub struct SpawnEffect {
     /// The template to copy.
@@ -178,6 +210,8 @@ pub struct SpawnEffect {
     pub transform: Transform,
     /// Seconds the copy lives, or `None` for no limit.
     pub lifetime: Option<f32>,
+    /// The body named the copy, so later effects may address it.
+    pub bound: bool,
 }
 
 // Recurses once per level of `expr`, which `compile` holds to
@@ -212,18 +246,18 @@ fn eval(expr: &CExpr, view: &View<'_>) -> Option<Val> {
         },
         CExpr::Position(e) => {
             let entity = eval(e, view)?.as_entity()?;
-            Some(Val::Vec3((view.positions)(entity)?))
+            Some(Val::Vec3(view.position_of(entity)?))
         }
         CExpr::Alive(e) => {
             // An expression that yields no entity at all is not alive.
             let alive = eval(e, view)
                 .and_then(Val::as_entity)
-                .is_some_and(view.alive);
+                .is_some_and(|e| view.is_alive(e));
             Some(Val::Bool(alive))
         }
         CExpr::Distance(a, b) => {
-            let a = (view.positions)(eval(a, view)?.as_entity()?)?;
-            let b = (view.positions)(eval(b, view)?.as_entity()?)?;
+            let a = view.position_of(eval(a, view)?.as_entity()?)?;
+            let b = view.position_of(eval(b, view)?.as_entity()?)?;
             let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
             Some(Val::Float(length(d)))
         }
@@ -311,7 +345,7 @@ fn eval(expr: &CExpr, view: &View<'_>) -> Option<Val> {
 fn point(expr: &CExpr, view: &View<'_>) -> Option<[f32; 3]> {
     match eval(expr, view)? {
         Val::Vec3(v) => Some(v),
-        Val::Entity(e) => Some((view.positions)(e)?),
+        Val::Entity(e) => Some(view.position_of(e)?),
         _ => None,
     }
 }
@@ -461,7 +495,7 @@ fn exec_node(node: &CNode, view: &mut View<'_>, out: &mut Vec<Effect>) {
             let Some(entity) = eval(entity, view).and_then(Val::as_entity) else {
                 return;
             };
-            let Some(mut transform) = (view.transforms)(entity) else {
+            let Some(mut transform) = view.transform_of(entity) else {
                 return;
             };
             let field = |expr: &Option<CExpr>, into: &mut [f32; 3]| {
@@ -488,20 +522,24 @@ fn exec_node(node: &CNode, view: &mut View<'_>, out: &mut Vec<Effect>) {
             lifetime,
             bind,
         } => {
+            let transform = Transform {
+                position: *position,
+                rotation_deg: *rotation_deg,
+                scale: *scale,
+            };
+            let copy = bind.and_then(|_| pending::handle(view.spawned.len()));
+            if copy.is_some() {
+                view.spawned.push(transform);
+            }
+            if let Some(bind) = bind {
+                set_binding(view, *bind, copy.map(Val::Entity));
+            }
             out.push(Effect::Spawn(SpawnEffect {
                 template: *template,
-                transform: Transform {
-                    position: *position,
-                    rotation_deg: *rotation_deg,
-                    scale: *scale,
-                },
+                transform,
                 lifetime: (*lifetime > 0.0).then_some(*lifetime),
+                bound: copy.is_some(),
             }));
-            // The entity does not exist until SpawnSystem applies the request,
-            // so the binding holds nothing this tick and reads skip their node.
-            if let Some(bind) = bind {
-                set_binding(view, *bind, None);
-            }
         }
         COp::Despawn(target) => {
             if let Some(entity) = eval(target, view).and_then(Val::as_entity) {
@@ -614,6 +652,7 @@ mod tests {
             let mut bindings = vec![None; self.bindings];
             let mut trace = None;
             let mut captured = Vec::new();
+            let mut spawned = Vec::new();
             let mut view = View {
                 dt: self.dt,
                 elapsed: self.elapsed,
@@ -622,6 +661,7 @@ mod tests {
                 locals: &self.locals,
                 bindings: &mut bindings,
                 captured: &mut captured,
+                spawned: &mut spawned,
                 queries: &self.queries,
                 by_name: &|id| self.names.iter().find(|(n, _)| *n == id).map(|(_, e)| *e),
                 positions: &|e| {
