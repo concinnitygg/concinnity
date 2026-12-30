@@ -177,12 +177,13 @@ pub(crate) fn write_head<W: Write>(
     )
 }
 
-/// Write a response head for a body that goes on until the connection closes,
-/// which the caller writes after it.
-pub(crate) fn write_open_head<W: Write>(output: &mut W, fields: &str) -> io::Result<()> {
+/// Write the response head that turns the connection into a WebSocket, whose
+/// frames the caller writes after it.
+pub(crate) fn write_upgrade_head<W: Write>(output: &mut W, fields: &str) -> io::Result<()> {
     write!(
         output,
-        "HTTP/1.1 200 OK\r\nServer: {SERVER}\r\n{COMMON_FIELDS}{fields}Connection: close\r\n\r\n"
+        "HTTP/1.1 101 Switching Protocols\r\nServer: {SERVER}\r\n{COMMON_FIELDS}{fields}\
+         Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
     )?;
     output.flush()
 }
@@ -211,6 +212,7 @@ fn reason(code: u16) -> &'static str {
         405 => "Method Not Allowed",
         411 => "Length Required",
         413 => "Payload Too Large",
+        426 => "Upgrade Required",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         503 => "Service Unavailable",

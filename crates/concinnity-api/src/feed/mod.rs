@@ -36,7 +36,9 @@ pub struct Feed(Arc<Mutex<Hub>>);
 struct Hub {
     backlog: VecDeque<Text>,
     backlog_bytes: usize,
-    subscribers: Vec<SyncSender<Text>>,
+    // Each under the number its subscription carries.
+    subscribers: Vec<(u64, SyncSender<Text>)>,
+    subscribed: u64,
     published: u64,
     // The number of the last event that reported state the page also reads.
     state: u64,
@@ -54,6 +56,8 @@ struct Numbered<'e, 'a> {
 
 /// What a subscriber is handed: the events kept from before, then each new one.
 pub struct Subscription {
+    /// Its number, which [`Feed::unsubscribe`] takes.
+    pub id: u64,
     /// The events kept from before, oldest first.
     pub backlog: Vec<Text>,
     /// Each new one.
@@ -77,22 +81,32 @@ impl Feed {
             hub.state = seq;
         }
         hub.keep(Arc::clone(&text));
-        hub.subscribers
-            .retain(|subscriber| match subscriber.try_send(Arc::clone(&text)) {
+        hub.subscribers.retain(
+            |(_, subscriber)| match subscriber.try_send(Arc::clone(&text)) {
                 Ok(()) => true,
                 Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
-            });
+            },
+        );
     }
 
     /// The events kept so far, and each one published from now on.
     pub fn subscribe(&self) -> Subscription {
         let (sender, events) = sync_channel(QUEUE);
         let mut hub = self.lock();
-        hub.subscribers.push(sender);
+        hub.subscribed += 1;
+        let id = hub.subscribed;
+        hub.subscribers.push((id, sender));
         Subscription {
+            id,
             backlog: hub.backlog.iter().cloned().collect(),
             events,
         }
+    }
+
+    /// End the subscription numbered `id`: its events end after those already
+    /// waiting for it.
+    pub fn unsubscribe(&self, id: u64) {
+        self.lock().subscribers.retain(|(kept, _)| *kept != id);
     }
 
     /// The number of the last event that reported the session, the settings,
