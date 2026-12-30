@@ -138,6 +138,10 @@ pub enum Call {
     UpdateSkinnedPose(SkinnedIndex),
     UpdateSkinnedModel(SkinnedIndex),
     RevealSkinnedInstance(SkinnedIndex),
+    UpdateSkinnedVisibility {
+        skinned_index: SkinnedIndex,
+        visible: bool,
+    },
     EvictTextureSlot(TextureSlot),
     UpdateTextureSlot {
         slot: TextureSlot,
@@ -595,6 +599,13 @@ impl SkinnedDraws for RecordingBackend {
 
     fn reveal_skinned_instance(&mut self, instance_index: SkinnedIndex, _model: [[f32; 4]; 4]) {
         self.record(Call::RevealSkinnedInstance(instance_index));
+    }
+
+    fn update_skinned_visibility(&mut self, skinned_index: SkinnedIndex, visible: bool) {
+        self.record(Call::UpdateSkinnedVisibility {
+            skinned_index,
+            visible,
+        });
     }
 }
 

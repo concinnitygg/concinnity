@@ -146,6 +146,44 @@ fn a_visibility_request_switches_slots_and_the_hidden_tag() {
     }
 }
 
+// A skinned mesh draws from its pose's slot rather than a RenderHandle's.
+#[test]
+fn a_visibility_request_switches_a_skinned_slot() {
+    const HERO: AssetId = AssetId(853);
+    let (state, mut backend) = recording_backend();
+    let mut world = world_with_queues(1);
+    let hero = {
+        let mut ctx = world.context();
+        let hero = ctx.components.spawn();
+        ctx.insert(
+            hero,
+            SkeletonPose::new(
+                SkinnedMeshHandle::new(0),
+                SkinnedIndex(3),
+                Skeleton::new(Vec::new()),
+            ),
+        );
+        ctx.identify(hero, HERO);
+        hero
+    };
+    let mut spawn = SpawnSystem::new();
+    for visible in [false, true] {
+        world
+            .context()
+            .events_mut::<VisibilityRequest>()
+            .send(VisibilityRequest {
+                target: HERO.into(),
+                visible,
+            });
+        churn(&mut spawn, &mut world, &mut backend);
+        assert!(state.lock().saw(&Call::UpdateSkinnedVisibility {
+            skinned_index: SkinnedIndex(3),
+            visible
+        }));
+        assert_eq!(world.context().get::<Hidden>(hero).is_none(), visible);
+    }
+}
+
 #[test]
 fn a_despawn_request_retires_the_draw_slots() {
     let (state, mut backend) = recording_backend();

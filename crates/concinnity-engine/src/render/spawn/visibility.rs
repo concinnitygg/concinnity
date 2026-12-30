@@ -1,10 +1,10 @@
-//! Runtime show/hide: switch a subtree's draw slots off and on without
-//! despawning anything. Driven by the `VisibilityRequest` events `SpawnSystem`
-//! drains each step. The Hidden tag records the state, and the scene-switch
-//! visibility snapshot skips tagged entities, so a scene jump never relights
-//! a hidden entity.
+//! Runtime show/hide: switch a subtree's draw and skinned slots off and on
+//! without despawning anything. Driven by the `VisibilityRequest` events
+//! `SpawnSystem` drains each step. The Hidden tag records the state, and the
+//! scene-switch visibility snapshot skips tagged entities, so a scene jump
+//! never relights a hidden entity.
 
-use crate::components::{Hidden, RenderHandle};
+use crate::components::{Hidden, RenderHandle, SkeletonPose};
 use crate::ecs::{Entity, PipelineContext};
 use crate::gfx::render_types::DrawIndex;
 use crate::render::frame::ops::RenderOps;
@@ -28,6 +28,9 @@ pub(super) fn set_subtree_visibility(
             .map_or_default(|h| h.draws.clone());
         for slot in slots {
             ops.record(move |backend| backend.update_visibility(slot, visible));
+        }
+        if let Some(slot) = ctx.get::<SkeletonPose>(entity).map(|p| p.skinned_index) {
+            ops.record(move |backend| backend.update_skinned_visibility(slot, visible));
         }
     }
 }

@@ -36,10 +36,10 @@ pub struct SkinnedFrame<'a> {
 /// instance reveal.
 ///
 /// The upload is required. The per-frame pose, weight and model pushes, the
-/// instance reveal and retire, and a skeleton resize only edit the scene's
-/// `SkinnedSlots`, so they are defaulted over [`SceneHost`]; without a scene
-/// they do nothing, and a skinned spawn finds nothing to claim. The in-place
-/// geometry write a hot reload makes defaults to
+/// show and hide, the instance reveal and retire, and a skeleton resize only
+/// edit the scene's `SkinnedSlots`, so they are defaulted over [`SceneHost`];
+/// without a scene they do nothing, and a skinned spawn finds nothing to claim.
+/// The in-place geometry write a hot reload makes defaults to
 /// [`RenderError::Unsupported`].
 pub trait SkinnedDraws: SceneHost {
     /// Upload the world's skinned geometry and draw objects, once at load. The
@@ -92,6 +92,14 @@ pub trait SkinnedDraws: SceneHost {
     fn reveal_skinned_instance(&mut self, instance_index: SkinnedIndex, model: [[f32; 4]; 4]) {
         if let Some(scene) = self.scene_mut() {
             scene.reveal_skinned_instance(instance_index, model);
+        }
+    }
+
+    /// Show or hide one skinned slot, which keeps its pose and model. A no-op
+    /// if the index is out of range.
+    fn update_skinned_visibility(&mut self, skinned_index: SkinnedIndex, visible: bool) {
+        if let Some(scene) = self.scene_mut() {
+            scene.update_skinned_visibility(skinned_index, visible);
         }
     }
 

@@ -322,6 +322,19 @@ impl SceneState {
         }
     }
 
+    /// Show or hide one skinned slot in every pass, leaving its pose and model
+    /// as they are. A slot that flips changes the casters the shadow views
+    /// draw. An out-of-range slot is ignored.
+    pub fn update_skinned_visibility(&mut self, index: SkinnedIndex, visible: bool) {
+        let Some(obj) = self.skinned.draw_objects.get_mut(index.index()) else {
+            return;
+        };
+        if obj.visible != visible {
+            obj.visible = visible;
+            self.planner.shadow.casters_placed(Some(obj.world_bounds()));
+        }
+    }
+
     /// Hide a live skinned instance, which the shadow views stop drawing when
     /// it was showing; see `SkinnedSlots::retire`.
     pub fn retire_skinned_instance(&mut self, index: SkinnedIndex) {
@@ -394,7 +407,7 @@ const MOVE_ULPS: f32 = 16.0;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gfx::render_types::LodSlice;
+    use crate::gfx::render_types::{LodSlice, SkinnedDrawObject};
     use crate::render::scene_state::DrawList;
     use crate::render::temporal::model_history::HistoryMode;
     use crate::test_support::draw_object;
@@ -744,6 +757,23 @@ mod tests {
         let history = s.model_history.get_mut();
         history.begin(HistoryMode::Track, 1);
         assert_ne!(history.skinned_flags(0, 0), 0);
+    }
+
+    #[test]
+    fn a_skinned_slot_hides_and_shows_with_its_pose_and_model_kept() {
+        let mut s = scene(0);
+        s.skinned.draw_objects.push(SkinnedDrawObject {
+            model: MOVED,
+            ..crate::test_support::skinned_draw_object()
+        });
+        s.skinned.joint_matrices.push(vec![MOVED]);
+        for visible in [false, true] {
+            s.update_skinned_visibility(SkinnedIndex(0), visible);
+            assert_eq!(s.skinned.draw_objects[0].visible, visible);
+            assert_eq!(s.skinned.draw_objects[0].model, MOVED);
+            assert_eq!(s.skinned.joint_matrices[0], [MOVED]);
+        }
+        s.update_skinned_visibility(SkinnedIndex(1), false);
     }
 
     #[test]
