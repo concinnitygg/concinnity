@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use super::BehaviorSystem;
 use super::instance::{self, Instance};
 use super::neighbors::Neighbors;
+use crate::components::Transform;
 use crate::ecs::{ComponentStorage, Entity, EntityById, PipelineContext};
 use crate::input::held_keys::HeldKeys;
 use crate::simulation::behavior::{Effect, Program, Spatial, Val, View, exec, position, spatial};
@@ -24,6 +25,8 @@ pub(crate) struct EvalBucket {
     // The binding frames this bucket's `after` nodes captured this tick, which
     // its effects name by span.
     pub(super) captured: Vec<Option<Val>>,
+    // Where the current run's bound spawns put their copies.
+    pub(super) spawned: Vec<Transform>,
 }
 
 // The entity sets a body iterates this tick, resolved before anything runs.
@@ -56,12 +59,13 @@ pub(super) struct EvalCtx<'a> {
 
 // Run one instance's body against the tick's starting state, appending its
 // effects to `out`. Returns how many, plus the nodes executed when tracing.
-// `bindings` and `captured` are the caller's reused buffers, so runs allocate
-// nothing.
+// `bindings`, `captured` and `spawned` are the caller's reused buffers, so runs
+// allocate nothing.
 pub(super) fn eval_one(
     ec: &EvalCtx<'_>,
     bindings: &mut Vec<Option<Val>>,
     captured: &mut Vec<Option<Val>>,
+    spawned: &mut Vec<Transform>,
     job: &Job,
     out: &mut Vec<Effect>,
 ) -> Option<(usize, Vec<u32>)> {
@@ -73,6 +77,7 @@ pub(super) fn eval_one(
     // A deferred block resumes on the frame its `after` node captured; a whole
     // body starts on a cleared one. Either way the frame is the body's compiled
     // width, so every slot a resumed block reads is in range.
+    spawned.clear();
     bindings.clear();
     bindings.resize(ec.programs[i].bindings, None);
     let nodes = match &job.resume {
@@ -94,6 +99,7 @@ pub(super) fn eval_one(
         locals,
         bindings: bindings.as_mut_slice(),
         captured,
+        spawned,
         queries: &ec.snapshot.queries[i],
         // A name index entry can outlive its entity, so each is confirmed.
         by_name: &|id| {

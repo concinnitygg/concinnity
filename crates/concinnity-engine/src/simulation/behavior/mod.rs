@@ -17,6 +17,7 @@
 
 mod compile;
 pub(crate) mod definition;
+mod pending;
 mod position;
 mod program;
 mod run;

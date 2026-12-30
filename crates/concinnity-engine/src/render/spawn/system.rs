@@ -29,11 +29,11 @@ use crate::transform::propagation;
 
 // Resolve a request target to a live entity. A named target goes through the
 // world's name index; an entity-addressed one is already what the caller means,
-// including entities that never had a name.
+// including entities that never had a name, unless it has been despawned.
 fn resolve_target(ctx: &PipelineContext<'_>, target: EntityTarget) -> Option<Entity> {
     match target {
         EntityTarget::Name(name) => ctx.entity_of(name),
-        EntityTarget::Entity(entity) => Some(entity),
+        EntityTarget::Entity(entity) => ctx.is_alive(entity).then_some(entity),
     }
 }
 
@@ -69,32 +69,39 @@ fn record_skinned_claim(
     Some(instance)
 }
 
-// Copy the placement `req` names: a skinned template (a SkeletonPose entity)
-// claims a pre-reserved instance slot, a static one clones its draw slots. A
-// template that is not in the world spawns nothing.
+// Copy the placement `req` names. A reserved entity that gets no copy is
+// despawned, so a name bound to it reads as dead.
 fn spawn_copy(
     ctx: &mut PipelineContext<'_>,
     ops: &mut RenderOps,
     slots: &mut RenderSlots,
     req: &SpawnRequest,
 ) {
-    let Some(template) = ctx.entity_of(req.template) else {
-        return;
-    };
-    let (name, transform, lifetime) = (req.name, req.transform, req.lifetime_secs);
+    if create_copy(ctx, ops, slots, req).is_none()
+        && let Some(reserved) = req.entity
+    {
+        ctx.despawn(reserved);
+    }
+}
+
+// A skinned template (a SkeletonPose entity) claims a pre-reserved instance
+// slot, a static one clones its draw slots. A template that is not in the world
+// spawns nothing.
+fn create_copy(
+    ctx: &mut PipelineContext<'_>,
+    ops: &mut RenderOps,
+    slots: &mut RenderSlots,
+    req: &SpawnRequest,
+) -> Option<Entity> {
+    let template = ctx.entity_of(req.template)?;
     if ctx.get::<SkeletonPose>(template).is_some() {
-        spawn::spawn_skinned_from_template(
-            ctx,
-            template,
-            name,
-            transform,
-            lifetime,
-            |tmpl, model| record_skinned_claim(ops, slots, tmpl, model),
-        );
+        spawn::spawn_skinned_from_template(ctx, template, req, |tmpl, model| {
+            record_skinned_claim(ops, slots, tmpl, model)
+        })
     } else {
-        spawn::spawn_from_template(ctx, template, name, transform, lifetime, |src, model| {
+        spawn::spawn_from_template(ctx, template, req, |src, model| {
             Some(record_clone_static(ops, slots, src, model))
-        });
+        })
     }
 }
 
@@ -187,6 +194,16 @@ impl SpawnSystem {
             }
         }
 
+        // Spawn requested templates, reusing slots freed earlier this frame.
+        // Before the show/hide and reparent drains, which may address the copies.
+        let spawn_reqs = match ctx.events::<SpawnRequest>() {
+            Some(events) => frame.collect(events.read(&mut self.spawns).copied()),
+            None => frame.collect([]),
+        };
+        for req in &spawn_reqs {
+            spawn_copy(ctx, ops, slots, req);
+        }
+
         // Runtime show/hide: drain VisibilityRequest events, resolve each
         // name to its entity, and switch its subtree's Hidden tags and draw
         // slots. After the despawn drain so a request naming a just-removed
@@ -201,7 +218,7 @@ impl SpawnSystem {
             }
         }
 
-        // Re-parent requested entities, after the despawns.
+        // Re-parent requested entities, after the despawns and spawns.
         let reparents = match ctx.events::<ReparentRequest>() {
             Some(events) => frame.collect(events.read(&mut self.reparents).copied()),
             None => frame.collect([]),
@@ -217,15 +234,6 @@ impl SpawnSystem {
                 continue;
             }
             propagation::reparent(ctx, child, parent);
-        }
-
-        // Spawn requested templates, reusing slots freed earlier this frame.
-        let spawn_reqs = match ctx.events::<SpawnRequest>() {
-            Some(events) => frame.collect(events.read(&mut self.spawns).copied()),
-            None => frame.collect([]),
-        };
-        for req in &spawn_reqs {
-            spawn_copy(ctx, ops, slots, req);
         }
 
         // Advance each Spawner and spawn the due copies as transient,

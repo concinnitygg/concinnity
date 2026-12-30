@@ -18,7 +18,7 @@ float, not `{"int": 2}`.
 - `{"vec3": [<number>, <number>, <number>]}`: A vector literal.
 - `{"var": "<name>"}`: Reads a world variable.
 - `{"local": "<name>"}`: Reads one of this behavior's per-entity locals.
-- `{"bind": "<name>"}`: Reads a name bound earlier by a `let` or `for_each` node.
+- `{"bind": "<name>"}`: Reads a name bound earlier by a `let`, `for_each` or `spawn` node.
 - `{"named": "<name>"}`: An entity declared in the world, addressed by asset name.
 - `"self"`: The entity this behavior instance runs for. Only valid with a `scope`.
 - `"dt"`: Seconds elapsed since the previous tick.

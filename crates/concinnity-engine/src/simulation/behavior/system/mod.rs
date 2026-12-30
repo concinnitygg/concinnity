@@ -34,6 +34,8 @@ mod ui_vars;
 #[cfg(test)]
 mod bench;
 #[cfg(test)]
+mod spawn_bind_tests;
+#[cfg(test)]
 mod started_tests;
 #[cfg(test)]
 mod test_world;
@@ -59,6 +61,7 @@ pub use state::{BehaviorState, BehaviorStore, def_hash};
 
 use crate::components::{
     Behavior, BehaviorSource, FrameInput, Identity, InteractEvent, Variables, VolumeEvent,
+    WakeRequest,
 };
 use crate::input::held_keys::HeldKeys;
 use crate::simulation::behavior::{Program, Val, VarTable};
@@ -87,6 +90,13 @@ pub struct BehaviorSystem {
     // Binding frames a finished resume handed back, for the next `after` to
     // capture into.
     spare_frames: Vec<Vec<Option<Val>>>,
+    // The entities made for the bound spawns of the run being applied, in body
+    // order; `None` where no copy will be created.
+    spawned: Vec<Option<Entity>>,
+    // Wakes asked for in the frame that spawned the copy, before physics can give
+    // it a body. All are sent on the next frame that ticks, and physics drops one
+    // whose entity is gone or never gets a body.
+    wakes: Vec<Entity>,
     crossing_cursor: EventCursor,
     press_cursor: EventCursor,
     crossings: Vec<VolumeEvent>,
@@ -234,6 +244,12 @@ impl System for BehaviorSystem {
         // presses) are consumed by the frame's first tick; catch-up ticks see
         // none, so an edge never fires twice.
         let timing = ctx.resource::<SimTiming>().copied().unwrap_or_default();
+        if timing.ticks > 0 {
+            let wakes = ctx.events_mut::<WakeRequest>();
+            for target in self.wakes.drain(..) {
+                wakes.send(WakeRequest { target });
+            }
+        }
         for _ in 0..timing.ticks {
             self.sim_ticks += 1;
             let elapsed = narrow_f32(self.sim_ticks as f64 * f64::from(timing.tick_dt));
@@ -542,6 +558,7 @@ impl BehaviorSystem {
                         &ec,
                         &mut bucket.bindings,
                         &mut bucket.captured,
+                        &mut bucket.spawned,
                         job,
                         &mut bucket.effects,
                     ) {

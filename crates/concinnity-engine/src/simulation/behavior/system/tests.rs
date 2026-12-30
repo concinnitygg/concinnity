@@ -729,7 +729,7 @@ fn a_variable_source_advances_one_link_per_tick() {
 }
 
 #[test]
-fn spawn_emits_a_request_and_binds_nothing_this_tick() {
+fn spawn_emits_a_request_and_binds_nothing_without_a_renderer() {
     let mut world = world_with(vec![Behavior {
         on: BehaviorSource::Start,
         body: vec![
@@ -741,8 +741,7 @@ fn spawn_emits_a_request_and_binds_nothing_this_tick() {
                 lifetime: 2.0,
                 bind: Some("made".into()),
             },
-            // The entity does not exist yet, so this despawn is skipped
-            // rather than acting on a stale handle.
+            // Nothing here will create the copy, so this is skipped.
             BehaviorNode::Despawn {
                 target: BehaviorExpr::Bind("made".into()),
             },
@@ -758,7 +757,7 @@ fn spawn_emits_a_request_and_binds_nothing_this_tick() {
     assert_eq!(
         count::<DespawnRequest>(&mut world, &mut despawn_cursor),
         0,
-        "a spawn binding holds nothing until the request is applied"
+        "no entity is made that nothing would ever fill in"
     );
 }
 

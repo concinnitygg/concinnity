@@ -6,12 +6,14 @@
 //! in `template`. Allocating the copy's draw slot and retiring it afterwards
 //! belong to the renderer, which drains the requests
 //! ([`SpawnSystem`](crate::render::spawn::SpawnSystem)) and reaches `template`
-//! through the `clone_slot` / `acquire_slot` closures the builders take.
+//! through the `clone_slot` / `acquire_slot` closures the builders take. The one
+//! thing read from it here is whether it is there to create copies at all
+//! ([`reserve_copy`]).
 
 mod template;
 
 pub use template::{
-    spawn_from_template, spawn_skinned_from_template, tick_lifetimes, tick_spawners,
+    reserve_copy, spawn_from_template, spawn_skinned_from_template, tick_lifetimes, tick_spawners,
 };
 
 pub(crate) mod despawn_request;

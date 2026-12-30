@@ -172,6 +172,7 @@ fn spawn(call: &Call<'_>, args: Args) -> Reply {
         world.events_mut::<SpawnRequest>().send(SpawnRequest {
             template,
             name: Some(asset_id::intern(&request.name)),
+            entity: None,
             transform: Transform {
                 position: request.position,
                 rotation_deg: request.rotation_deg,

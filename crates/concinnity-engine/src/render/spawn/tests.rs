@@ -98,6 +98,7 @@ fn a_spawn_request_clones_the_template_draw_slot() {
         .send(SpawnRequest {
             template: PROP,
             name: Some(AssetId(900)),
+            entity: None,
             transform: at([5.0, 0.0, 0.0]),
             lifetime_secs: None,
         });
@@ -399,6 +400,7 @@ fn a_spawn_naming_an_unknown_template_is_skipped() {
         ctx.events_mut::<SpawnRequest>().send(SpawnRequest {
             template: AssetId(902),
             name: Some(AssetId(903)),
+            entity: None,
             transform: Transform::default(),
             lifetime_secs: None,
         });
@@ -433,6 +435,7 @@ fn a_spawn_naming_a_skinned_template_takes_the_instance_pool_path() {
         ctx.events_mut::<SpawnRequest>().send(SpawnRequest {
             template: HERO,
             name: Some(AssetId(905)),
+            entity: None,
             transform: Transform::default(),
             lifetime_secs: Some(2.0),
         });
