@@ -17,6 +17,7 @@ use crate::simulation::physics::{
     Simulation,
 };
 use concinnity_core::math::vec3::length;
+use concinnity_core::math::{cos, sin};
 
 const HALF_HEIGHT: f32 = 0.6;
 const RADIUS: f32 = 0.3;
@@ -418,6 +419,27 @@ fn a_wall_on_a_layer_the_move_ignores_does_not_block_it() {
         mover.grounded,
         "the floor is on a layer it does interact with"
     );
+}
+
+// Nothing on an empty floor can hold a mover back, however wide the floor is
+// and whichever way it walks.
+#[test]
+fn a_walk_across_a_vast_empty_floor_never_sticks() {
+    const STROLL: f32 = 1.4 * TICK;
+    for heading in 0..32u8 {
+        let mut sim = scene(1);
+        add_box(&mut sim, [500.0, 5.0, 500.0], [0.0, -5.0, 0.0], [0.0; 3]);
+        let mut mover = Mover::new(sim, [0.0, STAND, 0.0]);
+        let angle = f32::from(heading) * (core::f32::consts::TAU / 32.0);
+        let (x, z) = (sin(angle) * STROLL, cos(angle) * STROLL);
+        for tick in 0..300 {
+            let moved = mover.walk(x, z).translation;
+            assert!(
+                length([moved[0] - x, 0.0, moved[2] - z]) < 0.01 * STROLL,
+                "heading {heading} tick {tick}: moved {moved:?} of {x}, {z}"
+            );
+        }
+    }
 }
 
 // The papercut this controller exists to close: a capsule spawned exactly in

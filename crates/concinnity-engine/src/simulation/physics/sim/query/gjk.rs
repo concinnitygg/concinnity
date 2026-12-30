@@ -131,6 +131,12 @@ pub(crate) fn separation(a: &Support, b: &Support) -> Separation {
         // run into rounding, and taking it would trade the best answer so far
         // for a worse one the iteration may then cycle back from.
         if next.point.length_squared() >= v_dot_v {
+            // It can also stop on an edge whose own point is too tilted to
+            // prove the shapes apart. The face it reached may still do so.
+            if !proven_apart && let Some(apart) = apart_along_face(a, b, &cso[..=count], v) {
+                proven_apart = true;
+                closest.point = apart;
+            }
             break;
         }
         closest = next;
@@ -162,6 +168,27 @@ pub(crate) fn separation(a: &Support, b: &Support) -> Separation {
         direction,
         on_b: on_b_core + direction * b.radius,
     }
+}
+
+/// The vector from the origin to the plane that separates the cores along the
+/// widest face of `simplex`, on the side `toward` points to, or `None` when no
+/// such plane does.
+fn apart_along_face(a: &Support, b: &Support, simplex: &[Vec3], toward: Vec3) -> Option<Vec3> {
+    let mut widest = Vec3::ZERO;
+    for (i, &p) in simplex.iter().enumerate() {
+        for (j, &q) in simplex.iter().enumerate().skip(i + 1) {
+            for &r in &simplex[j + 1..] {
+                let normal = (q - p).cross(r - p);
+                if normal.length_squared() > widest.length_squared() {
+                    widest = normal;
+                }
+            }
+        }
+    }
+    let side = if widest.dot(toward) < 0.0 { -1.0 } else { 1.0 };
+    let direction = widest.normalize_or_zero() * side;
+    let distance = direction.dot(support(a, b, -direction).0);
+    (distance > 0.0).then(|| direction * distance)
 }
 
 /// The Minkowski-difference support point along `direction`, with the point
@@ -463,6 +490,38 @@ mod tests {
             inside > 100 && apart > 100,
             "{inside} overlapping, {apart} apart"
         );
+    }
+
+    // A capsule standing just clear of a floor a kilometer across, whose
+    // corners are so far off that rounding there rivals the capsule's radius.
+    // The diagonal is where the floor's two halves tie.
+    #[test]
+    fn a_capsule_standing_on_a_vast_floor_is_clear_of_it() {
+        let half = vec3(500.0, 5.0, 500.0);
+        let slab = ColliderShape::Cuboid {
+            half_extents: half.to_array(),
+        };
+        for euler in [[0.0; 3], [12.0, 0.0, 0.0], [7.0, 33.0, -15.0]] {
+            let up = Quat::from_euler_deg(euler).rotate(Vec3::Y);
+            let floor = turned(&slab, up * -half.y, euler);
+            for radius in [0.1, 0.3] {
+                let capsule = ColliderShape::Capsule {
+                    half_height: 0.5,
+                    radius,
+                };
+                for step in -200..200 {
+                    let x = step as f32 * 0.037;
+                    for z in [x, -x, 0.4 * x + 1.3] {
+                        let foot = floor.pose.rotation.rotate(vec3(x, 0.0, z));
+                        let center = foot + up * (radius + 5.0e-4) + vec3(0.0, 0.5, 0.0);
+                        let s = separation(&support_at(&capsule, center), &floor);
+                        assert!(!s.is_entangled(), "{euler:?} {radius} {x} {z}: {s:?}");
+                        assert!((s.gap - 5.0e-4).abs() < 1.0e-4, "{euler:?} {x} {z}: {s:?}");
+                        assert!((s.direction - up).length() < 1.0e-3, "{x} {z}: {s:?}");
+                    }
+                }
+            }
+        }
     }
 
     // Two runs of the same query must land on the same bits: a query whose
