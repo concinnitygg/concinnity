@@ -49,10 +49,6 @@ pub struct View<'a> {
     /// character from its rig, so `position` and `distance` reach them;
     /// everything else answers from its `Transform`.
     pub positions: &'a dyn Fn(Entity) -> Option<[f32; 3]>,
-    /// Reads the transform a `set_transform` node edits, a camera's pose and
-    /// a character's place included. An entity with none of them is not one
-    /// this can move, so its nodes yield no effect.
-    pub transforms: &'a dyn Fn(Entity) -> Option<Transform>,
     /// Whether an entity still exists.
     pub alive: &'a dyn Fn(Entity) -> bool,
     /// The entity this run is scoped to, if any.
@@ -73,13 +69,6 @@ impl View<'_> {
         match self.requested(entity) {
             Some(copy) => Some(copy.position),
             None => (self.positions)(entity),
-        }
-    }
-
-    fn transform_of(&self, entity: Entity) -> Option<Transform> {
-        match self.requested(entity) {
-            Some(copy) => Some(*copy),
-            None => (self.transforms)(entity),
         }
     }
 
@@ -148,12 +137,16 @@ pub enum Effect {
         /// Add to the current value rather than replacing it.
         add: bool,
     },
-    /// Replace an entity's transform, or a camera's pose.
+    /// Replace the given parts of an entity's transform, or a camera's pose.
     SetTransform {
         /// The entity to move.
         entity: Entity,
-        /// Its new transform.
-        transform: Transform,
+        /// Its new position.
+        position: Option<[f32; 3]>,
+        /// Its new Euler rotation in degrees.
+        rotation_deg: Option<[f32; 3]>,
+        /// Its new scale.
+        scale: Option<[f32; 3]>,
         /// The move is a camera cut.
         cut: bool,
     },
@@ -495,22 +488,16 @@ fn exec_node(node: &CNode, view: &mut View<'_>, out: &mut Vec<Effect>) {
             let Some(entity) = eval(entity, view).and_then(Val::as_entity) else {
                 return;
             };
-            let Some(mut transform) = view.transform_of(entity) else {
+            // What has no position has no transform to write either.
+            if view.position_of(entity).is_none() {
                 return;
-            };
-            let field = |expr: &Option<CExpr>, into: &mut [f32; 3]| {
-                if let Some(expr) = expr
-                    && let Some(v) = eval(expr, view).and_then(Val::as_vec3)
-                {
-                    *into = v;
-                }
-            };
-            field(position, &mut transform.position);
-            field(rotation_deg, &mut transform.rotation_deg);
-            field(scale, &mut transform.scale);
+            }
+            let part = |expr: &Option<CExpr>| eval(expr.as_ref()?, view).and_then(Val::as_vec3);
             out.push(Effect::SetTransform {
                 entity,
-                transform,
+                position: part(position),
+                rotation_deg: part(rotation_deg),
+                scale: part(scale),
                 cut: *cut,
             });
         }
@@ -675,12 +662,6 @@ mod tests {
                                 .find(|(p, _)| *p == e)
                                 .map(|(_, p)| *p)
                         })
-                },
-                transforms: &|e| {
-                    self.transforms
-                        .iter()
-                        .find(|(t, _)| *t == e)
-                        .map(|(_, t)| *t)
                 },
                 alive: &|e| self.entities.contains(&e),
                 spatial: &|question| {
@@ -1275,8 +1256,8 @@ mod tests {
         assert!(effects.is_empty(), "{effects:?}");
     }
 
-    // An entity may say where it is without carrying a transform to move,
-    // which is what a camera does: every read of a position answers for it.
+    // An entity may say where it is without a `Transform` component, which is
+    // what a camera does: every read of a position answers for it.
     #[test]
     fn a_position_without_a_transform_answers_every_read() {
         let (cam, prop) = (entity(1), entity(2));
@@ -1313,28 +1294,8 @@ mod tests {
         );
     }
 
-    // Reading where it is does not make it movable: a `set_transform` aimed at
-    // one yields no effect rather than a write with nowhere to land.
     #[test]
-    fn a_position_without_a_transform_is_not_a_transform_write() {
-        let cam = entity(1);
-        let run = Run {
-            positions: vec![(cam, [3.0, 0.0, 4.0])],
-            entities: vec![cam],
-            ..Run::default()
-        };
-        let effects = run.exec(&[node(COp::SetTransform {
-            entity: CExpr::Lit(Val::Entity(cam)),
-            position: Some(CExpr::Lit(Val::Vec3([9.0; 3]))),
-            rotation_deg: None,
-            scale: None,
-            cut: false,
-        })]);
-        assert!(effects.is_empty(), "{effects:?}");
-    }
-
-    #[test]
-    fn a_transform_write_keeps_the_fields_it_was_not_given() {
+    fn a_transform_write_carries_only_the_parts_it_was_given() {
         let e = entity(1);
         let run = Run {
             transforms: vec![(e, moved([1.0, 2.0, 3.0]))],
@@ -1344,22 +1305,28 @@ mod tests {
             entity: CExpr::Lit(Val::Entity(e)),
             position: Some(CExpr::Lit(Val::Vec3([9.0; 3]))),
             // Neither an absent field nor one that evaluates to a non-vector
-            // overwrites what the entity already carries.
+            // is a part to write.
             rotation_deg: None,
             scale: Some(CExpr::Lit(Val::Int(2))),
             cut: false,
         })]);
         let [
             Effect::SetTransform {
-                entity, transform, ..
+                entity,
+                position,
+                rotation_deg,
+                scale,
+                ..
             },
         ] = effects.as_slice()
         else {
             panic!("expected one transform write, got {effects:?}");
         };
         assert_eq!(*entity, e);
-        assert_eq!(transform.position, [9.0; 3]);
-        assert_eq!(transform.scale, Transform::default().scale);
+        assert_eq!(
+            (*position, *rotation_deg, *scale),
+            (Some([9.0; 3]), None, None)
+        );
     }
 
     #[test]

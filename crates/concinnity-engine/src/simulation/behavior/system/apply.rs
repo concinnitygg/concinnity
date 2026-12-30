@@ -1,15 +1,15 @@
 // The write phase of a tick: land one body's effects on the world.
 //
-// Nothing here reads the world back, so the runs apply in job order and each
-// sees exactly what the one before it left. A copy a body bound gets its entity
-// here, and the run's later effects are pointed at it.
+// Runs apply in job order, each seeing exactly what the one before it left. A
+// copy a body bound gets its entity here, and the run's later effects are
+// pointed at it.
 
 use super::eval::Resume;
 use super::instance::{self, Instance};
 use super::{BehaviorSystem, Deferred};
 use crate::components::{
     Collider, DespawnRequest, PlayCue, ReparentRequest, SceneCommand, ScreenCommand, SpawnRequest,
-    StoryCommand, StoryPlayback, VisibilityRequest, WakeRequest,
+    StoryCommand, StoryPlayback, Transform, VisibilityRequest, WakeRequest,
 };
 use crate::ecs::{Entity, PipelineContext};
 use crate::protocol::{HistoryResetCauses, PendingHistoryReset};
@@ -82,17 +82,29 @@ impl BehaviorSystem {
                 }
                 Effect::SetTransform {
                     entity,
-                    transform,
+                    position,
+                    rotation_deg,
+                    scale,
                     cut,
                 } => {
                     let Some(entity) = pending::resolve(&self.spawned, entity) else {
                         continue;
                     };
-                    let moved = position::write(ctx.components, entity, transform);
-                    if moved == position::Moved::Camera {
+                    // Read here rather than when the body ran, so the parts an
+                    // earlier effect of this tick wrote are kept.
+                    let Some(current) = position::transform_of(ctx.components, entity) else {
+                        continue;
+                    };
+                    let transform = Transform {
+                        position: position.unwrap_or(current.position),
+                        rotation_deg: rotation_deg.unwrap_or(current.rotation_deg),
+                        scale: scale.unwrap_or(current.scale),
+                    };
+                    if position::write(ctx.components, entity, transform) == position::Moved::Camera
+                    {
                         self.report_driven_camera(ctx, entity);
                     }
-                    if moved != position::Moved::Nothing && cut {
+                    if cut {
                         PendingHistoryReset::raise(ctx, HistoryResetCauses::CAMERA_CUT);
                     }
                 }
@@ -225,7 +237,7 @@ mod tests {
     use super::*;
     use crate::components::{
         Behavior, BehaviorLiteral, BehaviorLocal, BehaviorSource, Camera3D, CueKind, PropCollider,
-        PropInstance, Transform,
+        PropInstance,
     };
     use crate::ecs::{AudioClipHandle, EventCursor, System, World, asset_id::AssetId};
     use crate::simulation::behavior::SpawnEffect;
@@ -410,17 +422,16 @@ mod tests {
         let (mut sys, mut world, prop) = started(BehaviorLiteral::Int(0));
         let entity = world.push(PropInstance);
         world.insert(entity, Transform::default());
-        let moved = Transform {
-            position: [1.0, 2.0, 3.0],
-            ..Transform::default()
-        };
+        let moved = Some([1.0, 2.0, 3.0]);
         apply(
             &mut sys,
             &mut world,
             prop,
             vec![Effect::SetTransform {
                 entity,
-                transform: moved,
+                position: moved,
+                rotation_deg: None,
+                scale: None,
                 cut: false,
             }],
         );
@@ -437,7 +448,9 @@ mod tests {
             prop,
             vec![Effect::SetTransform {
                 entity: bare,
-                transform: moved,
+                position: moved,
+                rotation_deg: None,
+                scale: None,
                 cut: false,
             }],
         );
@@ -451,17 +464,15 @@ mod tests {
         let (mut sys, mut world, prop) = started(BehaviorLiteral::Int(0));
         let camera = world.push(Camera3D::bake(Camera3DArgs::default()));
         let mut write = |world: &mut World, x: f32, cut: bool| {
-            let transform = Transform {
-                position: [x, 0.0, 0.0],
-                ..Transform::default()
-            };
             apply(
                 &mut sys,
                 world,
                 prop,
                 vec![Effect::SetTransform {
                     entity: camera,
-                    transform,
+                    position: Some([x, 0.0, 0.0]),
+                    rotation_deg: None,
+                    scale: None,
                     cut,
                 }],
             );
@@ -491,7 +502,9 @@ mod tests {
         let write = |sys: &mut BehaviorSystem, world: &mut World| {
             let effect = Effect::SetTransform {
                 entity: camera,
-                transform: Transform::default(),
+                position: Some([0.0; 3]),
+                rotation_deg: None,
+                scale: None,
                 cut: false,
             };
             apply(sys, world, prop, vec![effect]);

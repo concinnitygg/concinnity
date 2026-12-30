@@ -197,6 +197,42 @@ fn self_moves_only_its_own_entity() {
     assert_eq!(ctx.get::<Transform>(b).unwrap().position, [11.0, 0.0, 0.0]);
 }
 
+// Every node in a tick starts from the same reads, so each writes only the parts
+// it names and the last write of a part wins.
+#[test]
+fn transform_writes_in_one_tick_keep_each_others_parts() {
+    let vec3 = |v| Some(BehaviorExpr::Vec3(v));
+    let write = |position, rotation_deg, scale| BehaviorNode::SetTransform {
+        entity: BehaviorExpr::SelfEntity,
+        position,
+        rotation_deg,
+        scale,
+        cut: false,
+    };
+    let rule = |body| Behavior {
+        on: BehaviorSource::Tick,
+        scope: vec!["Prop".into()],
+        body,
+        ..Default::default()
+    };
+    let mut world = world_with(vec![
+        rule(vec![
+            write(vec3([1.0; 3]), None, None),
+            write(None, vec3([0.0, 90.0, 0.0]), None),
+        ]),
+        rule(vec![write(vec3([2.0; 3]), None, vec3([3.0; 3]))]),
+    ]);
+    let prop = spawn_prop(&mut world, [0.0; 3]);
+    let mut sys = system(&mut world);
+
+    tick(&mut sys, &mut world, 0.016);
+    let placed = *world.context().get::<Transform>(prop).unwrap();
+    assert_eq!(
+        (placed.position, placed.rotation_deg, placed.scale),
+        ([2.0; 3], [0.0, 90.0, 0.0], [3.0; 3]),
+    );
+}
+
 #[test]
 fn a_query_counts_matching_entities() {
     let mut world = world_with(vec![Behavior {

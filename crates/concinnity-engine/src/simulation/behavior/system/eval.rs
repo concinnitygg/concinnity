@@ -108,7 +108,6 @@ pub(super) fn eval_one(
                 .filter(|e| ec.components.is_alive(*e))
         },
         positions: &|e| position::of(ec.components, e),
-        transforms: &|e| position::transform_of(ec.components, e),
         alive: &|e| ec.components.is_alive(e),
         // The behavior's own entity is never an answer: a ray cast from
         // `position(self)` starts inside self's own collider, and an entity is
