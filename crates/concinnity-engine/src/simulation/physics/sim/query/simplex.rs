@@ -65,7 +65,15 @@ fn segment(a: Vec3, b: Vec3) -> Closest {
     if t >= 1.0 {
         return Closest::of(b, &[1], &[1.0]);
     }
-    Closest::of(a + ab * t, &[0, 1], &[1.0 - t, t])
+    Closest::of(foot_on_line(a, ab, t), &[0, 1], &[1.0 - t, t])
+}
+
+/// The foot of the perpendicular from the origin to the line through `a` along
+/// `along`, which `t` places to within rounding. On a long edge that rounding
+/// tilts the answer, so what is left of it along the edge is taken back out.
+fn foot_on_line(a: Vec3, along: Vec3, t: f32) -> Vec3 {
+    let near = a + along * t;
+    near - along * (near.dot(along) / along.length_squared())
 }
 
 /// The Voronoi-region walk over a triangle: each region names the feature
@@ -92,7 +100,7 @@ fn triangle(v: [Vec3; 3], remap: [usize; 3]) -> Closest {
     let vc = d1 * d4 - d3 * d2;
     if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
         let t = d1 / (d1 - d3);
-        return Closest::of(a + ab * t, &[remap[0], remap[1]], &[1.0 - t, t]);
+        return Closest::of(foot_on_line(a, ab, t), &[remap[0], remap[1]], &[1.0 - t, t]);
     }
 
     let d5 = ab.dot(-c);
@@ -104,25 +112,35 @@ fn triangle(v: [Vec3; 3], remap: [usize; 3]) -> Closest {
     let vb = d5 * d2 - d1 * d6;
     if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
         let t = d2 / (d2 - d6);
-        return Closest::of(a + ac * t, &[remap[0], remap[2]], &[1.0 - t, t]);
+        return Closest::of(foot_on_line(a, ac, t), &[remap[0], remap[2]], &[1.0 - t, t]);
     }
 
     let va = d3 * d6 - d5 * d4;
     if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
         let t = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        return Closest::of(b + (c - b) * t, &[remap[1], remap[2]], &[1.0 - t, t]);
+        return Closest::of(
+            foot_on_line(b, c - b, t),
+            &[remap[1], remap[2]],
+            &[1.0 - t, t],
+        );
     }
 
     let total = va + vb + vc;
-    if total <= f32::MIN_POSITIVE {
+    let normal = ab.cross(ac);
+    let normal_squared = normal.length_squared();
+    // Each is rounded its own way, so either can vanish without the other.
+    if total <= f32::MIN_POSITIVE || normal_squared <= f32::MIN_POSITIVE {
         // Degenerate: the three points are collinear, so the longest edge
         // carries whatever the hull has.
         return segment_of(v, remap);
     }
     let inv = 1.0 / total;
     let (beta, gamma) = (vb * inv, vc * inv);
+    // The weights only place this to within rounding, which on a large face
+    // tilts it, so what is left of it along the face is taken back out.
+    let near = a + ab * beta + ac * gamma;
     Closest::of(
-        a + ab * beta + ac * gamma,
+        normal * (near.dot(normal) / normal_squared),
         &remap,
         &[1.0 - beta - gamma, beta, gamma],
     )
@@ -241,6 +259,28 @@ mod tests {
         );
         assert_eq!(end.count, 1);
         assert_eq!(end.keep[0], 0);
+    }
+
+    // On a feature hundreds of units across, a point rebuilt from its weights
+    // is off along the feature by far more than the origin's distance forgives.
+    #[test]
+    fn a_long_feature_is_answered_square_on() {
+        let (a, b, c) = (
+            vec3(-503.7, 0.1, -498.3),
+            vec3(496.3, 0.1, 501.9),
+            vec3(496.3, 0.1, -498.3),
+        );
+        let face = closest_to_origin(&[a, b, c]);
+        assert_eq!(face.count, 3, "{face:?}");
+        assert!(
+            (face.point - vec3(0.0, 0.1, 0.0)).length() < 1.0e-6,
+            "{face:?}"
+        );
+
+        let edge = closest_to_origin(&[a, b]);
+        assert_eq!(edge.count, 2, "{edge:?}");
+        let along = (b - a).normalize_or_zero();
+        assert!(edge.point.dot(along).abs() < 1.0e-6, "{edge:?}");
     }
 
     #[test]
@@ -436,6 +476,18 @@ mod tests {
         );
         assert!(closest.count >= 1, "{closest:?}");
         assert!(!closest.encloses_origin);
+
+        // Collinear only to within rounding: the regions still add up to an
+        // area here, while the normal comes out exactly zero.
+        let nearly = check(
+            &[
+                vec3(0.456_300_32, 0.408_566_56, -0.780_478_5),
+                vec3(-0.332_970_38, -0.295_488_74, 0.555_879_8),
+                vec3(-0.319_243_07, -0.283_243_57, 0.532_637_3),
+            ],
+            vec3(-0.003_158_6, -0.001_285_8, -0.002_542_9),
+        );
+        assert_eq!(nearly.count, 2, "{nearly:?}");
     }
 
     // A triangle so small its barycentric denominators underflow must still
