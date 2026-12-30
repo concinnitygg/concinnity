@@ -53,10 +53,10 @@ pub fn arm(world: &mut World, stop_at: Option<f32>) {
         world.insert(entity, DriveScript::new(&config.drive, warmup));
     }
     let track = CameraTrack::bake(track_args(&config));
-    match world.query_mut::<CameraTrack>().next() {
-        Some(declared) => *declared = track,
-        None => world.add_component(track),
-    }
+    // On an entity of its own, so a behavior that removes the declared track
+    // leaves the benchmark's.
+    world.remove_all::<CameraTrack>();
+    world.add_component(track);
     world.insert_resource(BenchmarkRun::new(config).with_stop_at(stop_at));
 }
 
@@ -316,11 +316,15 @@ mod tests {
     #[test]
     fn the_benchmark_track_replaces_a_declared_one() {
         let mut world = world_with_camera();
-        world.add_component(CameraTrack::bake(CameraTrackArgs {
+        let declared = world.push(CameraTrack::bake(CameraTrackArgs {
             travel: alloc::vec![leg(50.0)],
             ..Default::default()
         }));
         arm(&mut world, None);
+        assert!(
+            world.get::<CameraTrack>(declared).is_none(),
+            "removing the declared track leaves the benchmark's"
+        );
         let tracks: Vec<_> = world.query::<CameraTrack>().collect();
         assert_eq!(tracks.len(), 1);
         assert_eq!(tracks[0].travel.len(), 1, "only the warm-up hold");

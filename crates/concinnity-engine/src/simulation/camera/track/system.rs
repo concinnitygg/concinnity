@@ -75,6 +75,8 @@ pub(crate) struct CameraTrackSystem {
     // rather than the step count, since it is where the camera stands.
     pose_seconds: f32,
     camera: Option<Entity>,
+    // Whether the track it played was removed.
+    removed: bool,
 }
 
 impl CameraTrackSystem {
@@ -126,6 +128,7 @@ impl CameraTrackSystem {
             tick_dt: SimTiming::TICK_DT,
             pose_seconds: 0.0,
             camera: None,
+            removed: false,
         }
     }
 
@@ -384,6 +387,18 @@ impl System for CameraTrackSystem {
     }
 
     fn step(&mut self, ctx: &mut PipelineContext<'_>) -> StepResult {
+        // While the track is gone, the camera is its controller's. One added
+        // after that plays from its start.
+        let Some(track) = ctx.query::<CameraTrack>().next() else {
+            ctx.remove_resource::<CameraTrackStatus>();
+            self.removed = true;
+            return StepResult::Continue;
+        };
+        if self.removed {
+            *self = Self::new(track);
+            self.init(ctx);
+            return StepResult::Continue;
+        }
         if ctx.resource::<MenuActive>().is_some_and(|m| m.0) {
             return StepResult::Continue;
         }

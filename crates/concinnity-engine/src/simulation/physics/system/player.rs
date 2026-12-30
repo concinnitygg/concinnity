@@ -1,6 +1,6 @@
 // The camera's capsule: who gets one, and building it.
 
-use crate::components::{CameraTrack, RigidBody};
+use crate::components::RigidBody;
 use crate::ecs::PipelineContext;
 use crate::simulation::physics::{CharacterCapsule, Simulation};
 
@@ -8,11 +8,6 @@ use super::PlayerPhysics;
 use crate::simulation::physics::capacity::player_camera;
 use crate::simulation::physics::interp::PointInterp;
 use crate::simulation::physics::layers::LayerMask;
-
-/// Whether a camera track drives the camera, which then has no capsule.
-pub(super) fn camera_is_tracked(ctx: &PipelineContext<'_>) -> bool {
-    ctx.query::<CameraTrack>().next().is_some()
-}
 
 /// The capsule for the world's camera, added to `world` on `mask`, or `None`
 /// for a world without a first-person camera.

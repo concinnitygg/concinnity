@@ -318,6 +318,11 @@ fn a_benchmarked_run_fills_the_second_row() {
     assert_eq!(chip(&world, 11), "PHASE ground 12.0/60.0 s");
     assert_eq!(chip(&world, 14), "OBJECTS 1234");
     assert_eq!(chip(&world, 15), "DRAWS 56");
+
+    world.context().remove_resource::<CameraTrackStatus>();
+    world.step();
+    assert_eq!(chip(&world, 10), "", "the track is gone");
+    assert_eq!(chip(&world, 11), "");
 }
 
 // A world whose follow camera follows a rolling prop moving at `velocity`.

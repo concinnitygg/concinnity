@@ -27,7 +27,7 @@ use crate::environment::water::query::WaterQuery;
 use crate::environment::water::stir::WaterStirs;
 use crate::environment::wind::WindField;
 use crate::protocol::{MenuActive, SimTiming, WorldPhysicsBudget};
-use crate::simulation::camera::track::CameraTrackStatus;
+use crate::simulation::camera::track::{CameraTrackStatus, camera_is_tracked};
 use concinnity_core::math::vec3::{normalize_or, sub};
 
 use super::capacity::DriverCapacities;
@@ -329,7 +329,7 @@ impl PhysicsSystem {
         let Some(world) = self.world.as_mut() else {
             return;
         };
-        let tracked = player::camera_is_tracked(ctx);
+        let tracked = camera_is_tracked(ctx);
         if tracked && let Some(player) = self.player.take() {
             world.remove_body(player.handle);
         } else if !tracked && self.player.is_none() {
@@ -618,7 +618,7 @@ impl System for PhysicsSystem {
                 joint_spec(&joint),
             );
         }
-        if !player::camera_is_tracked(ctx) {
+        if !camera_is_tracked(ctx) {
             self.player = player::spawn(
                 &mut world,
                 ctx,

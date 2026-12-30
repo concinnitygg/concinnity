@@ -261,6 +261,11 @@ impl StatHudSystem {
     // second changes so a moment seen on screen can be found in the report.
     fn write_clock(&mut self, ctx: &mut PipelineContext<'_>) {
         let Some(status) = ctx.resource::<CameraTrackStatus>().copied() else {
+            // The track was removed, and its clock with it.
+            if self.clock.take().is_some() {
+                Self::write_chip(ctx, self.labels.time_label, "");
+                Self::write_chip(ctx, self.labels.phase_label, "");
+            }
             return;
         };
         let secs = status.elapsed_seconds;

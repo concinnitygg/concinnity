@@ -14,11 +14,17 @@ mod system;
 mod timeline;
 
 use crate::components::{Prop, Vocabulary};
-use crate::ecs::Ref;
+use crate::ecs::{PipelineContext, Ref};
 use alloc::vec::Vec;
 use concinnity_core::math::vec3;
 pub(crate) use status::CameraTrackStatus;
 pub(crate) use system::CameraTrackSystem;
+
+/// Whether a camera track drives the camera, which then ignores its controller
+/// and has no capsule.
+pub(crate) fn camera_is_tracked(ctx: &PipelineContext<'_>) -> bool {
+    ctx.query::<CameraTrack>().next().is_some()
+}
 
 /// How a [`CameraTrack`](#cameratrack) leg paces the run between its start and
 /// its end.
@@ -206,6 +212,9 @@ pub struct CameraBoom {
 /// against one clock from the camera's authored pose. A list that runs out
 /// holds its last value. A leg marked `cut` jumps instead of moving.
 ///
+/// The track drives the camera until it is removed, as by a
+/// [Behavior](#behavior)'s `despawn`. The camera's `controller` then takes over.
+///
 /// With a `subject`, the track films an unparented [Prop](#prop) in third
 /// person: `travel` carries the prop, `turn` aims the camera, and `boom` sets
 /// the camera's distance and framing.
@@ -350,6 +359,9 @@ pub struct CameraBoomKey {
 
 /// The runtime `CameraTrack`: the keys
 /// [`cook::CameraTrack`](crate::components::cook::CameraTrack)'s legs bake into.
+///
+/// One added while the world runs plays only if the world started with one, and
+/// that one was removed at least a step before.
 ///
 /// ```rust
 /// # use concinnity_engine::components::{CameraTrack, CameraTravel, Ease};
