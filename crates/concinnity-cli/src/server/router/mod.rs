@@ -10,7 +10,8 @@
 //!   gate    the Host, Origin and token checks
 //!   secrets the secrets each server start makes
 //!   assets  the UI's files, built into the binary
-//!   events  the feed, streamed to the page
+//!   events  the feed, sent to the page as it grows
+//!   websocket  the connection the page reads the feed on
 //!   listen  the loopback listener that hands each connection here
 //!   peer    which user opened a connection
 
@@ -20,6 +21,7 @@ pub(crate) mod gate;
 pub(crate) mod listen;
 pub(crate) mod peer;
 pub(crate) mod secrets;
+mod websocket;
 
 use std::io::{self, BufRead, Write};
 use std::path::Path;
@@ -165,7 +167,7 @@ impl<E: Executor> Router<E> {
     }
 
     /// Answer the one request on `input`, from `peer`.
-    pub(crate) fn respond<R: BufRead, W: Write>(
+    pub(crate) fn respond<R: BufRead + Send, W: Write>(
         &self,
         peer: Peer,
         input: &mut R,
@@ -190,15 +192,12 @@ impl<E: Executor> Router<E> {
             CLAIM_PATH => return self.claim(&head, peer, input, output),
             AGENT_PATH => return self.agent(&head, input, output),
             MCP_PATH | OPEN_PATH => Holder::Client,
-            API_PATH | EVENTS_PATH | UPLOAD_PATH => Holder::Page,
+            EVENTS_PATH => return self.events(&head, input, output),
+            API_PATH | UPLOAD_PATH => Holder::Page,
             _ => return assets::respond(concinnity_api::page::FILES, &head, output),
         };
         if self.gate.holder(head.header("authorization")) != Some(needs) {
-            let message = match needs {
-                Holder::Client => "this needs the server's token",
-                Holder::Page => "this needs the token of the page the server opened",
-            };
-            return write_text(output, 401, "WWW-Authenticate: Bearer\r\n", message);
+            return unauthorized(needs, output);
         }
         match path {
             MCP_PATH => self.mcp(&head, input, output),
@@ -207,7 +206,7 @@ impl<E: Executor> Router<E> {
                 crate::server::rpc::serve(&self.services.console, &head, "", input, output)
             }
             API_PATH => write_text(output, 405, "Allow: POST\r\n", "the API takes a POST"),
-            UPLOAD_PATH => {
+            _ => {
                 // Held until the file is in, so no prompt or undo overlaps it.
                 let landing = self.services.agents.uploading();
                 let busy = landing.as_ref().err().copied();
@@ -220,11 +219,33 @@ impl<E: Executor> Router<E> {
                     output,
                 )
             }
-            _ if head.method == "GET" => {
-                events::serve(&self.services.feed, "", events::KEEP_ALIVE, output)
-            }
-            _ => write_text(output, 405, "Allow: GET\r\n", "the events take a GET"),
         }
+    }
+
+    // The page's feed, over a WebSocket that offers the page's token.
+    fn events<R: BufRead + Send, W: Write>(
+        &self,
+        head: &Head,
+        input: &mut R,
+        output: &mut W,
+    ) -> io::Result<()> {
+        let token = websocket::token(head);
+        if !token.is_some_and(|token| self.gate.page_token().matches(token)) {
+            return unauthorized(Holder::Page, output);
+        }
+        if head.method != "GET" {
+            return write_text(output, 405, "Allow: GET\r\n", "the events take a GET");
+        }
+        let Some(key) = websocket::key(head) else {
+            return write_text(
+                output,
+                426,
+                websocket::WANTED,
+                "the events are read over a WebSocket",
+            );
+        };
+        websocket::accept(key, output)?;
+        events::serve(&self.services.feed, events::KEEP_ALIVE, input, output)
     }
 
     // The page the server opened, swapping its one-time code for its token.
@@ -352,6 +373,15 @@ impl<E: Executor> Router<E> {
     }
 }
 
+// The answer to a request without the token `needs` holds.
+fn unauthorized<W: Write>(needs: Holder, output: &mut W) -> io::Result<()> {
+    let message = match needs {
+        Holder::Client => "this needs the server's token",
+        Holder::Page => "this needs the token of the page the server opened",
+    };
+    write_text(output, 401, "WWW-Authenticate: Bearer\r\n", message)
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
@@ -363,6 +393,7 @@ mod tests {
     use super::*;
     use concinnity_api::console::Console;
     use concinnity_api::export::Exports;
+    use concinnity_api::feed::Event;
     use concinnity_api::transport::tools::text_result;
 
     struct Always;
@@ -374,6 +405,11 @@ mod tests {
     }
 
     const PING: &str = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+
+    // What a browser asks for a WebSocket with.
+    const WEBSOCKET: &str = "Connection: Upgrade\r\nUpgrade: websocket\r\n\
+                             Sec-WebSocket-Version: 13\r\n\
+                             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
 
     // Counts the asks to open the page, and takes the code `CODE` once.
     #[derive(Clone, Default)]
@@ -496,6 +532,19 @@ mod tests {
                 "Authorization: Bearer {}\r\nOrigin: http://127.0.0.1:8777\r\n",
                 self.page.as_str()
             )
+        }
+
+        // A page of `origin` opening the events with `token`, asking for the
+        // WebSocket with `fields`.
+        fn events_request(token: &str, origin: &str, fields: &str) -> String {
+            format!(
+                "GET {EVENTS_PATH} HTTP/1.1\r\nHost: 127.0.0.1:8777\r\nOrigin: {origin}\r\n\
+                 Sec-WebSocket-Protocol: concinnity, bearer.{token}\r\n{fields}\r\n"
+            )
+        }
+
+        fn ask_events(&self, token: &str, origin: &str, fields: &str) -> String {
+            self.answer(&Self::events_request(token, origin, fields))
         }
 
         fn proven(&self, response: &str) -> bool {
@@ -638,9 +687,9 @@ mod tests {
         for headers in [String::new(), fixture.bearer()] {
             let response = fixture.post_to(API_PATH, &headers, set);
             assert_eq!(status(&response), "401", "{response}");
-            let events = fixture.answer(&format!(
-                "GET {EVENTS_PATH} HTTP/1.1\r\nHost: localhost:8777\r\n{headers}\r\n"
-            ));
+        }
+        for token in ["nope", fixture.secrets.token.as_str()] {
+            let events = fixture.ask_events(token, "http://127.0.0.1:8777", WEBSOCKET);
             assert_eq!(status(&events), "401", "{events}");
         }
         assert!(!fixture.router.services.settings.admits_mcp());
@@ -677,9 +726,48 @@ mod tests {
             ))
         };
         assert_eq!(status(&get(API_PATH, &fixture.page())), "405");
-        assert_eq!(status(&get(EVENTS_PATH, "")), "401");
-        let posted = fixture.post_to(EVENTS_PATH, &fixture.page(), "{}");
+        // The token opens the events only as a WebSocket offers it.
+        assert_eq!(status(&get(EVENTS_PATH, &fixture.page())), "401");
+        let offered = format!(
+            "Sec-WebSocket-Protocol: bearer.{}\r\n",
+            fixture.page.as_str()
+        );
+        let posted = fixture.post_to(EVENTS_PATH, &offered, "{}");
         assert_eq!(status(&posted), "405", "{posted}");
+    }
+
+    #[test]
+    fn the_events_open_only_as_a_websocket_from_the_servers_own_page() {
+        let fixture = fixture(false);
+        let (token, own) = (fixture.page.as_str(), "http://127.0.0.1:8777");
+        for origin in ["http://localhost:3000", "http://evil.example", "null"] {
+            let refused = fixture.ask_events(token, origin, WEBSOCKET);
+            assert_eq!(status(&refused), "403", "{refused}");
+        }
+        for (from, to) in [
+            ("Upgrade: websocket\r\n", ""),
+            ("Version: 13", "Version: 8"),
+        ] {
+            let refused = fixture.ask_events(token, own, &WEBSOCKET.replace(from, to));
+            assert_eq!(status(&refused), "426", "{refused}");
+        }
+        // The page goes once the handshake is answered, which ends the events.
+        let request = Fixture::events_request(token, own, WEBSOCKET);
+        let mut answer = [0; 512];
+        let mut output = &mut answer[..];
+        fixture.router.services.feed.publish(&Event::Settings {
+            values: json!("x".repeat(512)),
+        });
+        let input = &mut Cursor::new(request);
+        assert!(
+            fixture
+                .router
+                .respond(Peer::Unknown, input, &mut output)
+                .is_err()
+        );
+        let answer = String::from_utf8_lossy(&answer);
+        assert_eq!(status(&answer), "101", "{answer}");
+        assert!(!answer.contains(token), "{answer}");
     }
 
     #[test]

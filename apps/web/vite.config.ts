@@ -15,7 +15,7 @@ export default defineConfig({
     proxy: {
       "/api": proxied,
       "/claim": proxied,
-      "/events": proxied,
+      "/events": { ...proxied, ws: true },
       "/mcp": proxied,
     },
   },

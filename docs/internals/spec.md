@@ -3156,8 +3156,8 @@ it until it is stopped, listening on `127.0.0.1` (8777, or the next free port):
 `/` serves the UI's page, built into the binary, `/mcp` serves MCP over HTTP,
 `/api` takes the page's calls (the tools, and methods of its own for the tool's
 config, its projects, the docs and the machine the server runs on), `/events`
-streams the page a feed of sessions, log lines and config and project changes as
-server-sent events, `/open` asks the server to open its page in a browser, `/claim`
+streams the page a feed of sessions, log lines and config and project changes
+over a WebSocket, `/open` asks the server to open its page in a browser, `/claim`
 swaps the code the page was opened with for the page's token, `/upload` takes
 a file the page sends into the assets folder of one of its projects, under a
 size cap, and adds it to
@@ -3181,7 +3181,12 @@ the server there, and trusts it only once it answers with the proof. A request
 must name the server itself as its `Host`, and a page's `Origin` must be the
 server's own. `/mcp` and `/open` answer only a bearer of that token. `/api`,
 `/events` and `/upload` answer only a bearer of a second token, the page's, which
-`server.json` does not hold, so no MCP client reaches the page's methods.
+`server.json` does not hold, so no MCP client reaches the page's methods. A page
+cannot set a WebSocket's headers, so it offers `/events` that token as a
+subprotocol, `bearer.` and the token beside `concinnity`, which is the one the
+server picks. The feed is a WebSocket because a browser opens only about six
+HTTP connections to one server, over all its tabs and the pages it keeps to go
+back to, and each page holds its feed open.
 `/agent` answers only a bearer of a token made for one agent of the live
 prompt as it starts and dropped once it ends, which the server hands that agent
 in a file only this user can read or over its input; it reaches
