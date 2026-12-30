@@ -4,7 +4,7 @@
 
 import type { Reply } from "../api/client";
 import { baseName } from "../utils";
-import { isLive, type RunView } from "./agent";
+import { askingAgent, isLive, type RunView } from "./agent";
 import type { SessionStatus } from "./feed";
 
 // An application as `apps/list` reports it.
@@ -84,6 +84,21 @@ export function appOf(session: SessionStatus | null, folder: string | null, apps
   return named.length === 1 ? named[0].file : null;
 }
 
+// Whether what `session` reports, such as its errors, is for the page of the
+// application in `file`, one of `apps`, those in `folder`. An agent's look names
+// no application: while open it is for the one the prompt going on is about,
+// which `prompting` says this is.
+export function reportsOn(
+  session: SessionStatus | null,
+  folder: string,
+  apps: App[],
+  file: string,
+  prompting: boolean,
+): boolean {
+  if (session?.look) return session.open && prompting;
+  return appOf(session, folder, apps) === file;
+}
+
 // The file of the application among `apps`, those in `folder`, that is on: the
 // one being started, else the one the session runs or last ran.
 export function onOf(
@@ -103,8 +118,8 @@ export function changeBlocked(phase: Phase): string | null {
 }
 
 // What an application is busy with: a session runs it, or a prompt still going
-// is about it or has changed its file.
-export type Work = "running" | "changing";
+// is about it or has changed its file, or waits for an answer about it.
+export type Work = "running" | "changing" | "asking";
 
 // The applications among `apps`, those in `folder`, that are at work, by file.
 export function workOf(
@@ -119,12 +134,31 @@ export function workOf(
     // A task's files are listed once it is over, and what it writes before that.
     const changed = new Set([...run.files.map(({ path }) => path), ...(run.changing ?? [])]);
     for (const { file } of apps) {
-      if (file === run.app || changed.has(file)) work.set(file, "changing");
+      if (file === run.app && askingAgent(run)) work.set(file, "asking");
+      else if (file === run.app || changed.has(file)) work.set(file, "changing");
     }
   }
   const on = session?.open ? appOf(session, folder, apps) : null;
-  if (on) work.set(on, "running");
+  // The agents wait until they are answered, so that is said first.
+  if (on && work.get(on) !== "asking") work.set(on, "running");
   return work;
+}
+
+// That the prompt going on waits for an answer, naming what it is about, or null
+// when none does or it is about the application in `file` of `folder`, whose
+// page asks for the answer. `apps` are those in `folder`.
+export function answerWait(
+  runs: Record<string, RunView>,
+  folder: string | null,
+  apps: App[],
+  file: string | null,
+): string | null {
+  const run = Object.values(runs).find((one) => isLive(one.state) && askingAgent(one));
+  if (!run) return null;
+  if (run.folder !== folder) return "A prompt in another project needs your answer";
+  if (run.app === undefined) return `${run.new ? "Your new app" : "A prompt"} needs your answer`;
+  if (run.app === file) return null;
+  return `${apps.find((app) => app.file === run.app)?.name ?? "Your new app"} needs your answer`;
 }
 
 // What an open session runs, as a person knows it.

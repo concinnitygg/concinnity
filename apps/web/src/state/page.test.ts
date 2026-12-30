@@ -50,7 +50,7 @@ describe("an application's address", () => {
     expect(page({ at: AT_ARENA, runs: [live] }).own).toBe(live);
     expect(page({ at: AT_ARENA, runs: [live], runsKnown: false })).toMatchObject({ run: live, own: null });
     const other = { ...live, app: "maze.jsonl" } as RunView;
-    expect(page({ at: AT_ARENA, runs: [other] })).toMatchObject({ run: other, own: null });
+    expect(page({ at: AT_ARENA, runs: [other] })).toMatchObject({ run: null, own: null });
     expect(page({ runs: [live] }).own).toBeNull();
   });
 

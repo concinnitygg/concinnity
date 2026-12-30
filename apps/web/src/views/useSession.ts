@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { callTool, type Reply } from "../api/client";
 import {
+  appOf,
   caption,
   missingNote,
   missingTool,
@@ -32,6 +33,9 @@ export interface SessionControl {
   session: SessionStatus | null;
   busy: Busy;
   failed: string | null;
+  // The application `failed` is about when the last call was to start or
+  // restart one, or null when it was to stop the session or that is on none.
+  failedStart: { folder: string; file: string } | null;
   // The application being started, by its folder and file.
   starting: { folder: string; file: string } | null;
   // The tool the last start lacked, and what it was starting.
@@ -44,9 +48,11 @@ export interface SessionControl {
   restart: () => Promise<void>;
 }
 
-export function useSession(): SessionControl {
+// `folder` is the path of the open project folder, and `apps` its applications.
+export function useSession(folder: string | null, apps: App[]): SessionControl {
   const { state, know } = useFeed();
   const [failed, setFailed] = useState<string | null>(null);
+  const [failedStart, setFailedStart] = useState<SessionControl["failedStart"]>(null);
   const [busy, act] = useAction<NonNullable<Busy>>(setFailed);
   const [downloading, fetching] = useAction<true>(setFailed);
   const [last, setLast] = useState<Start | null>(null);
@@ -66,6 +72,7 @@ export function useSession(): SessionControl {
   const run = async (asked: Start) => {
     setLast(asked);
     setMissing(null);
+    setFailedStart({ folder: asked.folder, file: asked.app.file });
     await act("open", async () =>
       opened(
         await callTool("session-open", {
@@ -79,12 +86,14 @@ export function useSession(): SessionControl {
 
   const download = async () => {
     if (!missing || !last) return;
+    setFailedStart({ folder: last.folder, file: last.app.file });
     if (await fetching(true, () => install(missing))) await run(last);
   };
 
   // Close the session and keep its report, which a later status no longer
   // carries.
   const stop = async () => {
+    setFailedStart(null);
     await act("close", () =>
       know(async () => {
         const reply = await callTool("session-close");
@@ -96,7 +105,9 @@ export function useSession(): SessionControl {
 
   // Stop the session and open it again as it was.
   const restart = async () => {
+    const file = appOf(state.session, folder, apps);
     setLast(null);
+    setFailedStart(folder !== null && file !== null ? { folder, file } : null);
     await act("open", async () => opened(await callTool("session-restart")));
   };
 
@@ -105,6 +116,7 @@ export function useSession(): SessionControl {
     session: state.session,
     busy,
     failed,
+    failedStart,
     starting: busy === "open" ? asked : null,
     missing: missing && asked ? { component: missing, ...asked } : null,
     downloading: downloading !== null,

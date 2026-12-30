@@ -20,7 +20,7 @@ import { SetupDialog } from "./components/SetupDialog";
 import { SIDEBAR_BUTTON_ID, SIDEBAR_ID, Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { earlierRuns, earlierUnmade, isLive } from "./state/agent";
-import { onOf, phaseOf, placesKey } from "./state/apps";
+import { answerWait, onOf, phaseOf, placesKey } from "./state/apps";
 import type { Asset } from "./state/assets";
 import { useFeed } from "./state/context";
 import { draftKey } from "./state/drafts";
@@ -88,7 +88,7 @@ function Shell() {
   const [sought, setSought] = useState({ text: "", n: 0 });
   // What the prompt bar was last about, by its draft's key.
   const [lastAbout, setLastAbout] = useState<string | null>(null);
-  const control = useSession();
+  const control = useSession(at, listed.apps);
   const agents = useAgentStatus(at, settings, listed.known ? placesKey(listed.apps, listed.archived) : null);
   const setup = useSetup(agents.status, settings);
   const prompt = usePrompt(at, agents, listed.reread);
@@ -192,6 +192,7 @@ function Shell() {
     <Bar
       prompt={prompt}
       asking={asking}
+      unanswered={answerWait(state.runs, at, listed.apps, "app" in asking ? asking.app.file : null)}
       bare={making}
       text={drafts[about]?.text ?? ""}
       onText={(text) => draft(about, "app" in asking ? { text } : { ...starting, text })}
@@ -279,6 +280,7 @@ function Shell() {
                 // failed, is not shown on another's.
                 key={appPath(folder.id, route.file)}
                 folder={folder}
+                file={route.file}
                 app={app}
                 run={run}
                 earlier={earlierRuns(prompt.agent.runs, run, route.file)}
