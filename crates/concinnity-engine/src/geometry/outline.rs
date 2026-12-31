@@ -96,20 +96,33 @@ pub(super) fn edge_normals(outline: &[[f32; 2]]) -> Vec<[f32; 2]> {
         .collect()
 }
 
-// How far each point moves out when every edge moves out by 1. `None` when the
-// outline turns straight back on itself, where no distance would do.
-pub(super) fn miters(normals: &[[f32; 2]]) -> Option<Vec<[f32; 2]>> {
+// How far each point moves out when every edge but the `fixed` ones moves out by
+// 1. `None` when no distance would do, as where the outline turns straight back
+// on itself.
+pub(super) fn miters(normals: &[[f32; 2]], fixed: &[bool]) -> Option<Vec<[f32; 2]>> {
     let n = normals.len();
     (0..n)
         .map(|i| {
-            let (a, b) = (normals[(i + n - 1) % n], normals[i]);
-            let share = 1.0 + a[0] * b[0] + a[1] * b[1];
-            (share > MIN_MITER).then(|| [(a[0] + b[0]) / share, (a[1] + b[1]) / share])
+            let before = (i + n - 1) % n;
+            let (a, b) = (normals[before], normals[i]);
+            match (fixed[before], fixed[i]) {
+                (true, true) => Some([0.0; 2]),
+                (false, false) => {
+                    let share = 1.0 + a[0] * b[0] + a[1] * b[1];
+                    (share > MIN_MITER).then(|| [(a[0] + b[0]) / share, (a[1] + b[1]) / share])
+                }
+                // Along the edge that stays, until the other has moved by 1.
+                (stays, _) => {
+                    let turn = a[0] * b[1] - a[1] * b[0];
+                    let along = if stays { [-a[1], a[0]] } else { [b[1], -b[0]] };
+                    (turn.abs() > MIN_MITER).then(|| along.map(|v| v / turn))
+                }
+            }
         })
         .collect()
 }
 
-// The share of its length each edge loses when every edge moves in by 1.
+// The share of its length each edge loses when the points move in by `miters`.
 // Negative for one that grows, as between two concave corners.
 pub(super) fn shrink_rates(
     outline: &[[f32; 2]],
@@ -129,7 +142,7 @@ pub(super) fn shrink_rates(
         .collect()
 }
 
-// `outline` with every edge moved in by `inset`.
+// `outline` with its points moved in by `inset` times their `miters`.
 pub(super) fn inset_outline(
     outline: &[[f32; 2]],
     miters: &[[f32; 2]],

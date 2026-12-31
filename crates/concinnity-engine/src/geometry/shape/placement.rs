@@ -2,6 +2,7 @@
 // images.
 
 use alloc::string::{String, ToString};
+use alloc::vec;
 use alloc::vec::Vec;
 use concinnity_core::math::vec3::{add, normalize};
 use concinnity_core::math::{
@@ -52,33 +53,113 @@ pub(super) fn place(piece: &mut Piece, shape: &MeshShape) -> Result<(), String> 
     Ok(())
 }
 
-pub(super) fn repeat(pieces: &[Piece], repeat: &MeshRepeat) -> Result<Vec<Piece>, String> {
-    if repeat.count == 0 {
-        return Err("`repeat` needs a `count` of at least 1, the original included".to_string());
-    }
-    if repeat
-        .step
-        .iter()
-        .chain(&repeat.turn_deg)
-        .any(|v| !v.is_finite())
-    {
-        return Err("`repeat` has a `step` or `turn_deg` that is not finite".to_string());
-    }
-    let vertices: usize = pieces.iter().map(|(v, _)| v.len()).sum();
-    check_vertex_count(vertices.saturating_mul(repeat.count as usize))?;
-    let turn = quat_from_euler_yxz_deg(repeat.turn_deg);
-    let (mut rotation, mut position) = ([0.0, 0.0, 0.0, 1.0], [0.0; 3]);
-    let mut out = pieces.to_vec();
-    for _ in 1..repeat.count {
-        rotation = quat_normalize(quat_mul(turn, rotation));
-        position = add(quat_rotate(turn, position), repeat.step);
-        for piece in pieces {
-            let mut copy = piece.clone();
-            move_by(&mut copy, rotation, position);
-            out.push(copy);
+// A turn about the origin, then a step.
+type Move = (Quat, [f32; 3]);
+
+// The moves that take the placed shape to each of its copies, the shape itself
+// first. Refuses more than fit the index limit with `vertices` in each.
+pub(super) fn copies(repeats: &[MeshRepeat], vertices: usize) -> Result<Vec<Vec<Move>>, String> {
+    let mut copies = vec![Vec::new()];
+    for repeat in repeats {
+        if repeat.count == 0 {
+            return Err(
+                "`repeat` needs a `count` of at least 1, the original included".to_string(),
+            );
+        }
+        if repeat
+            .step
+            .iter()
+            .chain(&repeat.turn_deg)
+            .any(|v| !v.is_finite())
+        {
+            return Err("`repeat` has a `step` or `turn_deg` that is not finite".to_string());
+        }
+        let total = vertices.saturating_mul(copies.len());
+        check_vertex_count(total.saturating_mul(repeat.count as usize))?;
+        let turn = quat_from_euler_yxz_deg(repeat.turn_deg);
+        let (mut rotation, mut position) = ([0.0, 0.0, 0.0, 1.0], [0.0; 3]);
+        let before = copies.clone();
+        for _ in 1..repeat.count {
+            rotation = quat_normalize(quat_mul(turn, rotation));
+            position = add(quat_rotate(turn, position), repeat.step);
+            for moves in &before {
+                let mut moves = moves.clone();
+                moves.push((rotation, position));
+                copies.push(moves);
+            }
         }
     }
-    Ok(out)
+    Ok(copies)
+}
+
+pub(super) fn move_along(piece: &mut Piece, moves: &[Move]) {
+    for &(rotation, position) in moves {
+        move_by(piece, rotation, position);
+    }
+}
+
+// The planes a shape is mirrored across, met by the faces of one of its copies.
+pub(super) struct MirrorPlanes<'a> {
+    shape: &'a MeshShape,
+    moves: &'a [Move],
+    // The size of the copy.
+    size: f32,
+}
+
+impl<'a> MirrorPlanes<'a> {
+    pub(super) fn new(shape: &'a MeshShape, moves: &'a [Move], copy: &Piece) -> Self {
+        Self {
+            shape,
+            moves,
+            size: size(copy),
+        }
+    }
+
+    // Whether one of the planes holds the flat face with these corners, given in
+    // the generator's own space. Mirroring removes such a face.
+    pub(super) fn hold(&self, face: &[[f32; 3]]) -> bool {
+        let placed: Vec<[f32; 3]> = face.iter().map(|&p| self.place(p)).collect();
+        (self.shape.mirror.iter()).any(|&axis| {
+            placed
+                .iter()
+                .all(|&p| is_on_plane(p, across(axis), self.size))
+        })
+    }
+
+    fn place(&self, point: [f32; 3]) -> [f32; 3] {
+        let MeshShape {
+            position,
+            rotation_deg,
+            scale,
+            ..
+        } = *self.shape;
+        let scaled = core::array::from_fn(|k| point[k] * scale[k]);
+        let turned = quat_rotate(quat_from_euler_yxz_deg(rotation_deg), scaled);
+        (self.moves.iter()).fold(add(turned, position), |p, &(rotation, step)| {
+            add(quat_rotate(rotation, p), step)
+        })
+    }
+}
+
+fn across(axis: MirrorAxis) -> usize {
+    match axis {
+        MirrorAxis::X => 0,
+        MirrorAxis::Y => 1,
+        MirrorAxis::Z => 2,
+    }
+}
+
+// How far a piece reaches from the origin along an axis.
+fn size(piece: &Piece) -> f32 {
+    (piece.0.iter().flat_map(|v| v.0))
+        .map(f32::abs)
+        .fold(0.0, f32::max)
+}
+
+// Whether a point of a piece of this size counts as on the plane where axis `k`
+// is 0.
+fn is_on_plane(point: [f32; 3], k: usize, size: f32) -> bool {
+    point[k].abs() <= size * ON_PLANE
 }
 
 // Add the mirror image of every piece, joined to it where the piece has a flat
@@ -88,11 +169,7 @@ pub(super) fn mirror(
     axis: MirrorAxis,
     smooth_angle: f32,
 ) -> Result<Vec<Piece>, String> {
-    let k = match axis {
-        MirrorAxis::X => 0,
-        MirrorAxis::Y => 1,
-        MirrorAxis::Z => 2,
-    };
+    let k = across(axis);
     let mut out = Vec::with_capacity(pieces.len() * 2);
     for mut piece in pieces {
         let joined = open_at_plane(&mut piece, k, smooth_angle);
@@ -122,13 +199,9 @@ pub(super) fn mirror(
 // put the edge they leave exactly on it, shaded to run into its reflection.
 // Reports whether there were any.
 fn open_at_plane(piece: &mut Piece, k: usize, smooth_angle: f32) -> bool {
+    let size = size(piece);
+    let on_plane = |v: [f32; 3]| is_on_plane(v, k, size);
     let (vertices, indices) = piece;
-    let size = vertices
-        .iter()
-        .flat_map(|v| v.0)
-        .map(f32::abs)
-        .fold(0.0, f32::max);
-    let on_plane = |v: [f32; 3]| v[k].abs() <= size * ON_PLANE;
     let kept: Vec<u16> = indices
         .as_chunks::<3>()
         .0
@@ -143,7 +216,7 @@ fn open_at_plane(piece: &mut Piece, k: usize, smooth_angle: f32) -> bool {
 
     // Two normals reflecting each other are the seam's angle apart.
     let tilt = sin((smooth_angle.clamp(0.0, 180.0) / 2.0).to_radians()) + 1e-4;
-    let mut moved: Vec<Option<u16>> = alloc::vec![None; vertices.len()];
+    let mut moved: Vec<Option<u16>> = vec![None; vertices.len()];
     let mut out = Vec::new();
     *indices = kept
         .into_iter()

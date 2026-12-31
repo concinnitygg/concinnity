@@ -194,20 +194,24 @@ fn a_texture_is_not_stretched_over_a_rounded_edge() {
         (bracket(), 1),
         (bracket(), 3),
     ] {
-        let piece = built(&MeshShape {
+        let (least, most) = stretch(&built(&MeshShape {
             edge_radius: 0.05,
             edge_segments,
             ..sharp
-        });
-        for [a, b, c] in triangles(&piece) {
-            for (from, to) in [(a, b), (b, c), (c, a)] {
-                let far = length(sub(to.0, from.0));
-                let [du, dv] = [0, 1].map(|k| to.3[k] - from.3[k]);
-                let drawn = concinnity_core::math::sqrt(du * du + dv * dv);
-                assert!(drawn / far > 0.85 && drawn / far < 1.35, "{}", drawn / far);
-            }
-        }
+        }));
+        assert!(least > 0.85 && most < 1.35, "{least} to {most}");
     }
+}
+
+// The least and the most of the texture a triangle's edge covers, for its
+// length.
+fn stretch(piece: &Piece) -> (f32, f32) {
+    let edges = triangles(piece).flat_map(|[a, b, c]| [(a, b), (b, c), (c, a)]);
+    edges.fold((f32::INFINITY, 0.0), |(least, most), (from, to)| {
+        let [du, dv] = [0, 1].map(|k| to.3[k] - from.3[k]);
+        let drawn = concinnity_core::math::sqrt(du * du + dv * dv) / length(sub(to.0, from.0));
+        (least.min(drawn), most.max(drawn))
+    })
 }
 
 #[test]
@@ -694,6 +698,170 @@ fn a_half_shape_joins_its_mirror_image_without_a_seam() {
             assert!(normal[0].abs() < 1e-6, "the seam is smooth: {normal:?}");
         }
     }
+}
+
+// Shapes with a flat side on a mirror plane, each with the whole it is part of.
+fn parts_and_wholes() -> Vec<(&'static str, MeshShape, MeshShape)> {
+    let tee = |left: f32| MeshShape {
+        profile: Some(vec![
+            [left, 0.0],
+            [0.1, 0.0],
+            [0.1, 0.4],
+            [0.3, 0.4],
+            [0.3, 0.6],
+            [left, 0.6],
+        ]),
+        ..bracket()
+    };
+    let mut whole_tee = tee(-0.1);
+    whole_tee.profile = Some(vec![
+        [-0.1, 0.0],
+        [0.1, 0.0],
+        [0.1, 0.4],
+        [0.3, 0.4],
+        [0.3, 0.6],
+        [-0.3, 0.6],
+        [-0.3, 0.4],
+        [-0.1, 0.4],
+    ]);
+    let soft = |shape: MeshShape| MeshShape {
+        corner_radius: Some(0.06),
+        ..shape
+    };
+    let can = |bottom: f32| MeshShape {
+        profile: Some(vec![[0.1, bottom], [0.6, bottom], [0.6, 0.3], [0.1, 0.3]]),
+        // More than half the height of the part, but not of the whole.
+        corner_radius: Some(0.2),
+        ..shape("lathe")
+    };
+    let part = |half: [f32; 3], position: [f32; 3], mirror: Vec<MirrorAxis>| MeshShape {
+        half_extents: Some(half),
+        position,
+        mirror,
+        ..shape("box")
+    };
+    let x = || vec![MirrorAxis::X];
+    let mut turned = part([0.3, 0.2, 0.25], [-0.25, 0.0, 0.0], x());
+    turned.rotation_deg = [0.0, 90.0, 0.0];
+    let mut scaled = part([0.125, 0.2, 0.3], [-0.25, 0.0, 0.0], x());
+    scaled.scale = [-2.0, 1.0, 1.0];
+    let mut whole_scaled = slab();
+    whole_scaled.half_extents = Some([0.25, 0.2, 0.3]);
+    whole_scaled.scale = [2.0, 1.0, 1.0];
+    let lifted = |shape: MeshShape, height: f32| MeshShape {
+        height: Some(height),
+        position: [0.0, height / 2.0, 0.0],
+        mirror: vec![MirrorAxis::Y],
+        ..shape
+    };
+    let on_x = |shape: MeshShape| MeshShape {
+        mirror: x(),
+        ..shape
+    };
+    let on_y = |shape: MeshShape| MeshShape {
+        mirror: vec![MirrorAxis::Y],
+        ..shape
+    };
+    let every = vec![MirrorAxis::X, MirrorAxis::Y, MirrorAxis::Z];
+    vec![
+        (
+            "half a box",
+            part([0.25, 0.2, 0.3], [0.25, 0.0, 0.0], x()),
+            slab(),
+        ),
+        (
+            "an eighth",
+            part([0.25, 0.1, 0.15], [0.25, -0.1, 0.15], every),
+            slab(),
+        ),
+        ("a turned box", turned, slab()),
+        ("a scaled box", scaled, whole_scaled),
+        ("a cylinder", lifted(drum(), 0.4), drum()),
+        ("an extrude on its cap", lifted(bracket(), 0.2), bracket()),
+        ("an extrude on a wall", on_x(tee(0.0)), whole_tee.clone()),
+        ("one with corners", on_x(soft(tee(0.0))), soft(whole_tee)),
+        ("a lathe", on_y(can(0.0)), can(-0.3)),
+    ]
+}
+
+#[test]
+fn a_part_with_rounded_edges_mirrors_into_the_whole() {
+    for (name, part, whole) in parts_and_wholes() {
+        let radii: &[f32] = if name == "a lathe" {
+            &[0.0]
+        } else {
+            &[0.05, 9.0]
+        };
+        for &edge_radius in radii {
+            for edge_segments in [1, 3] {
+                let rounded = |shape: &MeshShape| MeshShape {
+                    edge_radius,
+                    edge_segments,
+                    ..shape.clone()
+                };
+                let pieces = build_shape(&rounded(&part)).unwrap();
+                assert_eq!(pieces.len(), 1, "{name} is one solid");
+                let (joined, whole) = (&pieces[0], built(&rounded(&whole)));
+                assert_closed(joined);
+                assert_upright(name, joined);
+                let (got, want) = (stretch(joined), stretch(&whole));
+                assert!(
+                    got.0 > want.0 - 1e-3 && got.1 < want.1 + 1e-3,
+                    "{name}: {got:?}, not {want:?}"
+                );
+                let (got, want) = (volume(joined), volume(&whole));
+                assert!((got / want - 1.0).abs() < 1e-3, "{name}: {got}, not {want}");
+                let (got, want) = (bounds(joined), bounds(&whole));
+                for k in 0..3 {
+                    assert!((got.0[k] - want.0[k]).abs() < 1e-5, "{name}: {got:?}");
+                    assert!((got.1[k] - want.1[k]).abs() < 1e-5, "{name}: {got:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn only_the_copy_on_the_mirror_plane_keeps_sharp_edges() {
+    let block = MeshShape {
+        half_extents: Some([0.25; 3]),
+        edge_radius: 0.05,
+        ..shape("box")
+    };
+    let alone = volume(&built(&block));
+    let mut double = block.clone();
+    double.half_extents = Some([0.5, 0.25, 0.25]);
+    let double = volume(&built(&double));
+    // The copy on the plane is the first, or the last.
+    for (start, step) in [(0.25, 1.0), (2.25, -1.0)] {
+        let row = MeshShape {
+            position: [start, 0.0, 0.0],
+            repeat: vec![MeshRepeat {
+                count: 3,
+                step: [step, 0.0, 0.0],
+                ..Default::default()
+            }],
+            mirror: vec![MirrorAxis::X],
+            ..block.clone()
+        };
+        let pieces = build_shape(&row).unwrap();
+        assert_eq!(pieces.len(), 5);
+        for piece in &pieces {
+            assert_closed(piece);
+            let joined = bounds(piece).0[0] < 0.0 && bounds(piece).1[0] > 0.0;
+            let want = if joined { double } else { alone };
+            assert!((volume(piece) - want).abs() < 1e-5, "{}", volume(piece));
+        }
+    }
+    // An edge on the plane is not a face.
+    let mut touching = MeshShape {
+        rotation_deg: [0.0, 45.0, 0.0],
+        position: [0.25 * core::f32::consts::SQRT_2, 0.0, 0.0],
+        ..block
+    };
+    let plain = built(&touching);
+    touching.mirror = vec![MirrorAxis::X];
+    assert_eq!(build_shape(&touching).unwrap()[0], plain);
 }
 
 #[test]

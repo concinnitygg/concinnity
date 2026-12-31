@@ -30,11 +30,21 @@ pub fn build_extrude(
     corner_radius: f32,
     corner_segments: u32,
 ) -> Result<(Vec<Vert>, Vec<u16>), String> {
-    // Ear clipping assumes this counter-clockwise outline; the top-cap triangle
-    // indices are emitted in reversed winding so the geometric normal still
-    // resolves to +Y.
-    let profile = extrude_outline(profile, height, corner_radius, corner_segments)?;
+    let outline = extrude_outline(profile, height, corner_radius, corner_segments, |_, _| {
+        false
+    })?;
+    extrude_sharp(&outline, height)
+}
 
+// Extrude an outline from [`extrude_outline`], its rims sharp.
+//
+// Ear clipping assumes that counter-clockwise outline; the top-cap triangle
+// indices are emitted in reversed winding so the geometric normal still
+// resolves to +Y.
+pub(super) fn extrude_sharp(
+    profile: &[[f32; 2]],
+    height: f32,
+) -> Result<(Vec<Vert>, Vec<u16>), String> {
     let n = profile.len();
     let total_verts = n * 6; // top n + bottom n + 4 per side wall * n walls
     if total_verts > 65536 {
@@ -50,10 +60,10 @@ pub fn build_extrude(
 
     // Top cap (y = +half_h, normal +Y). Planar UV uses XZ directly.
     let top_base = u16::saturating_from(verts.len());
-    for &[x, z] in &profile {
+    for &[x, z] in profile {
         verts.push(([x, half_h, z], [0.0, 1.0, 0.0], TOP_COLOR, [x, z]));
     }
-    let top_tris = ear_clip(&profile)?;
+    let top_tris = ear_clip(profile)?;
     for &[a, b, c] in &top_tris {
         // Reversed winding so the face normal matches the per-vertex +Y.
         idxs.extend_from_slice(&[
@@ -65,7 +75,7 @@ pub fn build_extrude(
 
     // Bottom cap (y = -half_h, normal -Y). Original winding gives -Y face normal.
     let bot_base = u16::saturating_from(verts.len());
-    for &[x, z] in &profile {
+    for &[x, z] in profile {
         verts.push(([x, -half_h, z], [0.0, -1.0, 0.0], BOTTOM_COLOR, [x, -z]));
     }
     for &[a, b, c] in &top_tris {
@@ -98,12 +108,13 @@ pub fn build_extrude(
 }
 
 // The counter-clockwise outline to extrude: a checked `profile`, its corners
-// rounded.
+// rounded but for those at the ends of a `fixed` edge.
 pub(super) fn extrude_outline(
     profile: &[[f32; 2]],
     height: f32,
     corner_radius: f32,
     corner_segments: u32,
+    fixed: impl Fn([f32; 2], [f32; 2]) -> bool,
 ) -> Result<Vec<[f32; 2]>, String> {
     check_outline(profile, "profile")?;
     if !height.is_finite() || height <= 0.0 {
@@ -111,17 +122,18 @@ pub(super) fn extrude_outline(
             "extrude height must be a positive number, got {height}"
         ));
     }
-    round_corners_of(profile, corner_radius, corner_segments, |_| false)
+    round_corners_of(profile, corner_radius, corner_segments, |_| false, fixed)
 }
 
 // `profile` counter-clockwise (positive shoelace area), its convex corners
 // rounded by `radius` in `segments` steps, but for those at a point `sharp`
-// picks.
+// picks or at either end of an edge `fixed` does.
 pub(super) fn round_corners_of(
     profile: &[[f32; 2]],
     radius: f32,
     segments: u32,
     sharp: impl Fn([f32; 2]) -> bool,
+    fixed: impl Fn([f32; 2], [f32; 2]) -> bool,
 ) -> Result<Vec<[f32; 2]>, String> {
     if !radius.is_finite() || radius < 0.0 {
         return Err(format!("corner_radius must be non-negative, got {radius}"));
@@ -139,7 +151,7 @@ pub(super) fn round_corners_of(
         profile.reverse();
     }
     if radius > 0.0 {
-        profile = round_corners(&profile, radius, segments.max(1) as usize, sharp);
+        profile = round_corners(&profile, radius, segments.max(1) as usize, sharp, fixed);
     }
     Ok(profile)
 }
@@ -147,14 +159,25 @@ pub(super) fn round_corners_of(
 // Round each convex corner of a CCW-math polygon with the given radius.
 //
 // Concave (reflex) corners and corners where the tangent distance would
-// exceed half the adjacent edge length are passed through unchanged.
+// exceed half the adjacent edge length are passed through unchanged. An edge
+// that ends on a `fixed` one has no round there, so all its length is free.
 fn round_corners(
     profile: &[[f32; 2]],
     radius: f32,
     segments: usize,
     sharp: impl Fn([f32; 2]) -> bool,
+    fixed: impl Fn([f32; 2], [f32; 2]) -> bool,
 ) -> Vec<[f32; 2]> {
     let n = profile.len();
+    let fixed: Vec<bool> = (0..n)
+        .map(|i| {
+            let (a, b) = (profile[i], profile[(i + 1) % n]);
+            let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+            // A repeated point makes no face.
+            sqrt(dx * dx + dz * dz) >= 1e-6 && fixed(a, b)
+        })
+        .collect();
+    let free = |len: f32, past: usize| if fixed[past % n] { len } else { len * 0.5 };
     let mut out: Vec<[f32; 2]> = Vec::with_capacity(n * (segments + 1));
     for i in 0..n {
         let prev = profile[(i + n - 1) % n];
@@ -166,7 +189,8 @@ fn round_corners(
         let out_dz = next[1] - curr[1];
         let in_len = sqrt(in_dx * in_dx + in_dz * in_dz);
         let out_len = sqrt(out_dx * out_dx + out_dz * out_dz);
-        if in_len < 1e-6 || out_len < 1e-6 || sharp(curr) {
+        let keep = sharp(curr) || fixed[(i + n - 1) % n] || fixed[i];
+        if in_len < 1e-6 || out_len < 1e-6 || keep {
             out.push(curr);
             continue;
         }
@@ -189,7 +213,7 @@ fn round_corners(
             continue;
         }
         let t = radius * tan_half;
-        let max_t = in_len.min(out_len) * 0.5;
+        let max_t = free(in_len, i + n - 2).min(free(out_len, i + 1));
         if t > max_t {
             out.push(curr);
             continue;

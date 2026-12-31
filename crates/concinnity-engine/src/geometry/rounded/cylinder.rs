@@ -5,7 +5,7 @@ use core::f32::consts::TAU;
 
 use concinnity_core::math::{cos, sin};
 
-use super::{Ring, Round, Surface, Triangles};
+use super::{Ends, KeepsSharp, Ring, Round, Surface, Triangles};
 use crate::geometry::Vert;
 use crate::geometry::primitives::{
     CYLINDER_CAP_COLOR, CYLINDER_SIDE_COLOR, build_cylinder, repeats_around,
@@ -15,7 +15,8 @@ use crate::geometry::primitives::{
 /// `edge_radius` in `edge_segments` steps.
 ///
 /// The radius is cut to the smaller of the cylinder's radius and half its
-/// height, and the steps to 1 to 8.
+/// height, or its whole height where one cap keeps a sharp rim, and the steps
+/// to 1 to 8.
 ///
 /// # Errors
 ///
@@ -26,9 +27,15 @@ pub(in crate::geometry) fn build_rounded_cylinder(
     segments: u32,
     edge_radius: f32,
     edge_segments: u32,
+    keeps_sharp: KeepsSharp<'_>,
 ) -> Result<(Vec<Vert>, Vec<u16>), String> {
     let half_height = height / 2.0;
-    let edge_radius = edge_radius.min(radius).min(half_height);
+    let cap = |y: f32| [[radius, y, 0.0], [0.0, y, radius], [-radius, y, 0.0]];
+    let ends = Ends {
+        half_height,
+        sharp: [half_height, -half_height].map(|y| keeps_sharp(&cap(y))),
+    };
+    let edge_radius = edge_radius.min(radius).min(ends.room());
     if edge_radius <= 0.0 {
         return build_cylinder(radius, height, segments);
     }
@@ -44,12 +51,12 @@ pub(in crate::geometry) fn build_rounded_cylinder(
         ));
     }
 
-    let [mut cap, side, mut bottom] = round.rings(half_height);
+    let [mut cap, side, mut bottom] = round.rings(ends);
     // The middle of each cap.
     let middle = |end: f32| Ring {
         inset: radius,
         laid_out: radius,
-        ..round.ring(0, Surface::Cap, end, half_height)
+        ..round.flat(end, ends)
     };
     cap.insert(0, middle(1.0));
     bottom.push(middle(-1.0));
