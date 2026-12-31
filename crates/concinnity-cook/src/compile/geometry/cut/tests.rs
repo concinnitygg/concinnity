@@ -128,7 +128,12 @@ fn every_solid_generator_can_be_cut_and_can_cut() {
 
 #[test]
 fn a_mesh_with_rounded_edges_can_be_cut() {
-    for mut shape in [cube(0.5), drill(0.5)] {
+    let block = MeshShape {
+        generator: "extrude".into(),
+        profile: Some(vec![[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]),
+        ..Default::default()
+    };
+    for mut shape in [cube(0.5), drill(0.5), block] {
         shape.height = Some(1.0);
         shape.edge_radius = 0.05;
         let whole = join_pieces(build_shape(&shape).unwrap()).unwrap();

@@ -3,6 +3,7 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use concinnity_core::math::sqrt;
 
 // The most points an outline may have. Every generator makes at least two
 // vertices of each, so more could never fit the u16 index limit.
@@ -10,6 +11,15 @@ const MAX_POINTS: usize = 32768;
 
 // The least area of an outline, as a share of its width squared.
 const MIN_AREA: f64 = 1e-9;
+
+// Points nearer than this share of the outline's size are one point.
+const REPEAT: f32 = 1e-6;
+
+// Below this an edge all but turns back along the one before it.
+const MIN_MITER: f32 = 1e-6;
+
+// The least of its length an edge keeps when its outline is inset.
+const MIN_EDGE: f32 = 1e-3;
 
 // Refuse an outline that does not bound a single area. One that touches itself
 // passes, as does one with a repeated point.
@@ -50,6 +60,118 @@ fn crossing(points: &[[f32; 2]]) -> Option<(usize, usize)> {
             apart(turn(a, b, c), turn(a, b, d)) && apart(turn(c, d, a), turn(c, d, b))
         })?;
         Some((i, j))
+    })
+}
+
+// `outline` without the points that all but repeat the one before.
+pub(super) fn distinct_points(outline: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let gap = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs().max((a[1] - b[1]).abs());
+    let size = outline
+        .iter()
+        .map(|&p| gap(p, outline[0]))
+        .fold(0.0, f32::max);
+    let repeats = |a, b| gap(a, b) <= size * REPEAT;
+    let mut out: Vec<[f32; 2]> = Vec::with_capacity(outline.len());
+    for &p in outline {
+        if out.last().is_none_or(|&last| !repeats(last, p)) {
+            out.push(p);
+        }
+    }
+    while out.len() > 1 && repeats(out[0], out[out.len() - 1]) {
+        out.pop();
+    }
+    out
+}
+
+// The unit normal of each edge of a counter-clockwise outline, facing out.
+pub(super) fn edge_normals(outline: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let n = outline.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (outline[i], outline[(i + 1) % n]);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let len = sqrt(dx * dx + dy * dy).max(f32::MIN_POSITIVE);
+            [dy / len, -dx / len]
+        })
+        .collect()
+}
+
+// How far each point moves out when every edge moves out by 1. `None` when the
+// outline turns straight back on itself, where no distance would do.
+pub(super) fn miters(normals: &[[f32; 2]]) -> Option<Vec<[f32; 2]>> {
+    let n = normals.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (normals[(i + n - 1) % n], normals[i]);
+            let share = 1.0 + a[0] * b[0] + a[1] * b[1];
+            (share > MIN_MITER).then(|| [(a[0] + b[0]) / share, (a[1] + b[1]) / share])
+        })
+        .collect()
+}
+
+// The share of its length each edge loses when every edge moves in by 1.
+// Negative for one that grows, as between two concave corners.
+pub(super) fn shrink_rates(
+    outline: &[[f32; 2]],
+    normals: &[[f32; 2]],
+    miters: &[[f32; 2]],
+) -> Vec<f32> {
+    let n = outline.len();
+    (0..n)
+        .map(|i| {
+            let next = (i + 1) % n;
+            let along = [-normals[i][1], normals[i][0]];
+            let grown = |ends: &[[f32; 2]]| {
+                (ends[next][0] - ends[i][0]) * along[0] + (ends[next][1] - ends[i][1]) * along[1]
+            };
+            grown(miters) / grown(outline)
+        })
+        .collect()
+}
+
+// `outline` with every edge moved in by `inset`.
+pub(super) fn inset_outline(
+    outline: &[[f32; 2]],
+    miters: &[[f32; 2]],
+    inset: f32,
+) -> Vec<[f32; 2]> {
+    outline
+        .iter()
+        .zip(miters)
+        .map(|(p, m)| [0, 1].map(|k| p[k] - m[k] * inset))
+        .collect()
+}
+
+// Whether `inset` still has the shape of the counter-clockwise `outline` it was
+// made from: each edge runs the same way, and no two meet. An edge that turned
+// around, or two that touch, mean a part narrower than the inset.
+pub(super) fn keeps_shape(outline: &[[f32; 2]], inset: &[[f32; 2]]) -> bool {
+    let n = outline.len();
+    let along = |points: &[[f32; 2]], i: usize| {
+        let (a, b) = (points[i], points[(i + 1) % n]);
+        [b[0] - a[0], b[1] - a[1]]
+    };
+    let dot = |a: [f32; 2], b: [f32; 2]| a[0] * b[0] + a[1] * b[1];
+    (0..n).all(|i| {
+        let was = along(outline, i);
+        dot(was, along(inset, i)) > dot(was, was) * MIN_EDGE
+    }) && signed_area(inset) > 0.0
+        && !touches_itself(inset)
+}
+
+// Whether two edges that are not neighbors have a point in common.
+fn touches_itself(points: &[[f32; 2]]) -> bool {
+    let n = points.len();
+    let edge = |i: usize| (points[i], points[(i + 1) % n]);
+    let astride = |s: f64, t: f64| (s <= 0.0 && t >= 0.0) || (s >= 0.0 && t <= 0.0);
+    (0..n).any(|i| {
+        let (a, b) = edge(i);
+        (i + 2..n).filter(|&j| (j + 1) % n != i).any(|j| {
+            let (c, d) = edge(j);
+            (0..2).all(|k| a[k].min(b[k]) <= c[k].max(d[k]) && c[k].min(d[k]) <= a[k].max(b[k]))
+                && astride(turn(a, b, c), turn(a, b, d))
+                && astride(turn(c, d, a), turn(c, d, b))
+        })
     })
 }
 

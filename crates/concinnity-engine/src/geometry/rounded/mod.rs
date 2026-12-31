@@ -1,8 +1,9 @@
-// The box and cylinder with their edges rounded. The round takes material away
-// inside the bounds of the sharp shape.
+// The box, cylinder and extrusion with their edges rounded. The round takes
+// material away inside the bounds of the sharp shape.
 
 mod cuboid;
 mod cylinder;
+mod extrude;
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -14,6 +15,7 @@ use super::Vert;
 
 pub(super) use cuboid::build_rounded_box;
 pub(super) use cylinder::build_rounded_cylinder;
+pub(super) use extrude::build_rounded_extrude;
 
 const MAX_STEPS: u32 = 8;
 
@@ -35,6 +37,70 @@ impl Round {
             radius,
             steps,
             sines,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Surface {
+    Cap,
+    Side,
+}
+
+// A level line around an upright shape, on one of its two rounded rims.
+struct Ring {
+    // 1 at the top end of the shape, -1 at the bottom.
+    end: f32,
+    // How far in from the side it lies.
+    inset: f32,
+    y: f32,
+    // The normal's parts away from the side and up.
+    normal: [f32; 2],
+    surface: Surface,
+    // Where the texture is with the round laid out flat: an inset on a cap, a
+    // height on the side.
+    laid_out: f32,
+}
+
+impl Round {
+    // The rings from the flat of the top cap to that of the bottom one, in the
+    // three bands that each have a texture: the cap, the side, the other cap.
+    fn rings(&self, half_height: f32) -> [Vec<Ring>; 3] {
+        // The caps' texture reaches to the middle of the round, or just past it.
+        let join = self.steps.div_ceil(2);
+        let cap = |end: f32| (0..=join).map(move |s| self.ring(s, Surface::Cap, end, half_height));
+        let side = |end: f32| {
+            (join..=self.steps).map(move |s| self.ring(s, Surface::Side, end, half_height))
+        };
+        [
+            cap(1.0).collect(),
+            side(1.0).chain(side(-1.0).rev()).collect(),
+            cap(-1.0).rev().collect(),
+        ]
+    }
+
+    // The ring `step` steps from the cap toward the side.
+    fn ring(&self, step: usize, surface: Surface, end: f32, half_height: f32) -> Ring {
+        let (out, rise) = (self.sines[step], self.sines[self.steps - step]);
+        let core_height = half_height - self.radius;
+        // Exact on the cap, whatever the sum would round to.
+        let y = if step == 0 {
+            half_height
+        } else {
+            core_height + self.radius * rise
+        };
+        let curve = |steps: usize| self.radius * FRAC_PI_2 * steps as f32 / self.steps as f32;
+        Ring {
+            end,
+            inset: self.radius * (1.0 - out),
+            // Adding zero turns a negative zero positive.
+            y: end * y + 0.0,
+            normal: [out, end * rise + 0.0],
+            surface,
+            laid_out: match surface {
+                Surface::Cap => self.radius - curve(step),
+                Surface::Side => end * (core_height + curve(self.steps - step)),
+            },
         }
     }
 }

@@ -10,14 +10,11 @@ use concinnity_core::math::SaturatingFrom;
 use super::{MeshShape, Piece, loft, placement, surface, sweep};
 use crate::geometry::extrude::round_corners_of;
 use crate::geometry::outline::check_outline;
-use crate::geometry::rounded::{build_rounded_box, build_rounded_cylinder};
-use crate::geometry::{build_extrude, build_plane, build_room_geometry, build_sphere, water_grid};
+use crate::geometry::rounded::{build_rounded_box, build_rounded_cylinder, build_rounded_extrude};
+use crate::geometry::{build_plane, build_room_geometry, build_sphere, water_grid};
 
 // What u16 indices can address.
 pub(super) const MAX_VERTICES: usize = 65536;
-
-// The generators that take an `edge_radius`.
-const ROUNDED_GENERATORS: [&str; 2] = ["box", "cylinder"];
 
 const DEFAULT_CORNER_SEGMENTS: u32 = 8;
 
@@ -75,10 +72,9 @@ fn check_edge_radius(shape: &MeshShape) -> Result<(), String> {
     if !radius.is_finite() || radius < 0.0 {
         return Err(format!("`edge_radius` must be non-negative, got {radius}"));
     }
-    if radius > 0.0 && !ROUNDED_GENERATORS.contains(&generator) {
+    if radius > 0.0 && !matches!(generator, "box" | "cylinder" | "extrude") {
         return Err(format!(
-            "the `{generator}` generator does not take `edge_radius`; `{}` do",
-            ROUNDED_GENERATORS.join("` and `")
+            "the `{generator}` generator does not take `edge_radius`; `box`, `cylinder` and `extrude` do"
         ));
     }
     Ok(())
@@ -119,14 +115,16 @@ fn generate(shape: &MeshShape) -> Result<Piece, String> {
             shape.half_depth.unwrap_or(10.0),
             shape.subdivisions.unwrap_or(64),
         ),
-        "extrude" => build_extrude(
+        "extrude" => build_rounded_extrude(
             profile(shape)?,
             shape.height.unwrap_or(1.0),
             shape.corner_radius.unwrap_or(0.0),
             shape.corner_segments.unwrap_or(DEFAULT_CORNER_SEGMENTS),
+            shape.edge_radius,
+            shape.edge_segments,
         ),
         "lathe" => surface::lathe(
-            checked_profile(shape)?,
+            &lathe_outline(shape)?,
             shape.segments.unwrap_or(32),
             shape.smooth_angle,
         ),
@@ -136,6 +134,7 @@ fn generate(shape: &MeshShape) -> Result<Piece, String> {
                 checked_profile(shape)?,
                 shape.corner_radius.unwrap_or(0.0),
                 shape.corner_segments.unwrap_or(DEFAULT_CORNER_SEGMENTS),
+                |_| false,
             )?;
             let steps = steps(shape);
             sweep::build(&outline, &shape.path, steps, shape.smooth_angle)
@@ -158,6 +157,26 @@ fn checked_profile(shape: &MeshShape) -> Result<&[[f32; 2]], String> {
     let profile = profile(shape)?;
     check_outline(profile, "profile")?;
     Ok(profile)
+}
+
+// The `[radius, y]` outline to turn, its corners rounded but for those on the
+// axis.
+fn lathe_outline(shape: &MeshShape) -> Result<Vec<[f32; 2]>, String> {
+    let profile = checked_profile(shape)?;
+    if let Some(i) = profile.iter().position(|p| p[0] < 0.0) {
+        return Err(format!(
+            "lathe `profile[{i}]` has a negative radius; keep the outline on one side of the axis"
+        ));
+    }
+    match shape.corner_radius {
+        Some(radius) if radius != 0.0 => round_corners_of(
+            profile,
+            radius,
+            shape.corner_segments.unwrap_or(DEFAULT_CORNER_SEGMENTS),
+            |p| p[0] <= 0.0,
+        ),
+        _ => Ok(profile.to_vec()),
+    }
 }
 
 // The steps between one section or path point and the next. More than the
