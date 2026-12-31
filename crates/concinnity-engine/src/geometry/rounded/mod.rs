@@ -6,6 +6,7 @@ mod cylinder;
 mod extrude;
 
 use alloc::collections::BTreeMap;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::f32::consts::FRAC_PI_2;
 
@@ -18,6 +19,9 @@ pub(super) use cylinder::build_rounded_cylinder;
 pub(super) use extrude::build_rounded_extrude;
 
 const MAX_STEPS: u32 = 8;
+
+// Whether the flat face with these corners keeps the edges around it sharp.
+pub(super) type KeepsSharp<'a> = &'a dyn Fn(&[[f32; 3]]) -> bool;
 
 // A quarter circle from one flat face to the next.
 struct Round {
@@ -62,21 +66,75 @@ struct Ring {
     laid_out: f32,
 }
 
+// The two ends of an upright shape.
+#[derive(Clone, Copy)]
+struct Ends {
+    half_height: f32,
+    // Whether the top and the bottom keep a sharp rim.
+    sharp: [bool; 2],
+}
+
+impl Ends {
+    fn is_sharp(self, end: f32) -> bool {
+        self.sharp[usize::from(end < 0.0)]
+    }
+
+    // The largest round the height has room for.
+    fn room(self) -> f32 {
+        let rounds = self.sharp.iter().filter(|&&sharp| !sharp).count();
+        2.0 * self.half_height / rounds as f32
+    }
+
+    // The sharp rim of an end.
+    fn sharp_ring(self, surface: Surface, end: f32) -> Ring {
+        let y = end * self.half_height;
+        let (normal, laid_out) = match surface {
+            Surface::Cap => ([0.0, end], 0.0),
+            Surface::Side => ([1.0, 0.0], y),
+        };
+        Ring {
+            end,
+            inset: 0.0,
+            y,
+            normal,
+            surface,
+            laid_out,
+        }
+    }
+}
+
 impl Round {
     // The rings from the flat of the top cap to that of the bottom one, in the
     // three bands that each have a texture: the cap, the side, the other cap.
-    fn rings(&self, half_height: f32) -> [Vec<Ring>; 3] {
+    fn rings(&self, ends: Ends) -> [Vec<Ring>; 3] {
         // The caps' texture reaches to the middle of the round, or just past it.
         let join = self.steps.div_ceil(2);
-        let cap = |end: f32| (0..=join).map(move |s| self.ring(s, Surface::Cap, end, half_height));
-        let side = |end: f32| {
-            (join..=self.steps).map(move |s| self.ring(s, Surface::Side, end, half_height))
+        let rim = |surface: Surface, end: f32| -> Vec<Ring> {
+            if ends.is_sharp(end) {
+                return vec![ends.sharp_ring(surface, end)];
+            }
+            let steps = match surface {
+                Surface::Cap => 0..=join,
+                Surface::Side => join..=self.steps,
+            };
+            steps
+                .map(|s| self.ring(s, surface, end, ends.half_height))
+                .collect()
         };
-        [
-            cap(1.0).collect(),
-            side(1.0).chain(side(-1.0).rev()).collect(),
-            cap(-1.0).rev().collect(),
-        ]
+        let [cap, mut side] = [Surface::Cap, Surface::Side].map(|surface| rim(surface, 1.0));
+        let [mut bottom, lower] = [Surface::Cap, Surface::Side].map(|surface| rim(surface, -1.0));
+        side.extend(lower.into_iter().rev());
+        bottom.reverse();
+        [cap, side, bottom]
+    }
+
+    // The ring around the flat of a cap.
+    fn flat(&self, end: f32, ends: Ends) -> Ring {
+        if ends.is_sharp(end) {
+            ends.sharp_ring(Surface::Cap, end)
+        } else {
+            self.ring(0, Surface::Cap, end, ends.half_height)
+        }
     }
 
     // The ring `step` steps from the cap toward the side.

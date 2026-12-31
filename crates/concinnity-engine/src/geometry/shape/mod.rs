@@ -132,9 +132,10 @@ pub struct MeshShape {
     pub repeat: Vec<MeshRepeat>,
     /// Axes to reflect the shape across, each adding the mirror image. A shape
     /// with a flat side on the mirror plane joins its image there without a
-    /// seam, so half a symmetric shape is enough. An `edge_radius` or
-    /// `corner_radius` rounds the edges on the plane too, which leaves a groove
-    /// there.
+    /// seam, so half a symmetric shape is enough. The edges around that side stay
+    /// sharp, so a rounded shape joins too. The exceptions are a side along a
+    /// `sweep` and a flat wall of a `cylinder` or `lathe` with few `segments`:
+    /// their rounded edges leave a groove there.
     pub mirror: Vec<MirrorAxis>,
 }
 
