@@ -1,21 +1,18 @@
 // The machine at the right of the header: a button with the link to its server
 // and its GPU's name, which opens the rest of what is known of it over the page.
+// Only the button closes it again.
 
-import { useCallback, useRef, useState } from "react";
+import { useState } from "react";
 import type { HostRead } from "../host/useHost";
 import { useFeed } from "../state/context";
-import { useDismiss } from "../views/useDismiss";
 import { HostPanel } from "./HostPanel";
 import { TabIcon } from "./TabIcon";
 
 export function HostMenu({ machine }: { machine: HostRead }) {
   const { link } = useFeed();
   const [shown, setShown] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const close = useCallback(() => setShown(false), []);
-  useDismiss(box, shown, close);
   return (
-    <div className="host-menu" ref={box}>
+    <div className="host-menu">
       <button
         type="button"
         className="host-button tinted-glass"

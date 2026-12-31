@@ -989,8 +989,9 @@ runs the bar still takes text, and says that it can be sent once the running one
 ends.
 
 At the right of the header a button with the GPU's name opens the machine's
-panel (`HostMenu.tsx`): the GPU, the system and how the server is doing. The
-settings' This computer tab shows the same (`HostPanel.tsx`).
+panel (`HostMenu.tsx`): the GPU, the system and how the server is doing. It
+stays open until the button is pressed again. The settings' This computer tab
+shows the same (`HostPanel.tsx`).
 
 The sidebar lists the open folder's applications under its Apps link
 (`AppList.tsx`), in the order of their cards. A row opens the application's page
