@@ -1,9 +1,12 @@
 // What a new application can start from: the kinds, in the order shown, and the
 // modifiers offered once one is picked, in groups. These lists are all there is
 // to change. Picking a kind puts its sentence in the prompt and a modifier
-// joins the sentence, which the person goes on from or replaces. The agent is
+// joins the sentence, which the person goes on from or replaces; letting one go
+// takes out its words, while they are as they were put in. The agent is
 // told the kind's label; the modifiers reach it in the prompt's own text. A
 // modifier is here only when the engine has the assets to do it well.
+
+import type { Draft, Span } from "./drafts";
 
 export interface Starter {
   id: string;
@@ -161,6 +164,11 @@ export const MODIFIERS: Modifier[] = [
   { group: "extra", label: "Main menu", say: "a main menu" },
 ];
 
+// What ties the words of modifiers to a sentence and to each other.
+const WITH = " with ";
+const AND = " and ";
+const COMMA = ", ";
+
 // What is picked for a new application: a kind, or none, and the labels of the
 // modifiers picked with it, in the order they were.
 export interface Picked {
@@ -184,13 +192,6 @@ function modifiersOf(picked: Picked): Modifier[] {
   return GROUPS.flatMap((group) => all.filter((one) => one.group === group.id));
 }
 
-// `picked` with the kind `starter`: the modifiers the new kind offers too stay
-// picked.
-export function withStarter(picked: Picked, starter: Starter): Picked {
-  const kept = GROUPS.flatMap((group) => offered(starter, group)).map((one) => one.label);
-  return { starter, modifiers: picked.modifiers.filter((label) => kept.includes(label)) };
-}
-
 // `picked` with `modifier` picked if it was not, in place of any other of a
 // group that takes one, and let go if it was.
 export function toggled(picked: Picked, modifier: Modifier): Picked {
@@ -203,66 +204,137 @@ export function toggled(picked: Picked, modifier: Modifier): Picked {
   return { ...picked, modifiers: [...picked.modifiers.filter((had) => !rivals.includes(had)), label] };
 }
 
-// The sentence `picked` makes: "A racing app in a desert at sunset with a
-// timer, obstacles and music".
-export function sentenceOf(picked: Picked): string {
-  if (!picked.starter) return "";
+// The sentence `picked` makes, and where the words of each pick are in it: "A
+// racing app in a desert at sunset with a timer, obstacles and music".
+function laid(picked: Picked): { text: string; spans: Span[] } {
+  let text = "";
+  const spans: Span[] = [];
+  const put = (label: string, words: string) => {
+    spans.push({ label, at: text.length, words });
+    text += words;
+  };
+  if (!picked.starter) return { text, spans };
+  put(picked.starter.label, picked.starter.sentence);
   const said = modifiersOf(picked);
-  const start = [picked.starter.sentence, ...said.filter((one) => one.joins).map((one) => one.say)].join(" ");
-  const list = said.filter((one) => !one.joins).map((one) => one.say);
-  const last = list.pop();
-  if (!last) return start;
-  return `${start} with ${list.length > 0 ? `${list.join(", ")} and ` : ""}${last}`;
+  for (const one of said.filter((one) => one.joins)) put(one.label, ` ${one.say}`);
+  const list = said.filter((one) => !one.joins);
+  list.forEach((one, i) => {
+    text += i === 0 ? WITH : i === list.length - 1 ? AND : COMMA;
+    put(one.label, one.say);
+  });
+  return { text, spans };
 }
 
-// A modifier as it is added to a prompt the person has made their own.
-function added({ say, joins }: Pick<Modifier, "say" | "joins">): string {
-  return joins ? `, ${say}` : `, with ${say}`;
+export function sentenceOf(picked: Picked): string {
+  return laid(picked).text;
 }
 
-// Whether `text` ends with the words of `modifier`, in any case, and not with a
-// longer word that ends as it does: "underwater" does not say "water".
-function endsSaying(text: string, { say }: Modifier): boolean {
-  const end = text.trimEnd().toLowerCase();
-  const said = say.toLowerCase();
-  return end.endsWith(said) && !/[\p{L}\p{N}]$/u.test(end.slice(0, end.length - said.length));
+const endOf = (span: Span) => span.at + span.words.length;
+
+// `draft` with its text from `start` to `end` made `words`. A pick whose words
+// that changes is let go, even one a letter now runs on from, as "app" in
+// "apple"; the rest move with the text.
+function spliced(draft: Draft, start: number, end: number, words: string): Draft {
+  const text = draft.text.slice(0, start) + words + draft.text.slice(end);
+  const by = words.length - (end - start);
+  const runsOn = (at: number) => /^[\p{L}\p{N}]{2}$/u.test(text.slice(at - 1, at + 1));
+  const spans = (draft.spans ?? [])
+    .filter((one) => endOf(one) <= start || one.at >= end)
+    .map((one) => (endOf(one) <= start ? one : { ...one, at: one.at + by }))
+    .filter((one) => !runsOn(one.at) && !runsOn(endOf(one)));
+  return { ...draft, text, spans };
 }
 
-// A prompt's text, with the labels of the modifiers that were added to its
-// end as it is, which alone are taken out of it again.
-export interface Told {
-  text: string;
-  added: string[];
+// `draft` once the person makes its text `text`: a pick whose words they
+// changed is let go, as those are theirs now, and all of them with the text.
+export function typed(draft: Draft | undefined, text: string): Draft {
+  if (!draft || text.trim() === "") return { text };
+  const had = draft.text;
+  const most = Math.min(had.length, text.length);
+  let start = 0;
+  while (start < most && had[start] === text[start]) start++;
+  let same = 0;
+  while (same < most - start && had[had.length - 1 - same] === text[text.length - 1 - same]) same++;
+  return spliced(draft, start, had.length - same, text.slice(start, text.length - same));
 }
 
-// The prompt once what is picked moves from `from` to `to`. Nothing the
-// person typed is lost. An empty prompt takes the sentence of `to`. One that
-// still begins with the sentence of `from` has that part made the sentence of
-// `to`, and what was typed after it stays. In any other, the person's own by
-// now, a modifier newly picked is added at the end, unless the end says it
-// already, and one let go is taken out only if it was added so, where it was
-// added last: the same words typed by the person stay.
-export function retold(told: Told, from: Picked, to: Picked): Told {
-  const { text } = told;
-  if (text.trim() === "") return { text: sentenceOf(to), added: [] };
-  const before = sentenceOf(from);
-  const next = text.charAt(before.length);
-  if (before !== "" && text.startsWith(before) && !/[\p{L}\p{N}]/u.test(next)) {
-    return { text: sentenceOf(to) + text.slice(before.length), added: [] };
+// What is picked in `draft`: its kind, and the modifiers whose words are in its
+// text as they were put there.
+export function pickedOf(draft: Draft | undefined): Picked {
+  const labels = (draft?.spans ?? []).map((one) => one.label);
+  return {
+    starter: starterOf(draft?.starter),
+    modifiers: labels.filter((label) => MODIFIERS.some((one) => one.label === label)),
+  };
+}
+
+// `draft` without the words of the pick `span`. One said after "with" takes
+// what tied it to the text along: the comma or the "and" of its list, or the
+// "with" when no other is left in it.
+function without(draft: Draft, span: Span): Draft {
+  const { text, spans = [] } = draft;
+  const listed = (label: string) => MODIFIERS.some((one) => one.label === label && !one.joins);
+  if (!listed(span.label)) return spliced(draft, span.at, endOf(span), "");
+  const list = spans.filter((one) => listed(one.label));
+  const between = (from: Span | undefined, to: Span | undefined) => from && to && text.slice(endOf(from), to.at);
+  const i = list.indexOf(span);
+  const [first, before, after] = [list[i - 2], list[i - 1], list[i + 1]];
+  const lead = [`,${WITH}`, WITH, COMMA, AND].find((one) => text.slice(0, span.at).endsWith(one)) ?? "";
+  const next = between(span, after);
+  const ends = next !== COMMA && next !== AND;
+  if (!ends && lead !== COMMA && lead !== AND) return spliced(draft, span.at, after.at, "");
+  const cut = spliced(draft, span.at - lead.length, endOf(span), "");
+  // The one before is now the last of the list.
+  const last = ends && between(before, span) === AND && between(first, before) === COMMA;
+  return last ? spliced(cut, endOf(first), before.at, AND) : cut;
+}
+
+// `draft` once what is picked in it becomes `to`. Nothing the person typed is
+// lost. An empty prompt takes the sentence of `to`, and one that still has the
+// sentence of its picks has that made the sentence of `to`, with what was typed
+// round it kept. In any other, the person's own by now, the words of a pick let
+// go are taken out, and a modifier newly picked is added at the end. A kind is
+// let go before another is picked.
+export function repicked(draft: Draft | undefined, to: Picked): Draft {
+  const from = pickedOf(draft);
+  const starter = to.starter?.label;
+  const fresh = { ...laid(to), starter };
+  if (!draft || draft.text.trim() === "") return fresh;
+
+  const spans = draft.spans ?? [];
+  const kind = spans.find((one) => one.label === from.starter?.label);
+  const was = laid(from);
+  const whole =
+    kind &&
+    draft.text.startsWith(was.text, kind.at) &&
+    was.spans.every((one) => spans.some((had) => had.label === one.label && had.at === kind.at + one.at));
+  if (whole) {
+    const before = draft.text.slice(0, kind.at);
+    const after = draft.text.slice(kind.at + was.text.length);
+    const text = before + fresh.text + after;
+    return {
+      text: to.starter ? text : text.trimStart(),
+      starter,
+      spans: fresh.spans.map((one) => ({ ...one, at: one.at + kind.at })),
+    };
   }
-  let now = text;
-  let kept = told.added;
-  for (const { label, ...modifier } of modifiersOf(from)) {
-    if (to.modifiers.includes(label) || !kept.includes(label)) continue;
-    kept = kept.filter((one) => one !== label);
-    const words = added(modifier);
-    const at = now.lastIndexOf(words);
-    if (at >= 0) now = now.slice(0, at) + now.slice(at + words.length);
+
+  let now: Draft = { ...draft, starter };
+  for (const label of from.modifiers.filter((one) => !to.modifiers.includes(one))) {
+    const span = now.spans?.find((one) => one.label === label);
+    if (span) now = without(now, span);
   }
-  for (const modifier of modifiersOf(to)) {
-    if (from.modifiers.includes(modifier.label) || endsSaying(now, modifier)) continue;
-    now = now.trimEnd() + added(modifier);
-    kept = [...kept, modifier.label];
+  const old = now.spans?.find((one) => one.label === from.starter?.label);
+  if (old && !to.starter) {
+    now = spliced(now, old.at, endOf(old), "");
+    now = spliced(now, 0, now.text.length - now.text.trimStart().length, "");
   }
-  return { text: now, added: kept };
+  const more = modifiersOf(to).filter((one) => !from.modifiers.includes(one.label));
+  if (now.text.trim() === "") return more.length > 0 ? fresh : { text: "", starter, spans: [] };
+  for (const one of more) {
+    const text = now.text.trimEnd() + (one.joins ? "" : `,${WITH}`);
+    const words = one.joins ? `, ${one.say}` : one.say;
+    now = { ...now, text: text + words, spans: [...(now.spans ?? []), { label: one.label, at: text.length, words }] };
+  }
+  return now;
 }

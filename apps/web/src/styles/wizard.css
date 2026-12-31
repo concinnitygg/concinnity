@@ -76,25 +76,14 @@
   color: oklch(var(--kind-tone) var(--hue));
 }
 
-.wizard-chosen {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 14px;
+.wizard-kind-picked {
+  align-self: flex-start;
 }
 
-/* The kind picked, among them all and as it goes back to them. */
-.wizard-kind[aria-pressed="true"],
-.wizard-kind[aria-pressed="true"]:hover:not(:disabled),
 .wizard-kind-picked,
 .wizard-kind-picked:hover:not(:disabled) {
   border-color: var(--accent);
   background: var(--accent-soft);
-}
-
-.wizard-kind-picked small {
-  color: var(--text-dim);
-  font-size: 13px;
 }
 
 .wizard-group {

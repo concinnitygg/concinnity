@@ -1,8 +1,8 @@
 // What a new application can start from, under the prompt for it: a pill for
 // each kind, and in their place once one is picked, the modifiers it can be made
 // with, a row for each group. Each pick writes in the prompt, and none has to be
-// made. Asking for another kind shows the kinds again and changes nothing until
-// one is picked.
+// made: one pressed again is let go, and its words with it. Letting the kind go
+// lets its modifiers go too and shows the kinds again.
 
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import type { Draft } from "../state/drafts";
@@ -10,10 +10,9 @@ import {
   GROUPS,
   STARTERS,
   offered,
-  retold,
-  starterOf,
+  pickedOf,
+  repicked,
   toggled,
-  withStarter,
   type Picked,
   type Starter,
 } from "../state/starters";
@@ -32,41 +31,25 @@ export function Wizard({
   // them.
   onCue: () => void;
 }) {
-  const starter = starterOf(draft?.starter);
-  const [choosing, setChoosing] = useState(false);
-  const chosen = choosing ? null : starter;
-  const picked: Picked = { starter, modifiers: draft?.modifiers ?? [] };
+  const picked = pickedOf(draft);
+  const { starter } = picked;
   // Whether the press that a click ends was a mouse's: a touch or a key is not.
   const mouse = useRef(false);
   const box = useRef<HTMLDivElement>(null);
-  // How many times the keyboard or a touch went from the kinds to the
-  // modifiers or back, which takes what was pressed away.
-  const [turned, setTurned] = useState(0);
-  useMoves(box, chosen?.id ?? "");
+  // The kind the keyboard or a touch last picked or let go. That draws its
+  // button anew in another place, where the focus follows it.
+  const [turned, setTurned] = useState<{ id: string } | null>(null);
+  useMoves(box, starter?.id ?? "");
   useEffect(() => {
-    if (turned === 0) return;
-    const kind = box.current?.querySelector<HTMLElement>(".wizard-kind[aria-pressed=true]");
-    (kind ?? box.current?.querySelector("button"))?.focus();
+    if (turned) box.current?.querySelector<HTMLElement>(`[data-k="${turned.id}"]`)?.focus();
   }, [turned]);
 
-  // Where the focus goes after a press that did, or did not, take what was
-  // pressed away.
-  const pressed = (e: MouseEvent, gone: boolean) => {
-    if (mouse.current && e.detail > 0) onCue();
-    else if (gone) setTurned(turned + 1);
-    mouse.current = false;
-  };
-
   const pick = (e: MouseEvent, to: Picked) => {
-    const { text, added } = retold({ text: draft?.text ?? "", added: draft?.added ?? [] }, picked, to);
-    onDraft({
-      text,
-      starter: to.starter?.label,
-      modifiers: to.modifiers.length > 0 ? to.modifiers : undefined,
-      added: added.length > 0 ? added : undefined,
-    });
-    setChoosing(false);
-    pressed(e, chosen === null);
+    onDraft(repicked(draft, to));
+    const kind = to.starter ?? starter;
+    if (mouse.current && e.detail > 0) onCue();
+    else if (kind && to.starter !== starter) setTurned({ id: kind.id });
+    mouse.current = false;
   };
   return (
     <div
@@ -76,25 +59,19 @@ export function Wizard({
         mouse.current = e.pointerType === "mouse";
       }}
     >
-      {chosen ? (
+      {starter ? (
         <>
-          <header className="wizard-chosen">
-            <button
-              type="button"
-              className="wizard-kind-picked"
-              data-k={chosen.id}
-              onClick={(e) => {
-                setChoosing(true);
-                pressed(e, true);
-              }}
-            >
-              <KindIcon starter={chosen} />
-              {chosen.label}
-              <small>Change</small>
-            </button>
-            <p className="muted">Everything here is optional. Your picks write the prompt, and you can edit it.</p>
-          </header>
-          <Groups starter={chosen} picked={picked} onPick={pick} />
+          <button
+            type="button"
+            className="wizard-kind-picked"
+            data-k={starter.id}
+            aria-pressed="true"
+            onClick={(e) => pick(e, { starter: null, modifiers: [] })}
+          >
+            <KindIcon starter={starter} />
+            {starter.label}
+          </button>
+          <Groups starter={starter} picked={picked} onPick={pick} />
         </>
       ) : (
         <div className="wizard-kinds" role="group" aria-label="Kinds to start from">
@@ -104,8 +81,8 @@ export function Wizard({
               type="button"
               className="wizard-kind"
               data-k={one.id}
-              aria-pressed={one === starter}
-              onClick={(e) => pick(e, withStarter(picked, one))}
+              aria-pressed="false"
+              onClick={(e) => pick(e, { starter: one, modifiers: [] })}
             >
               <KindIcon starter={one} />
               {one.label}

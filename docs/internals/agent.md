@@ -1029,25 +1029,28 @@ while the steps scroll under it. The first step has a pill for each kind in
 `state/starters.ts`, whose `hue` colors its icon. Once a kind is picked the
 second takes the pills' place, with the modifiers that kind offers, in groups
 such as where, when and mood; a group takes one or any number of them. A
-modifier is listed once there and each kind names those it offers, so one picked
-stays picked when the kind changes to another that offers it. Picking a kind
-puts its sentence in the bar and a modifier joins it ("A racing app in a desert
-at sunset with a timer and obstacles"); letting one go takes it out. `retold`
-there rewrites only the sentence the picks made: what the person typed after it
-stays, and in a prompt they made their own a modifier is added at the end,
-unless the end says it already, and only one added so is taken out again. The
-prompt is sent with `new` and the kind's label as `starter`; the modifiers reach
-the agents in the prompt's text alone. Until its plan names the application the
-run is shown here (`unmadeRunOf`), in place of the form while it goes on, with
-what its coordinator or planner asks, and on the home page too. Once named, the page goes to
-the application's, if the person has not left it meanwhile; which run it waits
-for is kept in the tab, so a reload loses nothing. A run that ended with no
-application stays over the form, with the words that were sent, until it is
-closed or another is sent. One that was only answered reads as a chat instead
-(`Chat.tsx`), between the question and the bar, so the bar takes the next
-message. Those before it, back to one that was closed or that made an
-application (`earlierUnmade`), are folded in a line over it. With no folder
-open, the page asks for one first.
+modifier is listed once there and names the kinds it is offered for. Picking a
+kind puts its sentence in the bar and a modifier joins it ("A racing app in a
+desert at sunset with a timer and obstacles"); pressing one again lets it go and
+takes its words out, and letting the kind go takes the modifiers with it and
+brings the first step back. The draft keeps where each pick's words are in the
+text (`spans`). Typing that changes them lets the modifier go (`typed`), as they
+are the person's own from then on, and emptying the bar lets everything go. The
+kind stays picked through edits to its sentence, as it sets which modifiers are
+offered. `repicked` rewrites only the sentence the picks made: what the person
+typed round it stays, and in a prompt they made their own a modifier is added at
+the end. The prompt is sent with `new` and the kind's label as `starter`; the
+modifiers reach the agents in the prompt's text alone. Until its plan names the
+application the run is shown here (`unmadeRunOf`), in place of the form while it
+goes on, with what its coordinator or planner asks, and on the home page too.
+Once named, the page goes to the application's, if the person has not left it
+meanwhile; which run it waits for is kept in the tab, so a reload loses nothing.
+A run that ended with no application stays over the form, with the words that
+were sent, until it is closed or another is sent. One that was only answered
+reads as a chat instead (`Chat.tsx`), between the question and the bar, so the
+bar takes the next message. Those before it, back to one that was closed or that
+made an application (`earlierUnmade`), are folded in a line over it. With no
+folder open, the page asks for one first.
 
 While no provider can run a prompt, a setup dialog opens over the page
 (`SetupDialog.tsx`, with `state/setup.ts`). It holds only what is the person's
