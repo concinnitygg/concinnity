@@ -18,18 +18,18 @@ const TALLEST = 560;
 const GAP = 6;
 
 interface Place {
-  left: number;
+  right: number;
   side: { top?: number; bottom?: number; maxHeight: number };
 }
 
-function placeBy(button: DOMRect, height: number): Place {
+function placeBy(button: DOMRect, width: number, height: number): Place {
   const over = button.top - 2 * GAP;
   const under = height - button.bottom - 2 * GAP;
   const side =
     over > under
       ? { bottom: height - button.top + GAP, maxHeight: Math.min(over, TALLEST) }
       : { top: button.bottom + GAP, maxHeight: Math.min(under, TALLEST) };
-  return { left: button.left, side };
+  return { right: width - button.right, side };
 }
 
 export function AgentPicker({ pick }: { pick: Pick }) {
@@ -43,7 +43,7 @@ export function AgentPicker({ pick }: { pick: Pick }) {
   const menu = useRef<HTMLDivElement>(null);
   const setOpen = (on: boolean) => {
     const from = button.current;
-    setAt(on && from ? placeBy(from.getBoundingClientRect(), window.innerHeight) : null);
+    setAt(on && from ? placeBy(from.getBoundingClientRect(), document.documentElement.clientWidth, window.innerHeight) : null);
   };
 
   // It opens with the keyboard in it: at the search over a long list, else at
@@ -111,7 +111,7 @@ export function AgentPicker({ pick }: { pick: Pick }) {
             aria-label="Agent and model"
             onKeyDown={step}
             // Held 8px inside a narrow page; 472px is the menu's width and that gap.
-            style={{ left: `max(8px, min(${at.left}px, 100vw - 472px))`, ...at.side }}
+            style={{ right: `max(8px, min(${at.right}px, 100vw - 472px))`, ...at.side }}
           >
             <div className="agent-menu-programs" role="radiogroup" aria-label="Agent">
               {pick.providers.map((p) => {

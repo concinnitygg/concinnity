@@ -1,10 +1,11 @@
-// The settings' This computer tab: the machine the server runs on and how the
-// server is doing. The GPU a session renders on, the OS, CPU and memory, then
-// the link and the errors logged.
+// The machine the server runs on and how the server is doing: the GPU a session
+// renders on, the OS, CPU and memory, then the link and the errors logged. The
+// header's menu and the settings' This computer tab show it, and it reads the
+// machine again each time it is opened.
 
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { cpuSummary, gpuSummary } from "../host/info";
-import { useHost } from "../host/useHost";
+import type { HostRead } from "../host/useHost";
 import { useNow } from "../host/useNow";
 import { useFeed } from "../state/context";
 import { errorCount } from "../state/feed";
@@ -12,16 +13,16 @@ import { fmtBytes, fmtUptime } from "../utils";
 
 const LINK = { live: "Connected", lost: "Reconnecting", connecting: "Connecting", unauthorized: "Locked out" };
 
-export function HostPanel() {
+export function HostPanel({ machine }: { machine: HostRead }) {
+  const { host, reread } = machine;
+  useEffect(reread, [reread]);
   const { state, link, server } = useFeed();
-  const session = state.session;
-  const host = useHost(link === "live", session?.graphics_api);
   const now = useNow();
   const gpu = host?.gpu;
   const errors = errorCount(state.logs);
 
   return (
-    <div className="host card">
+    <div className="host">
       <section className="host-gpu">
         {!host ? (
           <div className="host-name muted">Reading the system...</div>
@@ -31,9 +32,14 @@ export function HostPanel() {
             <div className="muted">{gpuSummary(gpu)}</div>
             <div className="chips">
               {host.graphics_api && <span className="chip chip-accent">{host.graphics_api}</span>}
-              <span className={gpu.ray_tracing ? "chip" : "chip chip-off"}>
-                {gpu.ray_tracing ? "Ray tracing" : "No ray tracing"}
-              </span>
+              {gpu.ray_tracing ? (
+                <span className="chip chip-accent">Ray tracing</span>
+              ) : (
+                <span className="chip">
+                  <s aria-hidden="true">Ray tracing</s>
+                  <span className="sr-only">Ray tracing not supported</span>
+                </span>
+              )}
             </div>
           </>
         ) : (

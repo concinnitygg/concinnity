@@ -35,7 +35,7 @@ interface Props {
   stopFailed: string | null;
   // The bar takes the cursor each time this changes to more than 0.
   cue: number;
-  // Whether its page says what it is about, so the bar does not.
+  // Whether the bar's lines are under it.
   bare?: boolean;
 }
 
@@ -72,7 +72,6 @@ export function PromptAsk({
   return (
     <PromptBar
       about={about}
-      starter={starter}
       bare={bare}
       text={text}
       onText={onText}

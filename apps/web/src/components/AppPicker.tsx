@@ -47,7 +47,7 @@ export function AppPicker({
   };
 
   return (
-    <div className="folder-menu" ref={box}>
+    <div className="folder-menu app-picker" ref={box}>
       <button
         type="button"
         className={`folder-menu-button${shown ? " is-open" : ""}${open || making ? "" : " is-unset"}`}

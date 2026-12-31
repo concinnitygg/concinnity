@@ -39,16 +39,10 @@
 /* What a new application can start from, under the prompt for it. */
 
 .wizard {
-  /* The lightness and the strength of color of every kind's icon. */
-  --kind-tone: 0.82 0.12;
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 16px;
-}
-
-:root[data-theme="light"] .wizard {
-  --kind-tone: 0.52 0.14;
 }
 
 .wizard-kinds {
@@ -66,13 +60,12 @@
   min-height: 36px;
   padding: 5px 14px 5px 11px;
   border-radius: 999px;
-  background: none;
+  background: var(--fill);
   font-weight: 400;
 }
 
 .wizard-kind:hover:not(:disabled) {
-  border-color: var(--border-hover);
-  background: var(--surface-hover);
+  background: var(--fill-hover);
 }
 
 .wizard-kind svg,
@@ -141,14 +134,13 @@
   min-height: 36px;
   padding: 5px 14px;
   border-radius: 999px;
-  background: none;
+  background: var(--fill);
   color: var(--text-dim);
   font-weight: 400;
 }
 
 .wizard-modifier:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: none;
+  background: var(--fill-hover);
   color: var(--text);
 }
 

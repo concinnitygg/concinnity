@@ -950,7 +950,8 @@ prompt and revision, and draws a run in `RunSection.tsx`:
 - Once the prompt has ended, what came of it, under its text in the same box
   (`RunEnded.tsx`). First what the agents say to the person (`replyOf`: the
   run's `summary`, of a run that went well), as they wrote it, cut to eight
-  lines until opened (`Reply.tsx`). Then one quiet line: the files changed, how
+  lines until opened (`Reply.tsx`), or on an application's page to five or three
+  where the window is short. Then one quiet line: the files changed, how
   long it took and, unless it went well, how it ended. A failure is said in
   plain words (`failureText`: interrupted, stopped at its token limit, or did
   not finish), never in red, with Try again, which sends the prompt again about
@@ -986,6 +987,10 @@ of an application's own, and in the page for a new one, as below. While a prompt
 runs the bar still takes text, and says that it can be sent once the running one
 ends.
 
+At the right of the header a button with the GPU's name opens the machine's
+panel (`HostMenu.tsx`): the GPU, the system and how the server is doing. The
+settings' This computer tab shows the same (`HostPanel.tsx`).
+
 The home page (`HomeView.tsx`) is a card for each application in the project,
 after a first card named New. The cards are read again as a run writes files,
 ends or is undone, so an application started for a prompt gets its card at
@@ -1006,9 +1011,9 @@ in the bar.
 The New card, and "New app..." in the header's app menu, open the page at
 `/project/<id>/new` (`NewView.tsx`), `<id>` being the open folder's, which holds
 one group: the question, the bar, and under the bar what to make in two steps
-(`Wizard.tsx`). The bar stands in the page there and not at its bottom, without
-its label and its hint, with its lines under it, and is held at the top while
-the steps scroll under it. The first step has a pill for each kind in
+(`Wizard.tsx`). The bar stands in the page there and not at its bottom, with
+its lines under it and not over it, and is held at the top while the steps
+scroll under it. The first step has a pill for each kind in
 `state/starters.ts`, whose `hue` colors its icon. Once a kind is picked the
 second takes the pills' place, with the modifiers that kind offers, in groups
 such as where, when and mood; a group takes one or any number of them. A
@@ -1072,9 +1077,10 @@ folder and by what the bar is about, with what was picked for a new
 application, until it is sent, the application is gone from the folder and its
 archive with no prompt running, or the tab is closed.
 
-An application's own page (`AppView.tsx`) is its picture beside its name and
-the buttons that play, restart and stop it, over the prompt it shows. While a
-prompt runs that is one slim row, held at the top as the page scrolls, to leave
+An application's own page (`AppView.tsx`) is its picture, as large as the window
+has room for, over its name and the buttons that play, restart and stop it. Over
+a prompt that ended the picture is smaller, with those beside it. While a prompt
+runs that is one slim row, held at the top as the page scrolls, to leave
 the page to the agents: a small picture, the name, how its session goes, the
 same buttons (but for Restart where the page is narrow) and the menu. One still
 being made has no picture or buttons until its prompt ends. Its bar names the application and sends its file as the prompt's `app`.
