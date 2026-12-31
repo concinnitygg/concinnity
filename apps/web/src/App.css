@@ -1928,9 +1928,10 @@ select:disabled {
   white-space: nowrap;
 }
 
+/* It stays open, so the header's other menus open over it. */
 .host-menu-panel {
   position: absolute;
-  z-index: 50;
+  z-index: 49;
   top: calc(100% + 8px);
   right: 0;
   width: 320px;
