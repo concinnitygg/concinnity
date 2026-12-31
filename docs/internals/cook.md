@@ -1,9 +1,9 @@
 # Cook
 
 How `concinnity-cook` turns a world's `.jsonl` files and source files into
-compiled blobs. The spec describes the [authoring format](spec.md#5-authoring-format),
-the [cook pipeline](spec.md#6-cook-pipeline) and the
-[compiled format](spec.md#7-compiled-format).
+compiled blobs. The spec describes the [authoring format](spec/authoring-format.md),
+the [cook pipeline](spec/cook-pipeline.md) and the
+[compiled format](spec/compiled-format.md).
 
 ## Stages and their modules
 

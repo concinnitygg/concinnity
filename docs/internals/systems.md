@@ -1,9 +1,9 @@
 # Systems
 
 How the engine decides what runs in a tick, and how to add a system. The spec
-covers the model in [the execution schedule](spec.md#104-the-execution-schedule),
-[the inter-system protocol](spec.md#105-inter-system-protocol) and
-[the system table](spec.md#106-system-table).
+covers the model in [the execution schedule](spec/execution-model.md#104-the-execution-schedule),
+[the inter-system protocol](spec/execution-model.md#105-inter-system-protocol) and
+[the system table](spec/execution-model.md#106-system-table).
 
 ## The pieces
 
@@ -66,7 +66,7 @@ fails its tests.
 A system that reads time also names its clock with `on_clock`:
 `SystemClock::Tick` for state advanced in fixed ticks, `SystemClock::Frame` for
 once-per-frame presentation. Unit tests hold every table's systems to the
-[clock rule](spec.md#103-time).
+[clock rule](spec/execution-model.md#103-time).
 
 `ecs/waves.rs` groups systems whose access does not conflict into waves, and
 tests check them. Execution is still serial today: `World::step` walks systems

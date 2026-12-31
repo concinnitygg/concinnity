@@ -1,7 +1,7 @@
 # Crates
 
 Which crate owns what, and which way dependencies run. The spec's
-[engine architecture](spec.md#3-engine-architecture) gives the parts and
+[engine architecture](spec/architecture.md) gives the parts and
 their layering rules; this page maps them onto the workspace.
 
 ## The workspace

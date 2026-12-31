@@ -2,10 +2,10 @@
 
 Where a frame is built and drawn, and the rules that keep three graphics APIs
 behind one seam. The spec covers the model in
-[rendering architecture](spec.md#11-rendering-architecture), the techniques
-in [rendering techniques](spec.md#12-rendering-techniques), every pass in the
-[render pass catalog](spec.md#appendix-a-render-pass-catalog), and
-[shaders](spec.md#13-shaders).
+[rendering architecture](spec/rendering-architecture.md), the techniques
+in [rendering techniques](spec/rendering-techniques.md), every pass in the
+[render pass catalog](spec/render-passes.md), and
+[shaders](spec/shaders.md).
 
 ## The split
 
