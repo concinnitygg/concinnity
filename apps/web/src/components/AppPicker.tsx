@@ -1,5 +1,5 @@
-// The header's application switcher: the name of the one whose page is open,
-// opening a menu of the folder's applications, each with its picture and what it
+// The header's application switcher, for while the sidebar and its list of them
+// are hidden: the name of the one whose page is open, opening a menu of the folder's applications, each with its picture and what it
 // is busy with, then a way to a new one and to the page of them all.
 
 import { useCallback, useRef, useState } from "react";
@@ -20,7 +20,7 @@ export function AppPicker({
   apps,
   pictures,
   open,
-  making,
+  name,
   onNew,
 }: {
   folder: Folder;
@@ -29,8 +29,8 @@ export function AppPicker({
   pictures: Captures;
   // The application whose page is open, or null.
   open: App | null;
-  // Whether the page is a new application's.
-  making: boolean;
+  // What the page's is called, or null when the page is no application's.
+  name: string | null;
   // Start a new application.
   onNew: () => void;
 }) {
@@ -50,13 +50,13 @@ export function AppPicker({
     <div className="folder-menu app-picker" ref={box}>
       <button
         type="button"
-        className={`folder-menu-button${shown ? " is-open" : ""}${open || making ? "" : " is-unset"}`}
+        className={`folder-menu-button${shown ? " is-open" : ""}${name === null ? " is-unset" : ""}`}
         aria-haspopup="menu"
         aria-expanded={shown}
         title={open?.file}
         onClick={() => setShown(!shown)}
       >
-        <span className="folder-menu-name">{open?.name ?? (making ? "New app" : "Choose an app")}</span>
+        <span className="folder-menu-name">{name ?? "Choose an app"}</span>
         <Caret />
       </button>
       {shown && (

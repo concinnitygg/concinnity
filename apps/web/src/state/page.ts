@@ -12,9 +12,8 @@ export interface PageRead {
   // The address, of the page under the settings while those are `covering` it.
   at: string;
   covering: boolean;
-  // The id of the open folder, and whether the folders were read yet.
+  // The id of the open folder.
   folder: string | null;
-  folders: boolean;
   // Whether apps have nowhere to be kept.
   homeless: boolean;
   // The folder's applications, the files of those and of its archive's, whether
@@ -42,8 +41,6 @@ export interface Page {
   // That run once it is known to be this folder's: another may have an
   // application of the same file.
   own: RunView | null;
-  // Whether it is an application's page, or is taken to be until that is known.
-  inApp: boolean;
   // What its address names that is not there.
   missing: "app" | "project" | null;
   // Whether it is the page a new application is asked for on.
@@ -59,9 +56,6 @@ export function pageOf(read: PageRead): Page {
   const asked = appRoute(read.at);
   const route = asked && asked.folder === folder ? asked : null;
   const app = route ? (read.apps.find((one) => one.file === route.file) ?? null) : null;
-  // While the folders or the applications are not read yet the page is taken to
-  // be the one its address names, so the sidebar does not come and go.
-  const inApp = app !== null || (read.folders ? route !== null && !known : asked !== null);
   // One that started the application stands in for it while the application is
   // not listed, before it is and after it went.
   const runOf = known && !app ? goneRunOf : ownRunOf;
@@ -81,5 +75,5 @@ export function pageOf(read: PageRead): Page {
   const making = (!elsewhere && folderRoute(read.at)?.asksNew === true) || (!route && !missing && folder !== null && empty);
   const run = making ? unmade : shown;
   const own = read.runsKnown ? run : null;
-  return { route, app, run, own, inApp, missing, making, latest };
+  return { route, app, run, own, missing, making, latest };
 }

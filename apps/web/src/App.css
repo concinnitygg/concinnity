@@ -245,8 +245,17 @@ select:disabled {
 }
 
 /* However long its name, the folder's stays in sight before it. */
-.crumbs .app-picker {
+.crumbs :is(.app-picker, .crumbs-name) {
   max-width: calc(100% - 140px);
+}
+
+/* Where the switcher's name is, which takes its place. */
+.crumbs-name {
+  padding: 5px 10px;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .crumbs-sep {
@@ -336,17 +345,20 @@ select:disabled {
 /* Under the sidebar's button. */
 .sidebar-nav {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  flex-shrink: 0;
   gap: 2px;
-  padding: 56px 10px 10px;
+  min-height: 0;
+  padding-top: 56px;
 }
 
 .sidebar-link {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 10px;
   height: 34px;
+  margin: 0 10px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-small);
@@ -433,21 +445,180 @@ select:disabled {
   background: var(--backdrop);
 }
 
-/* The open application's assets in it. */
+/* The applications in it, which scroll by themselves and fade where they are cut
+   off. */
+
+.applist {
+  --fade-above: 0px;
+  --fade-below: 0px;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 10px;
+  overflow-y: auto;
+  list-style: none;
+  /* What the keyboard reaches is clear of the fade. */
+  scroll-padding-block: 24px;
+  -webkit-mask: linear-gradient(transparent, #000 var(--fade-above), #000 calc(100% - var(--fade-below)), transparent);
+  mask: linear-gradient(transparent, #000 var(--fade-above), #000 calc(100% - var(--fade-below)), transparent);
+}
+
+.applist.is-cut-above {
+  --fade-above: 24px;
+}
+
+.applist.is-cut-below {
+  --fade-below: 24px;
+}
+
+/* An application, on a block of its own with its assets once it is expanded. */
+.applist-app {
+  flex-shrink: 0;
+  border-radius: 12px;
+  transition: background 0.2s ease;
+}
+
+.applist-app.is-expanded {
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+
+.applist-app.is-open {
+  background: var(--surface);
+}
+
+.applist-row {
+  display: flex;
+  height: 34px;
+  border-radius: 12px;
+  color: var(--text-dim);
+}
+
+.applist-row:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+/* Its arrow is under the icons over the list, and its name under their names. */
+.applist-turn {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  color: var(--text-faint);
+}
+
+.applist-turn,
+.applist-turn:hover:not(:disabled) {
+  background: transparent;
+}
+
+.applist-turn:hover {
+  color: var(--text);
+}
+
+.applist-link {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 8px 0 2px;
+  border-radius: 12px;
+  color: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.applist-link:hover {
+  text-decoration: none;
+}
+
+.applist-link[aria-current="page"] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.applist-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The list and what slides cut off what is drawn round a thing. */
+.applist :focus-visible {
+  outline-offset: -2px;
+}
+
+/* How the prompt about an application goes, at the right of its row. */
+.row-mark {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+}
+
+.row-mark .signal-sign {
+  width: 18px;
+  height: 18px;
+  font-size: 12px;
+}
+
+/* As long as SLIDE_MS in views/useSight.ts. */
+.slide {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows 0.2s ease,
+    visibility 0.2s;
+}
+
+/* Seen at once as it opens, so the cursor can move into it. */
+.slide.is-open {
+  grid-template-rows: 1fr;
+  visibility: inherit;
+  transition: grid-template-rows 0.2s ease;
+}
+
+.slide-in {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  overflow: clip;
+}
+
+.turn {
+  flex-shrink: 0;
+  color: var(--text-faint);
+  transition: transform 0.2s ease;
+}
+
+[aria-expanded="true"] > .turn {
+  transform: rotate(90deg);
+}
+
+/* An application's assets. */
 
 .assets-search {
-  flex-shrink: 0;
-  height: 34px;
-  margin: 0 10px 8px;
+  display: block;
+  width: calc(100% - 16px);
+  height: 32px;
+  margin: 2px 8px 6px;
   font-size: 13px;
   background: transparent;
 }
 
 .assets {
-  flex: 1;
-  min-height: 0;
-  padding: 0 10px 10px;
-  overflow-y: auto;
+  padding-bottom: 6px;
 }
 
 .assets ul {
@@ -459,23 +630,16 @@ select:disabled {
 .assets-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
-  height: 34px;
-  padding: 0 8px;
+  height: 30px;
+  padding: 0 8px 0 24px;
   border: 0;
   background: transparent;
+  color: var(--text-dim);
   font-size: 13.5px;
+  font-weight: 400;
   text-align: left;
-}
-
-.assets-turn {
-  flex-shrink: 0;
-  color: var(--text-faint);
-}
-
-[aria-expanded="true"] > .assets-turn {
-  transform: rotate(90deg);
 }
 
 .assets-name {
@@ -493,8 +657,9 @@ select:disabled {
 
 .assets-row {
   height: 28px;
-  padding: 0 8px 0 26px;
+  padding: 0 8px 0 40px;
   overflow: hidden;
+  color: var(--text-dim);
   font-size: 13px;
   line-height: 28px;
   text-overflow: ellipsis;
@@ -502,26 +667,19 @@ select:disabled {
 }
 
 .assets-fold.is-inner .assets-head {
-  height: 30px;
-  padding-left: 26px;
-  color: var(--text-dim);
+  padding-left: 40px;
   font-size: 13px;
-  font-weight: 400;
 }
 
 .assets-fold.is-inner .assets-row {
-  padding-left: 44px;
+  padding-left: 56px;
 }
 
 .assets-note {
-  padding: 6px 8px;
+  padding: 6px 8px 6px 34px;
   color: var(--text-dim);
   font-size: 13px;
   overflow-wrap: anywhere;
-}
-
-.assets-note.assets {
-  padding-inline: 18px;
 }
 
 .assets-note.error {
@@ -556,7 +714,11 @@ select:disabled {
   .side,
   .sidebar,
   .sidebar.is-docked,
-  .sidebar.is-over {
+  .sidebar.is-over,
+  .applist-app,
+  .slide,
+  .slide.is-open,
+  .turn {
     transition: none;
   }
 }
@@ -585,7 +747,7 @@ select:disabled {
   flex-shrink: 0;
 }
 
-.app-status-sign {
+.signal-sign {
   display: grid;
   place-items: center;
   width: 20px;
@@ -598,7 +760,7 @@ select:disabled {
   line-height: 1;
 }
 
-.app-status:is(.is-issue, .is-failed) .app-status-sign {
+.signal-sign:is(.is-issue, .is-failed) {
   background: var(--warn);
   color: var(--bg);
 }

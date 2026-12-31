@@ -1,7 +1,7 @@
 // The page: the sidebar beside a header and the view, over the status bar. The
-// header is a breadcrumb: the open folder, then the application whose page is
-// open, each a switcher to the others, and at its right the machine. The view is
-// the home page, the one a new application is asked for on, or an application's
+// header is a breadcrumb: the open folder, a switcher to the others, then the
+// application whose page is open, one too while the sidebar and its list of them
+// are hidden, and at its right the machine. The view is the home page, the one a new application is asked for on, or an application's
 // own. The last two hold the prompt at their bottom, and a prompt sent for a new
 // application leads to that one's page. Each has an address of its own, and so do
 // the settings, a tab's under it; the settings open in a dialog over whichever
@@ -30,9 +30,11 @@ import { pageAt } from "./state/entry";
 import { FeedProvider } from "./state/FeedProvider";
 import { useFolders } from "./state/folderContext";
 import { FolderProvider } from "./state/FolderProvider";
+import { isExpanded } from "./state/expanded";
 import { pageOf } from "./state/page";
 import { SETTINGS, appPath, folderOf, folderRoute, homePath, newPath, settingsPath, settingsTab, within } from "./state/routes";
 import { appsFolder } from "./state/setup";
+import { signalsOf } from "./state/signal";
 import { starterOf } from "./state/starters";
 import { AppView } from "./views/AppView";
 import { HomeView } from "./views/HomeView";
@@ -45,10 +47,12 @@ import { useAssets } from "./views/useAssets";
 import { useBack } from "./views/useBack";
 import { pictureKey, useCaptures } from "./views/useCaptures";
 import { useDrafts } from "./views/useDrafts";
+import { useExpanded } from "./views/useExpanded";
 import { usePictures } from "./views/usePictures";
 import { usePrompt } from "./views/usePrompt";
 import { useScroll } from "./views/useScroll";
 import { useSearchKey } from "./views/useSearchKey";
+import { useSeenFailures } from "./views/useSeenFailures";
 import { useSentPrompt } from "./views/useSentPrompt";
 import { useSession } from "./views/useSession";
 import { useSetup } from "./views/useSetup";
@@ -109,11 +113,10 @@ function Shell() {
   // is no place for them, for the reason the server gives.
   const homeless = server !== null && !appsFolder(folder, server.unfit);
   const page = pageAt({ path, entry });
-  const { route, app, run, own, inApp, missing, making, latest } = pageOf({
+  const { route, app, run, own, missing, making, latest } = pageOf({
     at: page,
     covering: settings,
     folder: open,
-    folders: state.projects !== null,
     homeless,
     apps: listed.apps,
     had,
@@ -130,7 +133,11 @@ function Shell() {
   const setSent = useSentPrompt(open, planned, settings);
   const covered = settings || setup.step !== null;
   const sidebar = useSidebar(SIDEBAR_ID, SIDEBAR_BUTTON_ID, covered || searching);
-  const assets = useAssets(at, app);
+  const openPage = folder && app && appPath(folder.id, app.file);
+  const { expanded, toggle, expandOpen } = useExpanded(openPage);
+  // The search looks through the open application's, expanded or not.
+  const assets = useAssets(folder, listed.apps, (page) => page === openPage || isExpanded(expanded, page));
+  const [seen, see] = useSeenFailures();
   // A dialog that comes up over the search takes its place.
   if (covered && searching) setSearching(false);
   const openSearch = () => {
@@ -185,6 +192,9 @@ function Shell() {
     navigate(to);
     setCue((cue) => ({ key, n: cue.n + 1 }));
   };
+  // What the application of the page is called, or null when it is no one's.
+  const title = app?.name ?? (making || (route && run && isLive(run.state)) ? "New app" : null);
+  const crumb = sidebar.docked ? title !== null : !route || app !== null || listed.tried;
   const retried = (id: string) => folder && setSent({ run: id, folder: folder.id, from: path });
   const askNew = () => askFor(newPath(open), draftKey(at));
   // Whether the page shown is the one a new application is asked for on.
@@ -217,10 +227,14 @@ function Shell() {
       <Sidebar
         view={sidebar}
         status={agents.status}
-        app={app}
+        folder={folder}
+        apps={listed.apps}
+        open={app}
+        signals={signalsOf(listed.apps, prompt.agent.known ? prompt.agent.runs : [], seen)}
+        expanded={expanded}
         assets={assets}
+        onToggle={toggle}
         sought={sought}
-        inApp={inApp}
         on={asksNew ? "new" : folderRoute(page) && !missing ? "home" : null}
         onNew={askNew}
         onSearch={openSearch}
@@ -230,7 +244,7 @@ function Shell() {
           <header className={`topbar${sidebar.docked ? "" : " is-alone"}`}>
             <nav className="crumbs" aria-label="Breadcrumb">
               <FolderMenu />
-              {folder && (!route || app || listed.tried) && (
+              {folder && crumb && (
                 <>
                   <span className="crumbs-sep" aria-hidden="true">
                     /
@@ -238,19 +252,29 @@ function Shell() {
                   {own && (
                     <AppStatus
                       run={own}
+                      seen={seen}
                       busy={prompt.agent.busy}
                       onStop={(byKeyboard) => stop?.(byKeyboard)}
-                      onPoint={() => pointAt(pointed.current)}
+                      onPoint={() => {
+                        pointAt(pointed.current);
+                        if (own.state === "failed") see(own.id);
+                      }}
                     />
                   )}
-                  <AppPicker
-                    folder={folder}
-                    apps={listed.apps}
-                    pictures={pictures}
-                    open={app}
-                    making={making || (route !== null && run !== null && isLive(run.state))}
-                    onNew={askNew}
-                  />
+                  {sidebar.docked ? (
+                    <span className="crumbs-name" title={app?.file}>
+                      {title}
+                    </span>
+                  ) : (
+                    <AppPicker
+                      folder={folder}
+                      apps={listed.apps}
+                      pictures={pictures}
+                      open={app}
+                      name={title}
+                      onNew={askNew}
+                    />
+                  )}
                 </>
               )}
             </nav>
@@ -346,12 +370,13 @@ function Shell() {
           folder={folder}
           apps={listed.apps}
           app={app}
-          assets={assets.assets ?? NO_ASSETS}
+          assets={(openPage && assets[openPage]?.assets) || NO_ASSETS}
           onOpen={(target) => {
             if ("go" in target) {
               navigate(target.go);
             } else {
               setSought((sought) => ({ text: target.filter, n: sought.n + 1 }));
+              expandOpen();
               sidebar.show();
             }
           }}

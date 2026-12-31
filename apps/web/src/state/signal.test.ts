@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunState, RunView, TaskView } from "./agent";
-import { signalOf, signalText } from "./signal";
+import { neediest, signalOf, signalsOf, signalText, type Signal } from "./signal";
 
 const task = (id: string, state: RunState, issue?: boolean): TaskView => ({
   id,
@@ -65,5 +65,29 @@ describe("signalText", () => {
     expect(held(0)).toBe("There's an issue with your request");
     expect(held(1)).toBe("There's an issue with your request. 1 task waits for your answer");
     expect(held(2)).toBe("There's an issue with your request. 2 tasks wait for your answer");
+  });
+});
+
+describe("signalsOf", () => {
+  it("gives each application the signal of its own latest prompt", () => {
+    const app = (name: string) => ({ name, file: `${name}.jsonl`, preview: null });
+    const about = (file: string, state: RunState, id: string) => ({ ...run(state), app: file, id });
+    const runs = [about("a.jsonl", "working", "3"), about("b.jsonl", "failed", "2"), about("a.jsonl", "failed", "1")];
+    const signals = (seen: string[]) =>
+      [...signalsOf([app("a"), app("b"), app("c")], runs, seen)].map(([file, { signal }]) => [file, signal]);
+    expect(signals([])).toEqual([
+      ["a.jsonl", "working"],
+      ["b.jsonl", "failed"],
+    ]);
+    expect(signals(["2"])).toEqual([["a.jsonl", "working"]]);
+  });
+});
+
+describe("neediest", () => {
+  it("picks what holds up the most, and the first of two alike", () => {
+    const one = (name: string, signal: Signal) => ({ name, signal, says: "" });
+    const all = [one("a", "working"), one("b", "failed"), one("c", "question"), one("d", "issue"), one("e", "issue")];
+    expect([5, 3, 2, 1].map((n) => neediest(all.slice(0, n))?.name)).toEqual(["d", "c", "b", "a"]);
+    expect(neediest([])).toBeNull();
   });
 });

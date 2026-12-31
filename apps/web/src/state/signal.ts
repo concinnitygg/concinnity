@@ -1,7 +1,9 @@
-// What the header says beside an application's name of the prompt about it: that
-// its agents work, that one asks something, or that something is wrong.
+// What the header and the sidebar say beside an application's name of the prompt
+// about it: that its agents work, that one asks something, or that something is
+// wrong.
 
-import { askingAgent, isLive, type RunView } from "./agent";
+import { askingAgent, isLive, ownRunOf, type RunView } from "./agent";
+import type { App } from "./apps";
 import { crewOf, headline, plural } from "./crew";
 
 // `issue` is a question that says the request will not be built as asked.
@@ -34,4 +36,33 @@ export function signalText(run: RunView, signal: Signal): string {
     case "failed":
       return "Your last prompt didn't finish";
   }
+}
+
+// An application's signal, and the same in words.
+export interface AppSignal {
+  name: string;
+  signal: Signal;
+  says: string;
+}
+
+// The signals of those of `apps` that have one, by file. `runs` are their
+// folder's, newest first.
+export function signalsOf(apps: App[], runs: RunView[], seen: string[]): Map<string, AppSignal> {
+  return new Map(
+    apps.flatMap(({ name, file }) => {
+      const run = ownRunOf(runs, file);
+      const signal = run && signalOf(run, seen);
+      return signal ? [[file, { name, signal, says: signalText(run, signal) }] as const] : [];
+    }),
+  );
+}
+
+// From what most needs the person: an issue holds every task back, a question
+// at least one, and nothing waits for them once a prompt failed.
+const NEED: Signal[] = ["issue", "question", "failed", "working"];
+
+// The one of `signals` that most needs the person, or null when there is none.
+export function neediest(signals: AppSignal[]): AppSignal | null {
+  const need = ({ signal }: AppSignal) => NEED.indexOf(signal);
+  return signals.reduce<AppSignal | null>((most, one) => (most && need(most) <= need(one) ? most : one), null);
 }

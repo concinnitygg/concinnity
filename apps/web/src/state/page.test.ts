@@ -13,7 +13,6 @@ const page = (more: Partial<PageRead> = {}) =>
     at: HOME,
     covering: false,
     folder: "a1",
-    folders: true,
     homeless: false,
     apps: [ARENA],
     had: [ARENA.file],
@@ -32,7 +31,7 @@ const live = { id: "1", state: "working", app: ARENA.file } as RunView;
 
 describe("an application's address", () => {
   it("shows the application", () => {
-    expect(page({ at: AT_ARENA })).toMatchObject({ app: ARENA, inApp: true, missing: null, making: false });
+    expect(page({ at: AT_ARENA })).toMatchObject({ app: ARENA, missing: null, making: false });
   });
 
   it("shows the run making it until it is listed", () => {
@@ -58,12 +57,6 @@ describe("an application's address", () => {
     expect(page({ at: AT_ARENA, ...NONE }).missing).toBe("app");
     expect(page({ at: AT_ARENA, ...NONE, known: false }).missing).toBeNull();
     expect(page({ at: AT_ARENA, ...NONE, runsKnown: false }).missing).toBeNull();
-  });
-
-  it("is taken for its page until the folders and applications are read", () => {
-    expect(page({ at: AT_ARENA, folder: null, folders: false, ...NONE, known: false }).inApp).toBe(true);
-    expect(page({ at: AT_ARENA, ...NONE, known: false }).inApp).toBe(true);
-    expect(page({ at: AT_ARENA, ...NONE }).inApp).toBe(false);
   });
 
   it("of another folder is missing, but gives way to home under the settings", () => {

@@ -1,10 +1,14 @@
-// The assets of the application whose page is open, read again each time the
-// folder's applications are, as what changes one may change the other.
+// The assets of the open application and of each the sidebar shows them for,
+// read again each time the folder's applications are, as what changes one may
+// change the other. One no longer shown keeps what was read, and is read again
+// once it is shown if the applications were since.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { rpc } from "../api/client";
 import type { App } from "../state/apps";
 import type { Asset } from "../state/assets";
+import type { Folder } from "../state/folders";
+import { appPath } from "../state/routes";
 import { why } from "../utils";
 
 export interface Assets {
@@ -17,26 +21,37 @@ export interface Assets {
   failed: string | null;
 }
 
-const UNREAD: Assets = { assets: null, problems: [], failed: null };
+export const UNREAD: Assets = { assets: null, problems: [], failed: null };
 
-// `app` is one `useApps` lists, a new object each time it reads them.
-export function useAssets(folder: string | null, app: App | null): Assets {
-  const [read, setRead] = useState<(Assets & { of: string }) | null>(null);
-  const of = JSON.stringify([folder, app?.file]);
+// `apps` are those `useApps` lists in `folder`, new objects each time it reads
+// them, and `wanted` says which to read the assets of. What was read is by the
+// address of the application's page.
+export function useAssets(
+  folder: Folder | null,
+  apps: App[],
+  wanted: (page: string) => boolean,
+): Record<string, Assets> {
+  const [read, setRead] = useState<Record<string, Assets>>({});
+  // What each was last read for.
+  const asked = useRef(new Map<string, App>());
 
   useEffect(() => {
-    if (!folder || !app) return;
-    let current = true;
-    const of = JSON.stringify([folder, app.file]);
-    rpc<{ assets: Asset[]; problems: string[] }>("apps/assets", { folder, file: app.file }).then(
-      ({ assets, problems }) => current && setRead({ of, assets, problems, failed: null }),
-      // Those read before stay, under why these were not.
-      (e) => current && setRead((kept) => ({ ...(kept?.of === of ? kept : UNREAD), of, failed: why(e) })),
-    );
-    return () => {
-      current = false;
-    };
-  }, [folder, app]);
+    if (!folder) return;
+    for (const app of apps) {
+      const page = appPath(folder.id, app.file);
+      if (!wanted(page) || asked.current.get(page) === app) continue;
+      asked.current.set(page, app);
+      const keep = (next: (kept: Assets) => Assets) => {
+        if (asked.current.get(page) !== app) return;
+        setRead((read) => ({ ...read, [page]: next(read[page] ?? UNREAD) }));
+      };
+      rpc<{ assets: Asset[]; problems: string[] }>("apps/assets", { folder: folder.path, file: app.file }).then(
+        ({ assets, problems }) => keep(() => ({ assets, problems, failed: null })),
+        // Those read before stay, under why these were not.
+        (e) => keep((kept) => ({ ...kept, failed: why(e) })),
+      );
+    }
+  }, [folder, apps, wanted]);
 
-  return read?.of === of ? read : UNREAD;
+  return read;
 }
