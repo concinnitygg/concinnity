@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { GROUPS, MODIFIERS, STARTERS, offered, retold, sentenceOf, starterOf, toggled, withStarter, type Picked } from "./starters";
+import type { Draft } from "./drafts";
+import { GROUPS, MODIFIERS, STARTERS, offered, pickedOf, repicked, sentenceOf, starterOf, toggled, typed, type Picked } from "./starters";
 
-const [racing, platformer] = STARTERS;
+const [racing] = STARTERS;
 const none: Picked = { starter: null, modifiers: [] };
 const race: Picked = { starter: racing, modifiers: [] };
 const modifier = (label: string) => {
@@ -27,91 +28,80 @@ describe("sentenceOf", () => {
   });
 });
 
-describe("retold", () => {
-  const text = (text: string, from: Picked, to: Picked) => retold({ text, added: [] }, from, to).text;
+// `draft` after a press of each of `labels`.
+const press = (draft: Draft | undefined, ...labels: string[]) =>
+  labels.reduce<Draft | undefined>((now, label) => {
+    const picked = pickedOf(now);
+    const kind = starterOf(label);
+    if (!kind) return repicked(now, toggled(picked, modifier(label)));
+    return repicked(now, { starter: picked.starter ? null : kind, modifiers: [] });
+  }, draft) ?? { text: "" };
+const labelsOf = (draft: Draft) => pickedOf(draft).modifiers;
 
-  it("puts the sentence picked in an empty prompt", () => {
-    expect(text("", none, race)).toBe("A racing app");
-    expect(text("  ", race, timed)).toBe("A racing app with a timer");
+describe("repicked", () => {
+  it("writes the sentence and takes each pick out again", () => {
+    const raced = press(undefined, "Racing", "Timer", "Desert", "Music");
+    expect(raced.text).toBe("A racing app in a desert with a timer and music");
+    expect(press(raced, "Timer").text).toBe("A racing app in a desert with music");
+    expect(press(raced, "Timer", "Music", "Desert").text).toBe("A racing app");
+    expect(press(raced, "Racing")).toMatchObject({ text: "", starter: undefined, spans: [] });
   });
 
-  it("rewrites a sentence nobody has touched", () => {
-    expect(text("A racing app", race, timed)).toBe("A racing app with a timer");
-    expect(text("A racing app with a timer", timed, race)).toBe("A racing app");
-    expect(text("A racing app", race, withStarter(race, platformer))).toBe("A platformer");
+  it("keeps what was typed round the sentence", () => {
+    const made = press(undefined, "Racing", "Timer");
+    const own = typed(typed(made, `Hi. ${made.text}`), `Hi. ${made.text} where cars fly`);
+    expect(press(own, "Music").text).toBe("Hi. A racing app with a timer and music where cars fly");
+    expect(press(own, "Timer").text).toBe("Hi. A racing app where cars fly");
+    const after = typed(press(undefined, "Racing"), "A racing app where cars fly");
+    expect(press(after, "Racing").text).toBe("where cars fly");
   });
 
-  it("keeps what was typed after the sentence", () => {
-    const typed = "A racing app where cars fly";
-    expect(text(typed, race, timed)).toBe("A racing app with a timer where cars fly");
-    expect(text(typed, race, withStarter(race, platformer))).toBe("A platformer where cars fly");
-    expect(text("A racing apple", race, timed)).toBe("A racing apple, with a timer");
+  it("takes picks out of a sentence that was edited elsewhere", () => {
+    const made = press(undefined, "Racing", "Desert", "Timer", "Obstacles", "Music");
+    const own = typed(made, made.text.replace("racing", "fast racing"));
+    expect(press(own, "Timer").text).toBe("A fast racing app in a desert with obstacles and music");
+    expect(press(own, "Obstacles").text).toBe("A fast racing app in a desert with a timer and music");
+    expect(press(own, "Music").text).toBe("A fast racing app in a desert with a timer and obstacles");
+    expect(press(own, "Desert", "Music", "Timer", "Obstacles").text).toBe("A fast racing app");
+    expect(press(own, "Racing").text).toBe("A fast racing app");
+    const comma = typed(press(undefined, "Racing", "Desert", "Timer"), "A racing app in a desert, a timer");
+    expect(press(comma, "Desert").text).toBe("A racing app, a timer");
+    const big = typed(made, made.text.replace("a timer", "a big timer"));
+    expect(press(big, "Music", "Obstacles").text).toBe("A racing app in a desert with a big timer");
+    const bare = typed(press(undefined, "Racing", "Timer"), " with a timer");
+    expect(press(bare, "Timer").text).toBe("");
   });
 
   it("adds to the end of a prompt the person made their own, and takes that out again", () => {
-    const own = { text: "Fast cars on ice", added: [] };
-    expect(retold(own, none, race)).toEqual(own);
-    const more = retold(own, race, timed);
-    expect(more).toEqual({ text: "Fast cars on ice, with a timer", added: ["Timer"] });
-    expect(retold(more, timed, race)).toEqual(own);
-  });
-
-  it("never takes out the person's own words for a modifier", () => {
-    const own = { text: "Cars, with a timer that counts up", added: [] };
-    const on = retold(own, race, timed);
-    expect(on.text).toBe("Cars, with a timer that counts up, with a timer");
-    expect(retold(on, timed, race)).toEqual(own);
-    // Picked while the prompt was the sentence, then the sentence was typed
-    // over: nothing was added, so nothing goes.
-    const typed = { text: "Cars, with a timer", added: [] };
-    expect(retold(typed, timed, race)).toEqual(typed);
-  });
-
-  it("adds words that join a sentence as they are", () => {
-    const own = { text: "Fast cars", added: [] };
-    const night = withAll(race, "Night");
-    const on = retold(own, race, night);
-    expect(on).toEqual({ text: "Fast cars, at night", added: ["Night"] });
+    const own = press({ text: "Fast cars, with a timer that counts up" }, "Racing");
+    expect(own.text).toBe("Fast cars, with a timer that counts up");
+    const on = press(own, "Timer", "Night");
+    expect(on.text).toBe("Fast cars, with a timer that counts up, with a timer, at night");
     // Another of the same group takes its place.
-    expect(retold(on, night, withAll(night, "Sunset"))).toEqual({ text: "Fast cars, at sunset", added: ["Sunset"] });
+    expect(press(on, "Sunset").text).toBe("Fast cars, with a timer that counts up, with a timer, at sunset");
+    expect(press(on, "Timer", "Night").text).toBe(own.text);
+  });
+});
+
+describe("typed", () => {
+  it("lets go only of the picks whose words were changed", () => {
+    const made = press(undefined, "Racing", "Desert", "Timer");
+    const own = typed(made, "A racing app in a desert with a big timer");
+    expect(labelsOf(own)).toEqual(["Desert"]);
+    expect(press(own, "Desert").text).toBe("A racing app with a big timer");
+    expect(labelsOf(typed(made, `${made.text}s`))).toEqual(["Desert"]);
+    expect(labelsOf(typed(made, `${made.text}, please`))).toEqual(["Desert", "Timer"]);
   });
 
-  it("adds no modifier the end of the prompt already says", () => {
-    const own = { text: "Cars on ice with a Timer ", added: [] };
-    const on = retold(own, race, timed);
-    expect(on).toEqual(own);
-    expect(retold(on, timed, race)).toEqual(own);
+  it("lets go of everything with the text", () => {
+    expect(typed(press(undefined, "Racing", "Timer"), "")).toEqual({ text: "" });
   });
 });
 
 describe("what is picked", () => {
-  it("adds a modifier the prompt only ends a longer word with", () => {
-    const world = starterOf("Explore a world");
-    const dry = { starter: world, modifiers: [] };
-    const wet = { starter: world, modifiers: ["Water"] };
-    expect(retold({ text: "A city underwater", added: [] }, dry, wet)).toEqual({
-      text: "A city underwater, with water",
-      added: ["Water"],
-    });
-    expect(retold({ text: "Un caf\u00e9water", added: [] }, dry, wet)).toEqual({
-      text: "Un caf\u00e9water, with water",
-      added: ["Water"],
-    });
-    const own = { text: "A city by the water", added: [] };
-    expect(retold(own, dry, wet)).toEqual(own);
-  });
-
   it("lets go of a modifier picked twice, and of another of a group that takes one", () => {
     expect(withAll(timed, "Timer")).toEqual(race);
     expect(withAll(race, "Desert", "Timer", "Islands", "Obstacles").modifiers).toEqual(["Timer", "Islands", "Obstacles"]);
-  });
-
-  it("keeps only the modifiers the new kind offers too", () => {
-    const both = withAll(timed, "Small planet");
-    expect(withStarter(both, platformer).modifiers).toEqual(["Timer"]);
-    const evening = withAll(timed, "Sunset");
-    const moved = withStarter(evening, platformer);
-    expect(retold({ text: sentenceOf(evening), added: [] }, evening, moved).text).toBe("A platformer at sunset with a timer");
   });
 
   it("offers each modifier for a kind there is, in a group there is", () => {

@@ -2,15 +2,21 @@
 // about, so leaving a page loses nothing. A prompt for a new application keeps
 // what was picked for it too.
 
+// The words a pick put in a prompt's text, and where in it they start.
+export interface Span {
+  // The label of the starter or the modifier.
+  label: string;
+  at: number;
+  words: string;
+}
+
 export interface Draft {
   text: string;
   // The label of the starter picked, for a new application.
   starter?: string;
-  // The labels of the modifiers picked with it.
-  modifiers?: string[];
-  // Those of them added to the end of the text as they are, when the text
-  // was the person's own by then.
-  added?: string[];
+  // The words of what was picked that nobody has changed since, in the order
+  // they are in the text.
+  spans?: Span[];
 }
 
 export type Drafts = Readonly<Record<string, Draft>>;
@@ -30,7 +36,7 @@ export function draftKey(folder: string | null, file?: string): string {
 // the one there away.
 export function withDraft(drafts: Drafts, key: string, draft: Draft | null): Drafts {
   const { [key]: had, ...rest } = drafts;
-  const empty = draft?.text === "" && draft.starter === undefined && draft.modifiers === undefined;
+  const empty = draft?.text === "" && draft.starter === undefined;
   if (draft === null || empty) {
     return had === undefined ? drafts : rest;
   }

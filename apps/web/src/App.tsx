@@ -36,7 +36,7 @@ import { pageOf } from "./state/page";
 import { SETTINGS, appPath, folderOf, folderRoute, homePath, newPath, settingsPath, settingsTab, within } from "./state/routes";
 import { appsFolder } from "./state/setup";
 import { signalOf, signalsOf } from "./state/signal";
-import { starterOf } from "./state/starters";
+import { starterOf, typed } from "./state/starters";
 import { AppView } from "./views/AppView";
 import { HomeView } from "./views/HomeView";
 import { NewView } from "./views/NewView";
@@ -211,7 +211,7 @@ function Shell() {
       unanswered={answerWait(state.runs, at, listed.apps, "app" in asking ? asking.app.file : null)}
       bare={making}
       text={drafts[about]?.text ?? ""}
-      onText={(text) => draft(about, "app" in asking ? { text } : { ...starting, text })}
+      onText={(text) => draft(about, "app" in asking ? { text } : typed(starting, text))}
       // The empty folder's home page has its cards back once a run starts, so
       // the prompt sets off from the page it stands for.
       onSending={() => making && navigate(newPath(open))}
