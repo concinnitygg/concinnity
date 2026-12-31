@@ -8,6 +8,10 @@ use concinnity_core::math::SaturatingFrom;
 use super::Vert;
 use concinnity_core::math::{cos, round, sin, sin_cos};
 
+pub(super) const BOX_COLOR: [f32; 3] = [0.75, 0.74, 0.72];
+pub(super) const CYLINDER_SIDE_COLOR: [f32; 3] = [0.70, 0.68, 0.66];
+pub(super) const CYLINDER_CAP_COLOR: [f32; 3] = [0.60, 0.58, 0.56];
+
 /// Texture repeats around a ring of `radius`: one a meter, made a whole number
 /// so the texture meets itself. A ring too thin for one keeps its true length.
 pub(super) fn repeats_around(radius: f32) -> f32 {
@@ -27,8 +31,6 @@ type BoxFace = ([f32; 3], [f32; 3], [f32; 3], [f32; 3], [f32; 3], f32, f32);
 /// scaling with the face dimensions (one repeat per meter).
 pub fn build_box(half_extents: [f32; 3]) -> (Vec<Vert>, Vec<u16>) {
     let [hx, hy, hz] = half_extents;
-
-    let color = [0.75f32, 0.74, 0.72];
 
     let mut verts: Vec<Vert> = Vec::new();
     let mut idxs: Vec<u16> = Vec::new();
@@ -99,10 +101,10 @@ pub fn build_box(half_extents: [f32; 3]) -> (Vec<Vert>, Vec<u16>) {
     for (a, b, c, d, normal, u_max, v_max) in faces {
         let base = u16::saturating_from(verts.len());
         verts.extend_from_slice(&[
-            (*a, *normal, color, [0.0, *v_max]),
-            (*b, *normal, color, [*u_max, *v_max]),
-            (*c, *normal, color, [*u_max, 0.0]),
-            (*d, *normal, color, [0.0, 0.0]),
+            (*a, *normal, BOX_COLOR, [0.0, *v_max]),
+            (*b, *normal, BOX_COLOR, [*u_max, *v_max]),
+            (*c, *normal, BOX_COLOR, [*u_max, 0.0]),
+            (*d, *normal, BOX_COLOR, [0.0, 0.0]),
         ]);
         idxs.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 3, base]);
     }
@@ -134,8 +136,6 @@ pub fn build_cylinder(
     }
 
     let half_h = height / 2.0;
-    let side_color = [0.70f32, 0.68, 0.66];
-    let cap_color = [0.60f32, 0.58, 0.56];
 
     let mut verts: Vec<Vert> = Vec::new();
     let mut idxs: Vec<u16> = Vec::new();
@@ -156,7 +156,7 @@ pub fn build_cylinder(
             verts.push((
                 [nx * radius, y, nz * radius],
                 [nx, 0.0, nz],
-                side_color,
+                CYLINDER_SIDE_COLOR,
                 [u, v],
             ));
         }
@@ -171,13 +171,18 @@ pub fn build_cylinder(
 
     // top cap; normal = +Y
     let top_base = u16::saturating_from(verts.len());
-    verts.push(([0.0, half_h, 0.0], [0.0, 1.0, 0.0], cap_color, [0.0, 0.0]));
+    verts.push((
+        [0.0, half_h, 0.0],
+        [0.0, 1.0, 0.0],
+        CYLINDER_CAP_COLOR,
+        [0.0, 0.0],
+    ));
     for i in 0..segments {
         let t = i as f32 / segments as f32;
         let angle = t * core::f32::consts::TAU;
         let x = cos(angle) * radius;
         let z = sin(angle) * radius;
-        verts.push(([x, half_h, z], [0.0, 1.0, 0.0], cap_color, [x, z]));
+        verts.push(([x, half_h, z], [0.0, 1.0, 0.0], CYLINDER_CAP_COLOR, [x, z]));
     }
     for i in 0..segments {
         let next = (i + 1) % segments;
@@ -190,13 +195,23 @@ pub fn build_cylinder(
 
     // bottom cap; normal = -Y
     let bot_base = u16::saturating_from(verts.len());
-    verts.push(([0.0, -half_h, 0.0], [0.0, -1.0, 0.0], cap_color, [0.0, 0.0]));
+    verts.push((
+        [0.0, -half_h, 0.0],
+        [0.0, -1.0, 0.0],
+        CYLINDER_CAP_COLOR,
+        [0.0, 0.0],
+    ));
     for i in 0..segments {
         let t = i as f32 / segments as f32;
         let angle = t * core::f32::consts::TAU;
         let x = cos(angle) * radius;
         let z = sin(angle) * radius;
-        verts.push(([x, -half_h, z], [0.0, -1.0, 0.0], cap_color, [x, -z]));
+        verts.push((
+            [x, -half_h, z],
+            [0.0, -1.0, 0.0],
+            CYLINDER_CAP_COLOR,
+            [x, -z],
+        ));
     }
     for i in 0..segments {
         let next = (i + 1) % segments;

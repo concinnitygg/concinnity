@@ -56,6 +56,9 @@ pub(super) fn subtract(pieces: &[Piece], cuts: &[MeshShape]) -> Result<Vec<Piece
         .collect::<Result<Vec<_>, _>>()?;
     for (i, cut) in cuts.iter().enumerate() {
         let failed = |e: String| format!("`cuts[{i}]` (`{}`): {e}", cut.generator);
+        if cut.edge_radius > 0.0 {
+            return Err(failed("a cut can't have an `edge_radius`".to_string()));
+        }
         let mut reached = false;
         for cutter in &build_shape(cut).map_err(failed)? {
             let cutter = solid(cutter, true).map_err(failed)?;

@@ -70,6 +70,154 @@ fn assert_closed(piece: &Piece) {
     assert!(edges.values().all(|&n| n == 0), "an edge has one face");
 }
 
+fn slab() -> MeshShape {
+    MeshShape {
+        half_extents: Some([0.5, 0.2, 0.3]),
+        ..shape("box")
+    }
+}
+
+fn drum() -> MeshShape {
+    MeshShape {
+        radius: Some(0.3),
+        height: Some(0.8),
+        ..shape("cylinder")
+    }
+}
+
+// The volume by the way the faces look: the sharp cylinder winds some inward.
+fn volume_by_normals(piece: &Piece) -> f32 {
+    triangles(piece)
+        .map(|[a, b, c]| {
+            let face = cross(sub(b.0, a.0), sub(c.0, a.0));
+            dot(face, a.1).signum() * dot(a.0, cross(b.0, c.0)) / 6.0
+        })
+        .sum()
+}
+
+#[test]
+fn rounded_edges_take_a_little_away_inside_the_same_bounds() {
+    for sharp in [slab(), drum()] {
+        let name = &sharp.generator;
+        let whole = built(&sharp);
+        let mut last = 0.0;
+        // Zero steps count as one, and nine as eight.
+        for edge_segments in [0, 1, 2, 3, 8, 9] {
+            let piece = built(&MeshShape {
+                edge_radius: 0.05,
+                edge_segments,
+                ..sharp.clone()
+            });
+            assert_closed(&piece);
+            assert_eq!(bounds(&piece), bounds(&whole), "{name}");
+            let share = volume(&piece) / volume_by_normals(&whole);
+            assert!(share > 0.9 && share < 1.0, "{name}: {share}");
+            // More steps cut less off.
+            assert!(share >= last, "{name}: {share} after {last}");
+            last = share;
+            if name == "box" {
+                let n = edge_segments.clamp(1, 8) as usize;
+                assert_eq!(piece.1.len() / 3, 12 + 24 * n + 8 * n * n);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rounded_shape_keeps_its_flat_faces_flat() {
+    let rounded = |sharp: MeshShape| {
+        built(&MeshShape {
+            edge_radius: 0.05,
+            ..sharp
+        })
+    };
+    let half = [0.5, 0.2, 0.3];
+    let piece = rounded(slab());
+    for (pos, normal, ..) in &piece.0 {
+        let on = (0..3).filter(|&k| pos[k].abs() == half[k]);
+        for k in on {
+            let face = core::array::from_fn(|i| if i == k { pos[k].signum() } else { 0.0 });
+            assert_eq!(*normal, face, "{pos:?}");
+        }
+    }
+    // The top shows the same texture as a sharp one's.
+    for (pos, _, _, uv) in piece.0.iter().filter(|v| v.1[1] == 1.0) {
+        let sharp = [pos[0] + half[0], pos[2] + half[2]];
+        assert!((0..2).all(|k| (uv[k] - sharp[k]).abs() < 1e-6), "{uv:?}");
+    }
+    for (pos, normal, ..) in &rounded(drum()).0 {
+        if pos[1].abs() == 0.4 {
+            assert_eq!(*normal, [0.0, pos[1].signum(), 0.0]);
+        } else if pos[1].abs() < 0.3501 {
+            assert_eq!(normal[1], 0.0);
+        }
+    }
+}
+
+// The texture runs one unit a meter along the curve, so a triangle covers about
+// as much of it as it does of the surface.
+#[test]
+fn a_texture_is_not_stretched_over_a_rounded_edge() {
+    for (sharp, edge_segments) in [
+        (slab(), 2),
+        (slab(), 3),
+        (slab(), 8),
+        (drum(), 1),
+        (drum(), 3),
+    ] {
+        let piece = built(&MeshShape {
+            edge_radius: 0.1,
+            edge_segments,
+            ..sharp
+        });
+        for [a, b, c] in triangles(&piece) {
+            for (from, to) in [(a, b), (b, c), (c, a)] {
+                let far = length(sub(to.0, from.0));
+                let [du, dv] = [0, 1].map(|k| to.3[k] - from.3[k]);
+                let drawn = concinnity_core::math::sqrt(du * du + dv * dv);
+                assert!(drawn / far > 0.95 && drawn / far < 1.35, "{}", drawn / far);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_edge_radius_too_large_is_cut_to_fit() {
+    let mut cube = slab();
+    cube.half_extents = Some([0.5; 3]);
+    let mut puck = drum();
+    puck.height = Some(0.2);
+    let mut ball = drum();
+    ball.height = Some(0.6);
+    for sharp in [slab(), cube, drum(), puck, ball] {
+        for edge_segments in [1, 2, 3] {
+            let piece = built(&MeshShape {
+                edge_radius: 9.0,
+                edge_segments,
+                ..sharp.clone()
+            });
+            assert_closed(&piece);
+            assert_eq!(bounds(&piece), bounds(&built(&sharp)));
+        }
+    }
+}
+
+#[test]
+fn an_edge_radius_the_shape_cannot_use_is_refused() {
+    let mut bad = drum();
+    bad.edge_radius = 0.01;
+    bad.segments = Some(u32::MAX);
+    assert!(refused(&bad).contains("u16 limit"));
+    for radius in [-0.1, f32::NAN] {
+        bad = slab();
+        bad.edge_radius = radius;
+        assert!(refused(&bad).contains("`edge_radius` must be non-negative"));
+    }
+    bad = shape("sphere");
+    bad.edge_radius = 0.1;
+    assert!(refused(&bad).contains("`box` and `cylinder` do"));
+}
+
 #[test]
 fn a_lathe_turns_its_outline_into_a_closed_solid() {
     let mut can = shape("lathe");
@@ -173,7 +321,15 @@ fn every_generator_reads_a_normal_map_the_same_way_up() {
             mirror: vec![MirrorAxis::X],
             ..plain.clone()
         };
-        for shape in [plain, backward, reflected] {
+        let rounded = MeshShape {
+            edge_radius: 0.2,
+            ..plain.clone()
+        };
+        let mut shapes = vec![plain, backward, reflected];
+        if ["box", "cylinder"].contains(&generator) {
+            shapes.push(rounded);
+        }
+        for shape in shapes {
             assert_upright(generator, &built(&shape));
         }
     }

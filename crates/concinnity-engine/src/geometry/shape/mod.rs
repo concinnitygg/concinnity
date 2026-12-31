@@ -96,6 +96,14 @@ pub struct MeshShape {
     pub corner_radius: Option<f32>,
     /// Number of segments used to round each corner.
     pub corner_segments: Option<u32>,
+    /// Radius of the round on the edges of the `box` and `cylinder` generators,
+    /// in world units. 0 keeps sharp edges. The shape stays the same size, and a
+    /// radius too large for it is reduced to fit. A shape in `cuts` can't have
+    /// one.
+    pub edge_radius: f32,
+    /// Number of faces across each rounded edge, 1 to 8.
+    #[asset(default = 3)]
+    pub edge_segments: u32,
     /// The outlines the `loft` generator skins over, in order of increasing `z`.
     /// They all need the same number of points.
     pub sections: Vec<LoftSection>,
@@ -122,7 +130,8 @@ pub struct MeshShape {
     pub repeat: Vec<MeshRepeat>,
     /// Axes to reflect the shape across, each adding the mirror image. A shape
     /// with a flat side on the mirror plane joins its image there without a
-    /// seam, so half a symmetric shape is enough.
+    /// seam, so half a symmetric shape is enough. An `edge_radius` rounds the
+    /// edges on the plane too, which leaves a groove there.
     pub mirror: Vec<MirrorAxis>,
 }
 
