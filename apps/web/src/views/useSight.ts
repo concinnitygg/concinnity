@@ -3,7 +3,7 @@
 // is brought into sight as it is opened. A row is marked `data-app` with its
 // application's file.
 
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 // As long as rows slide (`.slide` in the stylesheet).
 const SLIDE_MS = 200;
@@ -21,13 +21,18 @@ export interface Sight {
 
 const ALL: Sight = { above: false, below: false, hidden: [] };
 
+// What the person scrolls the list with.
+const HANDS = ["wheel", "touchmove", "pointerdown", "keydown"];
+
 // `files` are the rows', `watched` those told of in `hidden`, and `open` that of
-// the open application, brought into sight again each time `asks` changes.
+// the open application, brought into sight again each time `asks` changes, and
+// once its assets are `read` unless the person moved the list meanwhile.
 export function useSight(
   list: RefObject<HTMLElement | null>,
   files: string[],
   watched: string[],
   open: string | null,
+  read: boolean,
   asks: number,
 ): Sight {
   const [sight, setSight] = useState(ALL);
@@ -51,24 +56,40 @@ export function useSight(
     };
   }, [list, rows, watching]);
 
+  // What the list was last scrolled for, and whether the person moved it since.
+  const last = useRef({ open: null as string | null, asks, moved: false });
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    // A press on a row scrolls nothing; one on the scroll bar is the list's own.
+    const moved = (event: Event) => {
+      if (event.type !== "pointerdown" || event.target === el) last.current.moved = true;
+    };
+    for (const hand of HANDS) el.addEventListener(hand, moved, { passive: true });
+    return () => {
+      for (const hand of HANDS) el.removeEventListener(hand, moved);
+    };
+  }, [list, rows]);
+
   // Along with the rows that slide meanwhile, so it ends in sight wherever they
   // leave it.
   useEffect(() => {
+    if (last.current.open !== open || last.current.asks !== asks) last.current = { open, asks, moved: false };
     const el = list.current;
-    if (!el || open === null) return;
+    if (!el || open === null || last.current.moved) return;
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const end = performance.now() + (calm ? 0 : SLIDE_MS);
-    let last = performance.now();
+    let then = performance.now();
     let frame = 0;
     const step = (now: number) => {
-      const left = end - last;
-      el.scrollTop += offBy(el, open) * (left > 0 ? Math.min(1, (now - last) / left) : 1);
-      last = now;
+      const left = end - then;
+      el.scrollTop += offBy(el, open) * (left > 0 ? Math.min(1, (now - then) / left) : 1);
+      then = now;
       if (now < end) frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
-  }, [list, open, asks]);
+  }, [list, open, read, asks]);
 
   return sight;
 }

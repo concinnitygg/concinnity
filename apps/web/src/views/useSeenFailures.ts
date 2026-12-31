@@ -15,10 +15,9 @@ function readSeen(): string[] {
 export function useSeenFailures(): [string[], (run: string) => void] {
   const [seen, setSeen] = useState(readSeen);
   const see = (run: string) => {
-    const now = [...seen, run];
-    keepInTab(SEEN, now);
+    keepInTab(SEEN, [...readSeen(), run]);
     // The name moves into its place, so not under a double click.
-    window.setTimeout(() => setSeen(now), RING_MS);
+    window.setTimeout(() => setSeen((had) => [...had, run]), RING_MS);
   };
   return [seen, see];
 }

@@ -54,7 +54,8 @@ export function AppList(props: AppListProps) {
   else if (filter.at !== at) setFilter({ at, text: "", n: sought.n });
 
   const files = apps.map((app) => app.file);
-  const sight = useSight(list, files, [...signals.keys()], open?.file ?? null, sought.n);
+  const read = at !== null && isRead(assets[at] ?? UNREAD);
+  const sight = useSight(list, files, [...signals.keys()], open?.file ?? null, read, sought.n);
   const away = neediest(sight.hidden.flatMap((file) => signals.get(file) ?? []));
 
   // What the search asked for is shown with the cursor in the filter.
@@ -106,6 +107,12 @@ export function AppList(props: AppListProps) {
   );
 }
 
+// Whether there is something to show of an application's assets, which slide
+// open only then.
+function isRead({ assets, failed }: Assets): boolean {
+  return assets !== null || failed !== null;
+}
+
 function AppRow({
   app,
   page,
@@ -134,8 +141,6 @@ function AppRow({
 }) {
   const body = useId();
   const count = assets.assets?.length ?? 0;
-  // It slides open once there is something to show.
-  const read = assets.assets !== null || assets.failed !== null;
   return (
     <li className={`applist-app${expanded ? " is-expanded" : ""}${on ? " is-open" : ""}`}>
       <div className="applist-row" data-app={app.file}>
@@ -156,7 +161,7 @@ function AppRow({
           {signal && <RowMark signal={signal} says={signal.says} />}
         </a>
       </div>
-      <Slide id={body} open={expanded && read}>
+      <Slide id={body} open={expanded && isRead(assets)}>
         {count > 0 && (
           <Slide open={on}>
             <AssetFilter
