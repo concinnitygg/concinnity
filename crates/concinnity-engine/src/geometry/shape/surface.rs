@@ -2,7 +2,6 @@
 // lathe, loft and sweep generators all build through it.
 
 use alloc::collections::BTreeMap;
-use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -247,17 +246,13 @@ pub(super) fn lengths_around(outline: &[[f32; 2]]) -> Vec<f32> {
     out
 }
 
-// Turn an `[radius, y]` outline around the Y axis.
+// Turn an `[radius, y]` outline, none of it left of the axis, around the Y
+// axis.
 pub(super) fn lathe(
     outline: &[[f32; 2]],
     segments: u32,
     smooth_angle: f32,
 ) -> Result<Piece, String> {
-    if let Some(i) = outline.iter().position(|p| p[0] < 0.0) {
-        return Err(format!(
-            "lathe `profile[{i}]` has a negative radius; keep the outline on one side of the axis"
-        ));
-    }
     let segments = segments.max(3) as usize;
     check_rings(segments, outline.len())?;
     let rings: Vec<Ring> = (0..segments)

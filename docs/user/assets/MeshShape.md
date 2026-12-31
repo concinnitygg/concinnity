@@ -41,9 +41,9 @@ either direction.
 - `wrap_once`: A boolean. Whether a texture wraps a `sphere` once, the way a globe's map does, instead of repeating. Defaults to `false`.
 - `subdivisions`: An integer. Grid subdivisions for the `water_grid` generator. For `loft` and `sweep`, the steps between one section or path point and the next: more than 1 bends the shape through them in a smooth curve instead of straight runs. Optional.
 - `profile`: An array of arrays of 2 floats. 2D outline `[[a, b], ...]` for the `extrude`, `lathe` and `sweep` generators, and for each `loft` section without `points` of its own. Optional.
-- `corner_radius`: A float. Corner-rounding radius for the outline of the `extrude` and `sweep` generators. 0 keeps sharp corners. Optional.
+- `corner_radius`: A float. Corner-rounding radius for the outline of the `extrude`, `lathe` and `sweep` generators. 0 keeps sharp corners. A `lathe` turns the corners into its edges, and keeps those on the axis sharp. Optional.
 - `corner_segments`: An integer. Number of segments used to round each corner. Optional.
-- `edge_radius`: A float. Radius of the round on the edges of the `box` and `cylinder` generators, in world units. 0 keeps sharp edges. The shape stays the same size, and a radius too large for it is reduced to fit. A shape in `cuts` can't have one. Defaults to `0.0`.
+- `edge_radius`: A float. Radius of the round on the edges of the `box`, `cylinder` and `extrude` generators, in world units. 0 keeps sharp edges. On an `extrude` it rounds the rims of the two ends, and `corner_radius` the edges along the height. The shape stays the same size, and a radius too large for it is reduced to fit. A shape in `cuts` can't have one. Defaults to `0.0`.
 - `edge_segments`: An integer. Number of faces across each rounded edge, 1 to 8. Defaults to `3`.
 - `sections`: An array of [LoftSection](LoftSection.md) objects. The outlines the `loft` generator skins over, in order of increasing `z`. They all need the same number of points. Defaults to `[]`.
 - `path`: An array of arrays of 3 floats. The points `[[x, y, z], ...]` the `sweep` generator follows, with the outline's X to the left of travel and its Y up. A path that ends where it starts closes into a loop. Defaults to `[]`.
@@ -52,4 +52,4 @@ either direction.
 - `rotation_deg`: An array of 3 floats. Euler rotation in degrees `[pitch, yaw, roll]`, YXZ order, same as [Prop](Prop.md). Defaults to `[0.0, 0.0, 0.0]`.
 - `scale`: An array of 3 floats. Scale along each axis, applied before the rotation. Defaults to `[1.0, 1.0, 1.0]`.
 - `repeat`: An array of [MeshRepeat](MeshRepeat.md) objects. Copies of the placed shape. Each entry copies everything the ones before it made, so two entries make a grid. Defaults to `[]`.
-- `mirror`: An array of strings (see [MirrorAxis](MirrorAxis.md)). Axes to reflect the shape across, each adding the mirror image. A shape with a flat side on the mirror plane joins its image there without a seam, so half a symmetric shape is enough. An `edge_radius` rounds the edges on the plane too, which leaves a groove there. Defaults to `[]`.
+- `mirror`: An array of strings (see [MirrorAxis](MirrorAxis.md)). Axes to reflect the shape across, each adding the mirror image. A shape with a flat side on the mirror plane joins its image there without a seam, so half a symmetric shape is enough. An `edge_radius` or `corner_radius` rounds the edges on the plane too, which leaves a groove there. Defaults to `[]`.

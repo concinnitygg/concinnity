@@ -1,11 +1,11 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::f32::consts::{FRAC_PI_2, TAU};
+use core::f32::consts::TAU;
 
 use concinnity_core::math::{cos, sin};
 
-use super::{Round, Triangles};
+use super::{Ring, Round, Surface, Triangles};
 use crate::geometry::Vert;
 use crate::geometry::primitives::{
     CYLINDER_CAP_COLOR, CYLINDER_SIDE_COLOR, build_cylinder, repeats_around,
@@ -44,34 +44,24 @@ pub(in crate::geometry) fn build_rounded_cylinder(
         ));
     }
 
+    let [mut cap, side, mut bottom] = round.rings(half_height);
+    // The middle of each cap.
+    let middle = |end: f32| Ring {
+        inset: radius,
+        laid_out: radius,
+        ..round.ring(0, Surface::Cap, end, half_height)
+    };
+    cap.insert(0, middle(1.0));
+    bottom.push(middle(-1.0));
+
     let shape = RoundedCylinder {
         radius,
         half_height,
-        round,
         segments,
         around: repeats_around(radius),
     };
-    // The caps' texture reaches to the middle of the round, or just past it.
-    let join = steps.div_ceil(2);
-    let cap = |up: f32| {
-        let middle = Ring {
-            radius: 0.0,
-            along: 0.0,
-            ..shape.ring(0, Surface::Cap, up)
-        };
-        let rings = (0..=join).map(|step| shape.ring(step, Surface::Cap, up));
-        core::iter::once(middle).chain(rings).collect::<Vec<_>>()
-    };
-    let side = |up: f32| (join..=steps).map(move |step| (step, up));
-    let mut bottom = cap(-1.0);
-    bottom.reverse();
-    let sides: Vec<Ring> = side(1.0)
-        .chain(side(-1.0).rev())
-        .map(|(step, up)| shape.ring(step, Surface::Side, up))
-        .collect();
-
     let mut out = Triangles::default();
-    for rings in [cap(1.0), sides, bottom] {
+    for rings in [cap, side, bottom] {
         for pair in rings.windows(2) {
             shape.band(&pair[0], &pair[1], &mut out);
         }
@@ -79,73 +69,15 @@ pub(in crate::geometry) fn build_rounded_cylinder(
     Ok(out.finish())
 }
 
-#[derive(Clone, Copy)]
-enum Surface {
-    Cap,
-    Side,
-}
-
-// A level circle of vertices.
-struct Ring {
-    // 1 at the top end of the cylinder, -1 at the bottom.
-    end: f32,
-    radius: f32,
-    y: f32,
-    // The normal's parts away from the axis and up.
-    normal: [f32; 2],
-    surface: Surface,
-    // How far along the profile the texture is: out from the middle of a cap,
-    // or down from the top of the side.
-    along: f32,
-}
-
 struct RoundedCylinder {
     radius: f32,
     half_height: f32,
-    round: Round,
     segments: usize,
     // Texture repeats around the side.
     around: f32,
 }
 
 impl RoundedCylinder {
-    // The ring `step` steps down from the cap at the top, where `up` is 1, or
-    // up from the one at the bottom, where it is -1.
-    fn ring(&self, step: usize, surface: Surface, up: f32) -> Ring {
-        let Round {
-            radius: edge,
-            steps,
-            ref sines,
-        } = self.round;
-        let (out, rise) = (sines[step], sines[steps - step]);
-        let (core, core_height) = (self.radius - edge, self.half_height - edge);
-        // Exact at both ends, whatever the sums would round to.
-        let radius = if step == steps {
-            self.radius
-        } else {
-            core + edge * out
-        };
-        let y = if step == 0 {
-            self.half_height
-        } else {
-            core_height + edge * rise
-        };
-        let curve = |steps_away: usize| edge * FRAC_PI_2 * steps_away as f32 / steps as f32;
-        let along = match surface {
-            Surface::Cap => core + curve(step),
-            Surface::Side => self.half_height - up * (core_height + curve(steps - step)),
-        };
-        Ring {
-            end: up,
-            radius,
-            // Adding zero turns a negative zero positive.
-            y: up * y + 0.0,
-            normal: [out, up * rise + 0.0],
-            surface,
-            along,
-        }
-    }
-
     // The faces between a ring and the next one down.
     fn band(&self, upper: &Ring, lower: &Ring, out: &mut Triangles) {
         for i in 0..self.segments {
@@ -164,19 +96,20 @@ impl RoundedCylinder {
         let angle = (i % self.segments) as f32 / self.segments as f32 * TAU;
         let (x, z) = (cos(angle), sin(angle));
         let [out, up] = ring.normal;
-        let pos = [x * ring.radius + 0.0, ring.y, z * ring.radius + 0.0];
+        let radius = self.radius - ring.inset;
+        let pos = [x * radius + 0.0, ring.y, z * radius + 0.0];
         let normal = [x * out + 0.0, up, z * out + 0.0];
         let (color, uv) = match ring.surface {
             // Seen from below, the texture's v runs the other way.
-            Surface::Cap => (
-                CYLINDER_CAP_COLOR,
-                [x * ring.along, z * ring.along * ring.end],
-            ),
+            Surface::Cap => {
+                let out = self.radius - ring.laid_out;
+                (CYLINDER_CAP_COLOR, [x * out, z * out * ring.end])
+            }
             Surface::Side => (
                 CYLINDER_SIDE_COLOR,
                 [
                     (1.0 - i as f32 / self.segments as f32) * self.around,
-                    ring.along,
+                    self.half_height - ring.laid_out,
                 ],
             ),
         };

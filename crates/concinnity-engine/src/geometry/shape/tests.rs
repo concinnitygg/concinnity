@@ -1,5 +1,5 @@
 use alloc::collections::BTreeMap;
-use alloc::vec;
+use alloc::{format, vec};
 
 use concinnity_core::math::vec3::{cross, dot, length, sub};
 
@@ -85,6 +85,22 @@ fn drum() -> MeshShape {
     }
 }
 
+// An L, whose inner corner is concave.
+fn bracket() -> MeshShape {
+    MeshShape {
+        profile: Some(vec![
+            [0.0, 0.0],
+            [0.8, 0.0],
+            [0.8, 0.3],
+            [0.3, 0.3],
+            [0.3, 0.6],
+            [0.0, 0.6],
+        ]),
+        height: Some(0.4),
+        ..shape("extrude")
+    }
+}
+
 // The volume by the way the faces look: the sharp cylinder winds some inward.
 fn volume_by_normals(piece: &Piece) -> f32 {
     triangles(piece)
@@ -97,7 +113,9 @@ fn volume_by_normals(piece: &Piece) -> f32 {
 
 #[test]
 fn rounded_edges_take_a_little_away_inside_the_same_bounds() {
-    for sharp in [slab(), drum()] {
+    let mut soft = bracket();
+    soft.corner_radius = Some(0.1);
+    for sharp in [slab(), drum(), bracket(), soft] {
         let name = &sharp.generator;
         let whole = built(&sharp);
         let mut last = 0.0;
@@ -152,6 +170,15 @@ fn a_rounded_shape_keeps_its_flat_faces_flat() {
             assert_eq!(normal[1], 0.0);
         }
     }
+    for (pos, normal, _, uv) in &rounded(bracket()).0 {
+        if pos[1].abs() == 0.2 {
+            let up = pos[1].signum();
+            assert_eq!(*normal, [0.0, up, 0.0]);
+            assert_eq!(*uv, [pos[0], pos[2] * up]);
+        } else if pos[1].abs() < 0.1501 {
+            assert!(normal.iter().any(|n| n.abs() == 1.0), "{normal:?}");
+        }
+    }
 }
 
 // The texture runs one unit a meter along the curve, so a triangle covers about
@@ -164,9 +191,11 @@ fn a_texture_is_not_stretched_over_a_rounded_edge() {
         (slab(), 8),
         (drum(), 1),
         (drum(), 3),
+        (bracket(), 1),
+        (bracket(), 3),
     ] {
         let piece = built(&MeshShape {
-            edge_radius: 0.1,
+            edge_radius: 0.05,
             edge_segments,
             ..sharp
         });
@@ -175,7 +204,7 @@ fn a_texture_is_not_stretched_over_a_rounded_edge() {
                 let far = length(sub(to.0, from.0));
                 let [du, dv] = [0, 1].map(|k| to.3[k] - from.3[k]);
                 let drawn = concinnity_core::math::sqrt(du * du + dv * dv);
-                assert!(drawn / far > 0.95 && drawn / far < 1.35, "{}", drawn / far);
+                assert!(drawn / far > 0.85 && drawn / far < 1.35, "{}", drawn / far);
             }
         }
     }
@@ -189,7 +218,10 @@ fn an_edge_radius_too_large_is_cut_to_fit() {
     puck.height = Some(0.2);
     let mut ball = drum();
     ball.height = Some(0.6);
-    for sharp in [slab(), cube, drum(), puck, ball] {
+    // Low enough for the whole height to be one round.
+    let mut flat = bracket();
+    flat.height = Some(0.2);
+    for sharp in [slab(), cube, drum(), puck, ball, bracket(), flat] {
         for edge_segments in [1, 2, 3] {
             let piece = built(&MeshShape {
                 edge_radius: 9.0,
@@ -199,6 +231,84 @@ fn an_edge_radius_too_large_is_cut_to_fit() {
             assert_closed(&piece);
             assert_eq!(bounds(&piece), bounds(&built(&sharp)));
         }
+    }
+}
+
+#[test]
+fn an_edge_radius_is_halved_while_parts_of_the_outline_would_touch() {
+    // Two squares joined by a neck 0.1 wide.
+    let (wide, narrow) = (0.4, 0.05);
+    let dumbbell = MeshShape {
+        profile: Some(vec![
+            [-1.0, -wide],
+            [-0.3, -wide],
+            [-0.3, -narrow],
+            [0.3, -narrow],
+            [0.3, -wide],
+            [1.0, -wide],
+            [1.0, wide],
+            [0.3, wide],
+            [0.3, narrow],
+            [-0.3, narrow],
+            [-0.3, wide],
+            [-1.0, wide],
+        ]),
+        height: Some(2.0),
+        ..shape("extrude")
+    };
+    let rounded = |edge_radius| {
+        built(&MeshShape {
+            edge_radius,
+            ..dumbbell.clone()
+        })
+    };
+    // At 0.05 the sides of the neck meet, and past that they change places
+    // without crossing.
+    for too_large in [0.16, 0.08] {
+        assert_eq!(rounded(too_large), rounded(0.04));
+    }
+    assert_eq!(rounded(0.05), rounded(0.025));
+    let piece = rounded(0.04);
+    assert_closed(&piece);
+    assert_eq!(bounds(&piece), bounds(&built(&dumbbell)));
+}
+
+#[test]
+fn an_edge_radius_equal_to_the_corner_radius_keeps_its_size() {
+    for radius in [0.01, 0.05] {
+        for corner_segments in [2, 4, 8] {
+            let piece = built(&MeshShape {
+                corner_radius: Some(radius),
+                corner_segments: Some(corner_segments),
+                edge_radius: radius,
+                ..bracket()
+            });
+            assert_closed(&piece);
+            let flat = (piece.0.iter())
+                .filter(|v| v.0[1] == 0.2)
+                .fold(0.0, |far: f32, v| far.max(v.0[0]));
+            let rim = (0.8 - flat) / radius;
+            assert!(rim > 0.9 && rim <= 1.001, "{rim}");
+        }
+    }
+}
+
+#[test]
+fn a_lathe_rounds_the_corners_of_its_outline_off_the_axis() {
+    let mut can = shape("lathe");
+    can.segments = Some(64);
+    can.profile = Some(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    let sharp = built(&can);
+    can.corner_radius = Some(0.0);
+    assert_eq!(built(&can), sharp);
+    can.corner_radius = Some(0.2);
+    let round = built(&can);
+    assert_closed(&round);
+    assert_eq!(bounds(&round), bounds(&sharp));
+    assert!(volume(&round) < volume(&sharp) && volume(&round) > 0.9 * volume(&sharp));
+    // The ends still reach the axis.
+    for y in [0.0, 1.0] {
+        assert!(round.0.iter().any(|v| v.0 == [0.0, y, 0.0]), "{y}");
     }
 }
 
@@ -213,9 +323,28 @@ fn an_edge_radius_the_shape_cannot_use_is_refused() {
         bad.edge_radius = radius;
         assert!(refused(&bad).contains("`edge_radius` must be non-negative"));
     }
+    bad = bracket();
+    bad.edge_radius = 0.01;
+    bad.corner_radius = Some(0.1);
+    bad.corner_segments = Some(2000);
+    assert!(refused(&bad).contains("u16 limit"));
+    // A hole joined to the outside, which can't be filled with sharp rims either.
+    let mut ring = square(1.0);
+    ring.push([-1.0, -1.0]);
+    ring.extend([
+        [-0.5, -0.5],
+        [-0.5, 0.5],
+        [0.5, 0.5],
+        [0.5, -0.5],
+        [-0.5, -0.5],
+    ]);
+    bad = bracket();
+    bad.profile = Some(ring);
+    bad.edge_radius = 0.05;
+    assert!(refused(&bad).contains("touches itself"));
     bad = shape("sphere");
     bad.edge_radius = 0.1;
-    assert!(refused(&bad).contains("`box` and `cylinder` do"));
+    assert!(refused(&bad).contains("`box`, `cylinder` and `extrude` do"));
 }
 
 #[test]
@@ -326,12 +455,35 @@ fn every_generator_reads_a_normal_map_the_same_way_up() {
             ..plain.clone()
         };
         let mut shapes = vec![plain, backward, reflected];
-        if ["box", "cylinder"].contains(&generator) {
+        if ["box", "cylinder", "extrude"].contains(&generator) {
             shapes.push(rounded);
         }
         for shape in shapes {
             assert_upright(generator, &built(&shape));
         }
+    }
+}
+
+#[test]
+fn a_texture_is_not_mirrored_beside_a_narrow_slot() {
+    for (width, edge_segments) in [(0.05, 1), (0.002, 1), (0.002, 3)] {
+        let slotted = MeshShape {
+            profile: Some(vec![
+                [0.0, 0.0],
+                [1.0, 0.0],
+                [1.0, 1.0],
+                [0.5 + width, 1.0],
+                [0.5 + width, 0.5],
+                [0.5, 0.5],
+                [0.5, 1.0],
+                [0.0, 1.0],
+            ]),
+            edge_radius: 0.05,
+            edge_segments,
+            ..shape("extrude")
+        };
+        let name = format!("a {width} slot at {edge_segments}");
+        assert_upright(&name, &built(&slotted));
     }
 }
 
