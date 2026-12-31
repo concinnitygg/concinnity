@@ -3,7 +3,7 @@
 What `cn` is made of: `concinnity-api` does the work (authoring, the API and its
 verbs, sessions, hot reload, and the generated reference docs), and
 `concinnity-cli` is the command line and the HTTP server in front of it. The
-spec's [developer tooling](spec.md#26-developer-tooling) section describes the
+spec's [developer tooling](spec/developer-tooling.md) section describes the
 behavior; the [CLI reference](../user/cli.md) and [API reference](../user/api.md) list
 every command and tool.
 
@@ -26,22 +26,22 @@ In `concinnity-cli`:
 
 In `concinnity-api`, which the paths in the rest of this page start from:
 
-| Area            | Where                  | Does                                                                                    |
-| --------------- | ---------------------- | --------------------------------------------------------------------------------------- |
-| Projects        | `project/`             | A project's folder: its applications, their files and names, and its outputs.           |
-| Authoring       | `authoring/`           | The in-memory build and file edits that both commands and the API call.                 |
-| Run loop        | `run/`                 | `cn run` and `cn bench`.                                                                |
-| Sessions        | `session/`             | A world run in process and driven from another thread, one at a time.                   |
-| Verbs           | `verbs/`, `catalog.rs` | The tools the API serves. See [API verbs](#api-verbs).                                  |
-| Transports      | `transport/`           | The MCP protocol, apart from HTTP.                                                      |
-| Backend         | `backend.rs`           | The sessions, prompt, exports and feed behind `cn serve` and `cn mcp`, apart from HTTP. |
-| Page export     | `export/`              | The page's export of an app, run in its own process.                                    |
-| Child processes | `child/`               | The processes a server starts, each this program run again, and what each one does.     |
-| Page agent      | `agent/`               | The page prompt: a coordinator, a planner and workers. See [Page agent](agent.md).      |
-| Hot reload      | `hot_reload/`          | Watches sources and world files and applies saves to the running world.                 |
-| Reference docs  | `docs/`                | Generates the reference pages under `docs/user/` from the build.                        |
-| Export          | `bundle/`              | Packages an application with the player, for `cn export` and the page.                  |
-| Agent skill     | `skill/SKILL.md`       | The skill `cn` installs into an app project for coding agents.                          |
+| Area            | Where                  | Does                                                                                      |
+| --------------- | ---------------------- | ----------------------------------------------------------------------------------------- |
+| Projects        | `project/`             | A project's folder: its applications, their files and names, and its outputs.             |
+| Authoring       | `authoring/`           | The in-memory build and file edits that both commands and the API call.                   |
+| Run loop        | `run/`                 | `cn run` and `cn bench`.                                                                  |
+| Sessions        | `session/`             | A world run in process and driven from another thread, one at a time.                     |
+| Verbs           | `verbs/`, `catalog.rs` | The tools the API serves. See [API verbs](#api-verbs).                                    |
+| Transports      | `transport/`           | The MCP protocol, apart from HTTP.                                                        |
+| Backend         | `backend.rs`           | The sessions, prompt, exports and feed behind `cn serve` and `cn mcp`, apart from HTTP.   |
+| Page export     | `export/`              | The page's export of an app, run in its own process.                                      |
+| Child processes | `child/`               | The processes a server starts, each this program run again, and what each one does.       |
+| Page agent      | `agent/`               | The page prompt: a coordinator, a planner and workers. See [Page agent](agent/README.md). |
+| Hot reload      | `hot_reload/`          | Watches sources and world files and applies saves to the running world.                   |
+| Reference docs  | `docs/`                | Generates the reference pages under `docs/user/` from the build.                          |
+| Export          | `bundle/`              | Packages an application with the player, for `cn export` and the page.                    |
+| Agent skill     | `skill/SKILL.md`       | The skill `cn` installs into an app project for coding agents.                            |
 
 Commands and API verbs share the authoring layer: it returns values and
 errors, and each front end formats them. Keep logic there, not in a command or

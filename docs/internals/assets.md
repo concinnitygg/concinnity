@@ -1,7 +1,7 @@
 # Assets
 
 How an asset type is defined, registered and documented, and what adding one
-takes. The spec's [data model](spec.md#4-data-model) defines assets,
+takes. The spec's [data model](spec/data-model.md) defines assets,
 components and resources; the [asset reference](../user/assets/index.md) lists every
 type and field.
 

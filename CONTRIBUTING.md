@@ -42,7 +42,7 @@ first to agree on the design. The engine is pre-1.0 and keeps no backward
 compatibility, so a large refactor is welcome when it makes the design right,
 but it is much easier to land when it has been discussed.
 
-The [technical specification](docs/internals/spec.md) describes the design, and
+The [technical specification](docs/internals/spec/README.md) describes the design, and
 [internals](docs/internals/README.md) describes how the code is organized and
 which page to read before changing each part.
 

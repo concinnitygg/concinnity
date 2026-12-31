@@ -20,8 +20,8 @@ describe("resolveLink", () => {
 
   it("sends any other file to GitHub", () => {
     expect(resolveLink("logo.png", "cli.md", pages)).toBe(`${REPOSITORY_BLOB}/docs/user/logo.png`);
-    expect(resolveLink("../internals/spec.md#ecs", "cli.md", pages)).toBe(
-      `${REPOSITORY_BLOB}/docs/internals/spec.md#ecs`,
+    expect(resolveLink("../internals/spec/README.md#ecs", "cli.md", pages)).toBe(
+      `${REPOSITORY_BLOB}/docs/internals/spec/README.md#ecs`,
     );
     expect(resolveLink("../../README.md", "cli.md", pages)).toBe(`${REPOSITORY_BLOB}/README.md`);
   });
