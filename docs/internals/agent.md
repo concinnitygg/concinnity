@@ -939,7 +939,8 @@ prompt and revision, and draws a run in `RunSection.tsx`:
   that failed. Clicking either brings the question, or how the prompt ended,
   into sight, rings it for a moment and moves the focus there
   (`views/point.ts`). The one for a failure is then gone for the tab. The "!"
-  says how many tasks an issue holds back.
+  says how many tasks an issue holds back. Each application's row in the sidebar
+  has the same mark.
 - Stop, in the place of Send in the application's prompt bar while its prompt
   runs. For a moment after one takes the other's place neither takes a press,
   which may have been meant for the other. The home page and the page of another
@@ -991,6 +992,16 @@ At the right of the header a button with the GPU's name opens the machine's
 panel (`HostMenu.tsx`): the GPU, the system and how the server is doing. The
 settings' This computer tab shows the same (`HostPanel.tsx`).
 
+The sidebar lists the open folder's applications under its Apps link
+(`AppList.tsx`), in the order of their cards. A row opens the application's page
+and has an arrow that expands it to its assets. Opening an application expands
+it and collapses the one opened before, and those expanded by hand stay so
+(`state/expanded.ts`). Only the open one has the filter over its assets. While a
+row with a mark is scrolled out of sight the Apps link has that mark, of several
+the one that most needs the person (`neediest` in `state/signal.ts`). The
+header names the open application, and only while the sidebar is hidden is that
+name a menu of them all (`AppPicker.tsx`).
+
 The home page (`HomeView.tsx`) is a card for each application in the project,
 after a first card named New. The cards are read again as a run writes files,
 ends or is undone, so an application started for a prompt gets its card at
@@ -1008,9 +1019,9 @@ applications and its runs have both been asked for.
 "Change..." in an application's menu on its card opens its page with the cursor
 in the bar.
 
-The New card, and "New app..." in the header's app menu, open the page at
-`/project/<id>/new` (`NewView.tsx`), `<id>` being the open folder's, which holds
-one group: the question, the bar, and under the bar what to make in two steps
+The New card, Create in the sidebar and "New app..." in the header's app menu
+open the page at `/project/<id>/new` (`NewView.tsx`), `<id>` being the open
+folder's, which holds one group: the question, the bar, and under the bar what to make in two steps
 (`Wizard.tsx`). The bar stands in the page there and not at its bottom, with
 its lines under it and not over it, and is held at the top while the steps
 scroll under it. The first step has a pill for each kind in
