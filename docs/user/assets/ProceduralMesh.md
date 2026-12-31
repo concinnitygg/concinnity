@@ -38,6 +38,8 @@ A block with a row of three holes through it:
 - `profile`: An array of arrays of 2 floats. 2D outline `[[a, b], ...]` for the `extrude`, `lathe` and `sweep` generators, and for each `loft` section without `points` of its own. Optional.
 - `corner_radius`: A float. Corner-rounding radius for the outline of the `extrude` and `sweep` generators. 0 keeps sharp corners. Optional.
 - `corner_segments`: An integer. Number of segments used to round each corner. Optional.
+- `edge_radius`: A float. Radius of the round on the edges of the `box` and `cylinder` generators, in world units. 0 keeps sharp edges. The shape stays the same size, and a radius too large for it is reduced to fit. A shape in `cuts` can't have one. Defaults to `0.0`.
+- `edge_segments`: An integer. Number of faces across each rounded edge, 1 to 8. Defaults to `3`.
 - `sections`: An array of [LoftSection](LoftSection.md) objects. The outlines the `loft` generator skins over, in order of increasing `z`. They all need the same number of points. Defaults to `[]`.
 - `path`: An array of arrays of 3 floats. The points `[[x, y, z], ...]` the `sweep` generator follows, with the outline's X to the left of travel and its Y up. A path that ends where it starts closes into a loop. Defaults to `[]`.
 - `smooth_angle`: A float. The angle in degrees at which an edge turns sharp, for the `lathe`, `loft` and `sweep` generators. Faces that meet at less are shaded as one rounded surface; 0 shades every face flat. Defaults to `40.0`.
@@ -45,7 +47,7 @@ A block with a row of three holes through it:
 - `rotation_deg`: An array of 3 floats. Euler rotation in degrees `[pitch, yaw, roll]`, YXZ order, same as [Prop](Prop.md). Defaults to `[0.0, 0.0, 0.0]`.
 - `scale`: An array of 3 floats. Scale along each axis, applied before the rotation. Defaults to `[1.0, 1.0, 1.0]`.
 - `repeat`: An array of [MeshRepeat](MeshRepeat.md) objects. Copies of the placed shape. Each entry copies everything the ones before it made, so two entries make a grid. Defaults to `[]`.
-- `mirror`: An array of strings (see [MirrorAxis](MirrorAxis.md)). Axes to reflect the shape across, each adding the mirror image. A shape with a flat side on the mirror plane joins its image there without a seam, so half a symmetric shape is enough. Defaults to `[]`.
+- `mirror`: An array of strings (see [MirrorAxis](MirrorAxis.md)). Axes to reflect the shape across, each adding the mirror image. A shape with a flat side on the mirror plane joins its image there without a seam, so half a symmetric shape is enough. An `edge_radius` rounds the edges on the plane too, which leaves a groove there. Defaults to `[]`.
 - `cuts`: An array of [MeshShape](MeshShape.md) objects. Shapes removed from the mesh, in order. Each is placed, repeated and mirrored on its own, and must reach the mesh. The mesh and every cut must be closed solids, which `plane`, `room` and `water_grid` are not. Defaults to `[]`.
 - `lod_levels`: An integer. Number of level-of-detail versions to generate, including the original. `1` (the default) generates none; values are clamped to `[1, 8]`.
 - `lod_distances`: An array of floats. Camera distances at which to switch to each lower-detail version; length should be `lod_levels - 1`. Empty lets the build choose defaults.

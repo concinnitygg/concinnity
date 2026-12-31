@@ -127,6 +127,22 @@ fn every_solid_generator_can_be_cut_and_can_cut() {
 }
 
 #[test]
+fn a_mesh_with_rounded_edges_can_be_cut() {
+    for mut shape in [cube(0.5), drill(0.5)] {
+        shape.height = Some(1.0);
+        shape.edge_radius = 0.05;
+        let whole = join_pieces(build_shape(&shape).unwrap()).unwrap();
+        // One hole through the flat faces, one notch across the rounded edge.
+        let mut notch = cube(0.1);
+        notch.position = [0.0, 0.5, 0.5];
+        for (cutter, removed) in [(drill(0.2), polygon(0.2, 32.0)), (notch, 0.002)] {
+            let left = volume(&cut(&shape, &[cutter]).unwrap());
+            assert!((volume(&whole) - left - removed).abs() < 5e-4, "{left}");
+        }
+    }
+}
+
+#[test]
 fn a_cut_that_cannot_be_made_says_which_and_why() {
     let mut away = cube(0.5);
     away.position = [9.0, 0.0, 0.0];
@@ -143,7 +159,14 @@ fn a_cut_that_cannot_be_made_says_which_and_why() {
         generator: "plane".into(),
         ..Default::default()
     };
+    let mut soft = cube(0.5);
+    soft.edge_radius = 0.1;
     for (shape, cuts, needle) in [
+        (
+            cube(1.0),
+            vec![soft],
+            "`cuts[0]` (`box`): a cut can't have an `edge_radius`",
+        ),
         (
             cube(1.0),
             vec![drill(0.5), away],

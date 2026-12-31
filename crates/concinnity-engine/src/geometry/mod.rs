@@ -23,6 +23,7 @@ mod primitives;
 pub mod procedural_mesh;
 pub mod proxy_cube;
 pub(crate) mod room;
+mod rounded;
 pub mod shape;
 mod voxel;
 pub(crate) mod voxel_chunk;

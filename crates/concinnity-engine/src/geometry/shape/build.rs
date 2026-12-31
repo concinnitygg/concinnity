@@ -10,13 +10,14 @@ use concinnity_core::math::SaturatingFrom;
 use super::{MeshShape, Piece, loft, placement, surface, sweep};
 use crate::geometry::extrude::round_corners_of;
 use crate::geometry::outline::check_outline;
-use crate::geometry::{
-    build_box, build_cylinder, build_extrude, build_plane, build_room_geometry, build_sphere,
-    water_grid,
-};
+use crate::geometry::rounded::{build_rounded_box, build_rounded_cylinder};
+use crate::geometry::{build_extrude, build_plane, build_room_geometry, build_sphere, water_grid};
 
 // What u16 indices can address.
 pub(super) const MAX_VERTICES: usize = 65536;
+
+// The generators that take an `edge_radius`.
+const ROUNDED_GENERATORS: [&str; 2] = ["box", "cylinder"];
 
 const DEFAULT_CORNER_SEGMENTS: u32 = 8;
 
@@ -29,6 +30,7 @@ const DEFAULT_CORNER_SEGMENTS: u32 = 8;
 /// not describe a shape, or the pieces together pass the u16 index limit.
 pub fn build_shape(shape: &MeshShape) -> Result<Vec<Piece>, String> {
     let mut piece = generate(shape)?;
+    check_edge_radius(shape)?;
     placement::place(&mut piece, shape)?;
     let mut pieces = vec![piece];
     for repeat in &shape.repeat {
@@ -68,6 +70,20 @@ pub(super) fn check_vertex_count(count: usize) -> Result<(), String> {
     Ok(())
 }
 
+fn check_edge_radius(shape: &MeshShape) -> Result<(), String> {
+    let (generator, radius) = (shape.generator.as_str(), shape.edge_radius);
+    if !radius.is_finite() || radius < 0.0 {
+        return Err(format!("`edge_radius` must be non-negative, got {radius}"));
+    }
+    if radius > 0.0 && !ROUNDED_GENERATORS.contains(&generator) {
+        return Err(format!(
+            "the `{generator}` generator does not take `edge_radius`; `{}` do",
+            ROUNDED_GENERATORS.join("` and `")
+        ));
+    }
+    Ok(())
+}
+
 fn generate(shape: &MeshShape) -> Result<Piece, String> {
     match shape.generator.as_str() {
         "room" => Ok(build_room_geometry(
@@ -76,11 +92,17 @@ fn generate(shape: &MeshShape) -> Result<Piece, String> {
             0.0,
             shape.ceiling_height.unwrap_or(3.5),
         )),
-        "box" => Ok(build_box(shape.half_extents.unwrap_or([0.5; 3]))),
-        "cylinder" => build_cylinder(
+        "box" => Ok(build_rounded_box(
+            shape.half_extents.unwrap_or([0.5; 3]),
+            shape.edge_radius,
+            shape.edge_segments,
+        )),
+        "cylinder" => build_rounded_cylinder(
             shape.radius.unwrap_or(0.5),
             shape.height.unwrap_or(1.0),
             shape.segments.unwrap_or(16),
+            shape.edge_radius,
+            shape.edge_segments,
         ),
         "plane" => Ok(build_plane(
             shape.half_width.unwrap_or(1.0),
