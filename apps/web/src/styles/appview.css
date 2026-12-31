@@ -1,0 +1,197 @@
+/* An application's own page: its picture, over its name and the buttons that
+   drive its session. The picture is as large as the window leaves room for with
+   those in sight over the prompt bar. Over how its last prompt ended it is
+   smaller, with them beside it, and while a prompt goes on it is a slim row of
+   the same. */
+
+.appview {
+  display: grid;
+  gap: 18px;
+  width: 100%;
+}
+
+.run:has(.appview.is-large) {
+  /* What of the window's height is not the picture's: the header, the name, the
+     prompt bar, the status bar and the room between them. */
+  --rest: 312px;
+  max-width: min(1040px, max(300px, (100dvh - var(--rest)) * 16 / 9));
+}
+
+/* The line of its earlier prompts is under it. */
+.run:has(.appview.is-large + .fold) {
+  --rest: 356px;
+}
+
+.appview.is-large .appview-side {
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.appview.is-large .appview-controls {
+  margin-top: 0;
+}
+
+.appview.is-beside {
+  grid-template-columns: min(56%, 30dvh * 16 / 9) minmax(0, 1fr);
+  align-items: center;
+  gap: 24px;
+  width: 100%;
+}
+
+.appview-art {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.appview-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.appview-text {
+  display: grid;
+  gap: 2px;
+  max-width: 100%;
+}
+
+.appview-side h1 {
+  font-size: 24px;
+  overflow-wrap: anywhere;
+}
+
+.appview-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.appview-controls .session-start {
+  min-width: 92px;
+}
+
+.appview-controls button {
+  border-radius: 999px;
+}
+
+/* The menu's button sits in the row here, not over the corner of the art. */
+.appview-controls .appcard-more {
+  position: static;
+  width: 34px;
+  height: 34px;
+  border-color: transparent;
+  background: var(--fill);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.appview-controls .appcard-failed {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+@container view (max-width: 600px) {
+  .appview.is-beside {
+    grid-template-columns: 40% minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .appview.is-beside h1 {
+    font-size: 19px;
+  }
+}
+
+.appview.is-slim {
+  width: 100%;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.appview.is-slim .appview-art {
+  border-radius: 8px;
+}
+
+.appview.is-slim .appview-side {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.appview.is-slim .appview-text {
+  flex: 1;
+  gap: 0;
+  min-width: 0;
+}
+
+.appview.is-slim :is(h1, .appview-caption) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.appview.is-slim h1 {
+  font-size: 15px;
+}
+
+/* Its buttons are in the row itself, and why one failed is on a line under. */
+.appview.is-slim .appview-controls {
+  display: contents;
+}
+
+@container view (max-width: 600px) {
+  .appview.is-slim .session-restart {
+    display: none;
+  }
+}
+
+/* The open session, where the page shows it on no application of its own. */
+
+.session-panel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px 12px 18px;
+  background: var(--surface);
+  border-radius: var(--radius);
+}
+
+.session-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.session-name,
+.session-caption {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-name {
+  font-weight: 600;
+}
+
+.session-caption {
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.session-text .session-capped {
+  display: inline-block;
+  margin-top: 4px;
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+}
+
+.session-stop:not(:disabled) {
+  background: var(--error-soft);
+  color: var(--error);
+}

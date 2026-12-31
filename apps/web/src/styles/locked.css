@@ -1,0 +1,16 @@
+/* A page the server will not answer. */
+
+.locked {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 30rem;
+  margin: 18vh auto 0;
+  padding: 0 24px;
+  color: var(--text-dim);
+}
+
+.locked h1 {
+  font-size: 26px;
+  color: var(--text);
+}

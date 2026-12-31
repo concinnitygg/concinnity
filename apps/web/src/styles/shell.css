@@ -1,0 +1,63 @@
+/* The frame: the sidebar beside the header and the view, over the status bar. */
+
+.app {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100%;
+}
+
+/* Holds what the sidebar, out as a drawer, keeps the keyboard from. */
+.app-rest {
+  display: contents;
+}
+
+.page {
+  grid-area: 1 / 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 56px;
+  padding: 0 20px;
+  flex-shrink: 0;
+  transition: padding 0.18s ease;
+}
+
+/* Clear of the sidebar's button. */
+.topbar.is-alone {
+  padding-left: 54px;
+}
+
+/* The breadcrumb: the open folder, then the application whose page is open. */
+.crumbs {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* However long its name, the folder's stays in sight before it. */
+.crumbs :is(.app-picker, .crumbs-name) {
+  max-width: calc(100% - 140px);
+}
+
+/* Where the switcher's name is, which takes its place. */
+.crumbs-name {
+  padding: 5px 10px;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crumbs-sep {
+  color: var(--text-faint);
+}

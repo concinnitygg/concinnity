@@ -1,0 +1,25 @@
+/* The page's styles. The order counts: of two rules that weigh the same, the
+   later one wins. */
+@import "./base.css";
+@import "./shell.css";
+@import "./sidebar.css";
+@import "./header-menus.css";
+@import "./folders.css";
+@import "./view.css";
+@import "./setup.css";
+@import "./cards.css";
+@import "./appview.css";
+@import "./host.css";
+@import "./dialogs.css";
+@import "./settings.css";
+@import "./promptbar.css";
+@import "./locked.css";
+@import "./statusbar.css";
+@import "./storage.css";
+@import "./agent-picker.css";
+@import "./settings-narrow.css";
+@import "./search.css";
+@import "./run.css";
+@import "./crew.css";
+@import "./task-lines.css";
+@import "./wizard.css";

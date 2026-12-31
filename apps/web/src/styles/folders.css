@@ -1,0 +1,72 @@
+/* The Folders tab of the settings. */
+
+.folders {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.folders-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.folders-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.folders-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+
+.folders-row + .folders-row {
+  border-top: 1px solid var(--border);
+}
+
+.folders-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.folders-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.folders-text .folders-path {
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folders-apps {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+.folders-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 260px;
+  font-size: 12.5px;
+}

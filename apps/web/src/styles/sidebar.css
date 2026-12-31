@@ -1,0 +1,462 @@
+/* The sidebar, and the room beside the page it takes when it is kept open. */
+
+.side {
+  grid-area: 1 / 1;
+  position: relative;
+  width: 0;
+  transition: width 0.18s ease;
+}
+
+.side.is-docked {
+  width: 260px;
+}
+
+/* In one place whether the sidebar shows or not. */
+.sidebar-button {
+  position: absolute;
+  z-index: 62;
+  top: 11px;
+  left: 12px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.sidebar-button:hover {
+  color: var(--text);
+}
+
+.sidebar-button .sidebar-dot {
+  top: 4px;
+  right: 4px;
+  border-color: var(--bg);
+}
+
+.sidebar {
+  position: absolute;
+  z-index: 61;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  width: 260px;
+  background: var(--bg);
+  box-shadow: inset -1px 0 var(--side-border);
+  visibility: hidden;
+  transform: translateX(-100%);
+  transition:
+    transform 0.18s ease,
+    visibility 0.18s;
+}
+
+/* Seen at once as it comes out, so the cursor can move into it. */
+.sidebar.is-docked,
+.sidebar.is-over {
+  visibility: visible;
+  transform: none;
+  transition: transform 0.18s ease;
+}
+
+.sidebar.is-over {
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow:
+    inset -1px 0 var(--side-border),
+    0 0 40px var(--shadow);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .sidebar.is-over {
+    background: var(--bg);
+  }
+}
+
+/* Under the sidebar's button. */
+.sidebar-nav {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding-top: 56px;
+}
+
+.sidebar-link {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 10px;
+  height: 34px;
+  margin: 0 10px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.sidebar-link:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.sidebar-link[aria-current="page"],
+.sidebar-link[aria-current="page"]:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.sidebar-item {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-small);
+  color: var(--text-dim);
+}
+
+.sidebar-item:hover {
+  background: var(--fill);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.sidebar-item[aria-current="page"] {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.sidebar-foot {
+  flex-shrink: 0;
+  padding: 8px 10px 10px;
+}
+
+.sidebar-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+/* A dot on the corner: the settings need a look. */
+.sidebar-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--bg);
+  border-radius: 50%;
+}
+
+.sidebar-dot.is-warn {
+  background: var(--warn);
+}
+
+.sidebar-dot.is-error {
+  background: var(--error);
+}
+
+.sidebar-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--backdrop);
+}
+
+.sidebar-backdrop:hover:not(:disabled) {
+  background: var(--backdrop);
+}
+
+/* The applications in it, which scroll by themselves and fade where they are cut
+   off. */
+
+.applist {
+  --fade-above: 0px;
+  --fade-below: 0px;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 10px;
+  overflow-y: auto;
+  list-style: none;
+  /* What the keyboard reaches is clear of the fade. */
+  scroll-padding-block: 24px;
+  -webkit-mask: linear-gradient(transparent, #000 var(--fade-above), #000 calc(100% - var(--fade-below)), transparent);
+  mask: linear-gradient(transparent, #000 var(--fade-above), #000 calc(100% - var(--fade-below)), transparent);
+}
+
+.applist.is-cut-above {
+  --fade-above: 24px;
+}
+
+.applist.is-cut-below {
+  --fade-below: 24px;
+}
+
+/* An application, on a block of its own with its assets once it is expanded. */
+.applist-app {
+  flex-shrink: 0;
+  border-radius: 12px;
+  transition: background 0.2s ease;
+}
+
+.applist-app.is-expanded {
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+
+.applist-app.is-open {
+  background: var(--surface);
+}
+
+.applist-row {
+  display: flex;
+  height: 34px;
+  border-radius: 12px;
+  color: var(--text-dim);
+}
+
+.applist-row:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+/* Its arrow is under the icons over the list, and its name under their names. */
+.applist-turn {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  color: var(--text-faint);
+}
+
+.applist-turn,
+.applist-turn:hover:not(:disabled) {
+  background: transparent;
+}
+
+.applist-turn:hover {
+  color: var(--text);
+}
+
+.applist-link {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 8px 0 2px;
+  border-radius: 12px;
+  color: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.applist-link:hover {
+  text-decoration: none;
+}
+
+.applist-link[aria-current="page"] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.applist-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The list and what slides cut off what is drawn round a thing. */
+.applist :focus-visible {
+  outline-offset: -2px;
+}
+
+/* How the prompt about an application goes, at the right of its row. Its words
+   for a screen reader are placed in it, so the list cuts them off too. */
+.row-mark {
+  position: relative;
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+}
+
+.row-mark .signal-sign {
+  width: 18px;
+  height: 18px;
+  font-size: 12px;
+}
+
+/* As long as SLIDE_MS in views/useSight.ts. */
+.slide {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows 0.2s ease,
+    visibility 0.2s;
+}
+
+/* Seen at once as it opens, so the cursor can move into it. */
+.slide.is-open {
+  grid-template-rows: 1fr;
+  visibility: inherit;
+  transition: grid-template-rows 0.2s ease;
+}
+
+.slide-in {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  overflow: clip;
+}
+
+.turn {
+  flex-shrink: 0;
+  color: var(--text-faint);
+  transition: transform 0.2s ease;
+}
+
+[aria-expanded="true"] > .turn {
+  transform: rotate(90deg);
+}
+
+/* An application's assets. */
+
+.assets-search {
+  display: block;
+  width: calc(100% - 16px);
+  height: 32px;
+  margin: 2px 8px 6px;
+  font-size: 13px;
+  background: transparent;
+}
+
+.assets {
+  padding-bottom: 6px;
+}
+
+.assets ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assets-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px 0 24px;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 13.5px;
+  font-weight: 400;
+  text-align: left;
+}
+
+.assets-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assets-count {
+  color: var(--text-faint);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.assets-row {
+  height: 28px;
+  padding: 0 8px 0 40px;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assets-fold.is-inner .assets-head {
+  padding-left: 40px;
+  font-size: 13px;
+}
+
+.assets-fold.is-inner .assets-row {
+  padding-left: 56px;
+}
+
+.assets-note {
+  padding: 6px 8px 6px 34px;
+  color: var(--text-dim);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.assets-note.error {
+  color: var(--error);
+}
+
+/* Too narrow to keep it beside the page: it comes out over all of it. */
+@media (max-width: 640px) {
+  .topbar {
+    position: relative;
+    padding-right: 10px;
+  }
+
+  /* A menu as wide as the screen, wherever its button is. */
+  .topbar .folder-menu {
+    position: static;
+  }
+
+  .topbar .folder-menu-list {
+    top: 50px;
+    left: 12px;
+  }
+
+  .sidebar {
+    position: fixed;
+    width: min(280px, 85vw);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topbar,
+  .side,
+  .sidebar,
+  .sidebar.is-docked,
+  .sidebar.is-over,
+  .applist-app,
+  .slide,
+  .slide.is-open,
+  .turn {
+    transition: none;
+  }
+}

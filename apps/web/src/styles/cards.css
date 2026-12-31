@@ -1,0 +1,299 @@
+/* A card for each application. */
+
+.appcards {
+  display: grid;
+  align-self: center;
+  gap: 16px;
+  width: 100%;
+  max-width: 760px;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+
+.appcard {
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  background: var(--surface);
+  border-radius: var(--radius);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  transition: background 0.15s;
+}
+
+.appcard-art,
+.appview-art {
+  display: block;
+  aspect-ratio: 16 / 9;
+  background:
+    radial-gradient(60% 70% at 50% 125%, rgba(64, 212, 114, 0.32), transparent 70%),
+    linear-gradient(180deg, #0a1410, #0f1f17);
+}
+
+.appcard:hover {
+  background: var(--surface-raised);
+}
+
+.appcard > :is(.appcard-art, .appcard-failed) {
+  grid-column: 1 / -1;
+}
+
+/* The card that starts a new application: a plus over its name, quieter than
+   the applications beside it. */
+.appcard-new {
+  align-content: center;
+  justify-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-height: 120px;
+  padding: 16px;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  color: var(--text-dim);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+.appcard-new:hover:not(:disabled) {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.appcard-new .appcard-art {
+  aspect-ratio: auto;
+  background: none;
+}
+
+.appcard-new .appcard-art svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+
+.appcard-new .appcard-text {
+  min-height: 0;
+  padding: 0;
+}
+
+.appcard-art img,
+.appview-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The button of the card's menu, over the corner of its art. */
+.appcard-more {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-color: var(--glass-border);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  color: var(--text-dim);
+  border-radius: 50%;
+}
+
+.appcard-more:hover:not(:disabled),
+.appcard-more.is-open {
+  background: var(--glass-solid);
+  color: var(--text);
+}
+
+.appcard-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  min-height: 68px;
+  padding: 10px 0 10px 16px;
+}
+
+.appcard-text h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.appcard-text h2 {
+  font-size: 15px;
+}
+
+.appcard-text h2 a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.appcard-text h2 a:hover {
+  text-decoration: underline;
+}
+
+/* How the session goes. */
+.appcard-caption,
+.appview-caption {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.appcard-actions {
+  display: flex;
+  padding: 12px 14px 12px 10px;
+  align-items: center;
+}
+
+.appcard-actions button {
+  padding: 5px 14px;
+  border-radius: 999px;
+}
+
+/* An application's own page has one thing to play, so its button is the one
+   that stands out. Among the cards none does. */
+.appview .session-start:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.appview .session-start:hover:not(:disabled) {
+  background: var(--accent-bright);
+}
+
+.appcard.is-starting,
+.appcard.is-running,
+.appcard.is-stopping,
+.appview.is-starting .appview-art,
+.appview.is-running .appview-art,
+.appview.is-stopping .appview-art {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.appcard.is-running .appcard-caption,
+.appview.is-running .appview-caption,
+.session-panel.is-running .session-caption {
+  color: var(--accent-bright);
+}
+
+.appcard.is-not_responding .appcard-caption,
+.appview.is-not_responding .appview-caption,
+.session-panel.is-not_responding .session-caption {
+  color: var(--warn);
+}
+
+.appcard.is-crashed .appcard-caption,
+.appview.is-crashed .appview-caption {
+  color: var(--error);
+}
+
+.appcard-failed {
+  margin: 10px 14px 0;
+  font-size: 12.5px;
+}
+
+/* The archived applications, folded under the cards. */
+.archived {
+  align-self: center;
+  width: 100%;
+  max-width: 760px;
+  font-size: 13px;
+}
+
+.archived summary {
+  width: fit-content;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.archived summary:hover {
+  color: var(--text);
+}
+
+.archived ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.archived li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border-radius: var(--radius-small);
+  background: var(--surface);
+}
+
+.archived-name,
+.archived-file {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archived-name {
+  font-weight: 500;
+}
+
+.archived-file {
+  flex: 1;
+  color: var(--text-faint);
+}
+
+.archived button {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+/* The menu a card's corner button opens. */
+.card-menu {
+  position: fixed;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius);
+  background: var(--glass-solid);
+  box-shadow: 0 16px 48px -12px var(--shadow);
+  font-size: 13px;
+}
+
+.card-menu-item {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.card-menu-item:hover:not(:disabled),
+.card-menu-item:focus-visible {
+  background: var(--fill);
+  color: var(--text);
+  outline: none;
+}
+
+.card-menu-item.is-danger:not(:disabled) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--error);
+}
+
+.card-menu-item.is-danger:hover:not(:disabled),
+.card-menu-item.is-danger:focus-visible {
+  background: var(--error-soft);
+}

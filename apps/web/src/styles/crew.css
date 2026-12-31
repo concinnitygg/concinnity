@@ -1,0 +1,275 @@
+/* How a task stands: a ring that waits, a yellow one with a gap that spins
+   while an agent works, an amber dot that breathes while it waits on the
+   person, and a check or a dash once it is over. */
+.mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 50%;
+}
+
+.mark.is-starting,
+.mark.is-planning,
+.mark.is-working,
+.mark.is-checking {
+  border: 2.5px solid var(--busy);
+  border-right-color: transparent;
+  animation: spin 0.9s linear infinite;
+}
+
+.mark.is-asking {
+  border: 4px solid var(--warn);
+  animation: mark-pulse 1.6s ease-out infinite;
+}
+
+.mark.is-done {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.mark.is-done::after {
+  content: "";
+  width: 6px;
+  height: 3px;
+  border: solid var(--accent-ink);
+  border-width: 0 0 1.6px 1.6px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+
+.mark.is-failed {
+  border-color: var(--error);
+  background: var(--error);
+}
+
+.mark.is-failed::after {
+  content: "";
+  width: 6px;
+  height: 1.8px;
+  background: var(--bg);
+}
+
+@keyframes mark-pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--accent-glow);
+  }
+
+  70%,
+  100% {
+    box-shadow: 0 0 0 7px transparent;
+  }
+}
+
+/* A card for each agent at work, two in a row, on branches from the coordinator
+   over them. The trunk runs down between the two, drawn by the first place of
+   each row, as far as the last row with an agent. */
+
+.agents {
+  --gutter: 44px;
+  --row-gap: 14px;
+  /* From a card's top to the middle of its title, where its branch ends. */
+  --branch-at: 26px;
+  --bend: 12px;
+  --wire: 1px solid var(--border-hover);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--row-gap) var(--gutter);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agents > li {
+  position: relative;
+}
+
+.agents > li:nth-child(odd)::before,
+.agents > li:not(.is-free)::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+.agents > li:nth-child(odd)::before {
+  top: calc(-1 * var(--row-gap));
+  left: calc(100% + var(--gutter) / 2 - 1px);
+  height: calc(var(--row-gap) + var(--branch-at) - var(--bend));
+  border-left: var(--wire);
+}
+
+/* On to the next row. */
+.agents > li:nth-child(odd):has(+ li ~ li:not(.is-free))::before {
+  height: calc(100% + var(--row-gap));
+}
+
+/* No agent in this row or a later one. */
+.agents > li.is-free:nth-child(odd):not(:has(~ li:not(.is-free)))::before {
+  display: none;
+}
+
+.agents > li:not(.is-free)::after {
+  top: calc(var(--branch-at) - var(--bend));
+  width: calc(var(--gutter) / 2);
+  height: var(--bend);
+  border-bottom: var(--wire);
+}
+
+.agents > li:nth-child(odd)::after {
+  --trunk-side: 100%;
+  left: 100%;
+  border-right: var(--wire);
+  border-bottom-right-radius: var(--bend);
+}
+
+.agents > li:nth-child(even)::after {
+  --trunk-side: 0%;
+  right: 100%;
+  width: calc(var(--gutter) / 2 + 1px);
+  border-left: var(--wire);
+  border-bottom-left-radius: var(--bend);
+}
+
+.agent {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px 12px;
+  background: var(--surface-raised);
+  min-width: 0;
+  border-radius: var(--radius);
+  transition: background 0.15s;
+}
+
+/* Over the trunk, between the two columns. */
+.agent.is-coordinator {
+  align-self: center;
+  width: 100%;
+  max-width: 374px;
+}
+
+.agent-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-dim);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.agent-row .agent-now {
+  color: var(--text);
+}
+
+.agent:hover {
+  background: var(--surface-hover);
+}
+
+.agent.is-asking {
+  background: color-mix(in srgb, var(--warn) 8%, var(--surface-raised));
+}
+
+.agent.is-failed {
+  background: color-mix(in srgb, var(--error) 10%, var(--surface-raised));
+}
+
+.agent header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.agent h3 {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+}
+
+.agent h3 button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  font-weight: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent h3 button:hover:not(:disabled) {
+  background: none;
+}
+
+/* All of the card opens it. */
+.agent h3 button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius);
+}
+
+.agent h3 button:focus-visible {
+  outline: none;
+}
+
+.agent h3 button:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.agent-state {
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.agent.is-asking .agent-state {
+  color: var(--warn);
+}
+
+.agent.is-failed .agent-state {
+  color: var(--error);
+}
+
+/* The lines keep their height, so a new step moves nothing. */
+.agent-now,
+.agent-prev {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-now {
+  min-height: 22px;
+  animation: agent-now 0.22s;
+}
+
+.agent.is-failed .agent-now {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.agent-prev {
+  min-height: 20px;
+  color: var(--text-faint);
+  font-size: 13px;
+}
+
+@keyframes agent-now {
+  from {
+    opacity: 0.2;
+  }
+}
+
+.agent-meta {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 20px;
+  margin-top: 2px;
+  color: var(--text-dim);
+  font-size: 13px;
+  white-space: nowrap;
+}
