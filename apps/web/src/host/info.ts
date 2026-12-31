@@ -29,8 +29,9 @@ export function gpuSummary(gpu: GpuInfo): string {
   return `${gpu.vendor} · ${fmtBytes(gpu.memory)} ${gpu.unified ? "shared" : "VRAM"}`;
 }
 
-// A CPU's model and core count on one line.
+// A CPU's model and core count on one line, without the model when it is the
+// GPU's too, as on an Apple chip.
 export function cpuSummary(host: HostInfo): string {
   const cores = `${host.cores} ${host.cores === 1 ? "core" : "cores"}`;
-  return host.cpu ? `${host.cpu} · ${cores}` : cores;
+  return host.cpu && host.cpu !== host.gpu?.name ? `${host.cpu} · ${cores}` : cores;
 }

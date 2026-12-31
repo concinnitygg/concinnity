@@ -1,7 +1,8 @@
 // An application's own page: the application itself first, its picture, large,
-// beside its name, how its session goes and the button that plays it, or while it
-// is open those that restart and stop it. All that is one slim row while a prompt
-// goes on, to leave the page to its agents. Under it are the prompts: the one
+// over its name, how its session goes and the button that plays it, or while it
+// is open those that restart and stop it. The picture is smaller, beside the
+// rest, over how a prompt ended, and all that is one slim row while a prompt goes
+// on, to leave the page to its agents. Under it are the prompts: the one
 // going on now, with its agents, or its own latest and how that ended. The
 // prompt that changes it is at the bottom of the page. Another application's
 // prompt or session errors are never shown here, but a session open on one is
@@ -92,7 +93,7 @@ export function AppView({
       folder={folder}
       app={app}
       run={run}
-      slim={run !== null && isLive(run.state)}
+      size={run === null ? "large" : isLive(run.state) ? "slim" : "beside"}
       apps={apps}
       picture={picture}
       on={on}
@@ -135,7 +136,7 @@ function AppHead({
   folder,
   app,
   run,
-  slim,
+  size,
   apps,
   picture,
   on,
@@ -146,8 +147,9 @@ function AppHead({
   app: App;
   // The prompt about it that the page shows, or null.
   run: RunView | null;
-  // Whether it is one row, over the agents at work.
-  slim: boolean;
+  // How much of the page it takes: all of it, its top over how a prompt ended,
+  // or one row over the agents at work.
+  size: "large" | "beside" | "slim";
   apps: App[];
   picture: string | undefined;
   on: string | null;
@@ -158,7 +160,7 @@ function AppHead({
   const controls = useRef<HTMLDivElement>(null);
   const pressed = useKeptFocus(controls);
   return (
-    <article className={`appview is-${state.phase}${slim ? " is-slim" : ""}`} aria-label={app.name}>
+    <article className={`appview is-${state.phase} is-${size}`} aria-label={app.name}>
       <div className="appview-art" aria-hidden="true" data-k="art">
         <Picture shot={picture} />
       </div>
@@ -169,7 +171,7 @@ function AppHead({
             {state.says ?? (run && outcome(run))}
           </p>
         </div>
-        {state.open && !slim && <CappedChip control={control} />}
+        {state.open && size !== "slim" && <CappedChip control={control} />}
         <div className="appview-controls" ref={controls} onClick={pressed}>
           {state.open ? (
             <>

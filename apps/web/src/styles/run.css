@@ -59,11 +59,9 @@
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 12px;
-  padding: 12px 14px 12px 16px;
-  border: 1px solid var(--border-strong);
-  border-radius: 16px;
+  padding: 13px 16px 13px 18px;
+  border-radius: var(--radius);
   background: var(--surface-raised);
-  box-shadow: 0 14px 30px -22px var(--shadow);
 }
 
 /* What came of it is what is read now. */
@@ -159,6 +157,19 @@
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 8;
+}
+
+/* Under an application a reply is cut to what the window has room for. */
+@media (max-height: 859px) {
+  .run-app ~ .run-message .reply p.is-cut {
+    -webkit-line-clamp: 5;
+  }
+}
+
+@media (max-height: 679px) {
+  .run-app ~ .run-message .reply p.is-cut {
+    -webkit-line-clamp: 3;
+  }
 }
 
 .reply .strip-link {
@@ -368,18 +379,15 @@
 }
 
 .agent {
-  min-width: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 14px;
-}
-
-.agent {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   padding: 14px 16px 12px;
   background: var(--surface-raised);
+  min-width: 0;
+  border-radius: var(--radius);
+  transition: background 0.15s;
 }
 
 /* Over the trunk, between the two columns. */
@@ -403,15 +411,15 @@
 }
 
 .agent:hover {
-  border-color: var(--border-hover);
+  background: var(--surface-hover);
 }
 
 .agent.is-asking {
-  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 8%, var(--surface-raised));
 }
 
 .agent.is-failed {
-  border-color: var(--error);
+  background: color-mix(in srgb, var(--error) 10%, var(--surface-raised));
 }
 
 .agent header {
@@ -448,7 +456,7 @@
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: 14px;
+  border-radius: var(--radius);
 }
 
 .agent h3 button:focus-visible {
@@ -506,10 +514,8 @@
 .agent-meta {
   display: flex;
   justify-content: flex-end;
-  min-height: 29px;
-  margin-top: 4px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+  min-height: 20px;
+  margin-top: 2px;
   color: var(--text-dim);
   font-size: 13px;
   white-space: nowrap;
@@ -657,9 +663,9 @@
     calc(var(--dock-height, 0px) + 14px);
   display: grid;
   gap: 10px;
-  padding: 14px 16px;
-  border: 1px solid var(--warn);
-  border-radius: 14px;
+  padding: 16px 18px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: var(--radius);
   background: var(--surface-raised);
 }
 
@@ -683,12 +689,10 @@
 .ask-choices button {
   min-height: 44px;
   padding: 8px 14px;
-  background: none;
   text-align: left;
 }
 
 .ask-choices button:hover:not(:disabled) {
-  border-color: var(--accent);
   background: var(--accent-soft);
 }
 

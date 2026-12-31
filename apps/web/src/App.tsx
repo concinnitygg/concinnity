@@ -1,11 +1,11 @@
 // The page: the sidebar beside a header and the view, over the status bar. The
 // header is a breadcrumb: the open folder, then the application whose page is
-// open, each a switcher to the others. The view is the home page, the one a new
-// application is asked for on, or an application's own. The last two hold the
-// prompt at their bottom, and a prompt sent for a new application leads to that
-// one's page. Each has an address of its own, and so do the settings, a tab's
-// under it; the settings open in a dialog over whichever page was open, which
-// Back returns to.
+// open, each a switcher to the others, and at its right the machine. The view is
+// the home page, the one a new application is asked for on, or an application's
+// own. The last two hold the prompt at their bottom, and a prompt sent for a new
+// application leads to that one's page. Each has an address of its own, and so do
+// the settings, a tab's under it; the settings open in a dialog over whichever
+// page was open, which Back returns to.
 
 import logo from "../../../assets/logo-small.svg";
 import { useCallback, useRef, useState } from "react";
@@ -14,11 +14,13 @@ import { RouterProvider, useRouter } from "./router";
 import { AppPicker } from "./components/AppPicker";
 import { AppStatus } from "./components/AppStatus";
 import { FolderMenu } from "./components/FolderMenu";
+import { HostMenu } from "./components/HostMenu";
 import { PromptAsk, PromptDock, type Asking } from "./components/PromptDock";
 import { SearchModal } from "./components/SearchModal";
 import { SetupDialog } from "./components/SetupDialog";
 import { SIDEBAR_BUTTON_ID, SIDEBAR_ID, Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
+import { useHost } from "./host/useHost";
 import { earlierRuns, earlierUnmade, isLive } from "./state/agent";
 import { answerWait, onOf, phaseOf, placesKey } from "./state/apps";
 import type { Asset } from "./state/assets";
@@ -74,6 +76,7 @@ export default function App() {
 function Shell() {
   const { path, entry, navigate, replace, back } = useRouter();
   const { state, link, server } = useFeed();
+  const machine = useHost(link === "live", state.session?.graphics_api);
   const folder = useFolders().open;
   const at = folder?.path ?? null;
   const open = folder?.id ?? null;
@@ -251,6 +254,7 @@ function Shell() {
                 </>
               )}
             </nav>
+            <HostMenu machine={machine} />
           </header>
           <main className="view" ref={view}>
             {/* Above every view, as the page shows another once its last app is gone. */}
@@ -328,6 +332,7 @@ function Shell() {
         <SettingsView
           tab={settingsTab(path)}
           agents={agents}
+          machine={machine}
           onTab={(id) => navigate(settingsPath(id))}
           onClose={closeSettings}
           onSetup={() => {

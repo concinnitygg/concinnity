@@ -12,6 +12,7 @@ import { Modal } from "../components/Modal";
 import { StorageSection } from "../components/StorageSection";
 import { TabIcon } from "../components/TabIcon";
 import { VendorSection } from "../components/VendorSection";
+import type { HostRead } from "../host/useHost";
 import type { Provider } from "../state/agent";
 import { useFeed } from "../state/context";
 import type { Folder } from "../state/folders";
@@ -33,16 +34,18 @@ const NO_TABS: Tab[] = [];
 const NO_PROVIDERS: Provider[] = [];
 
 // `tab` is the tab the address names, if it does, and `onTab` goes to another.
-// `agents` is the page's read of the agent programs.
+// `agents` is the page's read of the agent programs, and `machine` of the computer.
 export function SettingsView({
   tab: asks,
   agents,
+  machine,
   onTab,
   onClose,
   onSetup,
 }: {
   tab: string | null;
   agents: AgentRead;
+  machine: HostRead;
   onTab: (id: string) => void;
   onClose: () => void;
   // Close the settings and open the setup.
@@ -110,7 +113,9 @@ export function SettingsView({
           {tab === FOLDERS_TAB.id ? (
             <FoldersTab />
           ) : tab === COMPUTER.id ? (
-            <HostPanel />
+            <div className="card">
+              <HostPanel machine={machine} />
+            </div>
           ) : tab === "tools" ? (
             <VendorSection>{sections.map((section) => rows(section.fields))}</VendorSection>
           ) : tab === "storage" ? (

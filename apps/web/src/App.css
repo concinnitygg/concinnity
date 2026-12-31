@@ -6,78 +6,15 @@
   box-sizing: border-box;
 }
 
-/* The palette and type of the site's docs pages (apps/marketing),
-   and a light one the settings can choose. */
+/* The colors are the theme's (state/themes.ts), which the page sets here as it
+   opens. Until then it is blank and dark. */
 :root {
-  --bg: #08090a;
-  --surface: #0e1011;
-  --surface-raised: #141718;
-  --surface-hover: #1b1f20;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.15);
-  --border-hover: rgba(255, 255, 255, 0.28);
-  --text: #ecefed;
-  --text-dim: #a3a8a5;
-  --text-faint: #868c89;
-  --accent: #40d472;
-  --accent-bright: #6be892;
-  --accent-deep: #1f9a4c;
-  --accent-ink: #03130a;
-  --accent-soft: rgba(64, 212, 114, 0.12);
-  --accent-glow: rgba(64, 212, 114, 0.38);
-  --busy: #ffd92e;
-  --warn: #e6b955;
-  --error: #f2817f;
-  --error-soft: rgba(242, 129, 127, 0.1);
-  --shadow: rgba(0, 0, 0, 0.9);
-  --backdrop: rgba(0, 0, 0, 0.6);
-  --shadow-soft: rgba(0, 0, 0, 0.7);
-  /* The light that runs along the prompt bar. */
-  --glint: #fff;
-  --radius: 16px;
+  color-scheme: dark;
+  --radius: 18px;
   --radius-small: 10px;
-  /* The glass the prompt bar and the system panel are made of. */
-  --glass: rgba(20, 23, 24, 0.62);
-  --glass-solid: #141718;
-  --glass-border: rgba(255, 255, 255, 0.1);
   --glass-blur: blur(18px) saturate(150%);
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  /* A dropdown's arrow, in the color of dim text. */
-  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23a3a8a5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
-  color-scheme: dark;
-}
-
-:root[data-theme="light"] {
-  --bg: #f5f7f5;
-  --surface: #ffffff;
-  --surface-raised: #ffffff;
-  --surface-hover: #e9edea;
-  --border: rgba(10, 30, 18, 0.1);
-  --border-strong: rgba(10, 30, 18, 0.2);
-  --border-hover: rgba(10, 30, 18, 0.36);
-  --text: #141a16;
-  --text-dim: #4e5852;
-  --text-faint: #69736d;
-  --accent: #17803d;
-  --accent-bright: #146c34;
-  --accent-deep: #17803d;
-  --accent-ink: #ffffff;
-  --accent-soft: rgba(23, 128, 61, 0.1);
-  --accent-glow: rgba(23, 128, 61, 0.3);
-  --busy: #b38600;
-  --warn: #8a5a00;
-  --error: #b3261e;
-  --error-soft: rgba(179, 38, 30, 0.07);
-  --shadow: rgba(10, 30, 18, 0.28);
-  --backdrop: rgba(10, 30, 18, 0.35);
-  --shadow-soft: rgba(10, 30, 18, 0.2);
-  --glint: var(--accent);
-  --glass: rgba(255, 255, 255, 0.72);
-  --glass-solid: #ffffff;
-  --glass-border: rgba(10, 30, 18, 0.14);
-  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%234e5852' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
-  color-scheme: light;
 }
 
 html,
@@ -88,7 +25,7 @@ body,
 }
 
 body {
-  background: var(--bg);
+  background: var(--bg, #000);
   color: var(--text);
   font: 14px/1.55 var(--sans);
   -webkit-font-smoothing: antialiased;
@@ -161,14 +98,17 @@ input::placeholder {
   color: var(--text-faint);
 }
 
+/* A button is told by its fill, and what is typed in or picked from by its
+   outline. */
 button {
+  border-color: transparent;
+  background: var(--fill);
   cursor: pointer;
   font-weight: 500;
 }
 
 button:hover:not(:disabled) {
-  background: var(--surface-hover);
-  border-color: var(--border-hover);
+  background: var(--fill-hover);
 }
 
 :focus-visible {
@@ -240,9 +180,7 @@ select:disabled {
 
 .card {
   background: var(--surface);
-  border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
 }
 
 .notice {
@@ -300,9 +238,15 @@ select:disabled {
 /* The breadcrumb: the open folder, then the application whose page is open. */
 .crumbs {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: 4px;
   min-width: 0;
+}
+
+/* However long its name, the folder's stays in sight before it. */
+.crumbs .app-picker {
+  max-width: calc(100% - 140px);
 }
 
 .crumbs-sep {
@@ -357,8 +301,8 @@ select:disabled {
   display: flex;
   flex-direction: column;
   width: 260px;
-  border-right: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--bg);
+  box-shadow: inset -1px 0 var(--side-border);
   visibility: hidden;
   transform: translateX(-100%);
   transition:
@@ -375,7 +319,18 @@ select:disabled {
 }
 
 .sidebar.is-over {
-  box-shadow: 0 0 40px var(--shadow);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow:
+    inset -1px 0 var(--side-border),
+    0 0 40px var(--shadow);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .sidebar.is-over {
+    background: var(--bg);
+  }
 }
 
 /* Under the sidebar's button. */
@@ -396,21 +351,22 @@ select:disabled {
   border: 0;
   border-radius: var(--radius-small);
   background: transparent;
-  color: var(--text);
+  color: var(--text-dim);
   font-size: 13.5px;
   font-weight: 500;
   text-align: left;
 }
 
-.sidebar-link:hover {
-  background: var(--surface-hover);
+.sidebar-link:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--text);
   text-decoration: none;
 }
 
 .sidebar-link[aria-current="page"],
 .sidebar-link[aria-current="page"]:hover:not(:disabled) {
-  background: var(--accent-soft);
-  color: var(--accent-bright);
+  background: var(--fill);
+  color: var(--text);
 }
 
 .sidebar-item {
@@ -423,20 +379,19 @@ select:disabled {
 }
 
 .sidebar-item:hover {
-  background: var(--surface-hover);
+  background: var(--fill);
   color: var(--text);
   text-decoration: none;
 }
 
 .sidebar-item[aria-current="page"] {
-  background: var(--accent-soft);
-  color: var(--accent-bright);
+  background: var(--fill);
+  color: var(--text);
 }
 
 .sidebar-foot {
   flex-shrink: 0;
   padding: 8px 10px 10px;
-  border-top: 1px solid var(--border);
 }
 
 .sidebar-icon {
@@ -452,7 +407,7 @@ select:disabled {
   right: -3px;
   width: 9px;
   height: 9px;
-  border: 2px solid var(--surface);
+  border: 2px solid var(--bg);
   border-radius: 50%;
 }
 
@@ -485,6 +440,7 @@ select:disabled {
   height: 34px;
   margin: 0 10px 8px;
   font-size: 13px;
+  background: transparent;
 }
 
 .assets {
@@ -687,8 +643,7 @@ select:disabled {
 }
 
 .folder-menu-button.is-open {
-  background: var(--surface-hover);
-  border-color: var(--border-hover);
+  background: var(--fill);
 }
 
 /* No application is open. */
@@ -721,9 +676,9 @@ select:disabled {
   padding: 6px;
   overflow-y: auto;
   border: 1px solid var(--glass-border);
-  border-radius: var(--radius-small);
+  border-radius: var(--radius);
   background: var(--glass-solid);
-  box-shadow: 0 24px 60px -20px var(--shadow);
+  box-shadow: 0 16px 48px -12px var(--shadow);
   font-size: 13px;
 }
 
@@ -732,24 +687,20 @@ select:disabled {
   align-items: flex-start;
   gap: 6px;
   width: 100%;
-  padding: 6px 8px;
+  padding: 8px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 12px;
   background: transparent;
-  color: var(--text-dim);
+  color: var(--text);
   font-weight: 400;
   text-align: left;
 }
 
 .folder-menu-item:hover:not(:disabled),
 .folder-menu-item:focus-visible {
-  background: var(--surface-hover);
+  background: var(--fill);
   color: var(--text);
   outline: none;
-}
-
-.folder-menu-item.is-open {
-  color: var(--text);
 }
 
 .folder-menu-check {
@@ -854,7 +805,7 @@ select:disabled {
 }
 
 .folder-menu-sep {
-  margin: 4px 0;
+  margin: 4px 10px;
   border-top: 1px solid var(--border);
 }
 
@@ -1264,25 +1215,23 @@ select:disabled {
 /* A card for each application. */
 
 .appcards {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
   align-self: center;
-  justify-content: center;
   gap: 16px;
   width: 100%;
   max-width: 760px;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
 }
 
 .appcard {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  width: 240px;
+  display: grid;
   overflow: hidden;
   background: var(--surface);
-  border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  transition: background 0.15s;
 }
 
 .appcard-art,
@@ -1294,41 +1243,49 @@ select:disabled {
     linear-gradient(180deg, #0a1410, #0f1f17);
 }
 
-.appcard-art {
-  border-bottom: 1px solid var(--border);
+.appcard:hover {
+  background: var(--surface-raised);
 }
 
-/* The card that starts a new application: a plus where the others have their
-   picture. */
+.appcard > :is(.appcard-art, .appcard-failed) {
+  grid-column: 1 / -1;
+}
+
+/* The card that starts a new application: a plus over its name, quieter than
+   the applications beside it. */
 .appcard-new {
-  padding: 0;
-  border-style: dashed;
+  align-content: center;
+  justify-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-height: 120px;
+  padding: 16px;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
   color: var(--text-dim);
   font: inherit;
-  text-align: left;
+  text-align: center;
   cursor: pointer;
 }
 
 .appcard-new:hover:not(:disabled) {
-  border-color: var(--accent);
+  background: var(--surface-raised);
   color: var(--text);
 }
 
 .appcard-new .appcard-art {
-  display: grid;
-  place-items: center;
+  aspect-ratio: auto;
   background: none;
 }
 
 .appcard-new .appcard-art svg {
-  width: 36px;
-  height: 36px;
+  display: block;
+  width: 22px;
+  height: 22px;
 }
 
 .appcard-new .appcard-text {
-  display: flex;
-  flex-direction: column;
-  padding: 14px 16px 18px;
+  min-height: 0;
+  padding: 0;
 }
 
 .appcard-art img,
@@ -1354,6 +1311,7 @@ select:disabled {
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   color: var(--text-dim);
+  border-radius: 50%;
 }
 
 .appcard-more:hover:not(:disabled),
@@ -1363,11 +1321,15 @@ select:disabled {
 }
 
 .appcard-text {
-  padding: 12px 14px 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  min-height: 68px;
+  padding: 10px 0 10px 16px;
 }
 
-.appcard-text h2,
-.appcard-caption {
+.appcard-text h2 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1386,36 +1348,34 @@ select:disabled {
   text-decoration: underline;
 }
 
-/* How the session goes. It keeps its line when there is nothing to say, so
-   the cards stay one height. */
+/* How the session goes. */
 .appcard-caption,
 .appview-caption {
-  min-height: 1.5em;
-  margin: 2px 0 0;
+  margin: 0;
   font-size: 12.5px;
   color: var(--text-dim);
 }
 
 .appcard-actions {
   display: flex;
-  gap: 8px;
-  padding: 12px 14px 14px;
+  padding: 12px 14px 12px 10px;
+  align-items: center;
 }
 
 .appcard-actions button {
-  flex: 1;
-  padding: 6px 10px;
+  padding: 5px 14px;
+  border-radius: 999px;
 }
 
-.session-start:not(:disabled),
-.session-start:hover:not(:disabled) {
+/* An application's own page has one thing to play, so its button is the one
+   that stands out. Among the cards none does. */
+.appview .session-start:not(:disabled) {
+  background: var(--accent);
   color: var(--accent-ink);
-  background: linear-gradient(160deg, var(--accent-bright), var(--accent) 45%, var(--accent-deep));
-  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
-.session-start:hover:not(:disabled) {
-  filter: brightness(1.08);
+.appview .session-start:hover:not(:disabled) {
+  background: var(--accent-bright);
 }
 
 .appcard.is-starting,
@@ -1424,8 +1384,7 @@ select:disabled {
 .appview.is-starting .appview-art,
 .appview.is-running .appview-art,
 .appview.is-stopping .appview-art {
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  box-shadow: 0 0 60px -12px var(--accent-glow);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
 .appcard.is-running .appcard-caption,
@@ -1482,7 +1441,6 @@ select:disabled {
   align-items: center;
   gap: 10px;
   padding: 8px 10px 8px 14px;
-  border: 1px solid var(--border);
   border-radius: var(--radius-small);
   background: var(--surface);
 }
@@ -1520,25 +1478,25 @@ select:disabled {
   padding: 6px;
   overflow-y: auto;
   border: 1px solid var(--glass-border);
-  border-radius: var(--radius-small);
+  border-radius: var(--radius);
   background: var(--glass-solid);
-  box-shadow: 0 24px 60px -20px var(--shadow);
+  box-shadow: 0 16px 48px -12px var(--shadow);
   font-size: 13px;
 }
 
 .card-menu-item {
   width: 100%;
-  padding: 6px 8px;
+  padding: 8px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 12px;
   background: transparent;
-  color: var(--text-dim);
+  color: var(--text);
   text-align: left;
 }
 
 .card-menu-item:hover:not(:disabled),
 .card-menu-item:focus-visible {
-  background: var(--surface-hover);
+  background: var(--fill);
   color: var(--text);
   outline: none;
 }
@@ -1554,18 +1512,46 @@ select:disabled {
   background: var(--error-soft);
 }
 
-/* An application's own page: its picture, large, beside its name and the
-   buttons that drive its session, over its prompts. While one goes on it is a
-   slim row of the same. */
+/* An application's own page: its picture, over its name and the buttons that
+   drive its session. The picture is as large as the window leaves room for with
+   those in sight over the prompt bar. Over how its last prompt ended it is
+   smaller, with them beside it, and while a prompt goes on it is a slim row of
+   the same. */
 
 .appview {
-  align-self: center;
-  width: 100%;
-  max-width: 960px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
-  align-items: start;
+  gap: 18px;
+  width: 100%;
+}
+
+.run:has(.appview.is-large) {
+  /* What of the window's height is not the picture's: the header, the name, the
+     prompt bar, the status bar and the room between them. */
+  --rest: 312px;
+  max-width: min(1040px, max(300px, (100dvh - var(--rest)) * 16 / 9));
+}
+
+/* The line of its earlier prompts is under it. */
+.run:has(.appview.is-large + .fold) {
+  --rest: 356px;
+}
+
+.appview.is-large .appview-side {
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.appview.is-large .appview-controls {
+  margin-top: 0;
+}
+
+.appview.is-beside {
+  grid-template-columns: min(56%, 30dvh * 16 / 9) minmax(0, 1fr);
+  align-items: center;
   gap: 24px;
+  width: 100%;
 }
 
 .appview-art {
@@ -1584,17 +1570,13 @@ select:disabled {
 
 .appview-text {
   display: grid;
-  gap: 6px;
+  gap: 2px;
   max-width: 100%;
 }
 
 .appview-side h1 {
   font-size: 24px;
   overflow-wrap: anywhere;
-}
-
-.appview-caption {
-  margin: 0;
 }
 
 .appview-controls {
@@ -1606,14 +1588,20 @@ select:disabled {
 }
 
 .appview-controls .session-start {
-  min-width: 84px;
+  min-width: 92px;
+}
+
+.appview-controls button {
+  border-radius: 999px;
 }
 
 /* The menu's button sits in the row here, not over the corner of the art. */
 .appview-controls .appcard-more {
   position: static;
-  border-color: var(--border);
-  background: transparent;
+  width: 34px;
+  height: 34px;
+  border-color: transparent;
+  background: var(--fill);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -1623,13 +1611,19 @@ select:disabled {
   margin: 0;
 }
 
-@container view (max-width: 760px) {
-  .appview {
-    grid-template-columns: minmax(0, 1fr);
+@container view (max-width: 600px) {
+  .appview.is-beside {
+    grid-template-columns: 40% minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .appview.is-beside h1 {
+    font-size: 19px;
   }
 }
 
 .appview.is-slim {
+  width: 100%;
   grid-template-columns: 72px minmax(0, 1fr);
   align-items: center;
   gap: 12px;
@@ -1652,7 +1646,6 @@ select:disabled {
 }
 
 .appview.is-slim :is(h1, .appview-caption) {
-  min-height: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1681,7 +1674,6 @@ select:disabled {
   gap: 8px;
   padding: 12px 14px 12px 18px;
   background: var(--surface);
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
   border-radius: var(--radius);
 }
 
@@ -1714,11 +1706,103 @@ select:disabled {
 }
 
 .session-stop:not(:disabled) {
+  background: var(--error-soft);
   color: var(--error);
-  border-color: color-mix(in srgb, var(--error) 40%, transparent);
 }
 
-/* The settings' This computer tab. */
+/* The machine: in the settings' This computer tab, and from its button at the
+   right of the header. */
+
+.host-menu {
+  position: relative;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.tinted-glass {
+  border: 0;
+  background: var(--tint-glow), var(--tint-glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow:
+    inset 0 0 0 1px var(--tint-edge),
+    0 16px 48px -12px var(--shadow);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .tinted-glass {
+    background: var(--tint-glow), var(--tint-solid);
+  }
+}
+
+.host-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.host-button:hover:not(:disabled),
+.host-button[aria-expanded="true"] {
+  background: var(--tint-glow), var(--tint-glass);
+  color: var(--text);
+}
+
+.host-button .dot {
+  margin-right: 0;
+}
+
+.host-button-name {
+  overflow: hidden;
+  max-width: 220px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.host-menu-panel {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 320px;
+  max-width: calc(100vw - 20px);
+  max-height: calc(100dvh - 72px);
+  overflow-y: auto;
+  border-radius: var(--radius);
+}
+
+.host-menu-panel .host-rows {
+  border-color: var(--tint-edge);
+}
+
+/* Read over whatever picture the glass lies on. */
+.host-menu-panel .host-row dt {
+  color: var(--text-dim);
+}
+
+/* Only its icon while the panel says the name, and where the header is narrow. */
+.host-button[aria-expanded="true"] {
+  padding: 0 9px;
+}
+
+.host-button[aria-expanded="true"] .host-button-name {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .host-button {
+    padding: 0 9px;
+  }
+
+  .host-button-name {
+    display: none;
+  }
+}
 
 .host {
   font-size: 13px;
@@ -1815,12 +1899,13 @@ select:disabled {
     padding: 16px 10px;
   }
 
-  .promptbar-folder {
-    max-width: 110px;
+  .promptbar {
+    column-gap: 2px;
   }
 
-  .promptbar-reason.is-hint {
-    visibility: hidden;
+  .promptbar-folder {
+    max-width: 110px;
+    padding: 0 6px;
   }
 }
 
@@ -1847,9 +1932,9 @@ select:disabled {
   max-height: none;
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: 20px;
-  background: var(--bg);
+  background: var(--surface);
   color: var(--text);
   box-shadow: 0 32px 80px -24px var(--shadow);
 }
@@ -2036,7 +2121,6 @@ button.is-danger:hover:not(:disabled) {
   gap: 14px;
   width: 208px;
   padding: 20px 12px;
-  border-right: 1px solid var(--border);
   background: var(--surface);
 }
 
@@ -2063,6 +2147,7 @@ button.is-danger:hover:not(:disabled) {
   gap: 16px;
   min-width: 0;
   padding: 20px 24px 0;
+  background: var(--bg);
 }
 
 .settings-head {
@@ -2130,8 +2215,8 @@ button.is-danger:hover:not(:disabled) {
 
 .tab[aria-selected="true"],
 .tab[aria-selected="true"]:hover {
-  background: var(--accent-soft);
-  color: var(--accent-bright);
+  background: var(--fill);
+  color: var(--text);
 }
 
 /* What scrolls in the dialog, out to its edges. */
@@ -2295,6 +2380,11 @@ button.is-danger:hover:not(:disabled) {
   overflow-y: auto;
 }
 
+/* Kept while it has nothing to say, as the line in it is. */
+.promptbar-lines:not(:has(> :not(:empty))) {
+  position: absolute;
+}
+
 .promptbar-lines > * {
   flex-shrink: 0;
 }
@@ -2302,21 +2392,20 @@ button.is-danger:hover:not(:disabled) {
 .promptbar {
   position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px 12px 10px 16px;
+  gap: 4px 6px;
+  padding: 7px;
   overflow: hidden;
-  border: 1px solid var(--glass-border);
-  border-radius: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: 26px;
   background: var(--glass);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 24px 60px -24px var(--shadow);
+  box-shadow: 0 12px 32px -16px var(--shadow);
   transition:
     border-color 0.15s,
     box-shadow 0.15s;
+  flex-wrap: wrap;
+  align-items: flex-end;
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -2331,9 +2420,7 @@ button.is-danger:hover:not(:disabled) {
 
 .promptbar.is-dragging {
   border-color: var(--accent);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 0 0 3px var(--accent-soft);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 /* Two glints of light along the bar's hairline border the first time one is
@@ -2437,33 +2524,20 @@ button.is-danger:hover:not(:disabled) {
   }
 }
 
-/* What the prompt is about. */
-.promptbar-about {
-  overflow: hidden;
-  font-size: 12.5px;
-  color: var(--text-dim);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.promptbar-about strong {
-  color: var(--text);
-  font-weight: 600;
-}
-
 .promptbar textarea {
-  width: 100%;
-  min-height: 26px;
+  min-height: 36px;
   max-height: 40vh;
-  padding: 2px 0;
+  padding: 7px 4px;
   border: 0;
   background: transparent;
   color: var(--text);
   font: inherit;
   font-size: 15px;
-  line-height: 1.5;
+  line-height: 22px;
   resize: none;
   field-sizing: content;
+  flex: 1;
+  min-width: 0;
 }
 
 .promptbar textarea:focus-visible {
@@ -2472,50 +2546,54 @@ button.is-danger:hover:not(:disabled) {
 
 .promptbar textarea::placeholder {
   color: var(--text-faint);
+  white-space: nowrap;
 }
 
-.promptbar-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
+/* The words a narrow bar has no room for fade out. */
+.promptbar textarea:placeholder-shown {
+  overflow: hidden;
+  -webkit-mask: linear-gradient(90deg, #000 calc(100% - 20px), transparent);
+  mask: linear-gradient(90deg, #000 calc(100% - 20px), transparent);
+}
+
+/* Past one line the text has the width of the bar, over the controls. */
+.promptbar.is-tall textarea {
+  flex-basis: 100%;
+  order: -1;
+  padding-inline: 10px;
+}
+
+.promptbar.is-tall .agent-picker-button {
+  margin-left: auto;
 }
 
 .promptbar-folder {
   flex-shrink: 1;
   min-width: 0;
   max-width: 220px;
-  padding: 3px 9px;
-  border: 1px solid var(--border);
+  padding: 0 10px;
+  border: 0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.03);
+  background: transparent;
   color: var(--text-dim);
-  font-size: 12.5px;
+  font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  height: 36px;
 }
 
+/* Why nothing can be sent, in a line by the bar, so the bar stays as it is. */
 .promptbar-reason {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: right;
+  padding: 0 18px;
+  color: var(--warn);
   font-size: 12.5px;
-  color: var(--text-faint);
+  overflow-wrap: anywhere;
 }
 
-/* Why nothing can be sent is read in full, on a row of its own. */
-.promptbar-reason:not(.is-hint) {
-  flex-basis: 100%;
-  order: 1;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: left;
-  color: var(--warn);
+/* It stays to be read out as it changes, and takes no room while empty. */
+.promptbar-reason:empty {
+  position: absolute;
 }
 
 /* That another runs is said for as long as it does, so it is said quietly. */
@@ -2523,20 +2601,12 @@ button.is-danger:hover:not(:disabled) {
   color: var(--text-faint);
 }
 
-@container view (min-width: 601px) {
-  .promptbar-reason.is-wait {
-    flex-basis: 0;
-    order: 0;
-    text-align: right;
-  }
-}
-
 .icon-button {
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border-color: transparent;
   border-radius: 50%;
@@ -2552,34 +2622,26 @@ button.is-danger:hover:not(:disabled) {
 
 .send-button {
   display: inline-grid;
-  margin-left: auto;
   place-items: center;
   flex-shrink: 0;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border: 0;
   border-radius: 50%;
   background: var(--accent);
   color: var(--accent-ink);
-  box-shadow: 0 6px 18px -6px var(--accent-glow);
-  transition:
-    background 0.15s,
-    transform 0.15s,
-    box-shadow 0.15s;
+  transition: background 0.15s;
 }
 
 .send-button:hover:not(:disabled) {
   background: var(--accent-bright);
   border-color: transparent;
-  transform: translateY(-1px);
-  box-shadow: 0 8px 22px -6px var(--accent-glow);
 }
 
 .send-button.is-stop {
   background: var(--text);
   color: var(--bg);
-  box-shadow: none;
 }
 
 .send-button.is-stop:hover:not(:disabled) {
@@ -2591,10 +2653,6 @@ button.is-danger:hover:not(:disabled) {
   color: var(--text-faint);
 }
 
-.send-button:active:not(:disabled) {
-  transform: translateY(0);
-}
-
 .send-button:focus-visible {
   outline: 2px solid var(--accent-bright);
   outline-offset: 3px;
@@ -2604,7 +2662,6 @@ button.is-danger:hover:not(:disabled) {
   opacity: 1;
   background: var(--surface-hover);
   color: var(--text-faint);
-  box-shadow: none;
 }
 
 .send-button.is-busy:disabled {
@@ -2637,7 +2694,7 @@ button.is-danger:hover:not(:disabled) {
   margin: 0;
   padding: 7px 8px 7px 14px;
   border: 1px solid var(--glass-border);
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--glass);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
@@ -2785,7 +2842,6 @@ p.strip.is-failed {
   position: relative;
   grid-column: 1 / -1;
   flex-shrink: 0;
-  border-top: 1px solid var(--border);
   background: var(--surface);
   font-size: 12.5px;
 }
@@ -2944,22 +3000,6 @@ p.strip.is-failed {
 /* The settings' Storage tab: the disk and Concinnity's share of it as bars,
    then what is kept for each project. The kinds are told apart by the legend's
    names as well as by color. */
-:root {
-  --storage-build: #338ced;
-  --storage-saves: #e76624;
-  --storage-undo: #00a888;
-  --storage-versions: #d28e05;
-  --storage-downloads: #e24d8b;
-}
-
-:root[data-theme="light"] {
-  --storage-build: #257de0;
-  --storage-saves: #f47230;
-  --storage-undo: #00b894;
-  --storage-versions: #f2a600;
-  --storage-downloads: #ee7fac;
-}
-
 .storage-bars {
   padding: 16px 0;
 }
@@ -3143,7 +3183,7 @@ p.strip.is-failed {
 
 .agent-picker-button:hover,
 .agent-picker-button.is-open {
-  border-color: var(--border-hover);
+  background: var(--fill);
   color: var(--text);
 }
 
@@ -3178,9 +3218,9 @@ p.strip.is-failed {
   padding: 8px;
   overflow-y: auto;
   border: 1px solid var(--glass-border);
-  border-radius: var(--radius-small);
+  border-radius: var(--radius);
   background: var(--glass-solid);
-  box-shadow: 0 24px 60px -20px var(--shadow);
+  box-shadow: 0 16px 48px -12px var(--shadow);
   font-size: 13px;
 }
 
@@ -3202,22 +3242,21 @@ p.strip.is-failed {
   justify-content: center;
   min-width: 0;
   padding: 7px 9px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid transparent;
+  border-radius: 12px;
   background: transparent;
   color: var(--text-dim);
   text-align: left;
 }
 
 .agent-menu-program:hover {
-  border-color: var(--border-hover);
   color: var(--text);
 }
 
 /* Named under the menu, so what is picked looks it under the pointer too: any
    button's hover rule outweighs the class alone. */
 .agent-menu .agent-menu-program.is-picked {
-  border-color: var(--accent-deep);
+  border-color: transparent;
   background: var(--accent-soft);
   color: var(--text);
 }
@@ -3263,9 +3302,9 @@ p.strip.is-failed {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 5px 9px;
+  padding: 6px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 12px;
   background: transparent;
   color: var(--text);
   text-align: left;
@@ -3273,7 +3312,7 @@ p.strip.is-failed {
 
 .agent-menu-item:hover,
 .agent-menu-item:focus-visible {
-  background: var(--surface-hover);
+  background: var(--fill);
   outline: none;
 }
 
@@ -3296,7 +3335,7 @@ p.strip.is-failed {
 }
 
 .agent-menu .agent-menu-item.is-picked {
-  background: var(--accent-soft);
+  background: var(--fill);
 }
 
 .agent-menu-model {
@@ -3344,8 +3383,8 @@ p.strip.is-failed {
 }
 
 .agent-menu-level {
-  padding: 2px 7px;
-  border: 1px solid var(--border);
+  padding: 3px 9px;
+  border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
   color: var(--text-dim);
@@ -3356,12 +3395,11 @@ p.strip.is-failed {
 }
 
 .agent-menu-level:hover {
-  border-color: var(--border-hover);
   color: var(--text);
 }
 
 .agent-menu .agent-menu-level.is-picked {
-  border-color: var(--accent-deep);
+  border-color: transparent;
   background: var(--accent-soft);
   color: var(--accent-bright);
 }
@@ -3523,8 +3561,8 @@ button.search-key:hover:not(:disabled) {
 }
 
 .search-hit.is-on {
-  background: var(--accent-soft);
-  color: var(--accent-bright);
+  background: var(--fill);
+  color: var(--text);
 }
 
 .search-name {

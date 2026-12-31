@@ -35,7 +35,11 @@ describe("gpuSummary", () => {
 
 describe("cpuSummary", () => {
   it("names the model when the platform reports one", () => {
-    expect(cpuSummary(host)).toBe("Apple M3 Max · 16 cores");
+    expect(cpuSummary({ ...host, cpu: "AMD Ryzen 9 7950X" })).toBe("AMD Ryzen 9 7950X · 16 cores");
     expect(cpuSummary({ ...host, cpu: null, cores: 1 })).toBe("1 core");
+  });
+
+  it("leaves out the model when the GPU has the same name", () => {
+    expect(cpuSummary(host)).toBe("16 cores");
   });
 });

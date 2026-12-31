@@ -1,11 +1,12 @@
 // The prompt bar: what to ask the agent, the agent program and model it runs,
 // why nothing can be sent when that is so, and the files to add to the open
 // project, picked or dropped onto it, with lines over it for the files on
-// their way and whatever else its page puts there. It names what it is about:
-// the application it changes, or a new one and the kind picked for it, unless
-// its page says that for it, and then its lines are under it. Its text is kept
-// by whoever shows it. As it is sent, its words set off for the head of their
-// run. Two glints run apart along its border the first time one is shown.
+// their way, why nothing can be sent, and whatever else its page puts there. It
+// is one slim row until its text needs a second line, which puts the text over
+// the controls. Where its page asks for a new application its lines are under it.
+// Its text is kept by whoever shows it. As it is sent, its words set off for the
+// head of their run. Two glints run apart along its border the first time one is
+// shown.
 
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { App } from "../state/apps";
@@ -23,6 +24,9 @@ let shone = false;
 
 const PROMPT_ID = "prompt";
 
+// The tallest one line of the text is, in pixels, with the room round it.
+const ONE_LINE = 40;
+
 // How long after Send and Stop change places neither takes a press, which may
 // have been meant for the other.
 const SWAP_MS = 600;
@@ -32,7 +36,6 @@ const LAST_GLINT = "glint-right";
 
 export function PromptBar({
   about,
-  starter,
   bare,
   text,
   onText,
@@ -49,10 +52,7 @@ export function PromptBar({
 }: {
   // The application the prompt changes, or null for a new one.
   about: App | null;
-  // The label of the kind picked for a new one, or null.
-  starter: string | null;
-  // Whether its page says what it is about, so it has no words of its own
-  // for that, nor for how to send, and its lines are under it.
+  // Whether its lines are under it.
   bare?: boolean;
   // What is typed in it.
   text: string;
@@ -61,7 +61,7 @@ export function PromptBar({
   pick: Pick;
   // Why nothing can be sent now, or null.
   blocked: string | null;
-  // Whether to show the usual hint in place of `blocked`, which is too new to say.
+  // Whether `blocked` is too new to say.
   hushed: boolean;
   // Whether a call is in flight.
   busy: boolean;
@@ -92,6 +92,20 @@ export function PromptBar({
     field.focus();
     field.setSelectionRange(field.value.length, field.value.length);
   }, [cue]);
+
+  // Whether the text has needed a second line since it was last empty, so the bar
+  // does not go back and forth as the text gets the room it lacked.
+  const [wrapped, setWrapped] = useState(false);
+  const tall = wrapped && text !== "";
+  useEffect(() => {
+    const field = box.current;
+    if (!field) return;
+    const watch = new ResizeObserver(() =>
+      setWrapped((was) => field.value !== "" && (was || field.offsetHeight > ONE_LINE)),
+    );
+    watch.observe(field);
+    return () => watch.disconnect();
+  }, []);
 
   // Whether a while has gone by since Send and Stop changed places, or a call
   // began or ended.
@@ -127,14 +141,17 @@ export function PromptBar({
     take(e.dataTransfer.files);
   };
 
-  const placeholder = about ? "Ask something, or describe a change" : "Describe what to make";
+  const placeholder = about ? `Ask about or change ${about.name}` : "Describe what to make";
   const lines = (
     <>
+      <p className={`promptbar-reason${waits || (!reason && dragging) ? " is-wait" : ""}`} role="status">
+        {reason ?? (dragging && "Drop to add the files to the project")}
+      </p>
       {children}
       {uploads.items.length > 0 && <UploadList uploads={uploads} />}
     </>
   );
-  const classes = ["promptbar", dragging && "is-dragging"].filter(Boolean).join(" ");
+  const classes = ["promptbar", dragging && "is-dragging", tall && "is-tall"].filter(Boolean).join(" ");
   return (
     <div className="promptbar-wrap">
       {!bare && lines}
@@ -158,24 +175,31 @@ export function PromptBar({
             <span className="glint-right" />
           </span>
         )}
-        {!bare && (
-          <label className="promptbar-about" htmlFor={PROMPT_ID} title={about?.name}>
-            {about ? (
-              <>
-                Change <strong>{about.name}</strong>
-              </>
-            ) : (
-              <>
-                <strong>New app</strong>
-                {starter && `: ${starter}`}
-              </>
-            )}
-          </label>
-        )}
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Add files to the project"
+          title={uploadBlocked ?? "Add files to the project"}
+          disabled={!canUpload}
+          onClick={() => picker.current?.click()}
+        >
+          <PlusIcon />
+        </button>
+        <input
+          ref={picker}
+          type="file"
+          multiple
+          hidden
+          accept={accept(uploads.extensions)}
+          onChange={(e) => {
+            take(e.target.files);
+            e.target.value = "";
+          }}
+        />
         <textarea
           ref={box}
           id={PROMPT_ID}
-          aria-label={bare ? placeholder : undefined}
+          aria-label={placeholder}
           placeholder={placeholder}
           rows={1}
           value={text}
@@ -188,61 +212,35 @@ export function PromptBar({
             }
           }}
         />
-        <div className="promptbar-row">
+        <AgentPicker pick={pick} />
+        {onStop ? (
           <button
+            key="stop"
             type="button"
-            className="icon-button"
-            aria-label="Add files to the project"
-            title={uploadBlocked ?? "Add files to the project"}
-            disabled={!canUpload}
-            onClick={() => picker.current?.click()}
+            className="send-button is-stop"
+            aria-label="Stop the agents"
+            title="Stop the agents"
+            disabled={busy || !button.settled}
+            onClick={(e) => onStop(e.detail === 0)}
           >
-            <PaperclipIcon />
+            <StopIcon />
           </button>
-          <input
-            ref={picker}
-            type="file"
-            multiple
-            hidden
-            accept={accept(uploads.extensions)}
-            onChange={(e) => {
-              take(e.target.files);
-              e.target.value = "";
-            }}
-          />
-          <AgentPicker pick={pick} />
-          <span className={`promptbar-reason${waits ? " is-wait" : reason || dragging ? "" : " is-hint"}`} role="status">
-            {reason ??
-              (dragging ? "Drop to add the files to the project" : !bare && "Enter sends, Shift+Enter starts a line")}
-          </span>
-          {onStop ? (
-            <button
-              key="stop"
-              type="button"
-              className="send-button is-stop"
-              aria-label="Stop the agents"
-              title="Stop the agents"
-              disabled={busy || !button.settled}
-              onClick={(e) => onStop(e.detail === 0)}
-            >
-              <StopIcon />
-            </button>
-          ) : (
-            <button
-              key="send"
-              type="button"
-              className={`send-button${busy ? " is-busy" : ""}`}
-              aria-label="Send"
-              aria-busy={busy}
-              disabled={!canSend}
-              onClick={() => void send()}
-            >
-              {busy ? <span className="send-spinner" /> : <ArrowIcon />}
-            </button>
-          )}
-        </div>
+        ) : (
+          <button
+            key="send"
+            type="button"
+            className={`send-button${busy ? " is-busy" : ""}`}
+            aria-label="Send"
+            title="Enter sends, Shift+Enter starts a line"
+            aria-busy={busy}
+            disabled={!canSend}
+            onClick={() => void send()}
+          >
+            {busy ? <span className="send-spinner" /> : <ArrowIcon />}
+          </button>
+        )}
       </div>
-      {bare && (Boolean(children) || uploads.items.length > 0) && <div className="promptbar-lines">{lines}</div>}
+      {bare && <div className="promptbar-lines">{lines}</div>}
     </div>
   );
 }
@@ -309,17 +307,10 @@ function StopIcon() {
   );
 }
 
-function PaperclipIcon() {
+function PlusIcon() {
   return (
-    <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M13.5 7.6 8.2 12.9a3.3 3.3 0 0 1-4.7-4.7l5.6-5.6a2.2 2.2 0 0 1 3.1 3.1l-5.5 5.5a1.1 1.1 0 0 1-1.6-1.6l5-5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+    <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
   );
 }
