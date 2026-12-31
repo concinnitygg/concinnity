@@ -1,6 +1,7 @@
 // The header's application switcher, for while the sidebar and its list of them
-// are hidden: the name of the one whose page is open, opening a menu of the folder's applications, each with its picture and what it
-// is busy with, then a way to a new one and to the page of them all.
+// are hidden: the name of the one whose page is open, opening a menu of the
+// folder's applications, each with its picture and what it is busy with, then a
+// way to a new one and to the page of them all.
 
 import { useCallback, useRef, useState } from "react";
 import { useRouter } from "../router";

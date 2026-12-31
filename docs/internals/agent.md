@@ -1021,10 +1021,10 @@ in the bar.
 
 The New card, Create in the sidebar and "New app..." in the header's app menu
 open the page at `/project/<id>/new` (`NewView.tsx`), `<id>` being the open
-folder's, which holds one group: the question, the bar, and under the bar what to make in two steps
-(`Wizard.tsx`). The bar stands in the page there and not at its bottom, with
-its lines under it and not over it, and is held at the top while the steps
-scroll under it. The first step has a pill for each kind in
+folder's, which holds one group: the question, the bar, and under the bar what
+to make in two steps (`Wizard.tsx`). The bar stands in the page there and not at
+its bottom, with its lines under it and not over it, and is held at the top
+while the steps scroll under it. The first step has a pill for each kind in
 `state/starters.ts`, whose `hue` colors its icon. Once a kind is picked the
 second takes the pills' place, with the modifiers that kind offers, in groups
 such as where, when and mood; a group takes one or any number of them. A

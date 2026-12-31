@@ -1,11 +1,12 @@
 // The page: the sidebar beside a header and the view, over the status bar. The
 // header is a breadcrumb: the open folder, a switcher to the others, then the
 // application whose page is open, one too while the sidebar and its list of them
-// are hidden, and at its right the machine. The view is the home page, the one a new application is asked for on, or an application's
-// own. The last two hold the prompt at their bottom, and a prompt sent for a new
-// application leads to that one's page. Each has an address of its own, and so do
-// the settings, a tab's under it; the settings open in a dialog over whichever
-// page was open, which Back returns to.
+// are hidden, and at its right the machine. The view is the home page, the one a
+// new application is asked for on, or an application's own. The last two hold the
+// prompt at their bottom, and a prompt sent for a new application leads to that
+// one's page. Each has an address of its own, and so do the settings, a tab's
+// under it; the settings open in a dialog over whichever page was open, which
+// Back returns to.
 
 import logo from "../../../assets/logo-small.svg";
 import { useCallback, useRef, useState } from "react";
@@ -34,7 +35,7 @@ import { isExpanded } from "./state/expanded";
 import { pageOf } from "./state/page";
 import { SETTINGS, appPath, folderOf, folderRoute, homePath, newPath, settingsPath, settingsTab, within } from "./state/routes";
 import { appsFolder } from "./state/setup";
-import { signalsOf } from "./state/signal";
+import { signalOf, signalsOf } from "./state/signal";
 import { starterOf } from "./state/starters";
 import { AppView } from "./views/AppView";
 import { HomeView } from "./views/HomeView";
@@ -194,7 +195,9 @@ function Shell() {
   };
   // What the application of the page is called, or null when it is no one's.
   const title = app?.name ?? (making || (route && run && isLive(run.state)) ? "New app" : null);
-  const crumb = sidebar.docked ? title !== null : !route || app !== null || listed.tried;
+  // One gone with a prompt that failed has no name, but that prompt's mark.
+  const marked = own !== null && signalOf(own, seen) !== null;
+  const crumb = sidebar.docked ? title !== null || marked : !route || app !== null || listed.tried;
   const retried = (id: string) => folder && setSent({ run: id, folder: folder.id, from: path });
   const askNew = () => askFor(newPath(open), draftKey(at));
   // Whether the page shown is the one a new application is asked for on.
@@ -262,9 +265,11 @@ function Shell() {
                     />
                   )}
                   {sidebar.docked ? (
-                    <span className="crumbs-name" title={app?.file}>
-                      {title}
-                    </span>
+                    title !== null && (
+                      <span className="crumbs-name" title={app?.file}>
+                        {title}
+                      </span>
+                    )
                   ) : (
                     <AppPicker
                       folder={folder}

@@ -556,8 +556,10 @@ select:disabled {
   outline-offset: -2px;
 }
 
-/* How the prompt about an application goes, at the right of its row. */
+/* How the prompt about an application goes, at the right of its row. Its words
+   for a screen reader are placed in it, so the list cuts them off too. */
 .row-mark {
+  position: relative;
   display: grid;
   flex-shrink: 0;
   place-items: center;
