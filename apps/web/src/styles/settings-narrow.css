@@ -1,0 +1,58 @@
+/* On a narrow screen the settings' categories are a list over the form. */
+@media (max-width: 720px) {
+  .modal-content {
+    flex-direction: column;
+  }
+
+  .settings-side {
+    gap: 10px;
+    width: auto;
+    padding: 16px 12px 10px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tabs {
+    flex-flow: row wrap;
+  }
+
+  .tab {
+    gap: 6px;
+    padding: 5px 9px;
+    font-size: 13px;
+  }
+
+  .settings-main {
+    flex: 1;
+    min-height: 0;
+    padding: 14px 16px 0;
+  }
+
+  .tab-panel {
+    margin: 0 -16px;
+    padding: 0 16px 16px;
+  }
+
+  .scope {
+    flex-wrap: wrap;
+  }
+
+  .field:has(> .field-line, > select, > .field-limit) {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .field > .field-line,
+  .program-path .field-line {
+    width: 100%;
+  }
+
+  .programs {
+    grid-template-columns: auto 1fr;
+  }
+
+  .program-path {
+    grid-column: 1 / -1;
+  }
+}

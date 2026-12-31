@@ -59,9 +59,7 @@ import { useSession } from "./views/useSession";
 import { useSetup } from "./views/useSetup";
 import { useSidebar } from "./views/useSidebar";
 import { useTheme } from "./views/useTheme";
-import "./App.css";
-import "./styles/run.css";
-import "./styles/wizard.css";
+import "./styles/index.css";
 
 const NO_ASSETS: Asset[] = [];
 

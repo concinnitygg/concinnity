@@ -1,0 +1,299 @@
+/* How the prompt about the open application goes, left of its name. */
+
+.app-status {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  /* Close to the name, whose button has room round it. */
+  margin-right: -8px;
+  padding: 0;
+  border-color: transparent;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.app-status.is-open {
+  background: var(--surface-hover);
+}
+
+.app-status-box {
+  flex-shrink: 0;
+}
+
+.signal-sign {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--warn);
+  border-radius: 50%;
+  color: var(--warn);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.signal-sign:is(.is-issue, .is-failed) {
+  background: var(--warn);
+  color: var(--bg);
+}
+
+.folder-menu-list.app-status-menu {
+  gap: 4px;
+  width: 280px;
+  padding: 12px 14px;
+}
+
+.app-status-menu > span {
+  color: var(--text-dim);
+}
+
+.app-status-menu > button {
+  align-self: flex-start;
+  margin-top: 8px;
+}
+
+/* The header's folder and application switchers and their menus. */
+
+.folder-menu {
+  position: relative;
+  min-width: 0;
+}
+
+.folder-menu-button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: min(320px, 100%);
+  padding: 5px 10px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.folder-menu-button svg {
+  flex-shrink: 0;
+}
+
+.folder-menu-button.is-open {
+  background: var(--fill);
+}
+
+/* No application is open. */
+.folder-menu-button.is-unset {
+  color: var(--text-dim);
+}
+
+.folder-menu-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-menu-caret {
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+
+.folder-menu-list {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% + 6px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  max-height: min(520px, calc(100vh - 80px));
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius);
+  background: var(--glass-solid);
+  box-shadow: 0 16px 48px -12px var(--shadow);
+  font-size: 13px;
+}
+
+.folder-menu-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  font-weight: 400;
+  text-align: left;
+}
+
+.folder-menu-item:hover:not(:disabled),
+.folder-menu-item:focus-visible {
+  background: var(--fill);
+  color: var(--text);
+  outline: none;
+}
+
+.folder-menu-check {
+  flex-shrink: 0;
+  width: 14px;
+  color: var(--accent);
+}
+
+.folder-menu-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.folder-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.folder-menu-parent {
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The applications scroll, and what is under them stays in sight. */
+.app-picker-list {
+  overflow: hidden;
+}
+
+.app-picker-list > * {
+  flex-shrink: 0;
+}
+
+.app-picker-list > .app-picker-apps {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.app-picker-apps > * {
+  flex-shrink: 0;
+}
+
+/* An application in its switcher, its picture on the art its card has without
+   one. */
+.app-picker-item {
+  align-items: center;
+}
+
+.app-picker-thumb {
+  flex-shrink: 0;
+  width: 40px;
+  height: 26px;
+  margin-right: 4px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #0a1410, #0f1f17);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.app-picker-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.app-picker-name {
+  flex: 1;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-picker-work {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.app-picker-work::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.app-picker-work.is-changing::before,
+.app-picker-work.is-asking::before {
+  background: var(--warn);
+}
+
+.folder-menu-sep {
+  margin: 4px 10px;
+  border-top: 1px solid var(--border);
+}
+
+.folder-menu-refused {
+  margin: 2px 8px 4px 28px;
+  color: var(--error);
+  font-size: 12.5px;
+}
+
+.folder-menu .pathbox {
+  margin: 2px 8px 6px 28px;
+}
+
+.folder-tag {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Where a folder's path is typed when no folder picker can show. */
+
+.pathbox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.pathbox-row {
+  display: flex;
+  gap: 6px;
+}
+
+.pathbox-row input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.button-accent:not(:disabled) {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.button-accent:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--accent-bright);
+}

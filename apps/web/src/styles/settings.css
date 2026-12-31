@@ -1,0 +1,249 @@
+/* The settings: their categories down the side, and the one picked beside them
+   under what it applies to, which stays put while its form scrolls. */
+
+.settings-side {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 14px;
+  width: 208px;
+  padding: 20px 12px;
+  background: var(--surface);
+}
+
+.settings-side h1 {
+  padding: 0 10px;
+  font-size: 16px;
+}
+
+/* Runs the first-run setup again, at the foot of the list and apart from it. */
+.settings-setup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  padding: 8px 10px;
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.settings-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 20px 24px 0;
+  background: var(--bg);
+}
+
+.settings-head {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings-head h2 {
+  padding-right: 40px;
+  font-size: 20px;
+  letter-spacing: -0.02em;
+}
+
+.form {
+  padding: 4px 20px;
+}
+
+/* What the settings shown apply to, and the file they are kept in. */
+.scope {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.scope label {
+  flex-shrink: 0;
+  font-weight: 500;
+}
+
+.scope select {
+  flex-shrink: 0;
+  max-width: 220px;
+}
+
+.scope .scope-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+}
+
+.tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-color: transparent;
+  background: none;
+  color: var(--text-dim);
+  text-align: left;
+}
+
+.tab:hover:not(:disabled) {
+  border-color: transparent;
+  color: var(--text);
+}
+
+.tab[aria-selected="true"],
+.tab[aria-selected="true"]:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+/* What scrolls in the dialog, out to its edges. */
+.tab-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  margin: 0 -24px;
+  padding: 0 24px 24px;
+  overflow-y: auto;
+}
+
+.tab-panel > * {
+  flex-shrink: 0;
+}
+
+.form-head {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.field {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  padding: 16px 0;
+}
+
+.field + .field {
+  border-top: 1px solid var(--border);
+}
+
+.field-label {
+  font-weight: 500;
+}
+
+.field-text .muted {
+  font-size: 13px;
+}
+
+.field-note {
+  margin-top: 4px;
+  color: var(--warn);
+  font-size: 13px;
+}
+
+.field.is-disabled .field-text > .muted,
+.field.is-disabled .field-limit {
+  opacity: 0.6;
+}
+
+.field select {
+  max-width: 260px;
+}
+
+/* A setting a project has its own of, or may not have. */
+.field-label .chip {
+  margin-left: 8px;
+}
+
+.field-reset,
+.field-reset:hover:not(:disabled) {
+  margin-left: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-bright);
+  font-size: 12.5px;
+  text-decoration: underline;
+}
+
+.field-limit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.field-limit input {
+  width: 104px;
+}
+
+.field > input[type="number"] {
+  width: 96px;
+}
+
+.field > .field-line {
+  width: 260px;
+}
+
+/* The agent programs: a line each with whether it runs and where it is. */
+.field-programs {
+  flex-wrap: wrap;
+}
+
+.programs {
+  display: grid;
+  grid-template-columns: auto 1fr minmax(0, auto);
+  align-items: center;
+  gap: 8px 12px;
+  width: 100%;
+}
+
+.program {
+  display: contents;
+}
+
+.program-name {
+  font-weight: 500;
+}
+
+.program-standing {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.program-standing.is-ready {
+  color: var(--accent-bright);
+}
+
+/* The label goes over the path where both do not fit in a line. */
+.program-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 13px;
+}
+
+.program-path .field-line {
+  flex-grow: 1;
+  width: 260px;
+  max-width: 100%;
+}
+
+.programs-recheck {
+  align-self: flex-start;
+}

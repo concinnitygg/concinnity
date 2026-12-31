@@ -1,0 +1,201 @@
+/* The X that closes a dialog or puts a notice away. */
+
+.close-button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-color: transparent;
+  background: none;
+}
+
+.close-button:hover {
+  color: var(--text);
+}
+
+/* A dialog over the page. It keeps its height whatever it shows. */
+
+.modal {
+  width: min(920px, calc(100vw - 32px));
+  max-width: none;
+  height: min(660px, calc(100dvh - 32px));
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 32px 80px -24px var(--shadow);
+}
+
+.modal::backdrop {
+  background: var(--backdrop);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+}
+
+.modal-content {
+  position: relative;
+  display: flex;
+  height: 100%;
+}
+
+.modal-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 1;
+  width: 32px;
+  height: 32px;
+  color: var(--text-dim);
+}
+
+/* A dialog that asks before something is done. */
+
+.modal.is-confirm {
+  width: min(440px, calc(100vw - 32px));
+  /* A modal dialog is held to every edge of the page, so `auto` would fill it. */
+  height: fit-content;
+}
+
+.confirm {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 24px;
+}
+
+.confirm h2 {
+  padding-right: 32px;
+  overflow-wrap: anywhere;
+  font-size: 17px;
+}
+
+.confirm p {
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+/* A folder's path that shows the folder when pressed. */
+.path-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+}
+
+.path-link:hover:not(:disabled) {
+  background: none;
+}
+
+.path-link code {
+  color: var(--accent-bright);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* The choice to delete an app's assets with it, and what would go. */
+
+.trash-assets {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.trash-assets input {
+  margin-top: 3px;
+}
+
+.trash-assets.is-off {
+  color: var(--text-dim);
+}
+
+.trash-line {
+  display: block;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.trash-files {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  font-size: 12.5px;
+}
+
+.trash-files ul {
+  margin: 0;
+  padding: 0;
+  max-height: 200px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.trash-files li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+
+/* An export: what it makes, how far along it is, and why it failed. */
+
+.export-options {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+
+.export-options dt {
+  color: var(--text-dim);
+}
+
+.export-options dd {
+  margin: 0;
+}
+
+.export-progress {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.export-error {
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.export-blocked {
+  flex: 1;
+  align-self: center;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+button.is-danger:not(:disabled) {
+  border-color: color-mix(in srgb, var(--error) 55%, transparent);
+  background: var(--error-soft);
+  color: var(--error);
+}
+
+button.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--error) 18%, transparent);
+}
