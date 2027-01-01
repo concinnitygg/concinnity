@@ -2,48 +2,37 @@
 // model and opens a menu of the agent programs, the picked one's models, and
 // the options the picked model takes. The menu stays open while they are set.
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import { useMenu } from "../shared/useMenu";
 import { nextStep, standing } from "../state/agent";
 import { roundTo } from "../state/focus";
 import { pickedLabel } from "../state/models";
+import { placeMenu, type MenuPlace } from "../utils";
 import { ModelList } from "./ModelList";
 import { ModelOptions } from "./ModelOptions";
 import type { Pick } from "./useAgent";
 
-// The tallest the menu gets; past it, or the room there is, it scrolls.
-const TALLEST = 560;
+// The menu's width, set on it here so it is placed before it is drawn. A narrow
+// page makes it narrower (`agent-picker.css`).
+const WIDTH = 464;
 
-// The gap between the button, the menu and the page's edge.
-const GAP = 6;
-
-interface Place {
-  right: number;
-  side: { top?: number; bottom?: number; maxHeight: number };
-}
-
-function placeBy(button: DOMRect, width: number, height: number): Place {
-  const over = button.top - 2 * GAP;
-  const under = height - button.bottom - 2 * GAP;
-  const side =
-    over > under
-      ? { bottom: height - button.top + GAP, maxHeight: Math.min(over, TALLEST) }
-      : { top: button.bottom + GAP, maxHeight: Math.min(under, TALLEST) };
-  return { right: width - button.right, side };
-}
+// The tallest the menu gets, and the least room it leaves over or under it.
+const ROOM = { tallest: 560, margin: 6 };
 
 export function AgentPicker({ pick }: { pick: Pick }) {
   const { provider } = pick;
   // Where the menu opens: over or under the button, wherever there is more
   // room. The prompt bar clips what leaves it, so the menu is drawn outside
   // it, in the page.
-  const [at, setAt] = useState<Place | null>(null);
+  const [at, setAt] = useState<MenuPlace | null>(null);
   const open = at !== null;
-  const button = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const setOpen = (on: boolean) => {
-    const from = button.current;
-    setAt(on && from ? placeBy(from.getBoundingClientRect(), document.documentElement.clientWidth, window.innerHeight) : null);
+  const close = useCallback(() => setAt(null), []);
+  const { button, menu } = useMenu(open, close, { onLeave: true, onResize: true });
+  const toggle = () => {
+    const box = button.current?.getBoundingClientRect();
+    const width = document.documentElement.clientWidth;
+    setAt(!open && box ? placeMenu(box, WIDTH, width, window.innerHeight, ROOM) : null);
   };
 
   // It opens with the keyboard in it: at the search over a long list, else at
@@ -54,35 +43,7 @@ export function AgentPicker({ pick }: { pick: Pick }) {
       '.agent-menu-search:has(+ .agent-menu-models), .agent-menu-models [aria-checked="true"]',
     ) ?? [];
     first?.focus({ preventScroll: true });
-  }, [open]);
-
-  // A click or the keyboard going outside, Escape, a resize or
-  // the browser's Back or Forward closes the menu.
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: Event) => {
-      const target = e.target as Node;
-      if (!button.current?.contains(target) && !menu.current?.contains(target)) setAt(null);
-    };
-    const escape = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setAt(null);
-      button.current?.focus();
-    };
-    const close = () => setAt(null);
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("focusin", away);
-    document.addEventListener("keydown", escape);
-    window.addEventListener("resize", close);
-    window.addEventListener("popstate", close);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("focusin", away);
-      document.removeEventListener("keydown", escape);
-      window.removeEventListener("resize", close);
-      window.removeEventListener("popstate", close);
-    };
-  }, [open]);
+  }, [open, menu]);
 
   if (!provider) return null;
   const label = pickedLabel(provider, pick.choice);
@@ -92,11 +53,11 @@ export function AgentPicker({ pick }: { pick: Pick }) {
       <button
         ref={button}
         type="button"
-        className={`promptbar-folder agent-picker-button${open ? " is-open" : ""}`}
+        className={`promptbar-picker agent-picker-button${open ? " is-open" : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         title={[provider.name, label.model, label.options].filter(Boolean).join(" \u00b7 ")}
-        onClick={() => setOpen(!open)}
+        onClick={toggle}
       >
         <span className="agent-picker-label">{label.model}</span>
         {label.options && <span className="agent-picker-options">{label.options}</span>}
@@ -110,8 +71,7 @@ export function AgentPicker({ pick }: { pick: Pick }) {
             role="dialog"
             aria-label="Agent and model"
             onKeyDown={step}
-            // Held 8px inside a narrow page; 472px is the menu's width and that gap.
-            style={{ right: `max(8px, min(${at.right}px, 100vw - 472px))`, ...at.side }}
+            style={{ left: at.left, width: WIDTH, ...at.side }}
           >
             <div className="agent-menu-programs" role="radiogroup" aria-label="Agent">
               {pick.providers.map((p) => {

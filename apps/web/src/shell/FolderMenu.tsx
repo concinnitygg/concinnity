@@ -2,12 +2,12 @@
 // folder with its parent folder beside it, a way to add one through the system's
 // folder dialog, and a way to the Folders settings.
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { useRouter } from "../router";
 import { Caret } from "../shared/Caret";
 import { PathBox } from "../shared/PathBox";
 import { useAddFolder } from "../shared/useAddFolder";
-import { useDismiss } from "../shared/useDismiss";
+import { useMenu } from "../shared/useMenu";
 import { useFolders } from "../state/folderContext";
 import type { Folder } from "../state/folders";
 
@@ -19,11 +19,10 @@ export function FolderMenu() {
   const [shown, setShown] = useState(false);
   const close = useCallback(() => setShown(false), []);
   const adding = useAddFolder(close);
-  const box = useRef<HTMLDivElement>(null);
 
   // While the folder picker is open the menu stays, so why a folder was refused
   // shows here once it closes.
-  useDismiss(box, shown && !adding.busy, close);
+  const { button, menu } = useMenu(shown && !adding.busy, close);
 
   const toggle = () => {
     if (shown) adding.stop();
@@ -35,21 +34,22 @@ export function FolderMenu() {
   };
 
   return (
-    <div className="folder-menu" ref={box}>
+    <div className="menu-box folder-menu">
       <button
+        ref={button}
         type="button"
-        className={`folder-menu-button${shown ? " is-open" : ""}`}
+        className={`menu-button${shown ? " is-open" : ""}`}
         aria-haspopup="menu"
         aria-expanded={shown}
         title={open?.path}
         onClick={toggle}
       >
         <FolderIcon />
-        <span className="folder-menu-name">{open?.name ?? "No folder"}</span>
+        <span className="menu-name">{open?.name ?? "No folder"}</span>
         <Caret />
       </button>
       {shown && (
-        <div className="folder-menu-list" role="menu" aria-label="Folders">
+        <div ref={menu} className="menu-list" role="menu" aria-label="Folders">
           {folders.map((folder) => {
             const on = folder.id === open?.id;
             return (
@@ -58,11 +58,11 @@ export function FolderMenu() {
                 type="button"
                 role="menuitemradio"
                 aria-checked={on}
-                className={`folder-menu-item${on ? " is-open" : ""}`}
+                className={`menu-item${on ? " is-open" : ""}`}
                 title={folder.path}
                 onClick={() => pickFolder(folder)}
               >
-                <span className="folder-menu-check" aria-hidden="true">
+                <span className="menu-check" aria-hidden="true">
                   {on ? "\u2713" : ""}
                 </span>
                 <span className="folder-menu-text">
@@ -75,15 +75,15 @@ export function FolderMenu() {
               </button>
             );
           })}
-          <div className="folder-menu-sep" role="separator" />
+          <div className="menu-sep" role="separator" />
           <button
             type="button"
             role="menuitem"
-            className="folder-menu-item folder-menu-action"
+            className="menu-item folder-menu-action"
             disabled={adding.busy}
             onClick={adding.start}
           >
-            <span className="folder-menu-check" aria-hidden="true" />
+            <span className="menu-check" aria-hidden="true" />
             {adding.busy && adding.typing === null ? "Waiting for the folder picker..." : "Add folder..."}
           </button>
           {adding.refused && (
@@ -95,13 +95,13 @@ export function FolderMenu() {
           <button
             type="button"
             role="menuitem"
-            className="folder-menu-item folder-menu-action"
+            className="menu-item folder-menu-action"
             onClick={() => {
               setShown(false);
               navigate(MANAGE_FOLDERS);
             }}
           >
-            <span className="folder-menu-check" aria-hidden="true" />
+            <span className="menu-check" aria-hidden="true" />
             Manage folders...
           </button>
         </div>

@@ -3,12 +3,12 @@
 // folder's applications, each with its picture and what it is busy with, then a
 // way to a new one and to the page of them all.
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { Picture } from "../apps/Picture";
 import { pictureKey, type Captures } from "../apps/useCaptures";
 import { useRouter } from "../router";
 import { Caret } from "../shared/Caret";
-import { useDismiss } from "../shared/useDismiss";
+import { useMenu } from "../shared/useMenu";
 import { workOf, type App } from "../state/apps";
 import { useFeed } from "../state/context";
 import type { Folder } from "../state/folders";
@@ -38,9 +38,8 @@ export function AppPicker({
   const { state } = useFeed();
   const { navigate } = useRouter();
   const [shown, setShown] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setShown(false), []);
-  useDismiss(box, shown, close);
+  const { button, menu } = useMenu(shown, close);
   const work = workOf(state.session, state.runs, folder.path, apps);
   const leave = (go: () => void) => () => {
     close();
@@ -48,20 +47,21 @@ export function AppPicker({
   };
 
   return (
-    <div className="folder-menu app-picker" ref={box}>
+    <div className="menu-box app-picker">
       <button
+        ref={button}
         type="button"
-        className={`folder-menu-button${shown ? " is-open" : ""}${name === null ? " is-unset" : ""}`}
+        className={`menu-button${shown ? " is-open" : ""}${name === null ? " is-unset" : ""}`}
         aria-haspopup="menu"
         aria-expanded={shown}
         title={open?.file}
         onClick={() => setShown(!shown)}
       >
-        <span className="folder-menu-name">{name ?? "Choose an app"}</span>
+        <span className="menu-name">{name ?? "Choose an app"}</span>
         <Caret />
       </button>
       {shown && (
-        <div className="folder-menu-list app-picker-list" role="menu" aria-label="Apps">
+        <div ref={menu} className="menu-list app-picker-list" role="menu" aria-label="Apps">
           <div className="app-picker-apps">
             {apps.map((app) => {
               const on = app.file === open?.file;
@@ -72,11 +72,11 @@ export function AppPicker({
                   type="button"
                   role="menuitemradio"
                   aria-checked={on}
-                  className={`folder-menu-item app-picker-item${on ? " is-open" : ""}`}
+                  className={`menu-item app-picker-item${on ? " is-open" : ""}`}
                   title={app.file}
                   onClick={leave(() => navigate(appPath(folder.id, app.file)))}
                 >
-                  <span className="folder-menu-check" aria-hidden="true">
+                  <span className="menu-check" aria-hidden="true">
                     {on ? "\u2713" : ""}
                   </span>
                   <span className="app-picker-thumb">
@@ -88,13 +88,13 @@ export function AppPicker({
               );
             })}
           </div>
-          {apps.length > 0 && <div className="folder-menu-sep" role="separator" />}
-          <button type="button" role="menuitem" className="folder-menu-item" onClick={leave(onNew)}>
-            <span className="folder-menu-check" aria-hidden="true" />
+          {apps.length > 0 && <div className="menu-sep" role="separator" />}
+          <button type="button" role="menuitem" className="menu-item" onClick={leave(onNew)}>
+            <span className="menu-check" aria-hidden="true" />
             New app...
           </button>
-          <button type="button" role="menuitem" className="folder-menu-item" onClick={leave(() => navigate(homePath(folder.id)))}>
-            <span className="folder-menu-check" aria-hidden="true" />
+          <button type="button" role="menuitem" className="menu-item" onClick={leave(() => navigate(homePath(folder.id)))}>
+            <span className="menu-check" aria-hidden="true" />
             See all apps
           </button>
         </div>

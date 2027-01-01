@@ -3,9 +3,10 @@
 // here, export it, measure its performance, archive it, out of the way until it is
 // restored, or move its file to the trash, which a dialog asks about first.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { rpc } from "../api/client";
+import { useMenu } from "../shared/useMenu";
 import { runWait } from "../state/agent";
 import { changeBlocked, type App, type Phase } from "../state/apps";
 import { useFeed } from "../state/context";
@@ -48,43 +49,15 @@ export function AppMenu({
   const [asking, setAsking] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
   const open = at !== null;
-
-  // A click outside, Escape, a scroll, a resize or the browser's Back or
-  // Forward closes the menu.
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (!button.current?.contains(target) && !menu.current?.contains(target)) setAt(null);
-    };
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setAt(null);
-      button.current?.focus();
-    };
-    const close = () => setAt(null);
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", escape);
-    window.addEventListener("resize", close);
-    window.addEventListener("popstate", close);
-    window.addEventListener("scroll", close, true);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", escape);
-      window.removeEventListener("resize", close);
-      window.removeEventListener("popstate", close);
-      window.removeEventListener("scroll", close, true);
-    };
-  }, [open]);
+  const close = useCallback(() => setAt(null), []);
+  const { button, menu } = useMenu(open, close, { onResize: true, onScroll: true });
 
   // The first item takes the focus as the menu opens, so the keyboard can use
   // it, or the menu itself when no item can be used now.
   useEffect(() => {
     if (open) (menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? menu.current)?.focus();
-  }, [open]);
+  }, [open, menu]);
 
   const archive = async () => {
     setAt(null);
