@@ -14,6 +14,10 @@ The build writes `dist/`. At its root go `scripts/install.sh` and
 `scripts/install.ps1`, so the install commands on the page resolve, and
 `assets/logo-small.svg` as `favicon.svg`.
 
+The footer, top bar and icons the pages share are in `site/partials/`. A page
+places one with `<!--include:name-->`, which the build replaces with the file's
+markup.
+
 The docs under `/docs` are built from the repository's `docs/user/` folder,
 which `site/docs/pages.ts` names. Every markdown file in it is published: each
 page as HTML in `docs-page.html`, beside its markdown at the same address with

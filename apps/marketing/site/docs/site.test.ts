@@ -20,7 +20,8 @@ const sources = memory({
   "assets/Bloom.md": `${MARKER}# Bloom\n\nGlow. See the [spec](../../internals/spec/README.md).\n`,
 });
 
-const TEMPLATE = "<title></title><!--docs:head--><nav><!--docs:nav--></nav><main><!--docs:article--></main>";
+const TEMPLATE =
+  '<title></title><!--docs:head--><nav class="topnav"><a href="/docs/">Docs</a></nav><nav><!--docs:nav--></nav><main><!--docs:article--></main>';
 
 describe("loadSite", () => {
   it("publishes only the markdown pages and lists the assets", () => {

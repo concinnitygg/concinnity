@@ -5,6 +5,9 @@ import { escapeHtml } from "./nav.ts";
 
 export const SITE_ORIGIN = "https://concinnity.gg";
 
+// The start of the docs link in the top bar, and not the one in the footer.
+const TOPNAV_DOCS_LINK = /(?<=<nav class="topnav"(?:(?!<\/nav>)[^])*)<a href="\/docs\/"/;
+
 export interface PageFields {
   title: string;
   summary: string;
@@ -32,6 +35,7 @@ export function fillTemplate(template: string, page: PageFields): string {
     `</button></div>`;
   let html = replaceOnce(template, /<title>[^<]*<\/title>/, `<title>${escapeHtml(title)}</title>`);
   html = replaceOnce(html, "<!--docs:head-->", head);
+  html = replaceOnce(html, TOPNAV_DOCS_LINK, '<a href="/docs/" aria-current="page"');
   html = replaceOnce(html, "<!--docs:nav-->", page.nav);
   return replaceOnce(html, "<!--docs:article-->", toolbar + page.article);
 }
