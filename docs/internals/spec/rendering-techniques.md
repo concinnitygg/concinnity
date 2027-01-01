@@ -177,7 +177,8 @@ Point and area lights do not cast shadows.
 linear depth, a horizon-search kernel, and a depth-aware blur built from 2 x 2
 gathers. The result is an 8-bit term at render resolution.
 
-**Screen-space global illumination** (`indirect_lighting.technique = ssgi`):
+**Screen-space global illumination** is off by default; a world opts in with
+`indirect_lighting.technique = ssgi`:
 
 1. Build a min/max linear-depth pyramid.
 2. Trace 1 to 4 cosine-weighted hemisphere rays per pixel (default 1) through
@@ -440,11 +441,12 @@ where neither the world nor the user chose, at the tier's minimum upscale
 quality.
 
 **The preset is a ceiling, never a floor.** It only lowers what the world
-authored. The settings assets default to the look capable hardware runs (TAA, ambient occlusion, reflections, SSGI, 4096-texel every-frame
-shadows, 16x anisotropy), so a world that authors none of them is settled
-entirely by the preset; a world that wants a cheaper look turns effects off
-itself, which no ceiling can undo. Explicit per-setting user choices win over
-the preset.
+authored. The settings assets default to the look capable hardware runs (TAA,
+ambient occlusion, reflections, 4096-texel every-frame shadows, 16x
+anisotropy), except SSGI, which runs only where the world or the user turns it
+on, so a world that authors none of them is settled entirely by the preset; a
+world that wants a cheaper look turns effects off itself, which no ceiling can
+undo. Explicit per-setting user choices win over the preset.
 
 The ceiling caps: anti-aliasing mode, ambient occlusion, SSR, ray-traced
 reflections and shadows, SSGI and its resolution and ray count, auto-exposure,

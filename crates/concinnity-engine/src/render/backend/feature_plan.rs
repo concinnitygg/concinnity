@@ -108,7 +108,7 @@ impl FeatureChange {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::AaMode;
+    use crate::components::{AaMode, IndirectTechnique};
 
     #[derive(Clone, Copy, PartialEq)]
     enum Feature {
@@ -138,10 +138,11 @@ mod tests {
 
     #[test]
     fn rt_needs_a_capable_device_and_reports_a_refusal() {
-        let g = graphics(&[Feature::Rt]);
+        let mut g = graphics(&[Feature::Rt]);
         let on = FeaturePlan::resolve(&g, CAPABLE);
         assert!(on.rt.is_some() && !on.rt_refused);
         assert!(on.ssr_resources && on.gbuffer, "rt reuses the ssr plumbing");
+        g.indirect_lighting.technique = IndirectTechnique::Ssgi;
         let off = FeaturePlan::resolve(
             &g,
             BackendFacts {
@@ -150,7 +151,7 @@ mod tests {
             },
         );
         assert!(off.rt.is_none() && off.rt_refused);
-        assert_eq!(off.ssr_resources, off.ssr || off.ssgi);
+        assert!(off.ssr_resources, "ssgi reuses the ssr plumbing");
     }
 
     #[test]

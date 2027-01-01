@@ -5,12 +5,11 @@
 //! galaxies, with the sun's disc among them. It turns as a whole, so the
 //! stars, the sun's light and disc, and the reflections and fill the sky casts
 //! all travel together. The renderer's optional work -- ray-traced reflections
-//! (screen-space where the GPU has no ray tracing), screen-space global
-//! illumination, ambient occlusion, temporal anti-aliasing -- is not requested
-//! here: it is what the engine defaults to, clamped per GPU by the `Auto`
-//! graphics quality preset. What this world does author is the look of a
-//! nearly black scene: its exposure, bloom threshold and ambient fill, and
-//! stars bright enough to hold their own beside the sun.
+//! (screen-space where the GPU has no ray tracing), ambient occlusion, temporal
+//! anti-aliasing -- is not requested here: it is what the engine defaults to,
+//! clamped per GPU by the `Auto` graphics quality preset. What this world does
+//! author is the look of a nearly black scene: its exposure, bloom threshold and
+//! ambient fill, and stars bright enough to hold their own beside the sun.
 //!
 //! Nothing is read from or written to disk, and no authoring step runs: the
 //! world is assembled here, component by component, and what is not a

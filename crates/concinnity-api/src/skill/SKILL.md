@@ -340,8 +340,7 @@ or a `Shader` of your own:
   `ReflectionProbe` for each room.
 - Water: `WaterSurface`.
 - The picture: `GraphicsConfig`, for its `Exposure` and `ColorGrade`. Its
-  reflections, bounced light and contact shade are on unless turned off, so
-  leave them on.
+  reflections and contact shade are on unless turned off, so leave them on.
 
 For whatever the request builds, decide these before the first asset:
 
