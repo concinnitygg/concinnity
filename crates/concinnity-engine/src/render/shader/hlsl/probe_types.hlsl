@@ -20,14 +20,14 @@ static const float PROBE_STORAGE_SCALE = 256.0;
 
 struct ProbeUniforms
 {
-    float4 box_min;      // xyz = influence-box min, w = enabled
+    float4 box_min;      // xyz = influence-box min, w = parallax (1), and soft light too (2)
     float4 box_max;      // xyz = influence-box max, w = sky fallback
     float4 probe_pos;    // xyz = capture position
     float4 blend_margin; // xyz = per-axis distance the weight fades over across the box surface
 };
 
-// Mirror of `uniforms::ProbeSet`: the live record count and each cube's mip
-// count, padded to one register.
+// Mirror of `uniforms::ProbeSet`: the live record count, each cube's mip count
+// and what the lookups read of the set as a whole.
 struct ProbeSet
 {
     uint count;
@@ -36,4 +36,9 @@ struct ProbeSet
     uint2 subject;
     // The plane that prop rests on: up (xyz) and offset (w), dot(up, p) == w.
     float4 ground;
+    // How far the probes' soft light has faded in over the sky's, 0 to 1.
+    float soft_light;
+    float _pad0;
+    float _pad1;
+    float _pad2;
 };

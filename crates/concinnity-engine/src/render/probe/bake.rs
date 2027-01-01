@@ -9,7 +9,8 @@
 //! frame, while the previous probe's capture convolves into its cube, one
 //! destination mip per frame. Each slot holds at most one probe, so installs
 //! land in placement order and the [`ProbeBook`]'s records stay aligned with
-//! the cube array.
+//! the cube array. A capture that reads the probes' cubes waits for the
+//! convolution slot to empty, so all its faces read the same cubes.
 
 use alloc::vec::Vec;
 
@@ -51,7 +52,7 @@ pub trait ProbeBakeDevice {
     }
 
     /// Whether this renderer can capture probes at all. A `false` answer
-    /// abandons the queue, keeping the probes already installed.
+    /// abandons the queue, keeping what [`ProbeBook::abort`] keeps.
     fn capture_supported(&self) -> bool;
 
     /// Whether this renderer can start a capture this frame, given whether a
@@ -255,7 +256,7 @@ impl<C, P> ProbeBake<C, P> {
 
     /// Advance the convolution slot one frame: place the placements the book
     /// was asked for, then convolve the next mip, or install a cube whose
-    /// convolution has retired.
+    /// convolution has retired. A finished bake's soft light fades in here.
     pub fn advance_prefilter<D>(&mut self, device: &mut D) -> BakeReport
     where
         D: ProbeBakeDevice<Capture = C, Prefilter = P>,
@@ -264,6 +265,7 @@ impl<C, P> ProbeBake<C, P> {
             .book()
             .take_request()
             .and_then(|(placements, prop_probe)| self.place(device, placements, prop_probe).err());
+        device.book().fade_in_soft_light();
         if !self.admit(device) {
             return BakeReport {
                 dropped,
@@ -314,7 +316,8 @@ impl<C, P> ProbeBake<C, P> {
         } else {
             let signals = BakeSignals {
                 queue_pending: device.book().pending(),
-                eligible: device.scene_state().planner.frame_finished()
+                eligible: !(prefilter_in_flight && device.book().capture_reads_probes())
+                    && device.scene_state().planner.frame_finished()
                     && device.capture_ready(prefilter_in_flight),
                 ..BakeSignals::default()
             };
@@ -449,7 +452,7 @@ impl<C, P> ProbeBake<C, P> {
         }
     }
 
-    // Abandon both slots and the rest of the queue, keeping what installed.
+    // Abandon both slots and the rest of the queue, keeping what the book keeps.
     // The queue advanced when the failed probe started, so aborting it is what
     // keeps the book's records aligned with the placements.
     fn fail<D>(&mut self, device: &mut D, error: RenderError) -> BakeReport

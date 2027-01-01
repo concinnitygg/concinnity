@@ -13,7 +13,8 @@ use concinnity_core::math::SaturatingFrom;
 /// camera. Four float4s keep every field 16-byte aligned. `box_min.w` is the
 /// parallax flag: 0 samples the raw reflection vector, for a probe whose scene
 /// lies far past its box (one riding on a prop, which aims at its prop's
-/// [`ProbeSet::ground`] instead). `box_max.w` is the sky
+/// [`ProbeSet::ground`] instead), and 2 marks a probe that also gives soft
+/// light. `box_max.w` is the sky
 /// fallback flag: 0 keeps the capture at any distance past the box.
 /// `probe_pos.w` is the finest mip the probe's cube holds, which a lookup never
 /// reads finer than. `blend_margin.w` marks a probe captured around a prop it
@@ -21,7 +22,8 @@ use concinnity_core::math::SaturatingFrom;
 #[derive(Copy, Clone, bytemuck::Zeroable, bytemuck::Pod)]
 #[repr(C)]
 pub struct ProbeUniforms {
-    /// xyz = influence-box min; w = parallax (1.0 = on, 0.0 = off).
+    /// xyz = influence-box min; w = parallax (0.0 = off, 1.0 = on, 2.0 = on and
+    /// the probe gives soft light).
     pub box_min: [f32; 4],
     /// xyz = influence-box max; w = sky fallback (1.0 = fade to the
     /// environment past the influence, 0.0 = keep the capture).
@@ -43,10 +45,13 @@ impl ProbeUniforms {
         [x, y, z]
     }
 
-    /// The corners of everywhere the probe's blend weight can be non-zero: the
-    /// influence box grown by its blend margin, as the shaders grow it.
+    /// The corners of everywhere a surface can read the probe: the influence box
+    /// grown by its blend margin, or by two when it gives soft light, whose
+    /// lookup point lies a margin off the surface. The cluster grid in
+    /// `shaders/light_cull.hlsl` grows it the same.
     pub fn influence_bounds(&self) -> ([f32; 3], [f32; 3]) {
-        let margin = self.blend_margin();
+        let reach = if self.box_min[3] > 1.5 { 2.0 } else { 1.0 };
+        let margin = self.blend_margin().map(|m| m * reach);
         (
             core::array::from_fn(|i| self.box_min[i] - margin[i]),
             core::array::from_fn(|i| self.box_max[i] + margin[i]),
@@ -56,8 +61,8 @@ impl ProbeUniforms {
     /// How much of the reflection at `point` the environment takes over from
     /// this probe when it is the nearest capture of a point no probe's
     /// influence reaches, as `probe_sky_share` in `shaders/probe_common.hlsl`
-    /// computes it: 0 inside [`Self::influence_bounds`], rising smoothly to 1
-    /// one largest half-extent of the box beyond them. A capture stands in for
+    /// computes it: 0 inside the box grown by its blend margin, rising smoothly
+    /// to 1 one largest half-extent of the box beyond that. A capture stands in for
     /// the scenery about as far past its box as the box is wide. 0 for a record
     /// without the sky fallback (`box_max.w` off), which keeps the probe whole.
     #[cfg(test)]
@@ -65,9 +70,11 @@ impl ProbeUniforms {
         if self.box_max[3] <= 0.5 {
             return 0.0;
         }
-        let (lo, hi) = self.influence_bounds();
-        let outside: [f32; 3] =
-            core::array::from_fn(|i| (lo[i] - point[i]).max(point[i] - hi[i]).max(0.0));
+        let margin = self.blend_margin();
+        let outside: [f32; 3] = core::array::from_fn(|i| {
+            let past = (self.box_min[i] - point[i]).max(point[i] - self.box_max[i]);
+            (past - margin[i]).max(0.0)
+        });
         let distance = concinnity_core::math::sqrt(outside.iter().map(|d| d * d).sum());
         let reach = (0..3)
             .map(|i| 0.5 * (self.box_max[i] - self.box_min[i]))
@@ -95,6 +102,10 @@ pub struct ProbeSet {
     /// `dot(up, p) == w` on it. A lookup of the prop probe re-aims a ray
     /// falling toward the plane at where it meets it. Zero without one.
     pub ground: [f32; 4],
+    /// How far the probes' soft light has faded in over the sky's, 0 to 1.
+    pub soft_light: f32,
+    /// Pads the block to a 16-byte multiple.
+    pub _pad: [f32; 3],
 }
 
 impl ProbeSet {
@@ -104,9 +115,12 @@ impl ProbeSet {
         mip_count: 0,
         subject: [0; 2],
         ground: [0.0; 4],
+        soft_light: 0.0,
+        _pad: [0.0; 3],
     };
 
-    /// The header for `count` live records of `mip_count`-level cubes.
+    /// The header for `count` live records of `mip_count`-level cubes, giving no
+    /// soft light.
     pub fn new(count: usize, mip_count: u32) -> Self {
         Self {
             count: u32::saturating_from(count),
@@ -182,6 +196,13 @@ mod tests {
         assert_eq!(probe.blend_margin(), [0.5, 0.25, 2.0]);
         let (lo, hi) = probe.influence_bounds();
         assert_eq!((lo, hi), ([-4.5, -0.25, -12.0], [4.5, 2.25, 12.0]));
+        // Soft light is looked up a margin off the surface, so it reaches two.
+        let soft = ProbeUniforms {
+            box_min: [-4.0, 0.0, -10.0, 2.0],
+            ..probe
+        };
+        let (lo, hi) = soft.influence_bounds();
+        assert_eq!((lo, hi), ([-5.0, -0.5, -14.0], [5.0, 2.5, 14.0]));
     }
 
     fn room() -> ProbeUniforms {
@@ -268,14 +289,15 @@ mod tests {
 
     // `ProbeSet` in `shaders/probe_types.hlsl`: the count, the cube mip count
     // and the prop's record range in one 16-byte constant register, its ground
-    // plane in the next.
+    // plane in the next and the soft light's share in the last.
     #[test]
     fn probe_set_layout_matches_the_shader() {
-        assert_eq!(size_of::<ProbeSet>(), 32);
+        assert_eq!(size_of::<ProbeSet>(), 48);
         assert_eq!(offset_of!(ProbeSet, count), 0);
         assert_eq!(offset_of!(ProbeSet, mip_count), 4);
         assert_eq!(offset_of!(ProbeSet, subject), 8);
         assert_eq!(offset_of!(ProbeSet, ground), 16);
+        assert_eq!(offset_of!(ProbeSet, soft_light), 32);
         let set = ProbeSet::new(12, 10);
         assert_eq!((set.count, set.mip_count), (12, 10));
     }

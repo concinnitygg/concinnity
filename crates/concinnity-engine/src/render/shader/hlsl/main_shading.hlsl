@@ -21,6 +21,9 @@
 //                                             fragment's probes where the set
 //                                             holds any, else the prefilter
 //                                             cube, else none
+//   view_soft_light                           the probes' soft light, and the
+//                                             sky's share beside it
+//   indirect_scale                            the multiplier on all of it
 //   cluster_at / probe_cluster_mask /
 //   probe_mask_all                            the cluster grid's lookups
 //                                             (probe_common.hlsl)
@@ -832,6 +835,9 @@ float4 shade_surface(VertexOut v, GpuObjectData od)
         diffuse_albedo = (1.0 - metallic) * albedo;
         ambient = (float3)(0.03) * albedo;
     }
+    float soft_sky_share;
+    float3 soft_light = view_soft_light(probes, v.world_pos, N, soft_sky_share);
+    ambient = ambient * soft_sky_share + diffuse_albedo * soft_light;
 
     // Local reflection probes when the host binds a probe set and any are
     // baked (box-parallax partition of unity), else the imported environment
@@ -883,7 +889,7 @@ float4 shade_surface(VertexOut v, GpuObjectData od)
     // Authored indirect-fill multiplier (IndirectLighting.ambient_intensity);
     // 1.0 is a no-op. Lifts shadow fill without touching sun-lit surfaces.
     // Under grass, the leaf above keeps part of the sky off the ground.
-    ambient *= LIGHTS.ambient_intensity * canopy.ground_sky;
+    ambient *= indirect_scale() * canopy.ground_sky;
 
     float3 color = ambient + Lo + emissive;
     if (far_w > 0.0)
@@ -900,7 +906,10 @@ float4 shade_surface(VertexOut v, GpuObjectData od)
             sky = daylight_point_irradiance(day, canopy.along, sky * PI) / PI;
         }
 #endif
-        sky = (sky * indirect.visibility + indirect.bounce) * LIGHTS.ambient_intensity;
+        float canopy_sky_share;
+        float3 canopy_soft = view_soft_light(probes, v.world_pos, canopy.along, canopy_sky_share);
+        sky = sky * canopy_sky_share + canopy_soft;
+        sky = (sky * indirect.visibility + indirect.bounce) * indirect_scale();
         float3 ground = ambient + lerp(Lo, Lo_under, canopy.handed) + emissive;
         color = canopy_radiance(canopy, sky, ground);
     }

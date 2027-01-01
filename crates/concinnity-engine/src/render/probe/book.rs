@@ -11,7 +11,7 @@ use crate::render::backend::error::{RenderError, RenderResult};
 use crate::render::probe::bake::ProbeBakeQueue;
 use crate::render::probe::capture::{PrefilterPlan, ProbePlacement};
 use crate::render::probe::prop::PropProbeFrame;
-use crate::render::uniforms::{ProbeSet, ProbeUniforms};
+use crate::render::uniforms::{IndirectSource, ProbeSet, ProbeUniforms};
 
 /// A world's reflection probes: the placements, one parallax record per
 /// installed probe, the bake queue over the placements, and the prop probe's
@@ -22,10 +22,23 @@ use crate::render::uniforms::{ProbeSet, ProbeUniforms};
 /// the first [`ProbeBook::count`] records, so a probe that has not been baked
 /// yet reflects the sky. The prop probe's cube is the one after the
 /// placements', and its record joins once every placement has installed.
+///
+/// When a probe gives soft light, every placement is captured
+/// [`BOUNCE_CAPTURES`] times, one whole pass after another: the first without
+/// indirect light, and each later one lit by the cubes as they stand when it
+/// starts. A later capture overwrites its probe's cube in place, so the records
+/// stand, and the probes after it in the pass read the new cube. The camera's
+/// views keep the sky's soft light until the last pass is done, and the probes'
+/// then fades in over it.
 pub struct ProbeBook {
     placements: Vec<ProbePlacement>,
     records: Vec<ProbeUniforms>,
     queue: ProbeBakeQueue,
+    // The pass over the placements under way, and the installs it has had.
+    pass: u32,
+    pass_installs: usize,
+    // Frames the finished bake's soft light has faded in for.
+    soft_fade: u32,
     prop_probe: bool,
     prop_subject: [u32; 2],
     prop_ground: [f32; 4],
@@ -33,18 +46,34 @@ pub struct ProbeBook {
     requested: Option<(Vec<ProbePlacement>, bool)>,
 }
 
-/// How far the bake has come: probes installed out of probes placed.
+/// How many times each placement is captured when a probe gives soft light:
+/// each capture after the first adds a bounce.
+pub const BOUNCE_CAPTURES: u32 = 3;
+
+/// Frames the probes' soft light takes to replace the sky's once it is baked.
+const SOFT_LIGHT_FADE_FRAMES: u32 = 60;
+
+/// How far the bake has come: probes installed out of probes placed, in one
+/// pass over the placements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProbeProgress {
-    /// Probes whose cube is baked and whose record the shaders read.
+    /// Probes whose cube this pass has baked.
     pub installed: usize,
     /// Probes placed.
     pub placed: usize,
+    /// The pass under way, counted from 1.
+    pub pass: u32,
+    /// How many times each probe is captured.
+    pub passes: u32,
 }
 
 impl fmt::Display for ProbeProgress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "baked {}/{}", self.installed, self.placed)
+        write!(f, "baked {}/{}", self.installed, self.placed)?;
+        if self.passes > 1 {
+            write!(f, ", capture {} of {}", self.pass, self.passes)?;
+        }
+        Ok(())
     }
 }
 
@@ -61,6 +90,9 @@ impl ProbeBook {
             placements: Vec::new(),
             records: Vec::new(),
             queue: ProbeBakeQueue::new(0),
+            pass: 0,
+            pass_installs: 0,
+            soft_fade: 0,
             prop_probe: false,
             prop_subject: [0; 2],
             prop_ground: [0.0; 4],
@@ -98,10 +130,56 @@ impl ProbeBook {
     /// `prop_probe`. An empty list leaves reflections on the sky.
     pub fn reset(&mut self, placements: Vec<ProbePlacement>, prop_probe: bool) {
         self.records.clear();
-        self.queue = ProbeBakeQueue::new(placements.len());
         self.placements = placements;
+        self.start_pass(0);
+        self.soft_fade = 0;
         self.prop_probe = prop_probe;
         self.revision += 1;
+    }
+
+    // Queue every placement for pass `pass` over them.
+    fn start_pass(&mut self, pass: u32) {
+        self.pass = pass;
+        self.pass_installs = 0;
+        self.queue = ProbeBakeQueue::new(self.placements.len());
+    }
+
+    // How many times each placement is captured.
+    fn passes(&self) -> u32 {
+        if self.placements.iter().any(|p| p.soft_light) {
+            BOUNCE_CAPTURES
+        } else {
+            1
+        }
+    }
+
+    /// Where the capture under way takes its indirect light from. Holds for a
+    /// whole capture, since a pass ends only once its captures have installed.
+    pub fn capture_source(&self) -> IndirectSource {
+        match (self.passes(), self.pass) {
+            (1, _) => IndirectSource::Sky,
+            (_, 0) => IndirectSource::None,
+            _ => IndirectSource::Probes,
+        }
+    }
+
+    /// Whether the capture under way reads the probes' cubes.
+    pub(crate) fn capture_reads_probes(&self) -> bool {
+        self.capture_source() == IndirectSource::Probes
+    }
+
+    /// The header the capture under way reads the probes through: every
+    /// placement once each has a cube, and none before. Leaves out the prop
+    /// probe, whose prop may move.
+    pub fn capture_header(&self) -> ProbeSet {
+        if self.capture_reads_probes() {
+            ProbeSet {
+                soft_light: 1.0,
+                ..ProbeSet::new(self.placements.len(), PrefilterPlan::RUNTIME.mips())
+            }
+        } else {
+            ProbeSet::EMPTY
+        }
     }
 
     /// The cube of the array the prop probe is captured into, after every
@@ -151,16 +229,23 @@ impl ProbeBook {
         self.queue.pending()
     }
 
-    /// Abandon every placement not yet handed out, keeping what installed.
+    /// Abandon every placement not yet handed out, keeping what installed. A
+    /// bake of several passes keeps nothing: its cubes are still missing
+    /// bounces, so reflections read the sky instead.
     pub fn abort(&mut self) {
         self.queue.abort();
+        if self.passes() > 1 && !self.records.is_empty() {
+            self.records.clear();
+            self.revision += 1;
+        }
     }
 
     /// Install the probe at `index`, whose cube has finished baking, so the
-    /// shaders read its record. Only the next probe in placement order can
-    /// install: anything else would pair a record with another probe's cube.
+    /// shaders read its record, and start the next pass once every placement
+    /// has installed. Only the next probe in placement order can install:
+    /// anything else would pair a record with another probe's cube.
     pub(crate) fn install(&mut self, index: usize) -> RenderResult<ProbeProgress> {
-        let next = self.records.len();
+        let next = self.pass_installs;
         let placement = self.placements.get(index).filter(|_| index == next);
         let placement = placement.ok_or_else(|| {
             RenderError::Other(format!(
@@ -168,9 +253,25 @@ impl ProbeBook {
                 self.placements.len()
             ))
         })?;
-        self.records.push(placement.uniforms());
-        self.revision += 1;
-        Ok(self.progress())
+        if self.pass == 0 {
+            self.records.push(placement.uniforms());
+            self.revision += 1;
+        }
+        self.pass_installs += 1;
+        let progress = self.progress();
+        if self.pass_installs == self.placements.len() && progress.pass < progress.passes {
+            self.start_pass(self.pass + 1);
+        }
+        Ok(progress)
+    }
+
+    /// Fade the probes' soft light in by a frame once every pass has baked.
+    pub(crate) fn fade_in_soft_light(&mut self) {
+        let passes = self.passes();
+        let baked = self.pass + 1 == passes && self.pass_installs == self.placements.len();
+        if passes > 1 && baked && self.soft_fade < SOFT_LIGHT_FADE_FRAMES {
+            self.soft_fade += 1;
+        }
     }
 
     /// Installed probes: the live count the shaders read.
@@ -183,11 +284,13 @@ impl ProbeBook {
         self.placements.len()
     }
 
-    // Installed out of placed.
+    // This pass's installs out of placed.
     fn progress(&self) -> ProbeProgress {
         ProbeProgress {
-            installed: self.count(),
+            installed: self.pass_installs,
             placed: self.placed(),
+            pass: self.pass + 1,
+            passes: self.passes(),
         }
     }
 
@@ -202,10 +305,14 @@ impl ProbeBook {
         self.revision
     }
 
-    /// The header the shaders read the live count and the cubes' mip count
-    /// from, with the prop probe's prop and ground while its record is live.
+    /// The header the camera's views read the live count, the cubes' mip count
+    /// and the soft light's share from, with the prop probe's prop and ground
+    /// while its record is live.
     pub fn header(&self) -> ProbeSet {
-        let set = ProbeSet::new(self.count(), PrefilterPlan::RUNTIME.mips());
+        let set = ProbeSet {
+            soft_light: self.soft_fade as f32 / SOFT_LIGHT_FADE_FRAMES as f32,
+            ..ProbeSet::new(self.count(), PrefilterPlan::RUNTIME.mips())
+        };
         let live = self
             .prop_cube()
             .is_some_and(|cube| self.records.len() > cube);
@@ -299,10 +406,91 @@ mod tests {
             progress,
             ProbeProgress {
                 installed: 1,
-                placed: 2
+                placed: 2,
+                pass: 1,
+                passes: 1,
             }
         );
         assert_eq!(format!("{progress}"), "baked 1/2");
+    }
+
+    // The first pass takes no indirect light and reads no probe; the ones after
+    // it read every placement, never the prop probe, and leave the records be.
+    #[test]
+    fn soft_light_captures_start_dark_and_repeat_from_the_probes() {
+        let mut book = ProbeBook::new();
+        let soft = ProbePlacement {
+            soft_light: true,
+            ..placement(0.0)
+        };
+        book.reset(alloc::vec![soft, placement(1.0)], true);
+        for pass in 0..BOUNCE_CAPTURES {
+            let (source, count) = if pass == 0 {
+                (IndirectSource::None, 0)
+            } else {
+                (IndirectSource::Probes, 2)
+            };
+            assert_eq!(book.capture_source(), source);
+            let header = book.capture_header();
+            assert_eq!(header.count, count);
+            assert_eq!(header.soft_light, if pass == 0 { 0.0 } else { 1.0 });
+            book.fade_in_soft_light();
+            assert_eq!(book.header().soft_light, 0.0, "the camera waits");
+            book.take_next().unwrap();
+            book.take_next().unwrap();
+            book.install(0).unwrap();
+            assert_eq!(book.capture_source(), source, "one source a pass");
+            let progress = book.install(1).unwrap();
+            assert_eq!(
+                format!("{progress}"),
+                format!("baked 2/2, capture {} of {BOUNCE_CAPTURES}", pass + 1)
+            );
+            book.set_prop_probe(Some(&prop_frame(5.0)));
+            assert_eq!(book.count(), 3);
+        }
+        assert!(!book.pending());
+        assert_eq!(book.records()[0].box_min[3], 2.0);
+        assert_eq!(book.records()[1].box_min[3], 1.0);
+        let mut last = 0.0;
+        for _ in 0..SOFT_LIGHT_FADE_FRAMES {
+            book.fade_in_soft_light();
+            let share = book.header().soft_light;
+            assert!(share > last, "{share} after {last}");
+            last = share;
+        }
+        book.fade_in_soft_light();
+        assert_eq!(book.header().soft_light, 1.0);
+        book.reset(alloc::vec![soft], false);
+        assert_eq!(book.header().soft_light, 0.0, "a new bake starts over");
+    }
+
+    // A world whose probes give no soft light captures each once, by the sky.
+    #[test]
+    fn captures_without_soft_light_run_once_under_the_sky() {
+        let mut book = placed(2);
+        assert_eq!(book.capture_source(), IndirectSource::Sky);
+        assert_eq!(book.capture_header().count, 0);
+        bake_all(&mut book);
+        assert!(!book.pending());
+        book.fade_in_soft_light();
+        assert_eq!(book.header().soft_light, 0.0);
+    }
+
+    // The cubes of an unfinished bake of several passes lack bounces, so none
+    // is kept.
+    #[test]
+    fn an_abort_between_passes_drops_the_dark_probes() {
+        let mut book = ProbeBook::new();
+        let mut room = placement(0.0);
+        room.soft_light = true;
+        book.reset(alloc::vec![room], false);
+        book.take_next();
+        book.install(0).unwrap();
+        let installed = book.revision();
+        book.abort();
+        assert!(!book.pending());
+        assert_eq!(book.header().count, 0);
+        assert_ne!(book.revision(), installed);
     }
 
     // An abort keeps what installed and hands nothing more out.

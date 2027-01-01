@@ -37,7 +37,9 @@
 //! Known V1 simplifications (documented intentionally; mirror Metal where noted):
 //!   * Static + instanced geometry only -- skinned meshes are not captured into the
 //!     probe (no per-bake deformed buffer yet). They still receive probe reflections.
-//!   * Single bounce, exactly like Metal.
+//!
+//! Where a probe gives soft light every probe is captured again, lit by the
+//! cubes baked so far, exactly like Metal.
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::render_types;
@@ -48,6 +50,7 @@ use concinnity_engine::render::planar_reflection::PixelRect;
 use concinnity_engine::render::probe::bake::{
     self as bake, CAPTURE_FACES, ProbeBakeDevice, capture_ring_slot,
 };
+use concinnity_engine::render::probe::book::ProbeBook;
 use concinnity_engine::render::probe::capture::{self, PrefilterPlan, ProbePlacement};
 use concinnity_engine::render::probe::radiance::FaceStorage;
 use concinnity_engine::render::scene_state::SceneState;
@@ -112,6 +115,7 @@ pub(crate) struct RenderingBake {
     shadow: Option<CaptureShadow>,
     _canopy_cbv: PooledBuffer,
     _canopy_tables: PooledBuffer,
+    probes: Option<ProbeSnapshot>,
     // The capture cube each face is copied into, and the probe cube the convolution
     // will write. Allocated with the capture because face 0 copies into it, and
     // handed to the prefiltering slot once every face has landed.
@@ -147,6 +151,43 @@ pub(in crate::directx) struct FaceTargets {
     pub dsv: D3D12_CPU_DESCRIPTOR_HANDLE,
 }
 
+// The GPU virtual addresses of the probe header and records a face reads the
+// live cubes through.
+#[derive(Clone, Copy)]
+pub(in crate::directx) struct FaceProbes {
+    pub set_cbv: u64,
+    pub records: u64,
+}
+
+// The header and records of the probes a capture reads, which it keeps to
+// itself so its faces never race the frame's own.
+struct ProbeSnapshot {
+    _set: PooledBuffer,
+    _records: PooledBuffer,
+    bind: FaceProbes,
+}
+
+impl ProbeSnapshot {
+    // The probes the capture under way reads, or `None` when it reads none.
+    fn new(alloc: &DeviceAllocator, book: &ProbeBook) -> RenderResult<Option<Self>> {
+        let header = book.capture_header();
+        if header.count == 0 {
+            return Ok(None);
+        }
+        let (set, set_cbv) = make_snapshot_cbv(alloc, bytemuck::bytes_of(&header))?;
+        let (records, records_gva) =
+            make_snapshot_cbv(alloc, bytemuck::cast_slice(book.records()))?;
+        Ok(Some(Self {
+            _set: set,
+            _records: records,
+            bind: FaceProbes {
+                set_cbv,
+                records: records_gva,
+            },
+        }))
+    }
+}
+
 // What every face of a capture draws with: the GPU virtual addresses of its
 // light and shadow constant buffers and of its records, and the cluster grid
 // binned for its viewpoint (`None` shades every local light and probe).
@@ -160,8 +201,8 @@ pub(in crate::directx) struct FaceScene<'a> {
     pub canopy_gva: u64,
     pub canopy_tables_gva: u64,
     pub clusters: Option<ClusterGrid<'a>>,
-    // The frame whose probes the face reflects, or `None` for the sky alone.
-    pub probes: Option<usize>,
+    // The probes the face reads, or `None` for the sky alone.
+    pub probes: Option<FaceProbes>,
     pub object_gva: u64,
     pub material_params_gva: u64,
 }
@@ -303,10 +344,14 @@ impl DxContext {
             bytemuck::cast_slice(self.canopy.tables.borrow().as_slice()),
         )?;
 
-        // Per-face ViewUniforms CBVs, the only per-face binding.
-        // The capture renders with the real env IBL (so the scene carries ambient
-        // lighting), exactly like the main pass minus the SSR/RT resolve.
-        let shading = self.face_shading(elapsed, FaceStorage::PROBE, &DaylightBlock::OFF);
+        let probes = ProbeSnapshot::new(alloc, &self.state.probes)?;
+
+        // Per-face ViewUniforms CBVs, the only per-face binding. The capture
+        // renders exactly like the main pass minus the SSR/RT resolve, with the
+        // indirect light its pass over the probes calls for.
+        let shading = self
+            .face_shading(elapsed, FaceStorage::PROBE, &DaylightBlock::OFF)
+            .with_indirect_source(self.state.probes.capture_source());
         let mut view_cbvs = Vec::with_capacity(CAPTURE_FACES);
         let mut view_gvas = Vec::with_capacity(CAPTURE_FACES);
         for face in 0..CAPTURE_FACES {
@@ -376,6 +421,7 @@ impl DxContext {
             shadow,
             _canopy_cbv: canopy_cbv,
             _canopy_tables: canopy_tables,
+            probes,
             prefilter,
             cmd_allocs: Vec::with_capacity(CAPTURE_FACES),
             cmd_lists: Vec::with_capacity(CAPTURE_FACES),
@@ -452,7 +498,7 @@ impl DxContext {
                 canopy_gva: bake.canopy_gva,
                 canopy_tables_gva: bake.canopy_tables_gva,
                 clusters: None,
-                probes: None,
+                probes: bake.probes.as_ref().map(|p| p.bind),
                 object_gva,
                 material_params_gva: self.material_params_gva(slot),
             },
@@ -587,30 +633,31 @@ impl DxContext {
     }
 
     // Record convolution step `mip`: mip 0 is the clamped mirror mip; each later
-    // mip one GGX convolution into a mip nothing else touches, so no barriers.
+    // mip one GGX convolution. Every step's own list carries the cube back to its
+    // resting state, since a probe captured again is sampled between its steps.
     fn record_prefilter_mip(&self, bake: &mut PrefilteringBake, mip: u32) -> RenderResult<()> {
-        if mip == 0 {
-            return self.record_prefilter_step(bake, |ctx, cmd, bake| {
-                ctx.encode_probe_pyramid(cmd, &bake.gpu, &PLAN)
-            });
-        }
-        // The last mip's list also carries the cube back to its resting state.
-        // The install has no list of its own to submit that transition on: it would
-        // have to drop that list immediately, and D3D12 does not keep a command
-        // allocator alive for the GPU.
-        let last = mip + 1 == PLAN.mips();
         self.record_prefilter_step(bake, |ctx, cmd, bake| {
-            ctx.encode_probe_ggx_mip(cmd, &bake.gpu, &PLAN, mip)?;
-            if last {
-                let barriers = ctx.probe.gpu.bound_cubes().cube_barriers(
+            let cubes = ctx.probe.gpu.bound_cubes();
+            if mip == 0 {
+                ctx.encode_probe_pyramid(cmd, &bake.gpu, &PLAN)?;
+            } else {
+                let writable = cubes.cube_barriers(
                     bake.gpu.cube(),
-                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                     super::probe_set::PROBE_CUBES_STATE,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 );
                 // SAFETY: the command list is in the recording state and the resource the
                 // barriers name is live for the call.
-                unsafe { cmd.ResourceBarrier(&barriers) };
+                unsafe { cmd.ResourceBarrier(&writable) };
+                ctx.encode_probe_ggx_mip(cmd, &bake.gpu, &PLAN, mip)?;
             }
+            let readable = cubes.cube_barriers(
+                bake.gpu.cube(),
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                super::probe_set::PROBE_CUBES_STATE,
+            );
+            // SAFETY: as above.
+            unsafe { cmd.ResourceBarrier(&readable) };
             Ok(())
         })
     }
@@ -821,14 +868,9 @@ impl DxContext {
         // SAFETY: the SRV heap is set above, and the SSAO output's descriptor is live.
         unsafe { cmd.set_graphics_srv_table(9, self.ssao_ao_srv_gpu()) };
         // [10] probe cube array + [11] the ProbeSet + [19] the records: the
-        // frame's live ones, or the EMPTY set (count 0) and the stand-in
-        // records, so a bake face samples only the sky, not other probes, and
-        // never reads the live ring while it is rewritten.
+        // caller's, or the EMPTY set (count 0) and the stand-in records.
         match probes {
-            Some(frame) => {
-                let live = self.probe_bindings(frame);
-                self.bind_main_probe_set(cmd, live.set_cbv, live.records);
-            }
+            Some(probes) => self.bind_main_probe_set(cmd, probes.set_cbv, probes.records),
             None => self.bind_main_probe_set(
                 cmd,
                 com::gpu_va(&self.uniforms.probe_set_empty_cbv),

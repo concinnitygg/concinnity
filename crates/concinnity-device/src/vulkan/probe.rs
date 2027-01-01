@@ -33,6 +33,7 @@ use concinnity_engine::gfx::render_types::{self, GpuCompactParams, StreamLayout}
 use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::probe::bake::{self as bake, CAPTURE_FACES, ProbeBakeDevice};
+use concinnity_engine::render::probe::book::ProbeBook;
 use concinnity_engine::render::probe::capture::{self, PrefilterPlan, ProbePlacement};
 use concinnity_engine::render::probe::radiance::FaceStorage;
 use concinnity_engine::render::scene_state::SceneState;
@@ -56,7 +57,7 @@ use crate::vulkan::record::Recorder;
 use crate::vulkan::rendering::ImageUse;
 use crate::vulkan::set_pool::PooledSet;
 use concinnity_engine::render::uniforms::cull::CullView;
-use concinnity_engine::render::uniforms::{DaylightBlock, FaceShading};
+use concinnity_engine::render::uniforms::{DaylightBlock, FaceShading, IndirectSource};
 
 // What a runtime capture bakes: face size, mip count, GGX sample count and firefly
 // clamp, shared with the DirectX and Metal backends (and with the build-time CPU
@@ -684,6 +685,7 @@ impl ProbeBakeDevice for VkContext {
             eye,
             elapsed: *elapsed,
             capture_distance: placement.capture_distance,
+            source: self.state.probes.capture_source(),
             bake,
             prefilter,
             face_cmds: Vec::with_capacity(CAPTURE_FACES),
@@ -744,8 +746,8 @@ impl ProbeBakeDevice for VkContext {
     }
 
     // Mip 0 is the clamped mirror mip; each later mip is one GGX convolution of the
-    // finished pyramid into a mip nothing else touches, so no barrier between mips.
-    // The last mip publishes the cube to fragment reads.
+    // finished pyramid. Every step hands the cube back to the passes that sample
+    // it, since a probe captured again is read between its steps.
     fn prefilter_mip(&mut self, prefilter: &mut PrefilteringBake, mip: u32) -> RenderResult<()> {
         let (cmd, fence) = self.begin_prefilter_command(prefilter)?;
         let device = self.hw.device.clone();
@@ -755,11 +757,10 @@ impl ProbeBakeDevice for VkContext {
         if mip == 0 {
             self.encode_probe_pyramid(&rec, &prefilter.gpu, &PLAN)?;
         } else {
+            Self::encode_probe_cube_writable(&rec, &prefilter.gpu);
             self.encode_probe_ggx_mip(&rec, &prefilter.gpu, &PLAN, mip)?;
-            if mip + 1 == PLAN.mips() {
-                Self::encode_probe_cube_readable(&rec, &prefilter.gpu);
-            }
         }
+        Self::encode_probe_cube_readable(&rec, &prefilter.gpu);
         let cmd = rec
             .end()
             .map_err(|e| super::error::map_vk_result(e, "probe convolve end"))?;
@@ -808,6 +809,7 @@ pub(crate) struct RenderingBake {
     // The frame time the capture started at, which every face animates at.
     elapsed: f32,
     capture_distance: Option<f32>,
+    source: IndirectSource,
     bake: BakeResources,
     // The capture cube each face copies into, and the probe cube the convolution
     // will write. Allocated with the capture because face 0 copies into it, and
@@ -818,11 +820,12 @@ pub(crate) struct RenderingBake {
 }
 
 impl RenderingBake {
-    // Write the six face view uniforms: each face's view from the probe eye, and
-    // the sky the capture lights with. The reflection scope stays empty: no resolve
-    // runs over a probe face, so the bake captures the full forward probe
-    // specular -- here the sky, since the bake binds an EMPTY ProbeSet.
+    // Write the six face view uniforms: each face's view from the probe eye, the
+    // sky, and where the capture takes its indirect light from. The reflection
+    // scope stays empty: no resolve runs over a probe face, so the bake captures
+    // the full forward probe specular.
     fn write_face_views(&self, shading: &FaceShading) {
+        let shading = shading.with_indirect_source(self.source);
         for (face, buf) in self.bake.view_bufs.iter().enumerate() {
             buf.write_val(0, &ViewUniforms::face(&shading.probe_face(self.eye, face)));
         }
@@ -941,6 +944,9 @@ struct BakeResources {
     capture_shadow: Option<CaptureShadow>,
     canopy: PooledBuffer,
     canopy_tables: PooledBuffer,
+    // The header and records of the probes the faces read. `None` while they
+    // read none.
+    probes: Option<(PooledBuffer, PooledBuffer)>,
 }
 
 impl BakeResources {
@@ -1079,6 +1085,7 @@ impl BakeResources {
             bytemuck::cast_slice(ctx.uniforms.canopy_tables.rows()),
             vk::BufferUsageFlags::STORAGE_BUFFER,
         )?;
+        let probes = probe_snapshot(alloc, &ctx.state.probes)?;
         let view_size = size_of::<ViewUniforms>() as u64;
         let mut view_bufs = Vec::with_capacity(CAPTURE_FACES);
         for _ in 0..CAPTURE_FACES {
@@ -1205,8 +1212,7 @@ impl BakeResources {
         };
 
         // Six per-face global sets (set 0 of the bindless main pass): the face view
-        // and the snapshot lighting, reading no probe so a face reflects only the
-        // sky.
+        // and the snapshot lighting and probes.
         let global_sets = pool.alloc(ctx.descriptors.global_set_layout.handle(), CAPTURE_FACES)?;
 
         let bake = Self {
@@ -1232,6 +1238,7 @@ impl BakeResources {
             capture_shadow,
             canopy,
             canopy_tables,
+            probes,
         };
         let bindings = ctx.global_bindings();
         for (face, set) in bake.global_sets.iter().enumerate() {
@@ -1240,8 +1247,8 @@ impl BakeResources {
         Ok(bake)
     }
 
-    // What face `face`'s global set holds: its view, and the lighting snapshot
-    // every face shares.
+    // What face `face`'s global set holds: its view, and the lighting and probe
+    // snapshots every face shares.
     fn global_contents(&self, bindings: &GlobalBindings<'_>, face: usize) -> GlobalSetContents {
         let contents = bindings.off_camera(
             self.view_bufs[face].buffer(),
@@ -1252,11 +1259,36 @@ impl BakeResources {
                 tables: self.canopy_tables.buffer(),
             },
         );
+        let contents = match &self.probes {
+            Some((set, records)) => {
+                contents.with_probe_snapshot(bindings, set.buffer(), records.buffer())
+            }
+            None => contents,
+        };
         match &self.capture_shadow {
             Some(shadow) => contents.with_shadow_map(shadow.map_view()),
             None => contents,
         }
     }
+}
+
+// The header and records of the probes the capture under way reads, or `None`
+// when it reads none.
+fn probe_snapshot(
+    alloc: &super::allocator::DeviceAllocator,
+    book: &ProbeBook,
+) -> RenderResult<Option<(PooledBuffer, PooledBuffer)>> {
+    let header = book.capture_header();
+    if header.count == 0 {
+        return Ok(None);
+    }
+    let set = make_ubo_bytes(alloc, bytemuck::bytes_of(&header))?;
+    let records = make_host_buffer(
+        alloc,
+        bytemuck::cast_slice(book.records()),
+        vk::BufferUsageFlags::STORAGE_BUFFER,
+    )?;
+    Ok(Some((set, records)))
 }
 
 // Create a HOST_VISIBLE uniform buffer holding `bytes`, persistently mapped.

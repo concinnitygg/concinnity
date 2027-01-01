@@ -474,6 +474,8 @@ impl FramePlanner {
                 daylight: view.daylight,
                 tile_morph: view.tile_morph_view(),
                 reflection_scope: self.blend.reflections,
+                indirect_source: crate::render::uniforms::IndirectSource::Sky.lane(),
+                _pad: [0.0; 3],
             },
             cluster: ClusterParams::for_camera(
                 &ClusterCamera {

@@ -728,6 +728,35 @@ mod tests {
         }
     }
 
+    // The last mip doubles as a probe's soft light, so at roughness 1 it must
+    // hold the irradiance over pi, no dimmer: under a white upper half, all of it
+    // facing up, half facing sideways and none facing down.
+    #[test]
+    fn the_last_mip_holds_the_irradiance_over_pi() {
+        let size = 16;
+        let source = core::array::from_fn(|face| {
+            let mut texels = Vec::new();
+            for y in 0..size {
+                for x in 0..size {
+                    let ndc = |i: u32| (i as f32 + 0.5) / size as f32 * 2.0 - 1.0;
+                    let up = cubemap::face_dir(face, ndc(x), ndc(y))[1] > 0.0;
+                    texels.extend([if up { 1.0 } else { 0.0 }; 4]);
+                }
+            }
+            texels
+        });
+        // One texel per face, which looks along the face's axis.
+        let last = CubeBake::ggx(&source, size, 1, 1.0, 4096, 0.0).compute();
+        let expected = [0.5, 0.5, 1.0, 0.0, 0.5, 0.5];
+        for (face, (texel, expected)) in last.iter().zip(expected).enumerate() {
+            assert!(
+                (texel[0] - expected).abs() < 0.01,
+                "face {face}: {} instead of {expected}",
+                texel[0]
+            );
+        }
+    }
+
     #[test]
     fn prefilter_roughness_spans_zero_to_one() {
         assert_eq!(prefilter_roughness(0, 5), 0.0);

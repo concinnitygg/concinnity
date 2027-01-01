@@ -6,8 +6,25 @@
 /// to that box.
 ///
 /// Place several across a level, each with a tight box around a distinct space.
-/// Overlapping boxes cross-fade. A world with no `ReflectionProbe` gets a small
-/// grid of probes seeded from the scene bounds.
+/// Overlapping boxes cross-fade. A world with no `ReflectionProbe` gets a few
+/// automatic ones: one in each enclosed room found, then a small grid over the
+/// rest of the scene.
+///
+/// A probe also lights the matte surfaces inside its box with the soft light it
+/// captured, in place of the sky's. A closed room gets dark, and its lamps,
+/// glowing surfaces and sun patches light the walls around them. Fit the box to
+/// the room's inner walls: one much larger lights what is next door too. The
+/// light reaches `blend_distance` past the box, so where the walls are thinner
+/// than that, set `blend_distance` to their thickness, or the ground just outside
+/// takes some of the room's light. A large or uneven room wants several probes
+/// with overlapping boxes. Set `diffuse` to `false` for a probe that should only
+/// give reflections. The automatic probes give reflections alone, so place a
+/// probe in each room that needs its own light.
+///
+/// The light is captured once, when the world loads. In a world whose
+/// [`SkyRotation`](#skyrotation) turns, every probe leaves it to the sky. Where
+/// the sun, a lamp or a wall moves in another way, the old light stays, so set
+/// `diffuse` to `false` there.
 ///
 /// ```rust
 /// # use concinnity_engine::components::ReflectionProbe;
@@ -74,6 +91,11 @@ pub struct ReflectionProbe {
     /// covering enclosed spaces the sky cannot reach.
     #[asset(default = true)]
     pub sky_fallback: bool,
+    /// Whether the probe lights the matte surfaces inside its box, in place of
+    /// the sky's soft light. `false` leaves them the sky's and gives
+    /// reflections alone.
+    #[asset(default = true)]
+    pub diffuse: bool,
 }
 
 #[cfg(test)]
@@ -108,6 +130,16 @@ mod tests {
         let off: ReflectionProbe = crate::test_support::from_json(r#"{"sky_fallback":false}"#);
         assert!(!off.sky_fallback);
         assert!(!crate::components::validate::reflection_probe(off).sky_fallback);
+    }
+
+    #[test]
+    fn a_probe_gives_soft_light_unless_turned_off() {
+        let soft = |json| {
+            let probe: ReflectionProbe = crate::test_support::from_json(json);
+            crate::render::probe::capture::ProbePlacement::from(&probe).soft_light
+        };
+        assert!(soft("{}"));
+        assert!(!soft(r#"{"diffuse":false}"#));
     }
 
     #[test]

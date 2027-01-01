@@ -26,7 +26,6 @@ use super::bindless_args::{ResourceIdWriter, bindless_block_len};
 use super::context::{BINDLESS_TEXTURE_COUNT, MtlContext};
 use super::cull::{CullSceneBuffers, ViewCull};
 use super::depth::CLEAR_DEPTH;
-use super::draw::main::SceneLight;
 use super::draw::shadow::ShadowView;
 use super::error::allocation_failed;
 use super::scoped_encoder::ScopedEncoder;
@@ -50,7 +49,8 @@ pub(in crate::metal) struct CaptureShadow {
 // texture arguments name.
 #[derive(Clone, Copy)]
 pub(in crate::metal) struct FaceShadow<'a> {
-    pub light: SceneLight<'a>,
+    pub lights: &'a LightUniforms,
+    pub uniforms: &'a ShadowUniforms,
     pub map: &'a ProtocolObject<dyn MTLTexture>,
 }
 
@@ -71,10 +71,8 @@ impl CaptureShadow {
         uniforms: &'a ShadowUniforms,
     ) -> FaceShadow<'a> {
         FaceShadow {
-            light: SceneLight {
-                lights: &self.lights,
-                shadow: uniforms,
-            },
+            lights: &self.lights,
+            uniforms,
             map: &self.map,
         }
     }

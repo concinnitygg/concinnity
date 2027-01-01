@@ -206,11 +206,12 @@ void light_cull_kernel(uint3 tid : SV_DispatchThreadID, uint index : SV_GroupInd
     float3 probe_max = aabb_max + pixel;
 
     // Probe influence boxes, grown by the blend margin `probe_weight` fades
-    // them over. The nearest-capture candidates are every probe whose closest
-    // approach to the AABB is no farther than the least farthest approach of
-    // any probe: no other capture can be nearest to a point inside it. The last
-    // slice also holds every fragment past the sliced range, however far, so
-    // there any probe can be the nearest.
+    // them over, or by two for a probe that gives soft light, whose lookup
+    // point lies a margin off the surface. The nearest-capture candidates are
+    // every probe whose closest approach to the AABB is no farther than the
+    // least farthest approach of any probe: no other capture can be nearest to a
+    // point inside it. The last slice also holds every fragment past the sliced
+    // range, however far, so there any probe can be the nearest.
     bool open_ended = cz + 1u == cluster.grid_z;
     uint probes = min(cluster.num_probes, MAX_CLUSTERED_PROBES);
     float nearest_bound = 1e30;
@@ -231,7 +232,8 @@ void light_cull_kernel(uint3 tid : SV_DispatchThreadID, uint index : SV_GroupInd
         {
             float3 box_min = probe_records[pj].box_min.xyz;
             float3 box_max = probe_records[pj].box_max.xyz;
-            float3 margin = probe_records[pj].blend_margin.xyz;
+            float3 margin = probe_records[pj].blend_margin.xyz
+                          * (probe_records[pj].box_min.w > 1.5 ? 2.0 : 1.0);
             if (all(box_min - margin <= probe_max) && all(box_max + margin >= probe_min))
             {
                 influence |= 1u << (pj - first);

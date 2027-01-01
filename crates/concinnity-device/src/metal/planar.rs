@@ -317,6 +317,7 @@ impl MtlContext {
                     scissor: Some(crop),
                     clusters,
                     shadow: None,
+                    probes: None,
                     timer: PassTimer::span(PassId::PlanarReflection, i, crops.len()),
                 },
             )?;

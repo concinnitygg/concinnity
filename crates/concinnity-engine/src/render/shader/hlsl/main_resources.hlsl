@@ -413,8 +413,13 @@ ScreenIndirect screen_indirect_at(float2 screen_xy)
     }
     return s;
 }
+// Nothing in a view that takes no indirect light.
 float3 irradiance_sample(float3 n)
 {
+    if (VIEW.indirect_source == INDIRECT_NONE)
+    {
+        return (float3)(0.0);
+    }
     return irradiance_cube.Sample(cube_sampler, SKY_DIR(n)).rgb;
 }
 float3 prefilter_sample_bias(float3 dir, float lod)
@@ -441,14 +446,44 @@ float prefilter_footprint_level(float3 R, float lod)
     return cube_footprint_lod(lod, reflection_sweep(R), size);
 }
 
+// The authored multiplier on the indirect light a surface reflects. A capture
+// lit by probes applies none: the view that reads it applies it once.
+float indirect_scale()
+{
+    return VIEW.indirect_source == INDIRECT_PROBES ? 1.0 : LIGHTS.ambient_intensity;
+}
+
+// The soft light (irradiance over pi) the view's surfaces take from `probes` at
+// `world_pos` facing `N`, and in `sky_share` the weight of the sky's beside it:
+// what the probes do not cover there. A view that takes no indirect light gets
+// neither.
+float3 view_soft_light(ProbeMask probes, float3 world_pos, float3 N, out float sky_share)
+{
+    sky_share = VIEW.indirect_source == INDIRECT_NONE ? 0.0 : 1.0;
+    if (VIEW.indirect_source == INDIRECT_NONE || PROBE_SET.count == 0u)
+    {
+        return (float3)(0.0);
+    }
+    float uncovered;
+    float3 soft = probe_mask_soft_light(probes, world_pos, N, uncovered);
+    sky_share *= uncovered;
+    return soft;
+}
+
 // The reflection tap `shade_surface` reads for a surface of `roughness`, into
 // `radiance`: the fragment's `probes` where any probe is baked, with the
 // environment prefilter cube (or nothing without one) behind what their
 // captures leave uncovered and fading in far outside every probe box, else
-// that cube alone. False when there is neither.
+// that cube alone. False when there is neither, or when the view takes no
+// indirect light.
 bool environment_specular(ProbeMask probes, float3 world_pos, float3 R, float roughness,
                           out float3 radiance)
 {
+    if (VIEW.indirect_source == INDIRECT_NONE)
+    {
+        radiance = (float3)(0.0);
+        return false;
+    }
     bool sky = VIEW.prefilter_mip_count > 0.5;
     float sky_lod = roughness * (VIEW.prefilter_mip_count - 1.0);
     if (PROBE_SET.count > 0u)

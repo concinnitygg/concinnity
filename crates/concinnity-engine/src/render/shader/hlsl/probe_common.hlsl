@@ -135,6 +135,17 @@ float3 prop_ground_dir(float3 eye, float3 world_pos, float3 R)
     return R * height + (world_pos - eye) * fall;
 }
 
+// Where the ray from `p`, in the box `lo`..`hi`, along `R` leaves it. A ray
+// parallel to a pair of faces never leaves through them, even cast from a point
+// on one.
+float3 box_exit(float3 p, float3 R, float3 lo, float3 hi)
+{
+    bool3 parallel = abs(R) < 1e-4;
+    float3 inv_r = 1.0 / select(parallel, (float3)(1.0), R);
+    float3 t_far = select(parallel, (float3)(1e30), max((hi - p) * inv_r, (lo - p) * inv_r));
+    return p + R * max(min(min(t_far.x, t_far.y), t_far.z), 0.0);
+}
+
 // Box-parallax sample of probe cube `i`: intersect the world-space reflection
 // ray with the probe's influence box and re-anchor the sample direction at that
 // hit relative to the capture point, so a static captured cube tracks a moving
@@ -155,12 +166,7 @@ float4 sample_probe_radiance(uint i, ProbeUniforms probe, float3 world_pos, floa
     else if (probe.box_min.w > 0.5)
     {
         float3 p = clamp(world_pos, probe.box_min.xyz, probe.box_max.xyz);
-        float3 inv_r = 1.0 / R;
-        float3 t_max = (probe.box_max.xyz - p) * inv_r;
-        float3 t_min = (probe.box_min.xyz - p) * inv_r;
-        float3 t_far = max(t_max, t_min);
-        float dist = max(min(min(t_far.x, t_far.y), t_far.z), 0.0);
-        sample_dir = p + R * dist - probe.probe_pos.xyz;
+        sample_dir = box_exit(p, R, probe.box_min.xyz, probe.box_max.xyz) - probe.probe_pos.xyz;
     }
     return probe_cube_sample(i, sample_dir, max(lod, probe.probe_pos.w));
 }
@@ -205,6 +211,78 @@ bool probe_mask_blend(ProbeMask probes, float3 world_pos, float3 R, float level,
     }
     radiance = wsum > 0.0 ? acc / wsum : (float4)(0.0);
     return wsum > 0.0;
+}
+
+// The direction a surface at `world_pos` facing `N` reads `probe`'s soft light
+// in: from the capture point toward where `N` leaves the probe's box. The box
+// grows to hold the point with a tenth of its size to spare, so a surface on a
+// wall or just outside one, whose normal tips through the wall's plane, does not
+// jump from what lies across the room to what lies beside it. The spare does not
+// follow the blend margin, which may be nothing.
+float3 probe_soft_dir(ProbeUniforms probe, float3 world_pos, float3 N)
+{
+    float3 spare = 0.1 * (probe.box_max.xyz - probe.box_min.xyz);
+    float3 lo = min(probe.box_min.xyz, world_pos - spare);
+    float3 hi = max(probe.box_max.xyz, world_pos + spare);
+    return box_exit(world_pos, N, lo, hi) - probe.probe_pos.xyz;
+}
+
+// How deep inside a probe's box, in blend margins, a surface comes to take the
+// probe's soft light whole, whichever way it faces.
+static const float PROBE_SOFT_INSIDE_BAND = 0.1;
+
+// The soft light `probes` give a surface at `world_pos` facing `N`: the
+// irradiance over pi, read from their last mip, whose GGX lobe at roughness 1
+// is the cosine lobe. `sky_share` is how much of the sky's own the caller adds.
+//
+// For a surface on or outside a probe's box, a point moved out along `N` by the
+// blend margin decides, so the two sides of a thin wall read the rooms they
+// face: whole where the point lies inside, fading out over the margin past it.
+// Inside the box that answer blends to the whole light, which a surface takes
+// from PROBE_SOFT_INSIDE_BAND margins in. A surface up to two margins outside
+// may take some; `influence_bounds` and the cluster grid reach that far. Only a
+// probe whose box follows the walls gives any (box_min.w).
+float3 probe_mask_soft_light(ProbeMask probes, float3 world_pos, float3 N, out float sky_share)
+{
+    sky_share = 1.0;
+    if (PROBE_SET.soft_light <= 0.0)
+    {
+        return (float3)(0.0);
+    }
+    float level = float(PROBE_SET.mip_count) - 1.0;
+    float4 acc = (float4)(0.0);
+    float wsum = 0.0;
+    for (uint w = 0u; w * 32u < PROBE_SET.count; w++)
+    {
+        uint bits = probe_live_bits(probe_mask_word(probes, 0u, w), w);
+        while (bits != 0u)
+        {
+            uint i = w * 32u + firstbitlow(bits);
+            bits &= bits - 1u;
+            ProbeUniforms probe = PROBE_RECORDS[i];
+            if (probe.box_min.w <= 1.5)
+            {
+                continue;
+            }
+            float3 margin = probe.blend_margin.xyz;
+            float3 c = 0.5 * (probe.box_min.xyz + probe.box_max.xyz);
+            float3 he = 0.5 * (probe.box_max.xyz - probe.box_min.xyz);
+            float3 outside = max(abs(world_pos + N * margin - c) - he, (float3)(0.0)) / margin;
+            // In margins, how deep inside the box the surface itself lies.
+            float3 q = (abs(world_pos - c) - he) / margin;
+            float depth = -max(q.x, max(q.y, q.z));
+            float wt = lerp(1.0 - smoothstep(0.0, 1.0, length(outside)), 1.0,
+                            saturate(depth / PROBE_SOFT_INSIDE_BAND));
+            if (wt > 0.0)
+            {
+                acc += wt * probe_cube_sample(i, probe_soft_dir(probe, world_pos, N), level);
+                wsum += wt;
+            }
+        }
+    }
+    acc *= PROBE_SET.soft_light / max(wsum, 1.0);
+    sky_share = saturate(1.0 - acc.a);
+    return acc.rgb;
 }
 
 // The share of the blend `probe_mask_blend` takes at `world_pos` from probes

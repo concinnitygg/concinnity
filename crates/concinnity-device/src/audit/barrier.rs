@@ -398,7 +398,7 @@ const AUDITS: &[BackendAudit] = &[
                 3,
                 Reason::OutOfFrame,
             ),
-            ("probe.rs", ".ResourceBarrier(", 6, Reason::OutOfFrame),
+            ("probe.rs", ".ResourceBarrier(", 7, Reason::OutOfFrame),
             (
                 "probe_prefilter.rs",
                 ".ResourceBarrier(",

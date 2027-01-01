@@ -401,6 +401,7 @@ impl SceneView {
             storage,
             daylight: *daylight,
             tile_morph: self.tile_morph_view(),
+            indirect_source: crate::render::uniforms::IndirectSource::Sky,
         }
     }
 

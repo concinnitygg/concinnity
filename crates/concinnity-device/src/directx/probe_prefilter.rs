@@ -345,8 +345,8 @@ impl DxContext {
     }
 
     /// Record the GGX convolution producing probe-cube mip `dst_mip`, sampling the
-    /// finished pyramid. Nothing else writes that mip, and the capture is read-only
-    /// from here on, so consecutive mips need no barrier between them.
+    /// finished pyramid. The cube must be in `UNORDERED_ACCESS`; the capture is
+    /// read-only from here on.
     pub(in crate::directx) fn encode_probe_ggx_mip(
         &self,
         cmd: &ID3D12GraphicsCommandList,

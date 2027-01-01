@@ -85,12 +85,16 @@ pub enum ShaderStage {
 ///   shadow term.
 /// - `environment_specular(probe_mask_all(), world_pos, reflected, roughness,
 ///   radiance)`: the reflection environment.
-/// - `irradiance_sample(normal)`: the diffuse environment.
+/// - `irradiance_sample(normal)`: the sky's diffuse light. It knows nothing of
+///   walls: in a room lit by a [`ReflectionProbe`](#reflectionprobe), use
+///   `shade_surface`, which takes the probe's.
 /// - `light_distance_attenuation(dist, range)`: point light falloff.
 /// - `VIEW`: the view block, with `vp`, `view_mat`, `elapsed`, `cam_x` /
 ///   `cam_y` / `cam_z` and `sky_rot`.
 /// - `LIGHTS`: the light block, with `dir[]`, `pt[]`, `num_dir`, `num_pt` and
-///   `ambient_intensity`.
+///   `ambient_intensity`. Multiply `environment_specular` and
+///   `irradiance_sample` by `ambient_intensity` to follow the world's setting;
+///   `shade_surface` already does.
 /// - `SKY_DIR(d)`: a world direction in the environment map's frame.
 ///
 /// `VertexOut` holds `position`, `world_pos`, `normal`, `tangent`, `bitangent`,

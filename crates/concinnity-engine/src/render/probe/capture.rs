@@ -75,6 +75,9 @@ pub struct ProbePlacement {
     /// Whether a point outside every probe's influence fades from this capture
     /// to the environment with distance from the box, or keeps the capture.
     pub sky_fallback: bool,
+    /// Whether the box follows the walls around the probe, so the probe's cube
+    /// also holds the soft light inside it.
+    pub soft_light: bool,
 }
 
 /// Fraction of a box's half-extent a probe's blend margin spans when nothing
@@ -120,6 +123,7 @@ impl From<&ReflectionProbe> for ProbePlacement {
             capture_distance: probe.capture_distance,
             blend_margin: uniform_blend_margin(probe.half_extents, probe.blend_distance),
             sky_fallback: probe.sky_fallback,
+            soft_light: probe.diffuse,
             ..Self::from_center_extents(probe.position, probe.half_extents)
         }
     }
@@ -128,7 +132,7 @@ impl From<&ReflectionProbe> for ProbePlacement {
 impl ProbePlacement {
     /// A placement captured from `position` without limit, whose box is
     /// `position` plus or minus `half_extents`, blending as a declared probe
-    /// with no `blend_distance` does.
+    /// with no `blend_distance` does and giving no soft light.
     pub fn from_center_extents(position: [f32; 3], half_extents: [f32; 3]) -> Self {
         Self {
             position,
@@ -137,11 +141,13 @@ impl ProbePlacement {
             capture_distance: None,
             blend_margin: uniform_blend_margin(half_extents, None),
             sky_fallback: true,
+            soft_light: false,
         }
     }
 
     /// An auto-seeded placement captured from `position` without limit over the
-    /// box `box_min..box_max`, blending over a margin per axis.
+    /// box `box_min..box_max`, blending over a margin per axis and giving no
+    /// soft light.
     pub(super) fn seeded(position: [f32; 3], box_min: [f32; 3], box_max: [f32; 3]) -> Self {
         Self {
             position,
@@ -150,19 +156,21 @@ impl ProbePlacement {
             capture_distance: None,
             blend_margin: per_axis_blend_margin(box_min, box_max),
             sky_fallback: true,
+            soft_light: false,
         }
     }
 
     /// The record the shaders read for this placement once its cube is baked:
-    /// the box with parallax enabled (`box_min.w = 1`), the sky fallback
-    /// (`box_max.w`), the capture point and the blend margin.
+    /// the box with parallax enabled (`box_min.w = 1`, or 2 when it also gives
+    /// soft light), the sky fallback (`box_max.w`), the capture point and the
+    /// blend margin.
     pub fn uniforms(&self) -> crate::render::uniforms::ProbeUniforms {
         let [x0, y0, z0] = self.box_min;
         let [x1, y1, z1] = self.box_max;
         let [px, py, pz] = self.position;
         let [mx, my, mz] = self.blend_margin;
         crate::render::uniforms::ProbeUniforms {
-            box_min: [x0, y0, z0, 1.0],
+            box_min: [x0, y0, z0, if self.soft_light { 2.0 } else { 1.0 }],
             box_max: [x1, y1, z1, if self.sky_fallback { 1.0 } else { 0.0 }],
             probe_pos: [px, py, pz, 0.0],
             blend_margin: [mx, my, mz, 0.0],
@@ -431,6 +439,7 @@ mod tests {
     #[test]
     fn a_declared_probe_blends_over_its_smallest_half_extent() {
         let probe = ReflectionProbe {
+            diffuse: false,
             position: [0.0; 3],
             half_extents: [10.0, 1.5, 3.0],
             ..Default::default()
@@ -446,6 +455,7 @@ mod tests {
     #[test]
     fn a_declared_blend_distance_is_used_on_every_axis() {
         let probe = ReflectionProbe {
+            diffuse: false,
             position: [0.0; 3],
             half_extents: [10.0, 1.5, 3.0],
             blend_distance: Some(2.0),

@@ -27,10 +27,10 @@ impl ClusterReach {
     }
 
     /// The far end of the cluster grid for a camera at `cam_pos` whose near
-    /// plane is `near`: the farthest any light sphere, probe influence (the
-    /// box grown by its blend margin) or, by `decal_reach`, decal the view
-    /// picked reaches from the camera, capped by
-    /// `view_distance` when the camera has one. Nothing the grid bins reaches
+    /// plane is `near`: the farthest any light sphere, probe influence
+    /// ([`ProbeUniforms::influence_bounds`]) or, by `decal_reach`, decal the
+    /// view picked reaches from the camera, capped by `view_distance` when the
+    /// camera has one. Nothing the grid bins reaches
     /// past it, so slicing out there would only coarsen the slices that matter.
     /// Never below twice the near plane, which keeps the slicing ratio above 1
     /// when nothing is binned.

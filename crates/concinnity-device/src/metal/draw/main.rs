@@ -22,7 +22,7 @@ use concinnity_engine::render::environment::grass::frame::GrassPasses;
 use concinnity_engine::render::planar_reflection::PixelRect;
 use concinnity_engine::render::post::reflection_path::ReflectionPath;
 use concinnity_engine::render::probe::prop_capture::PropFace;
-use concinnity_engine::render::uniforms::{FaceCamera, ViewUniforms};
+use concinnity_engine::render::uniforms::{FaceCamera, IndirectSource, ProbeSet, ViewUniforms};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::ns_string;
@@ -93,23 +93,26 @@ pub(in crate::metal) struct ClusterGrid<'a> {
 
 // How an off-camera render into `FaceTargets` is drawn: the ICB to execute,
 // the clip rectangle (`None` for the whole target), the cluster grid (`None`
-// shades every local light and probe), the sun shadow it shades with (`None` for
-// the frame's), and its timing span position.
+// shades every local light and probe), the sun shadow it shades with and the
+// header of the probes it reads (`None` for the frame's), and its timing span
+// position.
 #[derive(Clone, Copy)]
 pub(in crate::metal) struct FacePass<'a> {
     pub icb_override: Option<&'a ProtocolObject<dyn objc2_metal::MTLIndirectCommandBuffer>>,
     pub scissor: Option<PixelRect>,
     pub clusters: Option<ClusterGrid<'a>>,
     pub shadow: Option<FaceShadow<'a>>,
+    pub probes: Option<ProbeSet>,
     pub timer: PassTimer,
 }
 
-// The light a view shades with: the lights, and the sun shadow drawn along
-// their sun's direction.
+// The light a view shades with: the lights, the sun shadow drawn along their
+// sun's direction, and the header of the probes it reads.
 #[derive(Clone, Copy)]
 pub(in crate::metal) struct SceneLight<'a> {
     pub lights: &'a render_types::LightUniforms,
     pub shadow: &'a render_types::ShadowUniforms,
+    pub probes: ProbeSet,
 }
 
 fn scissor_rect(r: PixelRect) -> MTLScissorRect {
@@ -129,6 +132,7 @@ impl FacePass<'_> {
         scissor: None,
         clusters: None,
         shadow: None,
+        probes: None,
         timer: PassTimer::None,
     };
 }
@@ -390,9 +394,17 @@ impl MtlContext {
                     objc2_metal::MTLResourceUsage::Read,
                     objc2_metal::MTLRenderStages::Fragment,
                 );
-                shadow.light
+                SceneLight {
+                    lights: shadow.lights,
+                    shadow: shadow.uniforms,
+                    ..self.frame_light()
+                }
             }
             None => self.frame_light(),
+        };
+        let light = SceneLight {
+            probes: pass.probes.unwrap_or(light.probes),
+            ..light
         };
         let draw_calls =
             self.encode_main_geometry_into(&encoder, &view_uniforms, gpu, pass.icb_override, light);
@@ -609,6 +621,8 @@ impl MtlContext {
             daylight: self.state.view.daylight,
             tile_morph: self.state.tile_morph_view(),
             reflection_scope: blend.reflections,
+            indirect_source: IndirectSource::Sky.lane(),
+            _pad: [0.0; 3],
         }
     }
 
@@ -625,6 +639,7 @@ impl MtlContext {
         SceneLight {
             lights: self.state.lights.uniforms(),
             shadow: &self.state.planner.shadow.uniforms,
+            probes: self.probe_set(),
         }
     }
 
@@ -693,7 +708,11 @@ impl MtlContext {
         // The reflection-probe count and one parallax record per baked probe;
         // the cube array rides the texture argument buffer. The shader weights
         // every box covering the surface.
-        self.probe_bindings().bind(
+        crate::metal::probe_set::ProbeBindings {
+            set: light.probes,
+            ..self.probe_bindings()
+        }
+        .bind(
             enc,
             crate::metal::probe_set::ProbeSlots {
                 set: main::PROBE_SET.index,
