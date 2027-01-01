@@ -11,14 +11,17 @@ pub(crate) fn check(ty: &str, name: &str, args: &serde_json::Value) -> Result<()
     }
     // Full compile catches unknown generators and structural errors. Pure
     // geometry math, no I/O, so the check needs no asset search root.
-    let compile = if ty == RegisteredType::ProceduralMesh.as_str() {
-        crate::compile::mesh::compile_procedural_mesh_payload
+    let compiled = if ty == RegisteredType::ProceduralMesh.as_str() {
+        crate::compile::mesh::compile_procedural_mesh(args).map(|(_, warnings)| warnings)
     } else {
-        crate::compile::mesh::compile_mesh_payload
+        crate::compile::mesh::compile_mesh_payload(args).map(|_| Vec::new())
     };
-    compile(args)
-        .map(|_| ())
-        .map_err(|e| Diagnostic::asset(ty, name, format!("mesh compile error: {e}")))
+    let warnings =
+        compiled.map_err(|e| Diagnostic::asset(ty, name, format!("mesh compile error: {e}")))?;
+    for warning in warnings {
+        tracing::warn!("Asset '{name}': {warning}");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

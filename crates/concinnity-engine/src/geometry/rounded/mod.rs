@@ -23,6 +23,11 @@ const MAX_STEPS: u32 = 8;
 // Whether the flat face with these corners keeps the edges around it sharp.
 pub(super) type KeepsSharp<'a> = &'a dyn Fn(&[[f32; 3]]) -> bool;
 
+/// The number of faces across a rounded edge that `edge_segments` asks for.
+pub fn edge_steps(edge_segments: u32) -> usize {
+    edge_segments.clamp(1, MAX_STEPS) as usize
+}
+
 // A quarter circle from one flat face to the next.
 struct Round {
     radius: f32,
@@ -33,7 +38,7 @@ struct Round {
 
 impl Round {
     fn new(radius: f32, steps: u32) -> Self {
-        let steps = steps.clamp(1, MAX_STEPS) as usize;
+        let steps = edge_steps(steps);
         let sines = (0..=steps)
             .map(|step| sin(step as f32 / steps as f32 * FRAC_PI_2))
             .collect();

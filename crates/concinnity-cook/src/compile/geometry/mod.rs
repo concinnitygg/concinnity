@@ -11,7 +11,7 @@ use concinnity_engine::components::{MorphDelta, SkeletonJoint, SkinnedVertexData
 use concinnity_engine::geometry::{PaletteSlot, Vert, build_voxel_mesh, compute_tangents};
 use concinnity_engine::gfx::{lod, mesh_payload};
 use json_args::{f32_arg, u32_arg};
-pub(crate) use procedural::compile_procedural_mesh_payload;
+pub(crate) use procedural::{compile_procedural_mesh, compile_procedural_mesh_payload};
 
 // Convert an args-form `SkeletonJoint` into the payload joint form.
 fn joint_def_to_payload(j: &SkeletonJoint) -> mesh_payload::PayloadJoint {

@@ -28,7 +28,7 @@ const DEFAULT_CORNER_SEGMENTS: u32 = 8;
 /// not describe a shape, or the pieces together pass the u16 index limit.
 pub fn build_shape(shape: &MeshShape) -> Result<Vec<Piece>, String> {
     let mut piece = generate(shape, &|_| false)?;
-    check_edge_radius(shape)?;
+    check_takes_edge_radius(shape)?;
     placement::place(&mut piece, shape)?;
     let mut pieces = Vec::new();
     for moves in placement::copies(&shape.repeat, piece.0.len())? {
@@ -77,11 +77,21 @@ pub(super) fn check_vertex_count(count: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn check_edge_radius(shape: &MeshShape) -> Result<(), String> {
-    let (generator, radius) = (shape.generator.as_str(), shape.edge_radius);
+/// Whether `radius` can round an edge at all.
+///
+/// # Errors
+///
+/// Returns an error if it is negative or not a number.
+pub fn check_edge_radius(radius: f32) -> Result<(), String> {
     if !radius.is_finite() || radius < 0.0 {
         return Err(format!("`edge_radius` must be non-negative, got {radius}"));
     }
+    Ok(())
+}
+
+fn check_takes_edge_radius(shape: &MeshShape) -> Result<(), String> {
+    let (generator, radius) = (shape.generator.as_str(), shape.edge_radius);
+    check_edge_radius(radius)?;
     if radius > 0.0 && !matches!(generator, "box" | "cylinder" | "extrude") {
         return Err(format!(
             "the `{generator}` generator does not take `edge_radius`; `box`, `cylinder` and `extrude` do"

@@ -23,7 +23,7 @@ fn drill(radius: f32) -> MeshShape {
 }
 
 fn cut(shape: &MeshShape, cuts: &[MeshShape]) -> Result<Piece, String> {
-    join_pieces(subtract(&build_shape(shape)?, cuts)?)
+    join_pieces(subtract(&build_shape(shape)?, cuts)?.0)
 }
 
 // Goes by the normals: some generators wind some of their faces inward.
@@ -147,6 +147,205 @@ fn a_mesh_with_rounded_edges_can_be_cut() {
     }
 }
 
+// A cut that rounds its rims, in three faces.
+fn rounded(mut shape: MeshShape, radius: f32) -> MeshShape {
+    shape.edge_radius = radius;
+    shape
+}
+
+fn slab() -> MeshShape {
+    MeshShape {
+        half_extents: Some([1.0, 0.1, 1.0]),
+        ..cube(1.0)
+    }
+}
+
+// Every edge has a face on both sides, and none shows its back.
+fn check_closed((vertices, indices): &Piece) {
+    let mut edges = std::collections::BTreeMap::new();
+    for t in indices.as_chunks::<3>().0 {
+        let corners = t.map(|i| vertices[usize::from(i)]);
+        let at = corners.map(|c| c.0.map(|v| (v + 0.0).to_bits()));
+        for k in 0..3 {
+            let (a, b) = (at[k], at[(k + 1) % 3]);
+            *edges.entry((a, b)).or_insert(0) += 1;
+            *edges.entry((b, a)).or_insert(0) -= 1;
+        }
+        let [a, b, c] = corners;
+        let face = cross(sub(b.0, a.0), sub(c.0, a.0));
+        let shaded = add(add(a.1, b.1), c.1);
+        assert!(dot(face, shaded) > -1e-7, "a face shows its back at {a:?}");
+    }
+    assert!(edges.values().all(|&n| n == 0), "the mesh is open");
+}
+
+// What a round takes off a square rim, for each unit along it.
+fn taken_off(radius: f32, steps: f32) -> f32 {
+    let step = std::f32::consts::FRAC_PI_2 / steps;
+    radius * radius * (1.0 - 0.5 * steps * step.sin())
+}
+
+#[test]
+fn a_rounded_rim_is_closed_and_meets_both_surfaces() {
+    for steps in [1, 3] {
+        let mut hole = rounded(drill(0.5), 0.05);
+        hole.edge_segments = steps;
+        let sharp = cut(&slab(), &[drill(0.5)]).unwrap();
+        let round = cut(&slab(), &[hole]).unwrap();
+        check_closed(&round);
+        let size = |piece: &Piece| bounds(piece.0.iter().map(|v| v.0));
+        assert_eq!(size(&round), size(&sharp));
+        let rims = 2.0 * std::f32::consts::TAU * 0.5;
+        let less = volume(&sharp) - volume(&round);
+        let expected = rims * taken_off(0.05, steps as f32);
+        assert!((less / expected - 1.0).abs() < 0.1, "{less} {expected}");
+        for (pos, normal, ..) in &round.0 {
+            let out = pos[0].hypot(pos[2]);
+            // The top is flat up to the round, and the wall straight.
+            if pos[1] > 0.0999 {
+                assert!(normal[1] > 0.999 || out > 0.9, "{pos:?} {normal:?}");
+                assert!(out > 0.549);
+            } else if pos[1].abs() < 0.05 && out < 0.6 {
+                assert!(normal[1].abs() < 1e-3, "{pos:?} {normal:?}");
+            }
+        }
+        // The top's texture runs on into the round the way it lay.
+        for t in round.1.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| round.0[usize::from(i)]);
+            if ![a, b, c].iter().all(|v| v.1[1] > 0.5) {
+                continue;
+            }
+            let turned = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
+                (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+            };
+            let flat = |v: Vert| [v.0[0], v.0[2]];
+            let (seen, laid) = (turned(flat(a), flat(b), flat(c)), turned(a.3, b.3, c.3));
+            assert!(seen * laid >= 0.0 || seen.abs() < 1e-6, "the texture flips");
+        }
+    }
+}
+
+// The volume the rounds of `cuts` take off, and the warnings.
+fn less_rounded(shape: &MeshShape, cuts: &[MeshShape]) -> (f32, Vec<String>) {
+    let (pieces, warnings) = subtract(&build_shape(shape).unwrap(), cuts).unwrap();
+    let round = join_pieces(pieces).unwrap();
+    check_closed(&round);
+    let sharp: Vec<MeshShape> = cuts.iter().map(|c| rounded(c.clone(), 0.0)).collect();
+    (
+        volume(&cut(shape, &sharp).unwrap()) - volume(&round),
+        warnings,
+    )
+}
+
+#[test]
+fn flat_faces_give_every_rim_the_full_round() {
+    let mut holes = drill(0.1);
+    holes.position = [0.2, 0.0, 0.3];
+    holes.mirror = vec![MirrorAxis::X, MirrorAxis::Z];
+    let around = std::f32::consts::TAU;
+    let arch = doorway(0.3, 0.0);
+    for (cuts, rims) in [
+        (vec![holes], 8.0 * around * 0.1),
+        // An arch, whose round side joins its straight one smoothly.
+        (arch.to_vec(), 2.0 * (1.8 + 0.5 * around * 0.3)),
+        // A door, open at the edge of the slab.
+        (doorway(0.3, 0.6).to_vec(), 2.0 * (0.8 + 0.5 * around * 0.3)),
+    ] {
+        let cuts: Vec<MeshShape> = cuts.into_iter().map(|c| rounded(c, 0.03)).collect();
+        let (less, warnings) = less_rounded(&slab(), &cuts);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let expected = rims * taken_off(0.03, 3.0);
+        assert!((less / expected - 1.0).abs() < 0.15, "{less} {expected}");
+    }
+}
+
+// A box with a round end toward -Z.
+fn doorway(half: f32, z: f32) -> [MeshShape; 2] {
+    let mut side = cube(half);
+    side.position = [0.0, 0.0, half + z];
+    let mut arch = drill(half);
+    arch.segments = Some(64);
+    arch.position = [0.0, 0.0, z];
+    [side, arch]
+}
+
+#[test]
+fn a_round_without_the_room_gets_smaller_and_warns() {
+    for radius in [0.05, 1000.0] {
+        let mut hole = rounded(drill(0.3), radius);
+        hole.position = [0.66, 0.0, 0.0];
+        let (less, warnings) = less_rounded(&slab(), &[hole]);
+        // It takes nine tenths of the 0.04 up to the slab's edge, all around.
+        let expected = 2.0 * std::f32::consts::TAU * 0.3 * taken_off(0.036, 3.0);
+        assert!((less / expected - 1.0).abs() < 0.1, "{less} {expected}");
+        let found = "the round on 2 of its 2 rims is only 0.0359 instead of";
+        assert!(warnings[0].contains(found), "{warnings:?}");
+    }
+}
+
+#[test]
+fn a_rim_that_cannot_be_rounded_stays_sharp_and_says_why() {
+    let mut across = drill(0.2);
+    across.rotation_deg = [90.0, 0.0, 0.0];
+    let mut notch = drill(0.2);
+    notch.position = [0.0, 0.0, 1.0];
+    let mut beside = drill(0.2);
+    beside.position = [0.3, 0.0, 0.0];
+    let mut slanted = drill(0.05);
+    slanted.rotation_deg = [0.0, 0.0, 75.0];
+    // A blind hole in the floor of a wider one, which leaves it no rim.
+    let mut blind = drill(0.1);
+    blind.position = [0.0, 4.95, 0.0];
+    let mut bore = drill(0.4);
+    bore.position = [0.0, 5.0, 0.0];
+    for (shape, cuts, why) in [
+        (drill(1.0), vec![across], "is curved there"),
+        (slab(), vec![notch], "crosses an edge"),
+        (
+            slab(),
+            vec![drill(0.2), beside],
+            "or a copy of this one, meets it",
+        ),
+        (slab(), vec![slanted], "too flat an angle"),
+        (slab(), vec![blind, bore], "where it meets another cut"),
+        (slab(), vec![drill(0.1), drill(0.2)], "no rim of its own"),
+    ] {
+        let mut soft = cuts.clone();
+        soft[0].edge_radius = 0.02;
+        let (pieces, warnings) = subtract(&build_shape(&shape).unwrap(), &soft).unwrap();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].starts_with("`cuts[0]` (`cylinder`): "));
+        assert!(warnings[0].contains(why), "{warnings:?}");
+        assert_eq!(join_pieces(pieces).unwrap(), cut(&shape, &cuts).unwrap());
+    }
+}
+
+#[test]
+fn only_the_cuts_that_ask_for_a_round_get_one() {
+    let holes = |radii: [f32; 3]| {
+        let mut x = -0.9;
+        radii.map(|radius| {
+            x += 0.45;
+            let mut hole = rounded(drill(0.1), radius);
+            hole.position = [x, 0.0, 0.0];
+            hole
+        })
+    };
+    let (less, warnings) = less_rounded(&slab(), &holes([0.04, 0.0, 0.02]));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let rims = 2.0 * std::f32::consts::TAU * 0.1;
+    let expected = rims * (taken_off(0.04, 3.0) + taken_off(0.02, 3.0));
+    assert!((less / expected - 1.0).abs() < 0.15, "{less} {expected}");
+
+    // The rim at the top belongs to the shallow cut and to the deeper one below it.
+    let (mut shallow, mut deep) = (cube(0.3), rounded(cube(0.3), 0.02));
+    shallow.position = [0.0, 0.3, 0.0];
+    deep.half_extents = Some([0.3, 1.0, 0.3]);
+    let (_, warnings) = less_rounded(&slab(), &[shallow, deep]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].starts_with("`cuts[1]` (`box`): 1 of its 2 rims stays sharp"));
+}
+
 #[test]
 fn a_cut_that_cannot_be_made_says_which_and_why() {
     let mut away = cube(0.5);
@@ -164,13 +363,13 @@ fn a_cut_that_cannot_be_made_says_which_and_why() {
         generator: "plane".into(),
         ..Default::default()
     };
-    let mut soft = cube(0.5);
-    soft.edge_radius = 0.1;
+    let mut hollow = cube(0.5);
+    hollow.edge_radius = -0.1;
     for (shape, cuts, needle) in [
         (
             cube(1.0),
-            vec![soft],
-            "`cuts[0]` (`box`): a cut can't have an `edge_radius`",
+            vec![hollow],
+            "`cuts[0]` (`box`): `edge_radius` must be non-negative",
         ),
         (
             cube(1.0),

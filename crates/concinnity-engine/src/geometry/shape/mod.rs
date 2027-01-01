@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use super::Vert;
 
-pub use build::{build_shape, join_pieces};
+pub use build::{build_shape, check_edge_radius, join_pieces};
 
 /// The vertices and indices of one connected part of a mesh.
 pub type Piece = (Vec<Vert>, Vec<u16>);
@@ -101,7 +101,8 @@ pub struct MeshShape {
     /// generators, in world units. 0 keeps sharp edges. On an `extrude` it
     /// rounds the rims of the two ends, and `corner_radius` the edges along the
     /// height. The shape stays the same size, and a radius too large for it is
-    /// reduced to fit. A shape in `cuts` can't have one.
+    /// reduced to fit. On a shape in `cuts`, whatever its generator, it rounds
+    /// the rims the cut leaves in flat faces instead.
     pub edge_radius: f32,
     /// Number of faces across each rounded edge, 1 to 8.
     #[asset(default = 3)]
