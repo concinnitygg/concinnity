@@ -39,6 +39,8 @@ pub(in crate::shader_layout) fn main_bindless() -> Vec<Case> {
                 "reflection_prop",
                 "reflection_ramp"
             ],
+            indirect_source,
+            [_pad] => ["_pad0", "_pad1", "_pad2"],
         })),
         everywhere(mirror!(TileMorphView => "TileMorphView" {
             [eye, level0_range] => ["eye_range0"],

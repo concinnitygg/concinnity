@@ -41,5 +41,6 @@ pub use transparent::{
     WaterRippleGpu, WaterSeaFaceGpu, WaterSeaGpu, WaterWaveGpu,
 };
 pub use view::{
-    FaceCamera, FaceShading, GBufferView, PassCamera, PassLighting, StandIns, ViewUniforms,
+    FaceCamera, FaceShading, GBufferView, IndirectSource, PassCamera, PassLighting, StandIns,
+    ViewUniforms,
 };

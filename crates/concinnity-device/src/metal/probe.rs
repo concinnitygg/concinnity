@@ -50,10 +50,11 @@
 //! the placement list). A re-placement (`set_reflection_probes`) parks BOTH slots' GPU
 //! resources in a frame-tagged retire pool so they outlive any still-running work.
 //!
-//! Known simplifications (documented intentionally):
-//!   * The scene is captured lit by whatever environment is live at bake time
-//!     (single bounce): surfaces carry the old env's ambient. The dominant,
-//!     visible change is that reflections now show real geometry.
+//! When a probe gives soft light the book queues every placement three times.
+//! The first pass draws the faces without indirect light, and each later pass
+//! lights them from the cubes baked so far, overwriting each cube in
+//! place while frames go on sampling it. Otherwise a capture is lit by the
+//! environment alone.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
@@ -368,6 +369,7 @@ impl MtlContext {
             },
             &self
                 .face_shading(elapsed, FaceStorage::PROBE, &DaylightBlock::OFF)
+                .with_indirect_source(self.state.probes.capture_source())
                 .probe_face(eye, face),
             crate::metal::draw::main::GpuFrameBuffers {
                 object_buffer: Some(&gpu.object_buffer),
@@ -379,6 +381,7 @@ impl MtlContext {
             },
             crate::metal::draw::main::FacePass {
                 shadow,
+                probes: Some(self.state.probes.capture_header()),
                 ..crate::metal::draw::main::FacePass::PROBE
             },
         )?;

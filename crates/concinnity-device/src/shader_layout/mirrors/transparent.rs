@@ -51,6 +51,8 @@ pub(in crate::shader_layout) fn glass() -> Vec<Case> {
             mip_count,
             subject,
             ground,
+            soft_light,
+            [_pad] => ["_pad0", "_pad1", "_pad2"],
         })),
     ]
 }

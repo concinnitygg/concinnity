@@ -163,9 +163,41 @@ pub struct ViewUniforms {
     /// the resolved reflection in its place; the lights' own specular stays.
     /// [`ReflectionScopeGpu::NONE`] for a probe or mirror face.
     pub reflection_scope: ReflectionScopeGpu,
+    /// Where the view's surfaces take their indirect light from
+    /// ([`IndirectSource`]), as a lane.
+    pub indirect_source: f32,
+    /// Pads the block to a whole float4 row.
+    pub _pad: [f32; 3],
 }
 
 const _: () = assert!(size_of::<ViewUniforms>() <= VIEW_BLOCK_LIMIT);
+
+/// Where a view's surfaces take their indirect light from: the soft light
+/// arriving from every side, and the surroundings they reflect.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum IndirectSource {
+    /// Both from the probes, whose soft light fades in once they are baked,
+    /// and from the sky where no probe reaches.
+    #[default]
+    Sky,
+    /// None, so the view holds only what the lights, the glowing surfaces and
+    /// the visible sky put there.
+    None,
+    /// Both from the probes as they stand mid-bake, and from the sky where no
+    /// probe reaches, without the authored `ambient_intensity`.
+    Probes,
+}
+
+impl IndirectSource {
+    /// The lane the shaders read.
+    pub fn lane(self) -> f32 {
+        match self {
+            Self::Sky => 0.0,
+            Self::None => 1.0,
+            Self::Probes => 2.0,
+        }
+    }
+}
 
 /// How a view rendered from another viewpoint than the main camera is shaded,
 /// whichever way it looks: a reflection-probe face or a planar mirror.
@@ -186,9 +218,20 @@ pub struct FaceShading {
     pub daylight: DaylightBlock,
     /// The camera a planet's tiles morph by.
     pub tile_morph: TileMorphView,
+    /// Where the face's surfaces take their indirect light from.
+    pub indirect_source: IndirectSource,
 }
 
 impl FaceShading {
+    /// This shading with its indirect light taken from `indirect_source`.
+    #[must_use]
+    pub fn with_indirect_source(self, indirect_source: IndirectSource) -> Self {
+        Self {
+            indirect_source,
+            ..self
+        }
+    }
+
     /// The camera looking through view-projection `vp` and view matrix
     /// `view` from `eye`, shaded this way.
     pub fn camera(&self, vp: [[f32; 4]; 4], view: [[f32; 4]; 4], eye: [f32; 3]) -> FaceCamera {
@@ -239,6 +282,8 @@ impl ViewUniforms {
             daylight: s.daylight,
             tile_morph: s.tile_morph,
             reflection_scope: ReflectionScopeGpu::NONE,
+            indirect_source: s.indirect_source.lane(),
+            _pad: [0.0; 3],
         }
     }
 }
@@ -399,6 +444,7 @@ mod tests {
                 level0_range: 7.0,
                 ..TileMorphView::default()
             },
+            indirect_source: IndirectSource::Probes,
         };
         let u = ViewUniforms::face(&shading.camera([[2.0; 4]; 4], [[3.0; 4]; 4], [1.0, 2.0, 3.0]));
         assert_eq!(u.tile_morph.level0_range, 7.0);
@@ -415,6 +461,7 @@ mod tests {
             (1.0, FaceStorage::PROBE.scale())
         );
         assert_eq!(u.reflection, 1.0, "a face is a reflection");
+        assert_eq!(u.indirect_source, IndirectSource::Probes.lane());
         assert_eq!(
             (
                 u.reflection_scope.whole + u.reflection_scope.prop,
@@ -431,7 +478,7 @@ mod tests {
     // moved.
     #[test]
     fn view_uniforms_layout_matches_msl() {
-        assert_eq!(size_of::<ViewUniforms>(), 224 + 1664 + 32 + 32);
+        assert_eq!(size_of::<ViewUniforms>(), 224 + 1664 + 32 + 32 + 16);
         assert_eq!(offset_of!(ViewUniforms, vp), 0);
         assert_eq!(offset_of!(ViewUniforms, view), 64);
         assert_eq!(offset_of!(ViewUniforms, elapsed), 128);
@@ -450,6 +497,10 @@ mod tests {
         assert_eq!(offset_of!(ViewUniforms, tile_morph), 224 + 1664);
         // A float4 leads the scope, on the row the morph block ends.
         assert_eq!(offset_of!(ViewUniforms, reflection_scope), 224 + 1664 + 32);
+        assert_eq!(
+            offset_of!(ViewUniforms, indirect_source),
+            224 + 1664 + 32 + 32
+        );
         assert_eq!(size_of::<ViewUniforms>() % 16, 0);
     }
 

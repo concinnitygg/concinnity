@@ -364,23 +364,7 @@ impl super::context::VkContext {
                 stage: vk::PipelineStageFlags::COMPUTE_SHADER,
             },
         );
-        // The cube may hold a probe that earlier passes sampled; this orders
-        // the writes after those reads.
-        transition(
-            rec,
-            gpu.probe_image,
-            gpu.probe_range,
-            LayoutSide {
-                layout: probe_set::PROBE_CUBES_LAYOUT,
-                access: vk::AccessFlags::empty(),
-                stage: PROBE_CUBE_READERS,
-            },
-            LayoutSide {
-                layout: probe_set::PROBE_CUBES_LAYOUT,
-                access: vk::AccessFlags::SHADER_WRITE,
-                stage: vk::PipelineStageFlags::COMPUTE_SHADER,
-            },
-        );
+        Self::encode_probe_cube_writable(rec, gpu);
 
         Self::record_prefilter_pyramid(rec, pipelines, gpu, plan);
 
@@ -403,8 +387,8 @@ impl super::context::VkContext {
     }
 
     /// Record the GGX convolution producing probe-cube mip `dst_mip`, sampling
-    /// the finished pyramid. Nothing else writes that mip, and the capture is
-    /// read-only from here on, so consecutive mips need no barrier between them.
+    /// the finished pyramid. The cube must be writable
+    /// (`encode_probe_cube_writable`); the capture is read-only from here on.
     pub(in crate::vulkan) fn encode_probe_ggx_mip(
         &self,
         rec: &Recorder<'_>,
@@ -473,7 +457,27 @@ impl super::context::VkContext {
         Ok(())
     }
 
-    /// Make a finished probe cube's writes visible to the forward, SSR,
+    /// Order the writes that follow into the probe's cube after the passes that
+    /// sampled it, whose probe it may already hold.
+    pub(in crate::vulkan) fn encode_probe_cube_writable(rec: &Recorder<'_>, gpu: &PrefilterGpu) {
+        transition(
+            rec,
+            gpu.probe_image,
+            gpu.probe_range,
+            LayoutSide {
+                layout: probe_set::PROBE_CUBES_LAYOUT,
+                access: vk::AccessFlags::empty(),
+                stage: PROBE_CUBE_READERS,
+            },
+            LayoutSide {
+                layout: probe_set::PROBE_CUBES_LAYOUT,
+                access: vk::AccessFlags::SHADER_WRITE,
+                stage: vk::PipelineStageFlags::COMPUTE_SHADER,
+            },
+        );
+    }
+
+    /// Make a probe cube's writes visible to the forward, SSR,
     /// ray-traced and transparent passes that sample it.
     pub(in crate::vulkan) fn encode_probe_cube_readable(rec: &Recorder<'_>, gpu: &PrefilterGpu) {
         transition(

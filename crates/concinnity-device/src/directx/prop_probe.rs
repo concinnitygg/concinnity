@@ -34,7 +34,8 @@ use super::draw::ViewUniforms;
 use super::error::map_hresult;
 use super::graph_exec::GraphFrameParams;
 use super::probe::{
-    FaceDraw, FaceScene, FaceTargets, create_bake_depth, create_dsv_heap, create_rtv_heap,
+    FaceDraw, FaceProbes, FaceScene, FaceTargets, create_bake_depth, create_dsv_heap,
+    create_rtv_heap,
 };
 use super::probe_prefilter::{CaptureSetup, PROBE_MAX_MIPS, PrefilterGpu, PrefilterSlots};
 use super::texture::{
@@ -275,7 +276,10 @@ impl PropProbePass for DxPropPass<'_> {
                 canopy_gva: ctx.canopy.gpu_va(params.frame_idx),
                 canopy_tables_gva: ctx.canopy.tables_gpu_va(params.frame_idx),
                 clusters: None,
-                probes: Some(params.frame_idx),
+                probes: Some(FaceProbes {
+                    set_cbv: com::gpu_va(&ctx.uniforms.probe_set_cbvs[params.frame_idx]),
+                    records: ctx.probe.gpu.records[params.frame_idx].gpu_va(),
+                }),
                 object_gva: com::gpu_va(&ctx.cull.object_buffer_resources[params.frame_idx]),
                 material_params_gva: ctx.material_params_gva(params.frame_idx),
             },

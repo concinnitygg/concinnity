@@ -8,6 +8,11 @@
 
 {TILE_MORPH_TYPES}
 
+// What `ViewUniforms.indirect_source` holds for a view without indirect light,
+// and for one that takes it from the probes.
+static const float INDIRECT_NONE = 1.0;
+static const float INDIRECT_PROBES = 2.0;
+
 struct ViewUniforms
 {
     float4x4 vp;
@@ -55,6 +60,13 @@ struct ViewUniforms
     float reflection_whole;
     float reflection_prop;
     float2 reflection_ramp;
+    // Where the view's surfaces take their indirect light from: 0 the probes,
+    // whose soft light fades in once they are baked, and the sky past them;
+    // INDIRECT_NONE nowhere (a probe's first capture); INDIRECT_PROBES the
+    // probes as they stand and the sky past them, without `ambient_intensity`
+    // (its later captures).
+    float indirect_source;
+    float _pad0; float _pad1; float _pad2;
 };
 
 // A world direction in the environment cubemaps' own frame. Every sky tap goes

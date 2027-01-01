@@ -208,7 +208,7 @@ pub const ENTRIES: &[Entry] = &[
     helper(
         "irradiance_sample",
         "float3 irradiance_sample(float3 normal)",
-        "The diffuse environment light arriving along a normal.",
+        "The sky's diffuse light arriving along a normal, as if nothing stood in its way.",
     ),
     helper(
         "light_distance_attenuation",

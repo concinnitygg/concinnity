@@ -115,9 +115,9 @@ impl GlobalBindings<'_> {
         }
     }
 
-    // A set for an off-camera render (probe face, planar mirror): no probes, so a
-    // capture never reads what it feeds, no screen-space indirect light, and no
-    // clusters unless `with_clusters` adds them.
+    // A set for an off-camera render (probe face, planar mirror): no screen-space
+    // indirect light, no probes unless `with_probes` or `with_probe_snapshot`
+    // adds them, and no clusters unless `with_clusters` does.
     pub(in crate::vulkan) fn off_camera(
         &self,
         view: vk::Buffer,
@@ -279,6 +279,22 @@ impl GlobalSetContents {
             probe_set: bindings.uniforms.probe_set_ubo_buffers[frame].buffer(),
             probe_cubes: bindings.probes.bound_cubes().view(),
             probe_records: bindings.probes.records[frame].buffer(),
+            ..self
+        }
+    }
+
+    // These contents reading the live probe cubes through the header `set` and
+    // the records `records`, which a capture keeps to itself.
+    pub(in crate::vulkan) fn with_probe_snapshot(
+        self,
+        bindings: &GlobalBindings<'_>,
+        set: vk::Buffer,
+        records: vk::Buffer,
+    ) -> Self {
+        Self {
+            probe_set: set,
+            probe_cubes: bindings.probes.bound_cubes().view(),
+            probe_records: records,
             ..self
         }
     }

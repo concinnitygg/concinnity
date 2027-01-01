@@ -1,4 +1,5 @@
 use super::*;
+use crate::render::probe::book::BOUNCE_CAPTURES;
 use alloc::string::ToString;
 use alloc::vec;
 
@@ -211,7 +212,9 @@ fn one_probe_renders_every_face_then_convolves_every_mip_then_installs() {
         installs,
         [ProbeProgress {
             installed: 1,
-            placed: 1
+            placed: 1,
+            pass: 1,
+            passes: 1,
         }]
     );
     assert!(reports.iter().all(|r| r.failed.is_none()));
@@ -488,6 +491,40 @@ fn a_rebake_abandons_the_capture_before_its_next_face() {
     );
     run_to_idle(&mut bake, &mut mock);
     assert_eq!(mock.scene.probes.count(), 1);
+}
+
+// Every probe of a pass installs before the next pass captures anything. A later
+// pass reads the cubes, so each of its captures also waits for the probe before
+// it, and no cube changes between two faces of one capture.
+#[test]
+fn a_soft_light_probe_has_every_probe_captured_again_after_the_whole_pass() {
+    let mut bake = Bake::default();
+    let mut mock = Mock::new();
+    let mut list = placements(2);
+    list[1].soft_light = true;
+    bake.place(&mut mock, list, false).unwrap();
+    run_to_idle(&mut bake, &mut mock);
+    let events = mock.drain();
+    let first_pass: Vec<Event> = events
+        .iter()
+        .copied()
+        .filter(|e| matches!(e, Event::Start(_) | Event::Finish(_)))
+        .take(4)
+        .collect();
+    assert_eq!(
+        first_pass,
+        [
+            Event::Start(0),
+            Event::Start(1),
+            Event::Finish(0),
+            Event::Finish(1),
+        ]
+    );
+    let mut later_pass = one_probe_events(0);
+    later_pass.extend(one_probe_events(1));
+    let later = later_pass.repeat(BOUNCE_CAPTURES as usize - 1);
+    assert!(events.ends_with(&later), "{events:?}");
+    assert_eq!(mock.scene.probes.count(), 2);
 }
 
 #[test]

@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use crate::components::{GlassPanel, ReflectionProbe, WaterSurface};
+use crate::components::{GlassPanel, ReflectionProbe, SkyRotation, WaterSurface};
 use crate::ecs::PipelineContext;
 use crate::gfx::mesh_payload::Vertex;
 use crate::gfx::render_types;
@@ -85,7 +85,8 @@ fn gather_auto_seed_triangles(
 
 /// Where a world's reflection probes go: the declared ones, else the
 /// geometry-aware auto-seed, except in a planet world, whose frame moves would
-/// leave a seeded probe's cube behind; else none.
+/// leave a seeded probe's cube behind; else none. Under a turning sky no probe
+/// gives soft light, which would hold the light of the moment it was captured.
 pub fn probe_placements<'a>(
     ctx: &PipelineContext<'_>,
     draw_objects: &[render_types::DrawObject],
@@ -99,17 +100,30 @@ pub fn probe_placements<'a>(
         .query::<ReflectionProbe>()
         .map(ProbePlacement::from)
         .collect();
-    if !declared.is_empty() || !seeds_probes(ctx) {
-        return declared;
+    let mut placements = if !declared.is_empty() || !seeds_probes(ctx) {
+        declared
+    } else {
+        auto_seed_probe_placements(
+            draw_objects,
+            vertices,
+            indices,
+            water_surfaces,
+            glass_panels,
+        )
+        .unwrap_or_default()
+    };
+    if sky_turns(ctx) {
+        for placement in &mut placements {
+            placement.soft_light = false;
+        }
     }
-    auto_seed_probe_placements(
-        draw_objects,
-        vertices,
-        indices,
-        water_surfaces,
-        glass_panels,
-    )
-    .unwrap_or_default()
+    placements
+}
+
+// Whether the world's sky turns as it runs.
+fn sky_turns(ctx: &PipelineContext<'_>) -> bool {
+    ctx.query::<SkyRotation>()
+        .any(|sky| sky.degrees_per_second != 0.0)
 }
 
 // Whether a world without declared probes gets auto-seeded ones: not a planet
@@ -171,6 +185,24 @@ mod tests {
             probe_placements(&world.context(), &[], &[], &[], none, &[]).len(),
             1
         );
+    }
+
+    // A turning sky would leave a probe's soft light behind; one standing at an
+    // authored angle does not.
+    #[test]
+    fn a_probe_gives_soft_light_unless_the_sky_turns() {
+        let soft = |degrees_per_second| {
+            let mut world = crate::ecs::World::new();
+            world.push(ReflectionProbe::default());
+            world.push(SkyRotation {
+                degrees_per_second,
+                ..Default::default()
+            });
+            let none: [&WaterSurface; 0] = [];
+            probe_placements(&world.context(), &[], &[], &[], none, &[])[0].soft_light
+        };
+        assert!(soft(0.0));
+        assert!(!soft(2.0));
     }
 
     use super::*;

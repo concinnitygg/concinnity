@@ -232,6 +232,31 @@ the probe with its first face, out to the shadow distance and from the casters
 its faces draw, and frees them when it finishes, so a bake does not depend on
 where the camera is.
 
+A declared probe that gives soft light makes the bake capture every probe three
+times. An automatic one never does: its box follows voxels, not walls. The first
+capture takes no indirect light: no sky or flat ambient and no reflections, only
+the lights, glowing surfaces and the visible sky. Each later one reads the cubes
+as they stand when it starts, both for reflections and for soft light, which is
+the cube's last mip, and so adds a bounce; probes later in the order read the
+earlier ones' new cubes. The sky fills in where no such probe reaches. These
+captures leave `ambient_intensity` out, and the view that reads them applies it
+once, so it does not compound with each bounce. If such a bake fails, its probes
+are dropped. A later capture overwrites its probe's cube in place, so
+reflections brighten in steps while the bake runs. A world whose probes give no
+soft light, as under a sky that turns, captures each once, lit by the sky.
+
+Once the last capture is in, the main pass takes its soft light from those
+probes too, fading in over a second's worth of frames: a surface reads the last
+mip where its normal leaves the probe's box. For a surface on or outside the
+box, a point one blend margin out along the normal decides, which keeps the two
+sides of a thin wall on the rooms they face: the weight is whole where that
+point is inside and fades to nothing one margin past the box. Going into the box
+that weight blends to whole, which it reaches a tenth of a margin in. The sky's
+soft light fills what the probes leave. Ambient occlusion and
+`ambient_intensity` apply to the probes' light as to the sky's. Ray-traced
+reflections, grass and raymarched surfaces take the sky's alone, and so does a
+custom shader's `irradiance_sample`.
+
 **Planar reflections.** Each distinct reflector plane (up to 4, budgeted by
 tier) re-renders the scene from the mirrored camera with an oblique projection,
 cropped to the screen rectangle its reflectors cover. A plane off screen renders

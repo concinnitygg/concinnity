@@ -850,6 +850,8 @@ mod tests {
             inside_room,
             "auto-seed should drop a probe inside the room: {probes:?}"
         );
+        // No seeded box follows its walls closely enough to light them.
+        assert!(probes.iter().all(|p| !p.soft_light));
     }
 
     // 12 triangles (2 per face) of the closed axis-aligned box [min, max]: a watertight
