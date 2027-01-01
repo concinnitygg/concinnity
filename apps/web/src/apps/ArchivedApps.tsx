@@ -3,8 +3,8 @@
 
 import { useState } from "react";
 import { rpc } from "../api/client";
+import { useAction } from "../shared/useAction";
 import type { ArchivedApp } from "../state/apps";
-import { why } from "../utils";
 import { TrashDialog } from "./TrashDialog";
 
 export function ArchivedApps({
@@ -17,22 +17,16 @@ export function ArchivedApps({
   onChanged: () => void;
 }) {
   const [failed, setFailed] = useState<string | null>(null);
-  const [restoring, setRestoring] = useState<string | null>(null);
+  // The file of the one being restored, or null.
+  const [restoring, act] = useAction<string>(setFailed);
   const [trashing, setTrashing] = useState<ArchivedApp | null>(null);
   if (archived.length === 0) return null;
 
-  const restore = async (app: ArchivedApp) => {
-    setFailed(null);
-    setRestoring(app.file);
-    try {
+  const restore = (app: ArchivedApp) =>
+    act(app.file, async () => {
       await rpc("apps/restore", { folder, file: app.file });
       onChanged();
-    } catch (e) {
-      setFailed(why(e));
-    } finally {
-      setRestoring(null);
-    }
-  };
+    });
 
   return (
     <details className="archived">

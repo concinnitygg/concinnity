@@ -6,12 +6,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { rpc } from "../api/client";
+import { MoreIcon } from "../shared/icons";
+import { useAction } from "../shared/useAction";
 import { useMenu } from "../shared/useMenu";
 import { runWait } from "../state/agent";
 import { changeBlocked, type App, type Phase } from "../state/apps";
 import { useFeed } from "../state/context";
 import { exportWait } from "../state/export";
-import { placeMenu, why, type MenuPlace } from "../utils";
+import { placeMenu, type MenuPlace } from "../utils";
 import { ExportDialog } from "./ExportDialog";
 import { TrashDialog } from "./TrashDialog";
 
@@ -49,6 +51,7 @@ export function AppMenu({
   const [asking, setAsking] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const [, act] = useAction<"archive">(setFailed);
   const open = at !== null;
   const close = useCallback(() => setAt(null), []);
   const { button, menu } = useMenu(open, close, { onResize: true, onScroll: true });
@@ -59,15 +62,12 @@ export function AppMenu({
     if (open) (menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? menu.current)?.focus();
   }, [open, menu]);
 
-  const archive = async () => {
+  const archive = () => {
     setAt(null);
-    setFailed(null);
-    try {
+    void act("archive", async () => {
       await rpc("apps/archive", { folder, file: app.file });
       onChanged();
-    } catch (e) {
-      setFailed(why(e));
-    }
+    });
   };
 
   const toggle = () => {
@@ -86,11 +86,7 @@ export function AppMenu({
         aria-expanded={open}
         onClick={toggle}
       >
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-          <circle cx="3" cy="8" r="1.5" fill="currentColor" />
-          <circle cx="8" cy="8" r="1.5" fill="currentColor" />
-          <circle cx="13" cy="8" r="1.5" fill="currentColor" />
-        </svg>
+        <MoreIcon />
       </button>
       {at &&
         createPortal(
@@ -146,7 +142,7 @@ export function AppMenu({
               className="card-menu-item"
               title={blocked ?? "Hides it until you restore it from Archived"}
               disabled={blocked !== null}
-              onClick={() => void archive()}
+              onClick={archive}
             >
               Archive
             </button>

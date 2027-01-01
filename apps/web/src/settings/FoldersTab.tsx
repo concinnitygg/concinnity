@@ -5,12 +5,12 @@
 import { useEffect, useState } from "react";
 import { rpc } from "../api/client";
 import { PathBox } from "../shared/PathBox";
+import { useAction } from "../shared/useAction";
 import { useAddFolder } from "../shared/useAddFolder";
 import type { App } from "../state/apps";
 import { useFeed } from "../state/context";
 import { useFolders } from "../state/folderContext";
 import type { Folder } from "../state/folders";
-import { why } from "../utils";
 
 export function FoldersTab() {
   const { folders, remove } = useFolders();
@@ -19,16 +19,13 @@ export function FoldersTab() {
   // The folder whose removal waits to be confirmed.
   const [asking, setAsking] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [, act] = useAction<"remove">(setFailed);
 
-  const take = async (folder: Folder) => {
-    setFailed(null);
-    try {
+  const take = (folder: Folder) =>
+    act("remove", async () => {
       await remove(folder);
       setAsking(null);
-    } catch (e) {
-      setFailed(why(e));
-    }
-  };
+    });
 
   return (
     <div className="folders">
