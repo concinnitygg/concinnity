@@ -228,9 +228,8 @@ impl ThirdPersonSystem {
                 heading,
                 target_speed,
                 turn_speed: self.turn_speed,
-                // In-place clips: the capsule travels along the facing so
-                // the character goes where it visually walks. Otherwise the
-                // clips carry the displacement.
+                // In-place clips: the steer moves the capsule along the
+                // heading. Otherwise the clips carry the displacement.
                 direct: self.drive == FollowDrive::Direct,
             };
             if input.jump && self.jump_height > 0.0 {

@@ -17,7 +17,8 @@ pub struct RigSteer {
     pub heading: [f32; 3],
     /// The travel speed to ease toward, in units per second.
     pub target_speed: f32,
-    /// The fastest the facing turns toward the heading, in radians per second.
+    /// The fastest the body turns to face the heading, in radians per second.
+    /// The travel takes the heading at once.
     pub turn_speed: f32,
     /// Whether the capsule travels at the eased speed itself. Otherwise the
     /// clips' root motion moves it.
@@ -25,10 +26,15 @@ pub struct RigSteer {
 }
 
 // Rotate `current` toward `desired` by at most `max_step` radians along the
-// shorter arc. Angles wrap; the result is not normalized.
+// shorter arc. A turn within reach ends on exactly `desired`, so a finished one
+// holds still; until then angles wrap and the result is not normalized.
 fn turn_toward(current: f32, desired: f32, max_step: f32) -> f32 {
     let diff = math::shortest_turn(current, desired, core::f32::consts::TAU);
-    current + diff.clamp(-max_step, max_step)
+    if diff.abs() <= max_step {
+        desired
+    } else {
+        current + diff.clamp(-max_step, max_step)
+    }
 }
 
 /// Runtime-only link between a skinned mesh and its character capsule.
@@ -62,9 +68,13 @@ pub struct CharacterRig {
     /// Capsule radius in world units.
     pub radius: f32,
     /// Runtime facing yaw in radians, applied on top of the authored
-    /// rotation (about world Y). Turned toward the steer's heading each
-    /// physics tick; `0` keeps the authored facing.
+    /// rotation (about world Y). Turned toward `travel_yaw` each physics
+    /// tick; `0` keeps the authored facing. [`place`](Self::place) sets both.
     pub yaw: f32,
+    /// The yaw the character travels along, measured like `yaw`. It takes the
+    /// steer's heading at once and keeps the last one while there is none, so
+    /// a reversal goes straight back while the body still turns.
+    pub travel_yaw: f32,
     /// The facing the mesh is drawn at: `yaw` blended between the last two
     /// physics ticks.
     pub drawn_yaw: f32,
@@ -103,6 +113,7 @@ impl CharacterRig {
             half_height,
             radius,
             yaw: 0.0,
+            travel_yaw: 0.0,
             drawn_yaw: 0.0,
             steer: RigSteer::default(),
             speed: 0.0,
@@ -138,39 +149,41 @@ impl CharacterRig {
             self.yaw = yaw_deg.to_radians() - self.base_yaw;
         }
         self.position = placement.position;
+        self.travel_yaw = self.yaw;
         self.drawn_yaw = self.yaw;
         self.moved = true;
     }
 
-    /// Advance the facing and the eased speed one tick of `dt` seconds toward
-    /// the steer. Returns the velocity the capsule travels at itself: along
-    /// the facing at the eased speed in direct drive, otherwise zero.
+    /// Advance the travel, the facing and the eased speed one tick of `dt`
+    /// seconds toward the steer. Returns the velocity the capsule travels at
+    /// itself: along `travel_yaw` at the eased speed in direct drive,
+    /// otherwise zero.
     #[expect(clippy::float_cmp, reason = "zero heading is no input")]
     pub fn steer_tick(&mut self, dt: f32) -> [f32; 3] {
         let steer = self.steer;
         if steer.heading != [0.0; 3] {
             // The authored yaw has already turned the front part of the way.
             let [x, _, z] = steer.heading;
-            let desired = math::heading_of([-x, 0.0, -z]) - self.base_yaw;
-            self.yaw = turn_toward(self.yaw, desired, steer.turn_speed * dt);
+            self.travel_yaw = math::heading_of([-x, 0.0, -z]) - self.base_yaw;
         }
+        self.yaw = turn_toward(self.yaw, self.travel_yaw, steer.turn_speed * dt);
         let decay = 1.0 - math::half_life_decay(dt, SPEED_HALF_LIFE);
         self.speed += (steer.target_speed - self.speed) * decay;
         if self.speed < SPEED_EPSILON && steer.target_speed == 0.0 {
             self.speed = 0.0;
         }
         if steer.direct {
-            let [x, _, z] = self.front();
+            let [x, _, z] = self.travel_front();
             [x * self.speed, 0.0, z * self.speed]
         } else {
             [0.0; 3]
         }
     }
 
-    // The level unit direction the character faces: its mesh's front, local
-    // +Z, turned by the authored yaw and the runtime one.
-    fn front(&self) -> [f32; 3] {
-        turn_by(self.base_yaw + self.yaw, [0.0, 0.0, 1.0])
+    // The level unit direction the character travels: its mesh's front, local
+    // +Z, turned by the authored yaw and the travel one.
+    fn travel_front(&self) -> [f32; 3] {
+        turn_by(self.base_yaw + self.travel_yaw, [0.0, 0.0, 1.0])
     }
 
     /// The drawn model matrix: the authored rotation/scale, turned by the
@@ -190,12 +203,12 @@ impl CharacterRig {
     }
 
     /// Map a mesh-local displacement into world space through the authored
-    /// rotation/scale (the linear part of `base_model`) and the runtime
-    /// facing `yaw`.
+    /// rotation/scale (the linear part of `base_model`) and `travel_yaw`, so
+    /// a clip walking along local +Z travels the steered way.
     pub fn world_delta(&self, local: [f32; 3]) -> [f32; 3] {
         let m = &self.base_model;
         turn_by(
-            self.yaw,
+            self.travel_yaw,
             [
                 m[0][0] * local[0] + m[1][0] * local[1] + m[2][0] * local[2],
                 m[0][1] * local[0] + m[1][1] * local[1] + m[2][1] * local[2],
@@ -240,16 +253,15 @@ mod tests {
         let stepped = turn_toward(0.0, core::f32::consts::FRAC_PI_2, 0.1);
         assert!((stepped - 0.1).abs() < 1e-6);
         // Reachable within the step: lands exactly on the target.
-        let landed = turn_toward(0.0, 0.05, 0.1);
-        assert!((landed - 0.05).abs() < 1e-6);
+        assert_eq!(turn_toward(0.0, 0.05, 0.1), 0.05);
         // Wrap-around: from just below +pi to just above -pi is a short hop
         // forward across the seam, not a full turn back.
-        let across = turn_toward(3.0, -3.0, 0.5);
+        let across = turn_toward(3.0, -3.0, 0.2);
         assert!(across > 3.0, "{across} should cross the seam forward");
     }
 
     // Each tick turns the facing by at most the turn rate and eases the speed;
-    // direct drive travels along the new facing at the eased speed.
+    // direct drive travels along the heading at once, at the eased speed.
     #[test]
     fn a_tick_turns_toward_the_heading_and_eases_the_speed() {
         let mut rig = standing_rig();
@@ -268,8 +280,8 @@ mod tests {
         );
         let eased = 2.0 * (1.0 - math::half_life_decay(dt, SPEED_HALF_LIFE));
         assert!((rig.speed - eased).abs() < 1e-6, "{}", rig.speed);
-        let [x, _, z] = rig.front();
-        assert_eq!(drive, [x * rig.speed, 0.0, z * rig.speed]);
+        assert!((drive[0] - eased).abs() < 1e-6, "{drive:?}");
+        assert!(drive[2].abs() < 1e-6, "{drive:?}");
 
         for _ in 0..60 {
             rig.steer_tick(dt);
@@ -324,6 +336,63 @@ mod tests {
         }
     }
 
+    // Reversing again and again keeps the character on the line it walks, in
+    // either drive, while its body turns no faster than the turn rate.
+    #[test]
+    fn reversals_stay_on_one_line_while_the_body_turns() {
+        let dt = 1.0 / 60.0;
+        for direct in [true, false] {
+            let mut rig = standing_rig();
+            let mut sideways = 0.0f32;
+            for leg in 0_u8..6 {
+                let way = if leg % 2 == 0 { -1.0 } else { 1.0 };
+                rig.steer = RigSteer {
+                    heading: [0.0, 0.0, way],
+                    target_speed: 6.0,
+                    turn_speed: 10.0,
+                    direct,
+                };
+                for _ in 0..30 {
+                    let before = rig.yaw;
+                    let drive = rig.steer_tick(dt);
+                    let clip = rig.world_delta([0.0, 0.0, 0.1]);
+                    let step = if direct { drive.map(|v| v * dt) } else { clip };
+                    assert!(step[2] * way > 0.0, "travels the new way: {step:?}");
+                    let turned = math::shortest_turn(before, rig.yaw, core::f32::consts::TAU);
+                    assert!(turned.abs() < 10.0 * dt + 1e-5, "{turned}");
+                    sideways += step[0];
+                    assert!(sideways.abs() < 1e-4, "leg {leg}: {sideways}");
+                }
+            }
+        }
+    }
+
+    // With the input let go mid-turn, the body turns the rest of the way and
+    // holds still there; placed mid-turn, it keeps the facing it was given.
+    #[test]
+    fn a_turn_finishes_without_input_unless_the_rig_is_placed() {
+        let dt = 1.0 / 60.0;
+        let mut rig = standing_rig();
+        rig.steer = RigSteer {
+            heading: [1.0, 0.0, 0.0],
+            turn_speed: 10.0,
+            ..RigSteer::default()
+        };
+        rig.steer_tick(dt);
+        rig.steer.heading = [0.0; 3];
+
+        let mut placed = rig.clone();
+        placed.place(&rig.placement());
+        placed.steer_tick(dt);
+        assert_eq!(placed.yaw, rig.yaw);
+
+        for _ in 0..30 {
+            rig.steer_tick(dt);
+        }
+        assert!((rig.yaw - core::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        assert_eq!(rig.yaw, rig.travel_yaw);
+    }
+
     // Root-motion drive leaves travel to the clips, and an idle rig eases to
     // an exact stop.
     #[test]
@@ -349,11 +418,11 @@ mod tests {
     }
 
     // The model matrix draws the blended facing, while root motion maps
-    // through the simulated one.
+    // through the travel one.
     #[test]
     fn the_model_draws_the_blended_facing() {
         let mut rig = standing_rig();
-        rig.yaw = core::f32::consts::FRAC_PI_2;
+        rig.travel_yaw = core::f32::consts::FRAC_PI_2;
         let m = rig.model();
         assert!(
             (m[2][2] - 1.0).abs() < 1e-6,
@@ -394,8 +463,8 @@ mod tests {
             0.5,
             0.3,
         );
-        rig.yaw = core::f32::consts::FRAC_PI_2;
-        rig.drawn_yaw = rig.yaw;
+        rig.travel_yaw = core::f32::consts::FRAC_PI_2;
+        rig.drawn_yaw = rig.travel_yaw;
         let d = rig.world_delta([0.0, 0.0, 1.0]);
         assert!((d[0] - 1.0).abs() < 1e-4, "{d:?}");
         assert!(d[1].abs() < 1e-4 && d[2].abs() < 1e-4, "{d:?}");
@@ -419,7 +488,7 @@ mod tests {
             0.5,
             0.3,
         );
-        rig.yaw = core::f32::consts::FRAC_PI_2;
+        rig.travel_yaw = core::f32::consts::FRAC_PI_2;
         let d = rig.world_delta([0.0, 0.0, 1.0]);
         assert!((d[2] + 1.0).abs() < 1e-4, "{d:?}");
         assert!(d[0].abs() < 1e-4 && d[1].abs() < 1e-4, "{d:?}");

@@ -19,10 +19,10 @@ use alloc::string::String;
 )]
 #[serde(rename_all = "snake_case")]
 pub enum FollowDrive {
-    /// The controller only writes the speed parameter and the facing; the
-    /// character moves by the displacement its animation clips carry (clips
-    /// baked with [`root_motion`](#animation)). Clips must travel along
-    /// local +Z, the way the character faces.
+    /// The controller only writes the speed parameter and the direction to
+    /// travel and face; the character moves by the displacement its animation
+    /// clips carry (clips baked with [`root_motion`](#animation)). Clips must
+    /// travel along local +Z, the mesh's front.
     #[vocab("root_motion")]
     RootMotion,
     /// The controller moves the character capsule directly at the camera
@@ -73,7 +73,9 @@ pub struct FollowController {
     /// How the character moves; see [`FollowDrive`](#followdrive).
     #[asset(default = FollowDrive::RootMotion)]
     pub drive: FollowDrive,
-    /// Character turn rate toward the input heading, in radians per second.
+    /// How fast the character's body turns to face the input heading, in
+    /// radians per second. Only the look of a turn: the character moves the
+    /// new way at once.
     #[asset(default = 10.0)]
     pub turn_speed: f32,
     /// Name of the character's [`AnimationGraph`](#animationgraph) float parameter
