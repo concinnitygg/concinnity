@@ -12,6 +12,14 @@ The screen-space bounce is off by default; a world turns it on by setting
 `technique` to `ssgi`. The graphics quality preset never turns it on, and
 clamps it back to `ibl` below the high tier.
 
+Turn it on for enclosed scenes, such as rooms, caves and corridors, and for
+scenes lit by emissive surfaces, which otherwise show up in reflections but
+light nothing around them. Leave it off for open terrain, planets and
+top-down views, where it costs GPU time for little or no visible gain. An
+interior without it often looks better with a lower `ambient_intensity` and
+a wider [`AmbientOcclusion`](AmbientOcclusion.md) `radius`; 0.4 and 2.0 are a
+starting point for a room.
+
 ## Parameters
 
 - `technique`: A string (see [IndirectTechnique](IndirectTechnique.md)). Indirect-diffuse lighting source. `ibl` (default) uses the environment map's ambient alone. `ssgi` adds light bounced off nearby surfaces on screen, tinted by the surface it lands on, so lit surfaces bleed color onto one another; where the bounce finds a surface in the way, the environment ambient from that direction is held back, and off-screen and open-sky directions keep it. Applies live, rebuilding the passes it gates.

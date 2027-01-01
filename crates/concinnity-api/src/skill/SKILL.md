@@ -341,6 +341,14 @@ or a `Shader` of your own:
 - Water: `WaterSurface`.
 - The picture: `GraphicsConfig`, for its `Exposure` and `ColorGrade`. Its
   reflections and contact shade are on unless turned off, so leave them on.
+  Bounced light is off: turn it on with
+  `"indirect_lighting":{"technique":"ssgi"}` for rooms, caves and corridors, and
+  where surfaces with an `emissive_factor` are the light, as they light nothing
+  else without it. The Low and Medium quality presets turn it off. Leave it off
+  for open terrain, planets and views from above, where it costs time and shows
+  little. For an interior without it, lower `ambient_intensity` in
+  `indirect_lighting` and widen `radius` in `ambient_occlusion`, starting near
+  0.4 and 2.0.
 
 For whatever the request builds, decide these before the first asset:
 
