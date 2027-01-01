@@ -35,6 +35,14 @@ pub const DEFAULT_SSGI_RAYS: u32 = 2;
 /// `technique` to `ssgi`. The graphics quality preset never turns it on, and
 /// clamps it back to `ibl` below the high tier.
 ///
+/// Turn it on for enclosed scenes, such as rooms, caves and corridors, and for
+/// scenes lit by emissive surfaces, which otherwise show up in reflections but
+/// light nothing around them. Leave it off for open terrain, planets and
+/// top-down views, where it costs GPU time for little or no visible gain. An
+/// interior without it often looks better with a lower `ambient_intensity` and
+/// a wider [`AmbientOcclusion`](#ambientocclusion) `radius`; 0.4 and 2.0 are a
+/// starting point for a room.
+///
 /// ```rust
 /// # use concinnity_engine::components::{GraphicsConfig, IndirectLightingOverrides};
 /// GraphicsConfig {
