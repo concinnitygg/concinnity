@@ -4,6 +4,7 @@ import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 import { DOCS_DIR } from "./site/docs/pages.ts";
 import { docsSite } from "./site/docs/plugin.ts";
+import { partials } from "./site/partials.ts";
 
 const REPO = resolve(import.meta.dirname, "../..");
 const DOCS = resolve(REPO, DOCS_DIR);
@@ -38,7 +39,7 @@ function rootFiles(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [rootFiles(), docsSite({ root: DOCS, template: DOCS_TEMPLATE })],
+  plugins: [partials(), rootFiles(), docsSite({ root: DOCS, template: DOCS_TEMPLATE })],
   build: {
     rollupOptions: {
       input: ["index.html", "download/index.html", "privacy-policy.html", "security.html", "404.html", DOCS_TEMPLATE],
