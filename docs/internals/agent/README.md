@@ -134,7 +134,7 @@ since (`NewApp::take_away`).
 - What an agent is told: `brief.rs` for the messages, `coordinator.md` for the
   coordinator's system text, and the skill's `{planner}` and `{worker}` blocks
   for the others'.
-- A new field the page shows: `prompt.rs` or `run.rs`, then `state/agent.ts`.
+- A new field the page shows: `prompt.rs` or `run.rs`, then `state/runs.ts`.
 - What a look shows around an area: `text` in `stage/mod.rs`; what is copied for
   it, and what is left out: `stage/deps.rs`.
 - Tests: `runner/tests.rs` drives a shell stand-in for every role on Unix, so a

@@ -2,7 +2,7 @@
 // page says of it: one app is exported at a time, and the project it is in is
 // left as it is until that ends.
 
-import { isLive, type RunView } from "./agent";
+import { isLive, type RunView } from "./runs";
 import type { StatusLine, StatusState } from "./status";
 
 // An export as `export/status` reports it.

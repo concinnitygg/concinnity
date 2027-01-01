@@ -3,7 +3,7 @@
 // changed. What the agents are told stays hidden.
 
 import { useState } from "react";
-import { shownState, stateLabel, tallyText, tookText, type RunState, type TaskView } from "../state/agent";
+import { shownState, stateLabel, tallyText, tookText, type RunState, type TaskView } from "../state/runs";
 
 export function TaskLines({ label, tasks }: { label: string; tasks: TaskView[] }) {
   const [open, setOpen] = useState<string | null>(null);

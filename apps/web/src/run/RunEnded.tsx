@@ -7,7 +7,7 @@
 
 import type { Ref } from "react";
 import { CloseButton } from "../shared/CloseButton";
-import { replyOf, resultDetail, resultLine, spendText, undoBarred, undoRefused, type RunView, type TaskView } from "../state/agent";
+import { replyOf, resultDetail, resultLine, spendText, undoBarred, undoRefused, type RunView, type TaskView } from "../state/runs";
 import { Reply } from "./Reply";
 import { TaskLines } from "./TaskLines";
 

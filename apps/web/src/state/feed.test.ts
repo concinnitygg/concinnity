@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { RunState, RunView } from "./agent";
 import {
   crashOutput,
   EMPTY,
@@ -13,6 +12,7 @@ import {
 } from "./feed";
 import type { ExportView } from "./export";
 import type { Folder } from "./folders";
+import type { RunState, RunView } from "./runs";
 import type { StatusState } from "./status";
 
 const ARENA: Folder = { id: "a1", path: "/work/arena", name: "arena", parent: "/work", started: true, removable: false };

@@ -9,9 +9,9 @@
 // hides a newer event. Reads are also numbered as they begin, so one that began
 // before another of the same kind that has been folded in is dropped.
 
-import { foldRuns, type RunView, type Runs } from "./agent";
 import type { ExportView } from "./export";
 import type { Folder } from "./folders";
+import { foldRuns, type RunView, type Runs } from "./runs";
 import type { LogEntry, StatusLine } from "./status";
 
 export interface LoggedError {

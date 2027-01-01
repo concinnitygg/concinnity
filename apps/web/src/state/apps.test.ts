@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { RunView } from "./agent";
 import {
   answerWait,
   appOf,
@@ -19,6 +18,7 @@ import {
   workOf,
   type App,
 } from "./apps";
+import type { RunView } from "./runs";
 
 const app = (name: string, file: string): App => ({ name, file, preview: null });
 const ARENA = app("Arena", "arena.jsonl");

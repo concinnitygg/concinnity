@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { RunState, RunView, TaskView } from "./agent";
 import { crewOf, headline, plannedText, seated, sentText } from "./crew";
+import type { RunState, RunView, TaskView } from "./runs";
 
 const task = (id: string, state: RunState, plan = 1): TaskView => ({
   id,

@@ -6,8 +6,8 @@
 import { useCallback, useState } from "react";
 import { SignalMark } from "../shared/SignalMark";
 import { useMenu } from "../shared/useMenu";
-import type { RunView } from "../state/agent";
 import { crewOf, headline } from "../state/crew";
+import type { RunView } from "../state/runs";
 import { signalOf, signalText } from "../state/signal";
 
 export function AppStatus({

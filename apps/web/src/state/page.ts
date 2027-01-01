@@ -3,9 +3,9 @@
 // judged by what has been read so far, so nothing shows a moment that is not to
 // stay.
 
-import { goneRunOf, isLive, ownRunOf, shownRun, unmadeRunOf, type RunView } from "./agent";
 import type { App } from "./apps";
 import { appRoute, folderOf, folderRoute, type AppRoute } from "./routes";
+import { goneRunOf, isLive, ownRunOf, shownRun, unmadeRunOf, type RunView } from "./runs";
 
 // What it is judged by.
 export interface PageRead {

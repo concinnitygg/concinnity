@@ -9,8 +9,8 @@ import { FeedContext, type ServerInfo } from "./context";
 import type { ExportView } from "./export";
 import type { Folder } from "./folders";
 import { EMPTY, reduce, type Patch, type SessionStatus } from "./feed";
-import type { RunView } from "./agent";
 import { readKnown } from "./known";
+import type { RunView } from "./runs";
 
 export function FeedProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reduce, EMPTY);

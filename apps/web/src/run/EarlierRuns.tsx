@@ -5,8 +5,8 @@
 
 import { useState } from "react";
 import { Fold } from "../shared/Fold";
-import { filesText, onlyAnswered, replyOf, resultDetail, resultLine, stateLabel, type RunView } from "../state/agent";
 import { plural } from "../state/crew";
+import { filesText, onlyAnswered, replyOf, resultDetail, resultLine, stateLabel, type RunView } from "../state/runs";
 
 // `runs` has the newest first.
 export function EarlierRuns({ runs }: { runs: RunView[] }) {

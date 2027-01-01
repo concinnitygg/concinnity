@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { RunState, RunView, TaskView } from "./agent";
+import type { RunState, RunView, TaskView } from "./runs";
 import { neediest, signalOf, signalsOf, signalText, type Signal } from "./signal";
 
 const task = (id: string, state: RunState, issue?: boolean): TaskView => ({

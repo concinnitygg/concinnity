@@ -4,8 +4,8 @@
 
 import type { Reply } from "../api/client";
 import { baseName } from "../utils";
-import { askingAgent, isLive, type RunView } from "./agent";
 import type { SessionStatus } from "./feed";
+import { askingAgent, isLive, type RunView } from "./runs";
 
 // An application as `apps/list` reports it.
 export interface App {

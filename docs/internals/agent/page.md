@@ -1,21 +1,21 @@
 # What the page shows
 
-The page folds `agent` feed events in `apps/web/src/state/agent.ts`, keyed by
+The page folds `agent` feed events in `apps/web/src/state/runs.ts`, keyed by
 prompt and revision. Steps name files and asset types only: the page never shows
 a brief, the outline, the system text, the plan's JSON or any `.jsonl` text.
 
 | Part                 | Component                            | State                         |
 | -------------------- | ------------------------------------ | ----------------------------- |
-| A run                | `RunSection.tsx`, `RunMessage.tsx`   | `state/agent.ts`              |
+| A run                | `RunSection.tsx`, `RunMessage.tsx`   | `state/runs.ts`               |
 | Its agents, live     | `CrewView.tsx`, `TaskLines.tsx`      | `state/crew.ts`               |
-| A question           | `AskPanel.tsx`                       | `state/agent.ts`              |
-| How it ended         | `RunEnded.tsx`, `Reply.tsx`          | `state/agent.ts`              |
+| A question           | `AskPanel.tsx`                       | `state/runs.ts`               |
+| How it ended         | `RunEnded.tsx`, `Reply.tsx`          | `state/runs.ts`               |
 | The header's mark    | `AppStatus.tsx`                      | `state/signal.ts`             |
 | The prompt bar       | `PromptDock.tsx`, `AgentPicker.tsx`  | `state/drafts.ts`             |
 | The sidebar          | `AppList.tsx`                        | `state/expanded.ts`           |
 | The machine's panel  | `HostMenu.tsx`, `HostPanel.tsx`      |                               |
 | Home                 | `HomeView.tsx`                       | `state/apps.ts`               |
-| An application       | `AppView.tsx`, `EarlierRuns.tsx`     | `state/agent.ts` (`ownRunOf`) |
+| An application       | `AppView.tsx`, `EarlierRuns.tsx`     | `state/runs.ts` (`ownRunOf`)  |
 | A new application    | `NewView.tsx`, `Wizard.tsx`          | `state/starters.ts`           |
 | Setup                | `SetupDialog.tsx`, `FinishSetup.tsx` | `state/setup.ts`              |
 | Motion between these | `run/useMoves.ts`                    | `state/flight.ts`             |

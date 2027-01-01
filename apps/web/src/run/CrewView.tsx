@@ -4,6 +4,8 @@
 // is always an agent, so the cards can be counted.
 
 import { useState } from "react";
+import { Fold } from "../shared/Fold";
+import { crewOf, headline, plannedText, plural, seated, sentText } from "../state/crew";
 import {
   isLive,
   shownState,
@@ -13,9 +15,7 @@ import {
   type RunState,
   type RunView,
   type TaskView,
-} from "../state/agent";
-import { Fold } from "../shared/Fold";
-import { crewOf, headline, plannedText, plural, seated, sentText } from "../state/crew";
+} from "../state/runs";
 import { TaskLines, TaskMark, TaskMore } from "./TaskLines";
 
 export function CrewView({

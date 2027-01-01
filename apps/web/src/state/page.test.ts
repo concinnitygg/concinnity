@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { RunView } from "./agent";
 import type { App } from "./apps";
 import { pageOf, type PageRead } from "./page";
 import { HOME, NEW, appPath, homePath, newPath } from "./routes";
+import type { RunView } from "./runs";
 
 const ARENA: App = { name: "Arena", file: "arena.jsonl", preview: null };
 const AT_ARENA = appPath("a1", ARENA.file);
