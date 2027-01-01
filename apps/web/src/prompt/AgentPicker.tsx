@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import { Caret } from "../shared/icons";
 import { useMenu } from "../shared/useMenu";
 import { nextStep, standing } from "../state/agent";
 import { roundTo } from "../state/focus";
@@ -61,7 +62,7 @@ export function AgentPicker({ pick }: { pick: Pick }) {
       >
         <span className="agent-picker-label">{label.model}</span>
         {label.options && <span className="agent-picker-options">{label.options}</span>}
-        <Caret />
+        <Caret className="agent-picker-caret" />
       </button>
       {at &&
         createPortal(
@@ -125,12 +126,4 @@ function step(e: KeyboardEvent<HTMLDivElement>) {
   if (at < 0 || !to) return;
   e.preventDefault();
   to.focus();
-}
-
-function Caret() {
-  return (
-    <svg className="agent-picker-caret" viewBox="0 0 10 6" width="9" height="6" aria-hidden="true">
-      <path d="M1 5l4-4 4 4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  );
 }

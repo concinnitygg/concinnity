@@ -10,6 +10,7 @@
 
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { CloseButton } from "../shared/CloseButton";
+import { ArrowIcon, PlusIcon, StopIcon } from "../shared/icons";
 import { WAIT_FOR_RUN } from "../state/agent";
 import type { App } from "../state/apps";
 import { WAIT_FOR_EXPORT } from "../state/export";
@@ -281,36 +282,5 @@ function UploadList({ uploads }: { uploads: Uploads }) {
         </ul>
       )}
     </div>
-  );
-}
-
-function ArrowIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M8 13V3M3.5 7.5 8 3l4.5 4.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-function StopIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-      <rect x="3.5" y="3.5" width="9" height="9" rx="1.8" fill="currentColor" />
-    </svg>
-  );
-}
-
-function PlusIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
   );
 }

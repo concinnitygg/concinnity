@@ -4,7 +4,7 @@
 // made: one pressed again is let go, and its words with it. Letting the kind go
 // lets its modifiers go too and shows the kinds again.
 
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import type { Draft } from "../state/drafts";
 import {
   GROUPS,
@@ -17,6 +17,7 @@ import {
   type Starter,
 } from "../state/starters";
 import { useMoves } from "../run/useMoves";
+import { KindIcon } from "../shared/icons";
 
 export function Wizard({
   draft,
@@ -68,7 +69,7 @@ export function Wizard({
             aria-pressed="true"
             onClick={(e) => pick(e, { starter: null, modifiers: [] })}
           >
-            <KindIcon starter={starter} />
+            <KindIcon path={starter.icon} hue={starter.hue} />
             {starter.label}
           </button>
           <Groups starter={starter} picked={picked} onPick={pick} />
@@ -84,7 +85,7 @@ export function Wizard({
               aria-pressed="false"
               onClick={(e) => pick(e, { starter: one, modifiers: [] })}
             >
-              <KindIcon starter={one} />
+              <KindIcon path={one.icon} hue={one.hue} />
               {one.label}
             </button>
           ))}
@@ -129,19 +130,4 @@ function Groups({
       </div>
     );
   });
-}
-
-function KindIcon({ starter }: { starter: Starter }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" style={{ "--hue": starter.hue } as CSSProperties}>
-      <path
-        d={starter.icon}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
 }

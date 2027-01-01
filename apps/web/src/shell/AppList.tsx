@@ -6,8 +6,8 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { SignalMark } from "../shared/SignalMark";
 import { Slide } from "../shared/Slide";
+import { Turn } from "../shared/icons";
 import { TabIcon } from "../shared/TabIcon";
-import { Turn } from "../shared/Turn";
 import type { App } from "../state/apps";
 import { isExpanded, type Expanded } from "../state/expanded";
 import type { Folder } from "../state/folders";

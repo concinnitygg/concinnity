@@ -4,8 +4,9 @@
 
 import { useCallback, useState } from "react";
 import { useRouter } from "../router";
-import { Caret } from "../shared/Caret";
+import { Caret } from "../shared/icons";
 import { PathBox } from "../shared/PathBox";
+import { TabIcon } from "../shared/TabIcon";
 import { useAddFolder } from "../shared/useAddFolder";
 import { useMenu } from "../shared/useMenu";
 import { useFolders } from "../state/folderContext";
@@ -44,7 +45,7 @@ export function FolderMenu() {
         title={open?.path}
         onClick={toggle}
       >
-        <FolderIcon />
+        <TabIcon tab="folders" />
         <span className="menu-name">{open?.name ?? "No folder"}</span>
         <Caret />
       </button>
@@ -107,19 +108,5 @@ export function FolderMenu() {
         </div>
       )}
     </div>
-  );
-}
-
-export function FolderIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M2 4.5V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5H3a1 1 0 0 0-1 1z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinejoin="round"
-      />
-    </svg>
   );
 }

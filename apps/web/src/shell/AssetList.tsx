@@ -2,7 +2,7 @@
 // until opened. A filter opens every group it finds something in.
 
 import { useState, type ReactNode } from "react";
-import { Turn } from "../shared/Turn";
+import { Turn } from "../shared/icons";
 import { groupsOf, type Group } from "../state/assets";
 import type { Assets } from "./useAssets";
 

@@ -7,7 +7,7 @@ import { useCallback, useState } from "react";
 import { Picture } from "../apps/Picture";
 import { pictureKey, type Captures } from "../apps/useCaptures";
 import { useRouter } from "../router";
-import { Caret } from "../shared/Caret";
+import { Caret } from "../shared/icons";
 import { useMenu } from "../shared/useMenu";
 import { workOf, type App } from "../state/apps";
 import { useFeed } from "../state/context";

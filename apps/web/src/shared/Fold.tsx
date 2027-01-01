@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { isKept, keep } from "../state/kept";
-import { Caret } from "./Caret";
+import { Caret } from "./icons";
 
 export function Fold({
   name,
