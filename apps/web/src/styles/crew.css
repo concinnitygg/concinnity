@@ -1,3 +1,21 @@
+.crew-sum {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.crew-sum > strong {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.crew-sum > span {
+  color: var(--text-dim);
+}
+
 /* How a task stands: a ring that waits, a yellow one with a gap that spins
    while an agent works, an amber dot that breathes while it waits on the
    person, and a check or a dash once it is over. */

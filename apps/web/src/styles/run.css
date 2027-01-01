@@ -226,21 +226,3 @@
   z-index: 2;
   background: var(--bg);
 }
-
-.crew-sum {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 14px;
-}
-
-.crew-sum > strong {
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.crew-sum > span {
-  color: var(--text-dim);
-}

@@ -18,7 +18,7 @@ a brief, the outline, the system text, the plan's JSON or any `.jsonl` text.
 | An application       | `AppView.tsx`, `EarlierRuns.tsx`     | `state/agent.ts` (`ownRunOf`) |
 | A new application    | `NewView.tsx`, `Wizard.tsx`          | `state/starters.ts`           |
 | Setup                | `SetupDialog.tsx`, `FinishSetup.tsx` | `state/setup.ts`              |
-| Motion between these | `views/useMoves.ts`                  | `state/flight.ts`             |
+| Motion between these | `run/useMoves.ts`                    | `state/flight.ts`             |
 
 ## A run
 

@@ -310,7 +310,7 @@
   font-size: 12px;
 }
 
-/* As long as SLIDE_MS in views/useSight.ts. */
+/* As long as SLIDE_MS in shell/useSight.ts. */
 .slide {
   display: grid;
   grid-template-rows: 0fr;
