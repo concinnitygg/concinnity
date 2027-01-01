@@ -34,7 +34,8 @@ use concinnity_core::math::SaturatingFrom;
 pub use extrude::build_extrude;
 pub use primitives::{build_box, build_cylinder, build_plane, build_sphere};
 pub use room::build_room_geometry;
-pub use shape::{Piece, build_shape, join_pieces};
+pub use rounded::edge_steps;
+pub use shape::{Piece, build_shape, check_edge_radius, join_pieces};
 
 use alloc::string::String;
 use alloc::vec::Vec;

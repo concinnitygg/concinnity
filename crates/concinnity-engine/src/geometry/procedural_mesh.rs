@@ -66,6 +66,15 @@ pub struct ProceduralMesh {
     /// Shapes removed from the mesh, in order. Each is placed, repeated and
     /// mirrored on its own, and must reach the mesh. The mesh and every cut
     /// must be closed solids, which `plane`, `room` and `water_grid` are not.
+    /// An `edge_radius` on a cut rounds the rims it leaves in flat faces of the
+    /// mesh: those of holes, slots, arches and pockets, and the front and back
+    /// of a doorway or notch in a mesh with sharp edges, whose short edges
+    /// through the mesh stay sharp. A rim on a curved surface, over an edge of
+    /// the mesh, at a steep slant or with a corner where two cuts meet stays
+    /// sharp too, one without the room gets a smaller round all along, and an
+    /// edge between two cuts stays sharp. The build warns about these. Edges
+    /// within one cut keep the cut's own shape. On a slanted cut, `edge_radius`
+    /// is how far the round reaches from the rim.
     pub cuts: Vec<MeshShape>,
 
     /// Number of level-of-detail versions to generate, including the original.

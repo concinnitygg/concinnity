@@ -328,8 +328,9 @@ or a `Shader` of your own:
   what a box or a ball cannot, with `cuts` in them.
 - Edges: `edge_radius` on a `box`, `cylinder` or `extrude` and `corner_radius` on
   a `lathe`, 0.002 to 0.005 for furniture and machined parts, 0.01 to 0.03 for
-  concrete, stone and timber. Boxes that touch to make one floor or wall stay
-  sharp, or are one shape: a round opens a groove.
+  concrete, stone and timber. On a shape in `cuts` it rounds the rims of the hole
+  in flat faces. Boxes that touch to make one floor or wall stay sharp, or are
+  one shape: a round opens a groove.
 - What repeats, such as plants and stones: `InstancedProp`, each turned and
   sized a little differently.
 - People: `SkinnedMesh` with a `SkinnedBody`.
