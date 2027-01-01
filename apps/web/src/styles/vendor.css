@@ -1,0 +1,44 @@
+/* Settings: a titled part of the form, such as the agent or the third-party tools. */
+
+.form-heading {
+  margin: 16px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.vendor .notice {
+  margin: 8px 0;
+}
+
+.vendor-row {
+  align-items: flex-start;
+}
+
+.vendor-terms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+  font-size: 12.5px;
+}
+
+.vendor-accept {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.vendor-action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+  font-size: 13px;
+}
+
+.vendor-installed {
+  color: var(--accent-bright);
+}

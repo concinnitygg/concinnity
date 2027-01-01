@@ -15,6 +15,7 @@
 @import "./promptbar.css";
 @import "./locked.css";
 @import "./statusbar.css";
+@import "./vendor.css";
 @import "./storage.css";
 @import "./agent-picker.css";
 @import "./settings-narrow.css";
