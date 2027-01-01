@@ -26,15 +26,16 @@ use concinnity_engine::render::shader::programs::abi::cull::CULL_GROUP;
 use concinnity_engine::render::shadow::far::far_caster_radius;
 use concinnity_engine::render::uniforms::cull::{CullHiz, CullView, ShadowCullParams};
 
-use super::allocator::PooledBuffer;
+use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::compact::{CompactPass, DrawLists};
 use super::context::VkContext;
-use super::owned::{OwnedPipeline, OwnedPipelineLayout};
+use super::owned::{OwnedPipeline, OwnedPipelineLayout, VkDevice};
 use super::pipeline_desc::compute_pipeline;
 use super::pipeline_env::VkPipelineEnv;
 use crate::vulkan::builtin_shaders::{CULL_EARLY, CULL_LATE, CompileProgram as _};
 use crate::vulkan::record::Recorder;
-use crate::vulkan::set_pool::PooledSet;
+use crate::vulkan::set_pool::{PooledSet, SetPool};
+use crate::vulkan::set_writes::SetWrites;
 
 // Byte stride of one `VkDrawIndexedIndirectCommand` in the cull kernel's output.
 pub(in crate::vulkan) const INDIRECT_COMMAND_STRIDE: u32 =
@@ -43,7 +44,7 @@ pub(in crate::vulkan) const INDIRECT_COMMAND_STRIDE: u32 =
 // One shadow view to cull: the view, the light's frustum, and the smallest
 // caster it keeps.
 #[derive(Clone, Copy)]
-struct ViewCull<'a> {
+pub(in crate::vulkan) struct ViewCull<'a> {
     view: &'a ShadowCullView,
     frustum: Frustum,
     min_caster_radius: f32,
@@ -51,7 +52,7 @@ struct ViewCull<'a> {
 
 impl<'a> ViewCull<'a> {
     // A view that keeps casters of every size.
-    fn every_size(view: &'a ShadowCullView, frustum: Frustum) -> Self {
+    pub(in crate::vulkan) fn every_size(view: &'a ShadowCullView, frustum: Frustum) -> Self {
         Self {
             view,
             frustum,
@@ -73,7 +74,71 @@ pub(in crate::vulkan) struct ShadowCullView {
     pub(in crate::vulkan) commands: usize,
 }
 
+// The records a shadow view culls: their object, draw-args and variant SSBOs,
+// and how many the first two hold.
+pub(in crate::vulkan) struct ViewRecords {
+    pub(in crate::vulkan) objects: vk::Buffer,
+    pub(in crate::vulkan) draw_args: vk::Buffer,
+    pub(in crate::vulkan) variants: vk::Buffer,
+    pub(in crate::vulkan) count: usize,
+}
+
 impl ShadowCullView {
+    // A view over `records`, its sets from `pool` in the shadow kernel's and
+    // the packing's set layouts. Its lists hold garbage until its first cull.
+    pub(in crate::vulkan) fn new(
+        device: &VkDevice,
+        alloc: &DeviceAllocator,
+        pool: &SetPool,
+        [cull_layout, compact_layout]: [vk::DescriptorSetLayout; 2],
+        records: &ViewRecords,
+    ) -> RenderResult<Self> {
+        let n = records.count;
+        let objects_size = (n * size_of::<render_types::GpuObjectData>()) as u64;
+        let draw_args_size = (n * size_of::<render_types::GpuDrawArgs>()) as u64;
+        let status_size = (n.max(1) * size_of::<u32>()) as u64;
+        let group_count_size = super::compact::group_count_bytes(n);
+        let device_local = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+        let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
+        let cull_set = pool.alloc_one(cull_layout)?;
+        let compact_set = pool.alloc_one(compact_layout)?;
+        let lists = alloc.create_buffer(
+            super::compact::indirect_buffer_bytes(n),
+            super::compact::INDIRECT_USAGE,
+            device_local,
+        )?;
+        let status = alloc.create_buffer(status_size, storage, device_local)?;
+        let group_counts = alloc.create_buffer(group_count_size, storage, device_local)?;
+        SetWrites::new(&cull_set)
+            .storage_buffer(0, records.objects, objects_size)
+            .storage_buffer(1, records.draw_args, draw_args_size)
+            .storage_buffer(2, group_counts.buffer(), group_count_size)
+            .storage_buffer(3, status.buffer(), status_size)
+            .apply(device);
+        super::compact::write_compact_set(
+            device,
+            &compact_set,
+            &super::compact::CompactBuffers {
+                variants: (records.variants, super::init::VARIANT_BUFFER_BYTES),
+                draw_args: (records.draw_args, draw_args_size),
+                status: (status.buffer(), status_size),
+                group_counts: (group_counts.buffer(), group_count_size),
+                lists: DrawLists {
+                    buffer: lists.buffer(),
+                    commands: n,
+                },
+            },
+        );
+        Ok(Self {
+            cull_set,
+            compact_set,
+            lists,
+            _status: status,
+            _group_counts: group_counts,
+            commands: n,
+        })
+    }
+
     pub(in crate::vulkan) fn lists(&self) -> DrawLists {
         DrawLists {
             buffer: self.lists.buffer(),
@@ -110,6 +175,24 @@ pub(in crate::vulkan) fn build_cull_pipelines(
         .then(|| compute_pipeline(device, layout, &CULL_LATE.compile(hot_reload)?, "cull late"))
         .transpose()?;
     Ok(CullPipelines { early, late })
+}
+
+// Write one object record and one draw-args record per instance of `clusters`
+// after the `n_objects` static ones, where the packer leaves them be.
+pub(in crate::vulkan) fn write_instance_records(
+    clusters: &[render_types::InstancedCluster],
+    texture_count: u32,
+    n_objects: usize,
+    objects: &PooledBuffer,
+    draw_args: &PooledBuffer,
+) {
+    let records = render_types::instance_object_records(clusters, texture_count);
+    let args = render_types::instance_draw_args(clusters);
+    objects.write_slice(
+        n_objects * size_of::<render_types::GpuObjectData>(),
+        &records,
+    );
+    draw_args.write_slice(n_objects * size_of::<render_types::GpuDrawArgs>(), &args);
 }
 
 impl VkContext {
@@ -324,7 +407,11 @@ impl VkContext {
 
     // One dispatch per view, then each view's packing, then one barrier before the
     // shadow draws' indirect reads. A no-op with nothing to cull.
-    fn encode_view_culls(&self, rec: &Recorder<'_>, views: &[Option<ViewCull<'_>>]) {
+    pub(in crate::vulkan) fn encode_view_culls(
+        &self,
+        rec: &Recorder<'_>,
+        views: &[Option<ViewCull<'_>>],
+    ) {
         let (Some(pipeline), Some(layout)) = (
             self.cull.shadow_cull_pipeline.as_ref(),
             self.cull.shadow_cull_pipeline_layout.as_ref(),

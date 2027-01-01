@@ -271,6 +271,7 @@ impl PropProbePass for DxPropPass<'_> {
             FaceScene {
                 light_gva: params.light_gva,
                 shadow_ubo_gva: params.probe_shadow_ubo_gva,
+                shadow_table: ctx.shadow.srv_gpu,
                 canopy_gva: ctx.canopy.gpu_va(params.frame_idx),
                 canopy_tables_gva: ctx.canopy.tables_gpu_va(params.frame_idx),
                 clusters: None,
@@ -447,7 +448,7 @@ impl PropProbeGpu {
         )?;
 
         let rtv_heap = create_rtv_heap(device, 1)?;
-        let dsv_heap = create_dsv_heap(device)?;
+        let dsv_heap = create_dsv_heap(device, 1)?;
         // SAFETY: a property query on a live descriptor heap; it only reads.
         let rtv = unsafe { rtv_heap.GetCPUDescriptorHandleForHeapStart() };
         // SAFETY: a property query on a live descriptor heap; it only reads.

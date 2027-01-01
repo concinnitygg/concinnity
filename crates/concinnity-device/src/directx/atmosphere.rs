@@ -55,7 +55,7 @@ use super::pso::{Blend, GraphicsPso, Raster, compute_pso};
 use super::root_sig::{RootSig, SamplerState, Visibility};
 use super::srv::{Srv, SrvShape};
 use super::storage_texture::{RESTING, Slices, StorageTexture};
-use super::texture::{HDR_FORMAT, transition_barrier};
+use super::texture::{EnvironmentMapTextures, HDR_FORMAT, transition_barrier};
 
 const TABLE_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
 // The raymarch pass views the environment's irradiance cube as RGBA32F, so the
@@ -208,6 +208,24 @@ impl SkyCube {
             redraw: Cell::new(false),
         }))
     }
+}
+
+/// The irradiance and prefiltered cubes the world is lit by: the atmosphere's,
+/// which stand in for the environment map's where it has them.
+pub(in crate::directx) fn environment_cubes<'a>(
+    atmosphere: Option<&'a AtmosphereState>,
+    env_map: &'a EnvironmentMapTextures,
+) -> [&'a ID3D12Resource; 2] {
+    [
+        match atmosphere {
+            Some(atmosphere) => atmosphere.irradiance(),
+            None => &env_map.irradiance.resource,
+        },
+        match atmosphere.and_then(AtmosphereState::prefilter) {
+            Some((cube, _)) => cube,
+            None => &env_map.prefilter.resource,
+        },
+    ]
 }
 
 // The view the irradiance cube is sampled through.

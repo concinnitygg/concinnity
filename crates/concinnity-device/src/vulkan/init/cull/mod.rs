@@ -220,7 +220,7 @@ pub(super) fn build_cull(
         hiz: compute.hiz,
         shadow_cull_pipeline: shadow_cull.cull_pipeline,
         shadow_cull_pipeline_layout: shadow_cull.cull_pipeline_layout,
-        _shadow_cull_set_layout: shadow_cull.set_layout,
+        shadow_cull_set_layout: shadow_cull.set_layout,
         shadow_views: shadow_cull.views,
         shadow_bindless_pipeline: shadow_cull.bindless_pipeline,
         shadow_bindless_pipeline_layout: shadow_cull.bindless_pipeline_layout,

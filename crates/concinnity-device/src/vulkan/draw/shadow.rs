@@ -46,7 +46,23 @@ pub(in crate::vulkan) struct ShadowView<'a> {
     pub pipeline: Option<&'a OwnedPipeline>,
 }
 
+// The records a shadow view draws from: the bindless set holding them, and
+// the deformed vertices their skinned tail reads, `None` to leave it out.
+#[derive(Clone, Copy)]
+pub(in crate::vulkan) struct ShadowCasters<'a> {
+    pub records_set: &'a PooledSet,
+    pub deformed: Option<vk::Buffer>,
+}
+
 impl VkContext {
+    // Frame slot `frame_idx`'s casters.
+    pub(in crate::vulkan) fn frame_casters(&self, frame_idx: usize) -> ShadowCasters<'_> {
+        ShadowCasters {
+            records_set: &self.cull.bindless_sets[frame_idx],
+            deformed: self.skinned.deformed.get(frame_idx).map(|d| d.buffer),
+        }
+    }
+
     // Encode the cascade shadow passes for frame slot `frame_idx`, one scope per
     // cascade. A no-op with shadows off; the caller uploaded the cascade VPs.
     pub(in crate::vulkan) fn encode_shadow_pass(
@@ -97,7 +113,7 @@ impl VkContext {
             {
                 self.draw_shadow_view(
                     rec,
-                    frame_idx,
+                    self.frame_casters(frame_idx),
                     ShadowView {
                         uniforms_set: &self.descriptors.shadow_global_sets[frame_idx],
                         vp_index: u32::saturating_from(cascade_idx),
@@ -165,13 +181,13 @@ impl VkContext {
         rec.set_scissor(&scissor);
     }
 
-    // One shadow view inside the caller's scope: the depth-only bindless
-    // pipeline draws the view's kept records and skinned tail by count, through
+    // One shadow view of `casters` inside the caller's scope: the depth-only
+    // bindless pipeline draws the kept records and skinned tail by count, through
     // `light_vps[view.vp_index]`.
     pub(in crate::vulkan) fn draw_shadow_view(
         &self,
         rec: &Recorder<'_>,
-        frame_idx: usize,
+        casters: ShadowCasters<'_>,
         view: ShadowView<'_>,
     ) {
         let (Some(sb_pipeline), Some(sb_layout)) = (
@@ -189,7 +205,7 @@ impl VkContext {
             vk::PipelineBindPoint::GRAPHICS,
             sb_layout,
             0,
-            [view.uniforms_set, &self.cull.bindless_sets[frame_idx]],
+            [view.uniforms_set, casters.records_set],
             &[],
         );
         let push = ShadowPassPush {
@@ -215,10 +231,10 @@ impl VkContext {
         // Skinned tail against the deformed VB + skinned IB.
         let skinned = layout.slots(SKINNED_STREAM);
         if skinned.capacity > 0
-            && let Some(deformed) = self.skinned.deformed.get(frame_idx)
+            && let Some(deformed) = casters.deformed
         {
             // The deformed VB was posed by the skin compute pass ahead of this one.
-            rec.bind_vertex_buffers(0, std::slice::from_ref(&deformed.buffer), &[0]);
+            rec.bind_vertex_buffers(0, &[deformed], &[0]);
             rec.bind_index_buffer(self.skinned.index_buffer.buffer(), 0, vk::IndexType::UINT32);
             self.draw_stream(rec, lists, SKINNED_STREAM, skinned);
             self.inc_draw_calls(1);

@@ -30,7 +30,7 @@ use crate::gfx::render_types::{
     CloudShadowLanes, FarShadowLanes, NUM_SHADOW_CASCADES, ShadowUniforms,
 };
 use crate::render::depth::shadow_ortho;
-use crate::transform::{IDENTITY, mat4_mul};
+use crate::transform::{IDENTITY, Mat4, mat4_mul};
 use concinnity_core::math::SaturatingFrom;
 use concinnity_core::math::vec3::{add, cross, dot, length_sq, normalize_clamped, scale, sub};
 use concinnity_core::math::{powf, round, sqrt, tan};
@@ -319,6 +319,37 @@ impl CascadeReach {
     }
 }
 
+/// The light-space projection of a shadow view `map_size` texels across that
+/// covers the sphere of `radius` around `center`, lit along the unit vector
+/// `to_light`, taking casters from `extent` past it toward the light.
+pub(crate) fn sphere_view_proj(
+    to_light: [f32; 3],
+    center: [f32; 3],
+    radius: f32,
+    extent: f32,
+    map_size: u32,
+) -> Mat4 {
+    let LightBasis { right, up, up_hint } = LightBasis::toward(to_light);
+
+    // Snap the center to whole texels along the light's axes in world space,
+    // before look_at, so shadows do not crawl as the sphere moves.
+    let texel_size = 2.0 * radius / map_size.max(1) as f32;
+    let cx = dot(right, center);
+    let cy = dot(up, center);
+    let snap_dx = round(cx / texel_size) * texel_size - cx;
+    let snap_dy = round(cy / texel_size) * texel_size - cy;
+    let center = add(add(center, scale(right, snap_dx)), scale(up, snap_dy));
+
+    // The light view from the snapped center with an ortho box around the
+    // sphere. The near plane is pushed toward the light by `extent` so tall
+    // casters above the sphere still render; only depth range grows, not
+    // resolution.
+    let light_eye = add(center, scale(to_light, radius));
+    let light_view = look_at(light_eye, center, up_hint);
+    let proj = shadow_ortho(-radius, radius, -radius, radius, -extent, 2.0 * radius);
+    mat4_mul(proj, light_view)
+}
+
 /// Camera, light, and shadow-configuration inputs to
 /// [`compute_shadow_uniforms`].
 #[derive(Clone, Copy)]
@@ -378,37 +409,13 @@ pub fn compute_shadow_uniforms(inputs: ShadowUniformInputs) -> ShadowUniforms {
         prev_split = far_d;
         let (center, radius) = slice_sphere(&camera, near_d, far_d, tan_half_v, tan_half_h);
 
-        let LightBasis {
-            right: r,
-            up: u,
-            up_hint: up_l,
-        } = LightBasis::toward(l_to);
-
-        // Snap the cascade center to whole texels along the light's axes in world
-        // space, before look_at, so shadows do not crawl as the camera moves.
-        let texel_size = 2.0 * radius / shadow_map_size.max(1) as f32;
-        let cx = dot(r, center);
-        let cy = dot(u, center);
-        let snap_dx = round(cx / texel_size) * texel_size - cx;
-        let snap_dy = round(cy / texel_size) * texel_size - cy;
-        let center = add(add(center, scale(r, snap_dx)), scale(u, snap_dy));
-
-        // The light view from the snapped center with an ortho box around the
-        // sphere. The near plane is pushed toward the light by `caster_extent`
-        // so tall casters above the cascade still render; only depth range
-        // grows, not resolution.
-        let caster_extent = caster_extent(shadow_far);
-        let light_eye = add(center, scale(l_to, radius));
-        let light_view = look_at(light_eye, center, up_l);
-        let proj = shadow_ortho(
-            -radius,
+        *vp = sphere_view_proj(
+            l_to,
+            center,
             radius,
-            -radius,
-            radius,
-            -caster_extent,
-            2.0 * radius,
+            caster_extent(shadow_far),
+            shadow_map_size,
         );
-        *vp = mat4_mul(proj, light_view);
     }
 
     ShadowUniforms {

@@ -65,7 +65,7 @@ impl ViewCull {
     }
 
     // A view that keeps casters of every size.
-    fn every_size(region: usize, frustum: Frustum) -> Self {
+    pub(in crate::metal) fn every_size(region: usize, frustum: Frustum) -> Self {
         Self {
             region,
             frustum,
@@ -379,12 +379,12 @@ pub(super) struct RecordBuffers {
 // The per-frame cull IO buffers: the packed DrawObject records the kernel tests
 // and the indirect draw-args table it reads each survivor's index range from.
 #[derive(Clone, Copy)]
-struct CullSceneBuffers<'a> {
-    object_buffer: &'a ProtocolObject<dyn objc2_metal::MTLBuffer>,
-    draw_args_buffer: &'a ProtocolObject<dyn objc2_metal::MTLBuffer>,
+pub(in crate::metal) struct CullSceneBuffers<'a> {
+    pub object_buffer: &'a ProtocolObject<dyn objc2_metal::MTLBuffer>,
+    pub draw_args_buffer: &'a ProtocolObject<dyn objc2_metal::MTLBuffer>,
     // The record set the two buffers hold. Drives the dispatch width, so the
     // kernel never reads past a snapshot the live draw list has since outgrown.
-    counts: DrawRecordCounts,
+    pub counts: DrawRecordCounts,
 }
 
 // The camera the cull kernel tests records against: the frustum planes plus the
@@ -1127,28 +1127,15 @@ impl MtlContext {
             return Ok(());
         }
 
-        let cull_pass_desc = MTLComputePassDescriptor::new();
-        let enc = ScopedEncoder::new(
-            cmd_buf
-                .computeCommandEncoderWithDescriptor(&cull_pass_desc)
-                .ok_or_else(|| {
-                    RenderError::Other("failed to get shadow cull compute encoder".to_string())
-                })?,
-            ns_string!("shadow cull"),
-        );
-        enc.set_buffer(object_buffer, 0, cull::OBJECTS.index);
-        enc.set_buffer(draw_args_buffer, 0, cull::DRAW_ARGS.index);
-        enc.set_buffer(&self.scene.index_buffer, 0, CULL_INDEX_BUFFER_INDEX);
-        // Skinned index buffer at buffer(6); the scatter bakes it into the
-        // skinned-tail commands exactly like the main cull.
-        enc.set_buffer(
-            self.skinned_index_or_placeholder(),
-            0,
-            CULL_SKINNED_INDEX_BUFFER_INDEX,
-        );
-        // The scatter declares the variant block; a single stream never reads
-        // it.
-        enc.set_value(&self.cull.variants, CULL_VARIANTS_BUFFER_INDEX);
+        let counts = self.draw_record_counts();
+        let enc = self.begin_shadow_culls(
+            cmd_buf,
+            &CullSceneBuffers {
+                object_buffer,
+                draw_args_buffer,
+                counts,
+            },
+        )?;
 
         // Same cascade set the shadow render pass refreshes this frame; a skipped
         // cascade keeps its prior depth slice, so its cull dispatch + ICB lists
@@ -1163,7 +1150,13 @@ impl MtlContext {
             cascades[kept] = ViewCull::every_size(c, self.state.planner.shadow.cascade_cull(c));
             kept += 1;
         }
-        self.encode_view_culls(&enc, pipeline, &self.cull.shadow_views, &cascades[..kept]);
+        self.encode_view_culls(
+            &enc,
+            pipeline,
+            &self.cull.shadow_views,
+            &cascades[..kept],
+            counts,
+        );
 
         let mut spots = [ViewCull::empty(); MAX_SHADOWED_SPOTS];
         let mut kept = 0;
@@ -1172,7 +1165,13 @@ impl MtlContext {
                 ViewCull::every_size(slice as usize, self.spot_shadow.frusta[slice as usize]);
             kept += 1;
         }
-        self.encode_view_culls(&enc, pipeline, &self.cull.spot_views, &spots[..kept]);
+        self.encode_view_culls(
+            &enc,
+            pipeline,
+            &self.cull.spot_views,
+            &spots[..kept],
+            counts,
+        );
 
         // The far view culls only on the frames it redraws; otherwise its lists
         // keep the draws its map was last drawn from.
@@ -1184,28 +1183,63 @@ impl MtlContext {
                 frustum: Frustum::from_shadow(far.light_vp),
                 min_caster_radius: far_caster_radius(far),
             };
-            self.encode_view_culls(&enc, pipeline, &self.cull.far_view, &[view]);
+            self.encode_view_culls(&enc, pipeline, &self.cull.far_view, &[view], counts);
         }
         Ok(())
     }
 
+    // Open a compute pass for shadow view culls over `scene`, with everything
+    // its views share bound.
+    pub(in crate::metal) fn begin_shadow_culls(
+        &self,
+        cmd_buf: &ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
+        scene: &CullSceneBuffers<'_>,
+    ) -> RenderResult<ScopedEncoder<dyn objc2_metal::MTLComputeCommandEncoder>> {
+        let cull_pass_desc = MTLComputePassDescriptor::new();
+        let enc = ScopedEncoder::new(
+            cmd_buf
+                .computeCommandEncoderWithDescriptor(&cull_pass_desc)
+                .ok_or_else(|| {
+                    RenderError::Other("failed to get shadow cull compute encoder".to_string())
+                })?,
+            ns_string!("shadow cull"),
+        );
+        enc.set_buffer(scene.object_buffer, 0, cull::OBJECTS.index);
+        enc.set_buffer(scene.draw_args_buffer, 0, cull::DRAW_ARGS.index);
+        enc.set_buffer(&self.scene.index_buffer, 0, CULL_INDEX_BUFFER_INDEX);
+        // Skinned index buffer at buffer(6); the scatter bakes it into the
+        // skinned-tail commands exactly like the main cull.
+        enc.set_buffer(
+            self.skinned_index_or_placeholder(),
+            0,
+            CULL_SKINNED_INDEX_BUFFER_INDEX,
+        );
+        // The scatter declares the variant block; a single stream never reads
+        // it.
+        enc.set_value(&self.cull.variants, CULL_VARIANTS_BUFFER_INDEX);
+        Ok(enc)
+    }
+
     // One view set's decision dispatches, one per view of
-    // `views`, each followed by its packing into the view's ICB lists. The
-    // caller has bound the record, index, skinned-index and variant buffers. A
-    // no-op for a set not yet sized.
-    fn encode_view_culls(
+    // `views`, each followed by its packing into the view's ICB lists, over the
+    // `counts` records of the scene `begin_shadow_culls` bound. A no-op for a
+    // set not yet sized.
+    pub(in crate::metal) fn encode_view_culls(
         &self,
         enc: &ProtocolObject<dyn objc2_metal::MTLComputeCommandEncoder>,
         pipeline: &ProtocolObject<dyn MTLComputePipelineState>,
         set: &ShadowViewIcb,
         views: &[ViewCull],
+        counts: DrawRecordCounts,
     ) {
         use objc2_metal::{MTLComputeCommandEncoder as _, MTLResourceUsage};
         let Some(status) = &set.status else {
             return;
         };
-        let object_count = self.cull_count();
-        let skinned_base = self.skinned_record_base();
+        let DrawRecordCounts {
+            total: object_count,
+            skinned_base,
+        } = counts;
         enc.set_buffer(status, 0, CULL_STATUS_BUFFER_INDEX);
         for view in views {
             let Some(slot) = set.views.get(view.region) else {

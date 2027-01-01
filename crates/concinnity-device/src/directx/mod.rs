@@ -44,6 +44,7 @@ mod post;
 mod probe;
 mod probe_prefilter;
 mod probe_set;
+mod probe_shadow;
 mod prop_probe;
 mod pso;
 mod pso_library;

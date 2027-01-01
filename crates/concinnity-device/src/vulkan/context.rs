@@ -388,7 +388,7 @@ pub(super) struct CullState {
     // with the bindless cull path and shadows on.
     pub(super) shadow_cull_pipeline: Option<OwnedPipeline>,
     pub(super) shadow_cull_pipeline_layout: Option<OwnedPipelineLayout>,
-    pub(super) _shadow_cull_set_layout: Option<OwnedSetLayout>,
+    pub(super) shadow_cull_set_layout: Option<OwnedSetLayout>,
     pub(super) shadow_views: Vec<Vec<super::cull::ShadowCullView>>,
     pub(super) shadow_bindless_pipeline: Option<OwnedPipeline>,
     pub(super) shadow_bindless_pipeline_layout: Option<OwnedPipelineLayout>,

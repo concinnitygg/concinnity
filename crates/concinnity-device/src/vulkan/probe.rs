@@ -20,9 +20,10 @@
 //! the compute kernels in `probe_prefilter.hlsl` (the source pyramid in one frame,
 //! then one GGX mip per frame), and installs the finished cube into the forward /
 //! SSR / RT cube array -- all without blocking the render loop (the sky reflection
-//! covers a probe until its cube installs). Nothing is read back and no convolution
-//! runs on the CPU. The forward / SSR / RT sampling lives in the main / resolve
-//! shaders (see the `reflection_probes.md` DX/VK port checklist).
+//! covers a probe until its cube installs). The first face also draws the capture's
+//! own sun shadow map (`probe_shadow`), which all six shade with. Nothing is read
+//! back and no convolution runs on the CPU. The forward / SSR / RT sampling lives in
+//! the main / resolve shaders (see the `reflection_probes.md` DX/VK port checklist).
 
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
@@ -40,11 +41,13 @@ use concinnity_engine::render::shader::programs::abi::cull::CULL_GROUP;
 use super::allocator::PooledBuffer;
 use super::compact::{CompactPass, DrawLists};
 use super::context::{HDR_FORMAT, VkContext};
+use super::cull::ViewRecords;
 use super::descriptor_layout::{PoolSizes, global_set};
 use super::draw::ViewUniforms;
 use super::global_set::{GlobalBindings, GlobalSetContents};
 use super::material_params::{self, MATERIAL_PARAMS_BINDING, MESH_VERTICES_BINDING};
 use super::probe_prefilter::PrefilterGpu;
+use super::probe_shadow::{CAPTURE_SHADOW_SETS, CaptureShadow, with_capture_shadow};
 use super::set_writes::SetWrites;
 use super::texture::{GpuImage, ImageSpec, create_image, create_image_view};
 use crate::vulkan::main_pass::{self, MainAttachments, MainClose, MainOpen, Target};
@@ -143,8 +146,8 @@ pub(super) type ProbeBake = bake::ProbeBake<RenderingBake, PrefilteringBake>;
 
 impl VkContext {
     // Advance the staggered probe bake one frame, after this frame's fence wait. A
-    // failure abandons the remaining bakes. Static and chunk geometry only;
-    // instanced and skinned draws still receive probe reflections.
+    // failure abandons the remaining bakes. Skinned meshes are not
+    // captured; they still receive probe reflections.
     pub(super) fn bake_pending_probes(&mut self, elapsed: f32) {
         let report = self.with_probe_bake(|bake, ctx| bake.advance(ctx, &elapsed));
         crate::probe_report::report_probe_bake(report);
@@ -279,6 +282,13 @@ impl VkContext {
                 &[],
                 &[],
             );
+        }
+        // The map every face shades with. The face sets name it from the start, and
+        // the first face is the first to read it.
+        if face == 0
+            && let Some(shadow) = &capture.bake.capture_shadow
+        {
+            self.encode_capture_shadow(&rec, shadow, bindless_set);
         }
         let frustum = capture::face_frustum(eye, face, capture.capture_distance);
         self.encode_probe_culls(
@@ -625,21 +635,26 @@ impl ProbeBakeDevice for VkContext {
         placement: ProbePlacement,
     ) -> RenderResult<RenderingBake> {
         let eye = placement.position;
-        let bake = BakeResources::new(self)?;
+        let bake = BakeResources::new(self, eye)?;
 
-        // Bake-owned cull buffers, zeroed first so the untouched instance tail reads
-        // as disabled (a probe omits instanced geometry), then filled with this
-        // probe's static + chunk + skinned records (LOD by probe eye).
+        // Bake-owned cull buffers, zeroed first so a record nothing writes reads
+        // as disabled, then filled with this probe's records (LOD by probe eye).
         let object_size = self.state.draw.record_count() * size_of::<render_types::GpuObjectData>();
         let args_size = self.state.draw.record_count() * size_of::<render_types::GpuDrawArgs>();
         bake.object_buf.zero_bytes(0, object_size);
         bake.draw_args_buf.zero_bytes(0, args_size);
+        super::cull::write_instance_records(
+            &self.instanced.clusters,
+            u32::saturating_from(self.scene.textures.len()),
+            self.state.draw.n_objects,
+            &bake.object_buf,
+            &bake.draw_args_buf,
+        );
         self.build_records_into(
             &bake.object_buf,
             &bake.draw_args_buf,
             eye,
             concinnity_engine::render::temporal::model_history::HistoryMode::Untracked,
-            None,
         );
 
         // The capture cube each face copies into, and the probe cube the
@@ -922,6 +937,8 @@ struct BakeResources {
     view_bufs: Vec<PooledBuffer>,
     light: PooledBuffer,
     shadow: PooledBuffer,
+    // The map `shadow` is drawn into. `None` in a world without sun shadows.
+    capture_shadow: Option<CaptureShadow>,
     canopy: PooledBuffer,
     canopy_tables: PooledBuffer,
 }
@@ -951,7 +968,7 @@ impl BakeResources {
         )
     }
 
-    fn new(ctx: &VkContext) -> RenderResult<Self> {
+    fn new(ctx: &VkContext, eye: [f32; 3]) -> RenderResult<Self> {
         use concinnity_engine::gfx::render_types::{GpuDrawArgs, GpuObjectData};
         let device = &ctx.hw.device;
         let alloc = &ctx.hw.alloc;
@@ -1054,10 +1071,8 @@ impl BakeResources {
 
         // Snapshot lighting (so all faces share one set) and six per-face view UBOs.
         let light = make_ubo_bytes(alloc, bytemuck::bytes_of(ctx.state.lights.uniforms()))?;
-        let shadow = make_ubo_bytes(
-            alloc,
-            bytemuck::bytes_of(&ctx.state.planner.shadow.uniforms),
-        )?;
+        let shadow_uniforms = ctx.capture_shadow_uniforms(eye);
+        let shadow = make_ubo_bytes(alloc, bytemuck::bytes_of(&shadow_uniforms))?;
         let canopy = make_ubo_bytes(alloc, bytemuck::bytes_of(&ctx.uniforms.canopy))?;
         let canopy_tables = make_host_buffer(
             alloc,
@@ -1080,7 +1095,7 @@ impl BakeResources {
         let has_hiz = u32::from(ctx.cull.hiz.is_some());
         let faces = u32::saturating_from(CAPTURE_FACES);
         let pool_sizes = probe_pool_sizes(faces, tex_pool, has_hiz).build();
-        let max_sets = 2 + 2 * faces + has_hiz;
+        let max_sets = 2 + 2 * faces + has_hiz + CAPTURE_SHADOW_SETS;
         // The per-face bindless sets below come from `cull.bindless_set_layout`,
         // so this pool has to declare update-after-bind whenever that layout
         // does.
@@ -1135,6 +1150,18 @@ impl BakeResources {
                 },
             },
         );
+
+        let capture_shadow = ctx.new_capture_shadow(
+            &pool,
+            &ViewRecords {
+                objects: object_buf.buffer(),
+                draw_args: draw_args_buf.buffer(),
+                variants,
+                count: n,
+            },
+            &shadow_uniforms,
+            shadow.buffer(),
+        )?;
 
         // The material parameter table as the bake starts, for every face.
         if ctx.cull.material_params.is_none() {
@@ -1202,6 +1229,7 @@ impl BakeResources {
             view_bufs,
             light,
             shadow,
+            capture_shadow,
             canopy,
             canopy_tables,
         };
@@ -1215,7 +1243,7 @@ impl BakeResources {
     // What face `face`'s global set holds: its view, and the lighting snapshot
     // every face shares.
     fn global_contents(&self, bindings: &GlobalBindings<'_>, face: usize) -> GlobalSetContents {
-        bindings.off_camera(
+        let contents = bindings.off_camera(
             self.view_bufs[face].buffer(),
             self.light.buffer(),
             self.shadow.buffer(),
@@ -1223,7 +1251,11 @@ impl BakeResources {
                 block: self.canopy.buffer(),
                 tables: self.canopy_tables.buffer(),
             },
-        )
+        );
+        match &self.capture_shadow {
+            Some(shadow) => contents.with_shadow_map(shadow.map_view()),
+            None => contents,
+        }
     }
 }
 
@@ -1250,10 +1282,10 @@ fn make_host_buffer(
 
 // The bake's pool: the per-face global sets, one cull set, each face's
 // bindless set (its object SSBO, parameter table and vertex stream, and the
-// texture pool of `tex_pool` images), and a Hi-Z set (an image and a UBO) when
-// the world runs Hi-Z.
+// texture pool of `tex_pool` images), its shadow's sets, and a Hi-Z set (an
+// image and a UBO) when the world runs Hi-Z.
 fn probe_pool_sizes(faces: u32, tex_pool: u32, has_hiz: u32) -> PoolSizes {
-    PoolSizes::default()
+    with_capture_shadow(PoolSizes::default())
         .sets(&global_set(), faces)
         .sets(&super::init::main_cull_set(), 1)
         .sets(&super::compact::compact_set(), 1)
@@ -1282,7 +1314,7 @@ mod tests {
             (&crate::vulkan::compact::compact_set(), 1),
         ]));
         let total = |p: &PoolSizes, ty| p.count(ty);
-        let need = PoolSizes::default()
+        let need = with_capture_shadow(PoolSizes::default())
             .sets(&global_set(), faces)
             .sets(&crate::vulkan::init::main_cull_set(), 1)
             .sets(&crate::vulkan::compact::compact_set(), 1);

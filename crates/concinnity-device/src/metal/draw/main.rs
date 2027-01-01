@@ -22,7 +22,6 @@ use concinnity_engine::render::environment::grass::frame::GrassPasses;
 use concinnity_engine::render::planar_reflection::PixelRect;
 use concinnity_engine::render::post::reflection_path::ReflectionPath;
 use concinnity_engine::render::probe::prop_capture::PropFace;
-use concinnity_engine::render::shadow::probe::FaceShadow;
 use concinnity_engine::render::uniforms::{FaceCamera, ViewUniforms};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -37,6 +36,7 @@ use crate::metal::context::{BINDLESS_TEXTURE_ARG_BUFFER_INDEX, MtlContext};
 use crate::metal::depth::CLEAR_DEPTH;
 use crate::metal::encode::RenderEncode;
 use crate::metal::pass_timing::PassTimer;
+use crate::metal::probe_shadow::FaceShadow;
 use crate::metal::scoped_encoder::ScopedEncoder;
 use concinnity_engine::render::shader::programs::abi::main::metal as main;
 
@@ -93,13 +93,23 @@ pub(in crate::metal) struct ClusterGrid<'a> {
 
 // How an off-camera render into `FaceTargets` is drawn: the ICB to execute,
 // the clip rectangle (`None` for the whole target), the cluster grid (`None`
-// shades every local light and probe), and its timing span position.
+// shades every local light and probe), the sun shadow it shades with (`None` for
+// the frame's), and its timing span position.
 #[derive(Clone, Copy)]
 pub(in crate::metal) struct FacePass<'a> {
     pub icb_override: Option<&'a ProtocolObject<dyn objc2_metal::MTLIndirectCommandBuffer>>,
     pub scissor: Option<PixelRect>,
     pub clusters: Option<ClusterGrid<'a>>,
+    pub shadow: Option<FaceShadow<'a>>,
     pub timer: PassTimer,
+}
+
+// The light a view shades with: the lights, and the sun shadow drawn along
+// their sun's direction.
+#[derive(Clone, Copy)]
+pub(in crate::metal) struct SceneLight<'a> {
+    pub lights: &'a render_types::LightUniforms,
+    pub shadow: &'a render_types::ShadowUniforms,
 }
 
 fn scissor_rect(r: PixelRect) -> MTLScissorRect {
@@ -118,6 +128,7 @@ impl FacePass<'_> {
         icb_override: None,
         scissor: None,
         clusters: None,
+        shadow: None,
         timer: PassTimer::None,
     };
 }
@@ -243,7 +254,7 @@ impl MtlContext {
             gpu,
             // Main pass: the main cull ICB (no override).
             None,
-            FaceShadow::Frame,
+            self.frame_light(),
         );
         // The blades shade on the lights, shadows and argument buffers the
         // surfaces just bound, which they bind only with an indirect stream to
@@ -341,7 +352,11 @@ impl MtlContext {
         });
         encoder.setScissorRect(scissor_rect(tile));
         self.bind_clusters(encoder, None);
-        self.encode_main_geometry_into(encoder, &face.view, gpu, Some(icb), FaceShadow::PropProbe)
+        let light = SceneLight {
+            shadow: &self.state.planner.shadow.probe_uniforms,
+            ..self.frame_light()
+        };
+        self.encode_main_geometry_into(encoder, &face.view, gpu, Some(icb), light)
     }
 
     // Render the main pass into one probe cube face or mirror target through
@@ -366,13 +381,21 @@ impl MtlContext {
         let view_uniforms = ViewUniforms::face(camera);
 
         self.bind_clusters(&encoder, pass.clusters);
-        let draw_calls = self.encode_main_geometry_into(
-            &encoder,
-            &view_uniforms,
-            gpu,
-            pass.icb_override,
-            FaceShadow::Frame,
-        );
+        let light = match pass.shadow {
+            Some(shadow) => {
+                // The indirect draws reach the map only through the texture
+                // arguments, whose shared residency set names the frame's.
+                encoder.useResource_usage_stages(
+                    ProtocolObject::from_ref(shadow.map),
+                    objc2_metal::MTLResourceUsage::Read,
+                    objc2_metal::MTLRenderStages::Fragment,
+                );
+                shadow.light
+            }
+            None => self.frame_light(),
+        };
+        let draw_calls =
+            self.encode_main_geometry_into(&encoder, &view_uniforms, gpu, pass.icb_override, light);
         // A face is always rendered lit, whatever the viewport shows.
         if self.draws_sky(concinnity_engine::gfx::view_modes::ViewMode::Lit) {
             self.encode_sky(&encoder, &view_uniforms);
@@ -444,7 +467,7 @@ impl MtlContext {
         }
 
         let view_uniforms = self.main_view_uniforms(&camera);
-        self.bind_main_pass_shared(&encoder, &view_uniforms, FaceShadow::Frame);
+        self.bind_main_pass_shared(&encoder, &view_uniforms, self.frame_light());
         // MainLate is the same main camera as the early pass, so it reads the clusters too.
         self.bind_clusters(&encoder, Some(self.main_cluster_grid()));
         // The late pass's lists, in its own ICBs.
@@ -597,6 +620,14 @@ impl MtlContext {
         }
     }
 
+    // The light the frame's own views shade with.
+    fn frame_light(&self) -> SceneLight<'_> {
+        SceneLight {
+            lights: self.state.lights.uniforms(),
+            shadow: &self.state.planner.shadow.uniforms,
+        }
+    }
+
     // Bind the clustered-lighting params (buffer 11) and lists (buffer 12).
     // Without a grid `use_clusters` is cleared.
     fn bind_clusters(
@@ -629,7 +660,7 @@ impl MtlContext {
         &self,
         enc: &ProtocolObject<dyn objc2_metal::MTLRenderCommandEncoder>,
         view_uniforms: &ViewUniforms,
-        shadow: FaceShadow,
+        light: SceneLight<'_>,
     ) -> bool {
         let Some(pipelines) = &self.cull.main_pipeline else {
             return false;
@@ -641,7 +672,7 @@ impl MtlContext {
         enc.set_fragment_value(view_uniforms, main::VIEW.index);
         enc.set_vertex_buffer(&self.scene.vertex_buffer, 0, 1);
         enc.set_vertex_buffer(&self.scene.vertex_buffer, 0, main::MESH_VERTICES.index);
-        enc.set_fragment_value(self.state.lights.uniforms(), main::LIGHTS.index);
+        enc.set_fragment_value(light.lights, main::LIGHTS.index);
         enc.set_fragment_value(&self.canopy, main::CANOPY.index);
         if let Some(tables) = self.canopy_tables.buffer() {
             enc.set_fragment_buffer(tables, 0, crate::metal::canopy::CANOPY_TABLES_BUFFER_INDEX);
@@ -658,10 +689,7 @@ impl MtlContext {
         // GpuLight.data_index. Inherited by the ICB draws like the buffers
         // above, so this one bind covers every main-pass variant.
         enc.set_fragment_buffer(&self.scene.area_light_buffer, 0, main::AREA_LIGHTS.index);
-        enc.set_fragment_value(
-            self.state.planner.shadow.face_uniforms(shadow),
-            main::SHADOW.index,
-        );
+        enc.set_fragment_value(light.shadow, main::SHADOW.index);
         // The reflection-probe count and one parallax record per baked probe;
         // the cube array rides the texture argument buffer. The shader weights
         // every box covering the surface.
@@ -690,7 +718,7 @@ impl MtlContext {
         // reflected frustum) here; the main + probe paths pass `None` to use the
         // main ICB.
         icb_override: Option<&ProtocolObject<dyn objc2_metal::MTLIndirectCommandBuffer>>,
-        shadow: FaceShadow,
+        light: SceneLight<'_>,
     ) -> u32 {
         let GpuFrameBuffers {
             object_buffer,
@@ -698,7 +726,7 @@ impl MtlContext {
             ..
         } = gpu;
         enc.pushDebugGroup(&objc2_foundation::NSString::from_str("main geometry"));
-        if !self.bind_main_pass_shared(enc, view_uniforms, shadow) {
+        if !self.bind_main_pass_shared(enc, view_uniforms, light) {
             enc.popDebugGroup();
             return 0;
         }

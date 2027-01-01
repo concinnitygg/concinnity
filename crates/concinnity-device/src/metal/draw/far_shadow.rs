@@ -65,7 +65,7 @@ impl MtlContext {
             return Ok(0);
         };
         let uniforms = far_view_uniforms(&shadow.uniforms.far);
-        Ok(self.draw_shadow_view(
+        Ok(self.draw_frame_shadow_view(
             &enc,
             ShadowView {
                 uniforms: &uniforms,
@@ -77,6 +77,7 @@ impl MtlContext {
                     pipeline: self.cull.far_shadow_bindless_pipeline.as_deref(),
                     raster_clamp: bias::FAR_RASTER_CLAMP,
                 },
+                counts: self.draw_record_counts(),
             },
             object_buffer,
             deformed_skinned,

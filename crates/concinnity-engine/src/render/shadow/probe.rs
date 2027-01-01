@@ -7,16 +7,6 @@
 use crate::gfx::render_types::ShadowUniforms;
 use crate::render::shadow::csm::{cascade_fade_start, cascades_sampled_within};
 
-/// Which sun shadow an off-camera face shades with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FaceShadow {
-    /// The frame's: every cascade, and the far shadow past them.
-    Frame,
-    /// The prop reflection probe's: the near cascades, and the far shadow
-    /// past them ([`probe_shadow_uniforms`]).
-    PropProbe,
-}
-
 /// How far from a prop reflection probe its faces take the sun's cascades, in
 /// meters: past it they take the far shadow, or none.
 pub const PROP_PROBE_SHADOW_DISTANCE: f32 = 24.0;

@@ -227,7 +227,10 @@ blurred results over the scene.
 buffer, grown to the placement count. Box-parallax projection; overlapping probes
 blend with weights normalized to one. Probes bake in place, staggered: one face
 rendered and one prefilter mip convolved per frame. A probe's capture distance
-is unlimited unless set.
+is unlimited unless set. Each capture draws its own sun shadow cascades around
+the probe with its first face, out to the shadow distance and from the casters
+its faces draw, and frees them when it finishes, so a bake does not depend on
+where the camera is.
 
 **Planar reflections.** Each distinct reflector plane (up to 4, budgeted by
 tier) re-renders the scene from the mirrored camera with an oblique projection,

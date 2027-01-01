@@ -316,6 +316,7 @@ impl MtlContext {
                     icb_override: culled.map(|s| s.icb.as_ref()),
                     scissor: Some(crop),
                     clusters,
+                    shadow: None,
                     timer: PassTimer::span(PassId::PlanarReflection, i, crops.len()),
                 },
             )?;

@@ -29,7 +29,9 @@
 //!     completion. The faces draw their object and draw-args records
 //!     from a RESERVED ring slot (`bake_ring_slot`) the frame never
 //!     overwrites, so they stay valid across the async work, and sample
-//!     textures through the frame's own bindless arguments.
+//!     textures through the frame's own bindless arguments. The first
+//!     face also draws the capture's own sun shadow map
+//!     (`probe_shadow`), which all six shade with.
 //!   * Prefiltering -- the capture's draw resources are released, and the
 //!     convolution into the probe's cube of the array runs as compute dispatches: the
 //!     clamped mirror mip plus the capture's source pyramid in the
@@ -52,8 +54,6 @@
 //!   * The scene is captured lit by whatever environment is live at bake time
 //!     (single bounce): surfaces carry the old env's ambient. The dominant,
 //!     visible change is that reflections now show real geometry.
-//!   * Captured before that frame's shadow map is populated, so the probe bakes
-//!     direct + ambient lighting without contact shadows.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
@@ -78,6 +78,7 @@ use super::context::MtlContext;
 use super::descriptors::TextureDesc;
 use super::error::allocation_failed;
 use super::probe_prefilter::{PrefilterGpu, create_capture_cube};
+use super::probe_shadow::CaptureShadow;
 
 // What a runtime capture bakes: face size, mip count, GGX sample count and
 // firefly clamp. Shared with the DirectX and Vulkan backends (and with the
@@ -150,6 +151,8 @@ pub(in crate::metal) struct BakeGpu {
     joint_bufs: Vec<Retained<ProtocolObject<dyn objc2_metal::MTLBuffer>>>,
     morph_weight_bufs: Vec<Retained<ProtocolObject<dyn objc2_metal::MTLBuffer>>>,
     deformed: Option<Retained<ProtocolObject<dyn objc2_metal::MTLBuffer>>>,
+    // `None` in a world without sun shadows.
+    shadow: Option<Box<CaptureShadow>>,
 }
 
 impl MtlContext {
@@ -238,6 +241,7 @@ impl MtlContext {
             .transpose()?;
         let depth = make_face_depth(&self.hw.device, [PLAN.face_size(); 2], samples)?;
         let capture = create_capture_cube(&self.hw.device, &PLAN)?;
+        let shadow = self.new_capture_shadow(eye)?;
 
         Ok(RenderingBake {
             done: Arc::new(AtomicBool::new(false)),
@@ -254,6 +258,7 @@ impl MtlContext {
                 joint_bufs,
                 morph_weight_bufs,
                 deformed,
+                shadow,
             },
             counts,
             variants: self.cull.variants,
@@ -276,6 +281,9 @@ impl MtlContext {
         // this capture's snapshot does not follow; size it for the snapshot before
         // the face's cull encodes into it.
         self.ensure_icb_capacity(counts.total)?;
+        if face == 0 {
+            self.ensure_shadow_icb_capacity(counts.total)?;
+        }
 
         let frustum = capture::face_frustum(eye, face, bake.capture_distance);
 
@@ -316,8 +324,35 @@ impl MtlContext {
             },
             counts,
         )?;
+        // The map every face shades with, after the skinning it draws from.
+        if face == 0
+            && let Some(shadow) = &gpu.shadow
+        {
+            self.encode_capture_shadow(
+                &cull_cb,
+                shadow,
+                &gpu.object_buffer,
+                &gpu.draw_args,
+                gpu.deformed.as_ref(),
+                counts,
+            )?;
+        }
         super::fault_log::attach_fault_logger(&cull_cb, "reflection probe cull");
         cull_cb.commit();
+
+        let frame_shadow = &self.state.planner.shadow.uniforms;
+        let uniforms = gpu.shadow.as_ref().map(|s| s.face_uniforms(frame_shadow));
+        let shadow = gpu
+            .shadow
+            .as_ref()
+            .zip(uniforms.as_ref())
+            .map(|(s, uniforms)| s.face_shadow(uniforms));
+        let tex_args = match &gpu.shadow {
+            Some(s) => s
+                .face_args(face, tex_args)
+                .ok_or_else(|| RenderError::Other("probe: no such cube face".into()))?,
+            None => tex_args,
+        };
 
         // Render command buffer: reads the ICB into this face.
         let render_cb = self.hw.command_queue.commandBuffer().ok_or_else(|| {
@@ -342,7 +377,10 @@ impl MtlContext {
                 counts,
                 regions: self.probe_regions(&bake.variants),
             },
-            crate::metal::draw::main::FacePass::PROBE,
+            crate::metal::draw::main::FacePass {
+                shadow,
+                ..crate::metal::draw::main::FacePass::PROBE
+            },
         )?;
         super::fault_log::attach_fault_logger(&render_cb, "reflection probe face");
         if attach_done {

@@ -405,6 +405,12 @@ const AUDITS: &[BackendAudit] = &[
                 3,
                 Reason::OutOfFrame,
             ),
+            (
+                "probe_shadow.rs",
+                ".ResourceBarrier(",
+                2,
+                Reason::OutOfFrame,
+            ),
             ("raytrace.rs", ".ResourceBarrier(", 11, Reason::OutOfFrame),
             ("screenshot.rs", ".ResourceBarrier(", 2, Reason::Present),
             ("draw/composite.rs", ".ResourceBarrier(", 2, Reason::Present),

@@ -25,6 +25,7 @@
 //!   [probe_capture_uav_base_slot..] PROBE_MAX_MIPS capture per-mip UAVs
 //!   [probe_cube_uav_base_slot..]   PROBE_MAX_MIPS probe-cube per-mip UAVs
 //!   [probe_mip0_pair_slot..+2]     the mirror copy's (capture mip 0, probe mip 0)
+//!   [probe_shadow_srv_base_slot..] PROBE_SHADOW_SRV_SLOTS a capture's shadow array + IBL cubes
 //!   [transparent_scene_copy_srv_slot] pre-transparent scene snapshot SRV
 //!   [gbuffer_srv_base_slot..]      (G-buffer) normal+depth, roughness, velocity
 //!   [planar_resolve_srv_base_slot..] planar reflector resolves
@@ -55,6 +56,7 @@ use crate::directx::context::BACK_BUFFERS;
 use crate::directx::particle::MAX_EMITTERS;
 use crate::directx::post::descriptors::POST_TARGET_SLOTS;
 use crate::directx::probe_prefilter::PROBE_MAX_MIPS;
+use crate::directx::probe_shadow::PROBE_SHADOW_SRV_SLOTS;
 use crate::directx::prop_probe::PROP_PROBE_SLOTS;
 use crate::directx::water_sim::OCEAN_SLOTS;
 
@@ -106,6 +108,9 @@ pub(in crate::directx) struct SrvHeapLayout {
     pub probe_capture_uav_base_slot: usize,
     pub probe_cube_uav_base_slot: usize,
     pub probe_mip0_pair_slot: usize,
+    // The table a probe capture binds over the three global SRVs: its own shadow
+    // array, then the environment's cubes again.
+    pub probe_shadow_srv_base_slot: usize,
     pub transparent_scene_copy_srv_slot: usize,
     pub gbuffer_srv_base_slot: usize,
     // Planar reflection resolve SRVs (one per distinct reflector plane).
@@ -181,7 +186,8 @@ impl SrvHeapLayout {
         let probe_capture_uav_base_slot = probe_capture_srv_slot + 1;
         let probe_cube_uav_base_slot = probe_capture_uav_base_slot + PROBE_MAX_MIPS;
         let probe_mip0_pair_slot = probe_cube_uav_base_slot + PROBE_MAX_MIPS;
-        let transparent_scene_copy_srv_slot = probe_mip0_pair_slot + 2;
+        let probe_shadow_srv_base_slot = probe_mip0_pair_slot + 2;
+        let transparent_scene_copy_srv_slot = probe_shadow_srv_base_slot + PROBE_SHADOW_SRV_SLOTS;
         // Unified G-buffer SRVs (normal+depth, roughness, velocity). 3 slots
         // when any screen-space consumer drives the pre-pass, else 0.
         let gbuffer_srv_base_slot = transparent_scene_copy_srv_slot + 1;
@@ -230,6 +236,7 @@ impl SrvHeapLayout {
             probe_capture_uav_base_slot,
             probe_cube_uav_base_slot,
             probe_mip0_pair_slot,
+            probe_shadow_srv_base_slot,
             transparent_scene_copy_srv_slot,
             gbuffer_srv_base_slot,
             planar_resolve_srv_base_slot,
@@ -325,7 +332,7 @@ mod tests {
     // known sizes before it, and that `srv_slots` covers them all.
     fn assert_gap_free(p: &SrvHeapParams) {
         let l = SrvHeapLayout::compute(p);
-        let blocks: [(usize, usize); 33] = [
+        let blocks: [(usize, usize); 34] = [
             (l.atlas_base_slot, p.n_atlases.max(1)),
             (l.hdr_srv_slot, 1),
             (l.lut_srv_slot, 1),
@@ -344,6 +351,7 @@ mod tests {
             (l.probe_capture_uav_base_slot, PROBE_MAX_MIPS),
             (l.probe_cube_uav_base_slot, PROBE_MAX_MIPS),
             (l.probe_mip0_pair_slot, 2),
+            (l.probe_shadow_srv_base_slot, PROBE_SHADOW_SRV_SLOTS),
             (l.transparent_scene_copy_srv_slot, 1),
             (l.gbuffer_srv_base_slot, p.gbuffer_srv_extra),
             (l.planar_resolve_srv_base_slot, p.planar_resolve_srv_extra),

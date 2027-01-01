@@ -759,21 +759,42 @@ fn clear_shadow_fallback(rec: &Recorder<'_>, image: vk::Image, layer_count: u32)
     );
 }
 
-// Create a `layers`-slice D32 array shadow map: one sampled array view, and one
-// single-layer view per cascade for rendering. An empty request yields a 1x1
-// single-layer map cleared to the far plane, so every compare is lit; cascade
-// selection falls back to layer 0.
+// Create a `layers`-slice D32 array shadow map (see `shadow_map_array`), rested
+// sampled. An empty request yields a 1x1 single-layer map cleared to the far
+// plane, so every compare is lit; cascade selection falls back to layer 0.
 pub(super) fn create_shadow_map_array(
     ctx: &GpuUploadContext<'_>,
     size: u32,
     layers: u32,
 ) -> RenderResult<GpuImage> {
-    let &GpuUploadContext {
-        alloc,
-        device,
-        command_pool,
-        queue,
-    } = ctx;
+    let img = shadow_map_array(ctx.alloc, ctx.device, size, layers)?;
+    let layer_count = render_types::shadow_array_extent(size, layers).layers;
+    // Rest the cascades sampled, as the graph's producer barrier expects on frame 0.
+    one_shot_submit(ctx.device, ctx.command_pool, ctx.queue, |rec| {
+        if size == 0 || layers == 0 {
+            clear_shadow_fallback(rec, img.image, layer_count);
+        } else {
+            transition_image_layout_array(
+                rec,
+                img.image,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::ImageAspectFlags::DEPTH,
+                layer_count,
+            );
+        }
+    })?;
+    Ok(img)
+}
+
+// A `layers`-slice D32 array shadow map still in the undefined layout: one
+// sampled array view, and one single-layer view per cascade for rendering.
+pub(super) fn shadow_map_array(
+    alloc: &DeviceAllocator,
+    device: &VkDevice,
+    size: u32,
+    layers: u32,
+) -> RenderResult<GpuImage> {
     let extent = render_types::shadow_array_extent(size, layers);
     let (w, h, layer_count) = (extent.size, extent.size, extent.layers);
     let fallback = size == 0 || layers == 0;
@@ -805,22 +826,6 @@ pub(super) fn create_shadow_map_array(
         .create_image(&img_info, vk::MemoryPropertyFlags::DEVICE_LOCAL)
         .map_err(|e| e.context("create_image (shadow array)"))?;
     let image = pooled.image();
-
-    // Rest the cascades sampled, as the graph's producer barrier expects on frame 0.
-    one_shot_submit(device, command_pool, queue, |rec| {
-        if fallback {
-            clear_shadow_fallback(rec, image, layer_count);
-        } else {
-            transition_image_layout_array(
-                rec,
-                image,
-                vk::ImageLayout::UNDEFINED,
-                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                vk::ImageAspectFlags::DEPTH,
-                layer_count,
-            );
-        }
-    })?;
 
     let depth_view = |view_type, first_layer, layers, label: &str| {
         create_view(

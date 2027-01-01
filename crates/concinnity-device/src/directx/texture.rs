@@ -999,6 +999,29 @@ const fn environment_cube_srv(mips: u32) -> Srv {
     }
 }
 
+// Write the SRVs of the environment's irradiance and prefiltered `cubes` side by
+// side from `base_cpu`, each viewed in its own format: an environment map's are
+// RGBA32F, an atmosphere's prefiltered sky RGBA16F.
+pub(super) fn write_environment_srvs(
+    device: &ID3D12Device,
+    cubes: [&ID3D12Resource; 2],
+    base_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
+    descriptor_size: usize,
+) {
+    for (i, cube) in cubes.into_iter().enumerate() {
+        // SAFETY: a property query on a live resource; it only reads.
+        let format = unsafe { cube.GetDesc() }.Format;
+        let slot = D3D12_CPU_DESCRIPTOR_HANDLE {
+            ptr: base_cpu.ptr + i * descriptor_size,
+        };
+        Srv {
+            format,
+            shape: SrvShape::Cube { mips: u32::MAX },
+        }
+        .write(device, Some(cube), slot);
+    }
+}
+
 // Create a 1×1 RGBA32F cube of `value` for every face. Used as the IBL
 // fallback when no `EnvironmentMap` is bound; the fragment shader keys off
 // `prefilter_mip_count == 0` and skips IBL math, but the cube SRV must still
