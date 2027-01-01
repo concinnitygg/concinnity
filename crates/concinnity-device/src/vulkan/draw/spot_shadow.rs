@@ -191,7 +191,7 @@ impl VkContext {
             if gpu_driven && let Some(view) = views.and_then(|v| v.get(slice as usize)) {
                 self.draw_shadow_view(
                     rec,
-                    frame_idx,
+                    self.frame_casters(frame_idx),
                     ShadowView {
                         uniforms_set: &self.spot_shadow.sets[slice as usize],
                         // Every spot slice carries its own matrix in `light_vps[0]`.

@@ -30,7 +30,7 @@ use objc2_metal::{
     MTLRenderCommandEncoder as _, MTLRenderPassDescriptor, MTLRenderPipelineState, MTLStoreAction,
 };
 
-use crate::metal::context::MtlContext;
+use crate::metal::context::{DrawRecordCounts, MtlContext};
 use crate::metal::cull::{BucketRegions, ShadowViewIcb};
 use crate::metal::depth::CLEAR_DEPTH;
 use crate::metal::encode::RenderEncode;
@@ -47,6 +47,8 @@ pub(in crate::metal) struct ShadowView<'a> {
     pub set: &'a ShadowViewIcb,
     pub region: usize,
     pub target: ShadowTarget<'a>,
+    // The records the view's cull ran over.
+    pub counts: DrawRecordCounts,
 }
 
 // The depth-only pipeline a shadow view draws through, for its map's format,
@@ -138,7 +140,7 @@ impl MtlContext {
             if let Some(object_buffer) = object_buffer {
                 // One (static+instance prefix) or two (+ skinned tail) indirect
                 // draws over this cascade's slice of the shadow ICB.
-                total_draws += self.draw_shadow_view(
+                total_draws += self.draw_frame_shadow_view(
                     &shadow_enc,
                     ShadowView {
                         uniforms: &self.state.planner.shadow.uniforms,
@@ -146,6 +148,7 @@ impl MtlContext {
                         set: &self.cull.shadow_views,
                         region: cascade_idx,
                         target: self.cascade_shadow_target(),
+                        counts: self.draw_record_counts(),
                     },
                     object_buffer,
                     deformed_skinned,
@@ -170,6 +173,22 @@ impl MtlContext {
         Ok(total_draws)
     }
 
+    // `draw_shadow_view` for one of the frame's own views, counted in its
+    // content stats. A probe capture's views are not.
+    pub(in crate::metal) fn draw_frame_shadow_view(
+        &self,
+        enc: &ProtocolObject<dyn objc2_metal::MTLRenderCommandEncoder>,
+        view: ShadowView<'_>,
+        object_buffer: &Retained<ProtocolObject<dyn MTLBuffer>>,
+        deformed_skinned: Option<&Retained<ProtocolObject<dyn MTLBuffer>>>,
+    ) -> u32 {
+        let draws = self.draw_shadow_view(enc, view, object_buffer, deformed_skinned);
+        if draws > 0 {
+            self.diagnostics.content.shadow_view();
+        }
+        draws
+    }
+
     // One shadow view's draws: the kept static + instance list, then the
     // skinned tail over the deformed VB, projecting through
     // `light_vps[view.vp_index]`. Returns the draws issued.
@@ -185,7 +204,6 @@ impl MtlContext {
         else {
             return 0;
         };
-        self.diagnostics.content.shadow_view();
         enc.pushDebugGroup(&objc2_foundation::NSString::from_str(
             "shadow view indirect",
         ));
@@ -213,7 +231,7 @@ impl MtlContext {
         enc.set_vertex_buffer(&self.scene.vertex_buffer, 0, 1);
         enc.set_vertex_buffer(&self.scene.vertex_buffer, 0, shadow::MESH_VERTICES.index);
 
-        let counts = self.draw_record_counts();
+        let counts = view.counts;
         let mut draw_calls = 0u32;
 
         // Static + instance stream.

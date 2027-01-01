@@ -4,7 +4,7 @@
 mod composite;
 mod far_shadow;
 mod main;
-mod shadow;
+pub(in crate::vulkan) mod shadow;
 pub(in crate::vulkan) mod spot_shadow;
 mod stages;
 
@@ -13,9 +13,7 @@ use ash::vk;
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use concinnity_engine::environment::planet::Rebase;
 use concinnity_engine::gfx::jitter;
-use concinnity_engine::gfx::render_types::{
-    InstancedCluster, LightUniforms, ReceiverBounds, ShadowUniforms,
-};
+use concinnity_engine::gfx::render_types::{LightUniforms, ReceiverBounds, ShadowUniforms};
 use concinnity_engine::profile::FrameSpans;
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::backend::pass_timing;
@@ -84,26 +82,24 @@ impl VkContext {
         ) else {
             return Packed::default();
         };
-        let lod_clusters = self.instanced.lod_clusters();
-        let mut packed = self.build_records_into(objects, args, cam_pos, history, lod_clusters);
+        let mut packed = self.build_records_into(objects, args, cam_pos, history);
         packed.counts.add_fixed_instances(&self.instanced.clusters);
         self.write_cull_variants(frame_idx);
         packed
     }
 
     // Write the bindless object and cull draw-arg records into `objects` and
-    // `args`, each draw's LOD picked by distance from `cam_pos`, and the
-    // instances' LOD slices for `lod_clusters` where given. Shared with the
-    // probe bake, which zeroes its buffers first so the untouched instance tail
-    // stays disabled. Returns the static draws' packing time and what the
-    // records written hand to the culls.
+    // `args`, each draw's LOD, the instances' included, picked by distance from
+    // `cam_pos`. The instances' records are otherwise left as they are
+    // (`write_instance_records`). Shared with the probe bake. Returns the
+    // static draws' packing time and what the records written hand to the
+    // culls.
     pub(in crate::vulkan) fn build_records_into(
         &self,
         objects: &super::allocator::PooledBuffer,
         args: &super::allocator::PooledBuffer,
         cam_pos: [f32; 3],
         history: HistoryMode,
-        lod_clusters: Option<&[InstancedCluster]>,
     ) -> Packed {
         use concinnity_engine::gfx::render_types::{GpuDrawArgs, GpuObjectData};
         let n_records = self.state.draw.record_count();
@@ -131,7 +127,7 @@ impl VkContext {
             draw_args,
             cam_pos,
             history,
-            lod_clusters,
+            self.instanced.lod_clusters(),
         );
         // Hand the dispatch the rebuild's prime request here, on the one thread
         // that owns the tracker; the encode runs on a worker.

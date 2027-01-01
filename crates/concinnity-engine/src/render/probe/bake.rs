@@ -58,7 +58,7 @@ pub trait ProbeBakeDevice {
     /// convolution is still in flight. A `false` answer keeps the queue for a
     /// later frame. The bake also waits for a finished frame
     /// ([`FramePlanner::frame_finished`](crate::render::frame::plan::FramePlanner::frame_finished)),
-    /// whose shadow block the faces shade with.
+    /// whose far shadow and clouds the faces shade with.
     fn capture_ready(&self, prefilter_in_flight: bool) -> bool;
 
     /// Make room in the cube array for `count` probes.

@@ -79,7 +79,7 @@ impl MtlContext {
 
             if let Some(object_buffer) = object_buffer {
                 let uniforms = self.spot_slice_uniforms(slice);
-                total_draws += self.draw_shadow_view(
+                total_draws += self.draw_frame_shadow_view(
                     &enc,
                     ShadowView {
                         uniforms: &uniforms,
@@ -88,6 +88,7 @@ impl MtlContext {
                         set: &self.cull.spot_views,
                         region: slice as usize,
                         target: self.cascade_shadow_target(),
+                        counts: self.draw_record_counts(),
                     },
                     object_buffer,
                     deformed_skinned,

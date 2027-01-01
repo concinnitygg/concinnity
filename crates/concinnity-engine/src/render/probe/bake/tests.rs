@@ -726,8 +726,8 @@ fn a_lent_bake_returns_to_the_device() {
     assert!(mock.bake.capture().is_some());
 }
 
-// A queued probe waits for a finished frame, whose shadows its faces shade
-// with, and starts on the step after one.
+// A queued probe waits for a finished frame, whose far shadow and clouds its
+// faces shade with, and starts on the step after one.
 #[test]
 fn a_queued_capture_waits_for_a_finished_frame() {
     let mut bake = Bake::default();

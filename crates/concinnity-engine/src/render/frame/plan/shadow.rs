@@ -13,12 +13,13 @@ use crate::render::environment::grass::shadow::{
     GrassShadowView, grass_cascades, grass_receiver_depth,
 };
 use crate::render::planar_reflection::MirrorView;
+use crate::render::shadow::capture::capture_shadow_uniforms;
 use crate::render::shadow::csm::{cascade_blend_in, empty_shadow_uniforms, without_cascades};
 use crate::render::shadow::far::{FarFrame, FarGrid, FarShadowScheduler, FarTick};
 use crate::render::shadow::far_anchor::{GroundSphere, far_anchor};
 use crate::render::shadow::measured::{CameraBands, MeasureView, MovedSince, ReceiverMeasure};
 use crate::render::shadow::motion::{MovedCasters, ShadowSweep};
-use crate::render::shadow::probe::{FaceShadow, probe_shadow_uniforms};
+use crate::render::shadow::probe::probe_shadow_uniforms;
 use crate::render::shadow::receivers::{
     CasterSweeps, ReceiverCorners, ReceiverCut, ShadowReader, ShadowReaders, cast_box, light_floor,
 };
@@ -173,12 +174,12 @@ impl ShadowPlan {
             .set_probe(center.map(|center| ShadowReader::Cube { center }), reach);
     }
 
-    /// The shadow block a face shading with `shadow` binds.
-    pub fn face_uniforms(&self, shadow: FaceShadow) -> &ShadowUniforms {
-        match shadow {
-            FaceShadow::Frame => &self.uniforms,
-            FaceShadow::PropProbe => &self.probe_uniforms,
-        }
+    /// What a reflection probe capturing from `eye` under the sun toward
+    /// `to_light` shades with: cascades around the probe, which the capture
+    /// draws for itself, and the frame's far shadow and clouds.
+    pub fn capture_uniforms(&self, eye: [f32; 3], to_light: [f32; 3]) -> ShadowUniforms {
+        let reach = shadow_distance(self.cadence.distance, None);
+        capture_shadow_uniforms(&self.uniforms, reach, to_light, eye)
     }
 
     /// Note the planar mirrors rendering this frame: they shade with the

@@ -11,7 +11,7 @@ use concinnity_engine::render::backend::init::SceneData;
 use super::CullPlan;
 use super::bindless::BindlessPass;
 use crate::vulkan::context::{CullKernels, Descriptors, SceneAssets, Targets};
-use crate::vulkan::cull::{CullLayouts, build_cull_pipelines};
+use crate::vulkan::cull::{CullLayouts, build_cull_pipelines, write_instance_records};
 use crate::vulkan::descriptor_layout::Binding;
 use crate::vulkan::init::InitGpu;
 use crate::vulkan::pipeline::CULL_PUSH_CONSTANT_BYTES;
@@ -285,24 +285,17 @@ pub(super) fn build_compute_cull(
             (None, Vec::new(), Vec::new(), Vec::new(), Vec::new(), None)
         };
 
-    // Write each instance's object record and draw args once into every frame
-    // buffer after the static records. Instances never move, and the per-frame
-    // fill writes only `[0, n_objects)`.
-    if n_instances > 0 && !object_buffers.is_empty() {
-        use concinnity_engine::gfx::render_types::{
-            GpuDrawArgs, GpuObjectData, instance_draw_args, instance_object_records,
-        };
-        let records = instance_object_records(
-            &world.instanced_clusters,
-            u32::saturating_from(scene.textures.len()),
-        );
-        let draw_args = instance_draw_args(&world.instanced_clusters);
-        let n_objects = world.draw_objects.len();
-        let obj_stride = size_of::<GpuObjectData>();
-        let da_stride = size_of::<GpuDrawArgs>();
-        for (obj_buf, da_buf) in object_buffers.iter().zip(draw_args_buffers.iter()) {
-            obj_buf.write_slice(n_objects * obj_stride, &records);
-            da_buf.write_slice(n_objects * da_stride, &draw_args);
+    // Instances never move, and the per-frame fill leaves their records alone
+    // but for their LOD, so writing them once into every frame's buffers holds.
+    if n_instances > 0 {
+        for (objects, draw_args) in object_buffers.iter().zip(&draw_args_buffers) {
+            write_instance_records(
+                &world.instanced_clusters,
+                u32::saturating_from(scene.textures.len()),
+                world.draw_objects.len(),
+                objects,
+                draw_args,
+            );
         }
     }
     Ok(ComputeCull {

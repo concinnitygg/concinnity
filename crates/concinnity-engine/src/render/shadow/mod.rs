@@ -3,6 +3,7 @@
 //! every shadow pass binds.
 
 pub mod bias;
+pub mod capture;
 pub mod csm;
 pub mod far;
 pub mod far_anchor;

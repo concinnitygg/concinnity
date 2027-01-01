@@ -40,7 +40,7 @@ impl VkContext {
         if gpu_driven && let Some(view) = views.and_then(|v| v.first()) {
             self.draw_shadow_view(
                 rec,
-                frame_idx,
+                self.frame_casters(frame_idx),
                 ShadowView {
                     uniforms_set: set,
                     // The far projection sits in slot 0 of its uniforms.

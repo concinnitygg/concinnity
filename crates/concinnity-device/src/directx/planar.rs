@@ -614,6 +614,7 @@ impl DxContext {
                 crate::directx::probe::FaceScene {
                     light_gva: params.light_gva,
                     shadow_ubo_gva: params.shadow_ubo_gva,
+                    shadow_table: self.shadow.srv_gpu,
                     canopy_gva: self.canopy.gpu_va(params.frame_idx),
                     canopy_tables_gva: self.canopy.tables_gpu_va(params.frame_idx),
                     clusters: clustered[slot].then(|| set.cluster_grid(slot, params.frame_idx)),

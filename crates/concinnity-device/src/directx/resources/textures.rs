@@ -174,6 +174,8 @@ impl TextureUploads for DxContext {
                 self.scene.env_map.prefilter_mip_count = mips;
             }
         }
+        // A probe capture in flight names the cubes in its own table.
+        self.write_capture_shadow_environment();
 
         Ok(())
     }

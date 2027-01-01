@@ -24,7 +24,9 @@
 //! module serves as a `ProbeBakeDevice`:
 //!   * Rendering    -- six cube faces submitted to the GPU (one per frame) into a RESERVED
 //!     ring slot (`bake_ring_slot`) the frame never overwrites, each
-//!     copied into its slice of the capture cube.
+//!     copied into its slice of the capture cube. The first also draws
+//!     the capture's own sun shadow map, which all six shade with
+//!     (`probe_shadow`).
 //!   * Prefiltering -- the convolution runs as compute dispatches: the clamped mirror
 //!     mip plus the capture's source pyramid in the first frame (all
 //!     cheap), then ONE GGX mip per frame after it.
@@ -61,6 +63,7 @@ use super::decal::MAIN_DECAL_RECORDS_PARAM;
 use super::error::map_hresult;
 use super::light_cull::ClusterGrid;
 use super::probe_prefilter::PrefilterGpu;
+use super::probe_shadow::CaptureShadow;
 use super::texture::{
     HDR_FORMAT, create_hdr_color_target, create_hdr_resolve_target, transition_barrier,
 };
@@ -104,6 +107,9 @@ pub(crate) struct RenderingBake {
     canopy_tables_gva: u64,
     _light_cbv: PooledBuffer,
     _shadow_cbv: PooledBuffer,
+    // The map the shadow snapshot is drawn into. `None` in a world without sun
+    // shadows.
+    shadow: Option<CaptureShadow>,
     _canopy_cbv: PooledBuffer,
     _canopy_tables: PooledBuffer,
     // The capture cube each face is copied into, and the probe cube the convolution
@@ -148,6 +154,9 @@ pub(in crate::directx) struct FaceTargets {
 pub(in crate::directx) struct FaceScene<'a> {
     pub light_gva: u64,
     pub shadow_ubo_gva: u64,
+    // The table `shadow_ubo_gva`'s cascades are sampled from: the shadow array,
+    // then the environment's cubes.
+    pub shadow_table: SrvSlot,
     pub canopy_gva: u64,
     pub canopy_tables_gva: u64,
     pub clusters: Option<ClusterGrid<'a>>,
@@ -241,7 +250,7 @@ impl DxContext {
 
         // One MSAA (or single-sample) color + depth pair, reused across the six faces.
         let rtv_heap = create_rtv_heap(device, 1)?;
-        let dsv_heap = create_dsv_heap(device)?;
+        let dsv_heap = create_dsv_heap(device, 1)?;
         // SAFETY: a property query on a live descriptor heap; it only reads.
         let rtv = unsafe { rtv_heap.GetCPUDescriptorHandleForHeapStart() };
         // SAFETY: a property query on a live descriptor heap; it only reads.
@@ -275,16 +284,18 @@ impl DxContext {
             )
         };
         let (light_cbv, light_gva) = make_snapshot_cbv(alloc, light_bytes)?;
+        let shadow_uniforms = self.capture_shadow_uniforms(eye);
         // SAFETY: `ShadowUniforms` is `#[repr(C)]` with an explicit trailing pad and no implicit
         // padding (pinned by the layout tests in `render_types.rs`), so all `size_of` bytes are
         // initialized, and the borrow keeps them live for the snapshot copy below.
         let shadow_bytes = unsafe {
             std::slice::from_raw_parts(
-                (&raw const self.state.planner.shadow.uniforms).cast::<u8>(),
+                (&raw const shadow_uniforms).cast::<u8>(),
                 size_of::<render_types::ShadowUniforms>(),
             )
         };
         let (shadow_cbv, shadow_gva) = make_snapshot_cbv(alloc, shadow_bytes)?;
+        let shadow = self.new_capture_shadow(&shadow_uniforms)?;
         let (canopy_cbv, canopy_gva) =
             make_snapshot_cbv(alloc, bytemuck::bytes_of(&self.canopy.params.get()))?;
         let (canopy_tables, canopy_tables_gva) = make_snapshot_cbv(
@@ -362,6 +373,7 @@ impl DxContext {
             canopy_tables_gva,
             _light_cbv: light_cbv,
             _shadow_cbv: shadow_cbv,
+            shadow,
             _canopy_cbv: canopy_cbv,
             _canopy_tables: canopy_tables,
             prefilter,
@@ -408,6 +420,13 @@ impl DxContext {
         bake.cmd_allocs.push(alloc);
         bake.cmd_lists.push(cmd.clone());
 
+        // The map every face shades with, drawn before the first face samples it.
+        if face == 0
+            && let Some(shadow) = &bake.shadow
+        {
+            self.encode_capture_shadow(&cmd, slot, shadow, shadow_gva);
+        }
+
         // Cull this face's frustum into the reserved indirect buffer, then render.
         self.encode_probe_cull(&cmd, slot, &frustum, eye);
         let (rtv, dsv) = (bake.rtv, bake.dsv);
@@ -426,6 +445,10 @@ impl DxContext {
             FaceScene {
                 light_gva,
                 shadow_ubo_gva: shadow_gva,
+                shadow_table: bake
+                    .shadow
+                    .as_ref()
+                    .map_or(self.shadow.srv_gpu, CaptureShadow::table),
                 canopy_gva: bake.canopy_gva,
                 canopy_tables_gva: bake.canopy_tables_gva,
                 clusters: None,
@@ -696,6 +719,7 @@ impl DxContext {
         let FaceScene {
             light_gva,
             shadow_ubo_gva,
+            shadow_table,
             canopy_gva,
             canopy_tables_gva,
             clusters,
@@ -739,8 +763,8 @@ impl DxContext {
         unsafe { cmd.SetGraphicsRootConstantBufferView(2, light_gva) };
         // SAFETY: the signature declares a CBV at 3, and the bake's shadow snapshot is live.
         unsafe { cmd.SetGraphicsRootConstantBufferView(3, shadow_ubo_gva) };
-        // SAFETY: the SRV heap is set above, and the shadow map's descriptor is live.
-        unsafe { cmd.set_graphics_srv_table(4, self.shadow.srv_gpu) };
+        // SAFETY: the SRV heap is set above, and the scene's shadow table is live.
+        unsafe { cmd.set_graphics_srv_table(4, shadow_table) };
         let pool = self.cull.bindless_pool_gpu[self.current_frame];
         // SAFETY: the SRV heap is set above, and this frame's bindless pool table is live.
         unsafe { cmd.set_graphics_srv_table(5, pool) };
@@ -994,13 +1018,14 @@ pub(in crate::directx) fn create_rtv_heap(
         .map_err(|e| map_hresult(e.code(), "probe: rtv heap"))
 }
 
-// A one-entry non-shader-visible DSV heap for a probe face depth target.
+// A non-shader-visible DSV heap of `count` entries.
 pub(in crate::directx) fn create_dsv_heap(
     device: &ID3D12Device,
+    count: u32,
 ) -> RenderResult<ID3D12DescriptorHeap> {
     let desc = D3D12_DESCRIPTOR_HEAP_DESC {
         Type: D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
-        NumDescriptors: 1,
+        NumDescriptors: count,
         Flags: D3D12_DESCRIPTOR_HEAP_FLAG_NONE,
         NodeMask: 0,
     };

@@ -20,6 +20,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use super::heap_layout::{DSV_GBUFFER_DEPTH_SLOT, DSV_GLASS_REFLECTION_DEPTH_SLOT, RtvHeapLayout};
 use super::{Features, InitGpu, heaps};
+use crate::directx::atmosphere::environment_cubes;
 use crate::directx::auto_exposure::AutoExposureState;
 use crate::directx::context::{Descriptors, SceneAssets, SwapchainState, Targets, dump_on_err};
 use crate::directx::decal::DecalState;
@@ -500,15 +501,7 @@ pub(super) fn build_raymarch(
             shadow_resource: shadow.resource.as_ref().map(|r| &r.resource),
             far_shadow_resource: shadow.far.as_ref().map(|far| &far.map),
             shadow_layers: shadow.layers,
-            // An atmosphere writes the environment's light into its own cubes.
-            irradiance_resource: match atmosphere {
-                Some(atmosphere) => atmosphere.irradiance(),
-                None => &scene.env_map.irradiance.resource,
-            },
-            prefilter_resource: match atmosphere.and_then(|a| a.prefilter()) {
-                Some((cube, _)) => cube,
-                None => &scene.env_map.prefilter.resource,
-            },
+            environment_cubes: environment_cubes(atmosphere, &scene.env_map),
         },
         crate::directx::raymarch::RaymarchDescriptorHandles {
             srv_base_cpu: descriptors.slot_cpu(raymarch_srv_base_slot),

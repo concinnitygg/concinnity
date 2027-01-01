@@ -13,12 +13,9 @@ use super::CullPlan;
 use super::compute::ComputeCull;
 use crate::directx::builtin_shaders::{CULL_SHADOW, CompileProgram as _, SHADOW_VERT_BINDLESS};
 use crate::directx::context::dump_on_err;
-use crate::directx::cull::{
-    ShadowCullViews, create_cull_command_signature, create_cull_pso, shadow_status_bytes,
-};
+use crate::directx::cull::{ShadowCullViews, create_cull_command_signature, create_cull_pso};
 use crate::directx::init::InitGpu;
 use crate::directx::init::pipelines::{create_shadow_bindless_root_signature, create_shadow_pso};
-use crate::directx::texture::create_uav_buffer;
 use concinnity_engine::render::backend::init::ShadowMapSizes;
 
 pub(super) struct ShadowCull {
@@ -100,12 +97,12 @@ pub(super) fn build_shadow_cull(
     let mut far_views = Vec::new();
     for _ in 0..gpu.hw.frames() {
         if spot_slices > 0 {
-            spot_views.push(shadow_views(device, spot_slices, plan.n_cull)?);
+            spot_views.push(ShadowCullViews::new(device, spot_slices, plan.n_cull)?);
         }
         if maps.far > 0 {
-            far_views.push(shadow_views(device, 1, plan.n_cull)?);
+            far_views.push(ShadowCullViews::new(device, 1, plan.n_cull)?);
         }
-        views.push(shadow_views(
+        views.push(ShadowCullViews::new(
             device,
             render_types::NUM_SHADOW_CASCADES,
             plan.n_cull,
@@ -120,21 +117,5 @@ pub(super) fn build_shadow_cull(
         spot_views,
         far_pso,
         far_views,
-    })
-}
-
-// One frame's `regions` views of `n_cull` records: each its own lists, status
-// and group counts.
-fn shadow_views(
-    device: &ID3D12Device,
-    regions: usize,
-    n_cull: usize,
-) -> RenderResult<ShadowCullViews> {
-    use crate::directx::compact::{group_count_bytes, indirect_buffer_bytes};
-    let regions = regions as u64;
-    Ok(ShadowCullViews {
-        lists: create_uav_buffer(device, regions * indirect_buffer_bytes(n_cull))?,
-        status: create_uav_buffer(device, regions * shadow_status_bytes(n_cull))?,
-        group_counts: create_uav_buffer(device, regions * group_count_bytes(n_cull))?,
     })
 }

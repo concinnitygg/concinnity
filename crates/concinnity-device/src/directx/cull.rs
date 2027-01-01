@@ -43,7 +43,7 @@ use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::compute_pso;
 use crate::directx::root_constants::RootConstants;
 use crate::directx::root_sig::{RootSig, Visibility};
-use crate::directx::texture::transition_barrier;
+use crate::directx::texture::{create_uav_buffer, transition_barrier};
 
 // The compute cull kernel and its root signature, plus two-pass occlusion's
 // late kernel over the same signature (`None` when two-pass is off).
@@ -333,8 +333,26 @@ pub(in crate::directx) struct ShadowCullViews {
     pub group_counts: ID3D12Resource,
 }
 
+impl ShadowCullViews {
+    // `regions` views of `n_cull` records: each its own lists, status and group
+    // counts.
+    pub(in crate::directx) fn new(
+        device: &ID3D12Device,
+        regions: usize,
+        n_cull: usize,
+    ) -> RenderResult<Self> {
+        use crate::directx::compact::{group_count_bytes, indirect_buffer_bytes};
+        let regions = regions as u64;
+        Ok(Self {
+            lists: create_uav_buffer(device, regions * indirect_buffer_bytes(n_cull))?,
+            status: create_uav_buffer(device, regions * shadow_status_bytes(n_cull))?,
+            group_counts: create_uav_buffer(device, regions * group_count_bytes(n_cull))?,
+        })
+    }
+}
+
 // Bytes of one shadow view's status: a word per record.
-pub(in crate::directx) fn shadow_status_bytes(n_cull: usize) -> u64 {
+fn shadow_status_bytes(n_cull: usize) -> u64 {
     crate::directx::context::align256((n_cull * size_of::<u32>()) as u64).max(256)
 }
 
@@ -733,6 +751,20 @@ impl DxContext {
             self.shadow_cull_pass(pso, views),
             &regions[..kept],
         );
+    }
+
+    // Cull the records of ring slot `slot` into a probe capture's `regions` of
+    // `views`.
+    pub(in crate::directx) fn encode_capture_shadow_culls(
+        &self,
+        cmd: &ID3D12GraphicsCommandList,
+        slot: usize,
+        views: &ShadowCullViews,
+        regions: &[RegionCull],
+    ) {
+        if let Some(pso) = self.cull.cull_pso_shadow.as_ref() {
+            self.encode_region_culls(cmd, slot, self.shadow_cull_pass(pso, views), regions);
+        }
     }
 
     // Cull each refreshed spot slice's casters against the spot frustum into its

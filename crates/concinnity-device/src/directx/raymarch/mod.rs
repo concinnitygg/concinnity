@@ -70,10 +70,9 @@ use crate::directx::pipeline::main_input_layout;
 use crate::directx::pso::{Blend, Cull, Depth, GraphicsPso, Raster};
 use crate::directx::root_constants::RootConstants;
 use crate::directx::root_sig::{RootSig, Visibility};
-use crate::directx::srv::{Srv, SrvShape};
 use crate::directx::texture::{
     HDR_FORMAT, create_fallback_white_resource, create_hdr_resolve_target, shadow_array_srv,
-    transition_barrier, write_format_srv,
+    transition_barrier, write_environment_srvs, write_format_srv,
 };
 use crate::shader::raymarch_source::{face_artifacts, family_artifacts};
 
@@ -650,8 +649,7 @@ fn v(pos: [f32; 3]) -> Vertex {
 fn write_raymarch_srvs(
     device: &ID3D12Device,
     shadow_resource: Option<&ID3D12Resource>,
-    irradiance_resource: &ID3D12Resource,
-    prefilter_resource: &ID3D12Resource,
+    environment_cubes: [&ID3D12Resource; 2],
     base_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
     descriptor_size: usize,
     shadow_layers: u32,
@@ -666,20 +664,8 @@ fn write_raymarch_srvs(
         shadow_array_srv(shadow_layers).write(device, Some(shadow), slot_cpu(0));
     }
 
-    // irradiance + prefilter cubes at +1 / +2, each viewed in its own format:
-    // an environment map's are RGBA32F, an atmosphere's prefiltered sky RGBA16F.
-    for (i, res) in [irradiance_resource, prefilter_resource]
-        .into_iter()
-        .enumerate()
-    {
-        // SAFETY: a property query on a live resource; it only reads.
-        let format = unsafe { res.GetDesc() }.Format;
-        Srv {
-            format,
-            shape: SrvShape::Cube { mips: u32::MAX },
-        }
-        .write(device, Some(res), slot_cpu(1 + i));
-    }
+    // irradiance + prefilter cubes at +1 / +2.
+    write_environment_srvs(device, environment_cubes, slot_cpu(1), descriptor_size);
     // scene_color at +3, written by the caller so resize can re-point just
     // this slot.
 }
@@ -759,8 +745,8 @@ pub(in crate::directx) struct RaymarchSharedBindings<'a> {
     // The far shadow map (None without one, which binds a null descriptor).
     pub far_shadow_resource: Option<&'a ID3D12Resource>,
     pub shadow_layers: u32,
-    pub irradiance_resource: &'a ID3D12Resource,
-    pub prefilter_resource: &'a ID3D12Resource,
+    // The irradiance and prefiltered cubes.
+    pub environment_cubes: [&'a ID3D12Resource; 2],
 }
 
 // Descriptor table bases + strides for the raymarch SRV + sampler heaps.
@@ -819,8 +805,7 @@ impl RaymarchResources {
             shadow_resource,
             far_shadow_resource,
             shadow_layers,
-            irradiance_resource,
-            prefilter_resource,
+            environment_cubes,
         } = bindings;
         let RaymarchDescriptorHandles {
             srv_base_cpu,
@@ -926,8 +911,7 @@ impl RaymarchResources {
         write_raymarch_srvs(
             device,
             shadow_resource,
-            irradiance_resource,
-            prefilter_resource,
+            environment_cubes,
             srv_base_cpu,
             srv_descriptor_size,
             shadow_layers,

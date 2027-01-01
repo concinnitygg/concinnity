@@ -17,7 +17,7 @@ mod composite;
 mod far_shadow;
 pub(in crate::metal) mod main;
 mod scene_textures;
-mod shadow;
+pub(in crate::metal) mod shadow;
 mod spot_shadow;
 mod stages;
 

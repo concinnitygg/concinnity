@@ -243,6 +243,14 @@ pub(in crate::vulkan) struct GlobalSetContents {
 }
 
 impl GlobalSetContents {
+    // These contents sampling `map` as the sun's cascades.
+    pub(in crate::vulkan) fn with_shadow_map(self, map: vk::ImageView) -> Self {
+        Self {
+            shadow_map: map,
+            ..self
+        }
+    }
+
     // These contents shading from the cluster grid `params` describes, binned
     // into `lists` from frame `frame`'s decal records.
     pub(in crate::vulkan) fn with_clusters(
