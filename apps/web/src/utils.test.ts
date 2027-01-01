@@ -58,4 +58,10 @@ describe("placeMenu", () => {
     expect(placeMenu(button(100, 1100), 200, 1000, 800).left).toBe(792);
     expect(placeMenu(button(100, 50), 200, 1000, 800).left).toBe(8);
   });
+
+  it("gets no taller than asked, and leaves the margin asked for", () => {
+    const room = { margin: 6, tallest: 560 };
+    expect(placeMenu(button(700, 500), 200, 1000, 800, room).side).toEqual({ bottom: 106, maxHeight: 560 });
+    expect(placeMenu(button(300, 500), 200, 1000, 800, room).side).toEqual({ top: 336, maxHeight: 458 });
+  });
 });

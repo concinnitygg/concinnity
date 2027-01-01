@@ -3,9 +3,9 @@
 // button that stops them, "?" while one asks something, and "!" for an issue or
 // once the prompt failed. Those two lead to what they are about.
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { SignalMark } from "../shared/SignalMark";
-import { useDismiss } from "../shared/useDismiss";
+import { useMenu } from "../shared/useMenu";
 import type { RunView } from "../state/agent";
 import { crewOf, headline } from "../state/crew";
 import { signalOf, signalText } from "../state/signal";
@@ -41,13 +41,13 @@ export function AppStatus({
 
 function Working({ run, busy, onStop }: { run: RunView; busy: boolean; onStop: (byKeyboard: boolean) => void }) {
   const [shown, setShown] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setShown(false), []);
-  useDismiss(box, shown, close);
+  const { button, menu } = useMenu(shown, close);
   const { says, rest } = headline(run, crewOf(run));
   return (
-    <div className="folder-menu app-status-box" ref={box}>
+    <div className="menu-box app-status-box">
       <button
+        ref={button}
         type="button"
         className={`app-status${shown ? " is-open" : ""}`}
         aria-expanded={shown}
@@ -58,7 +58,7 @@ function Working({ run, busy, onStop }: { run: RunView; busy: boolean; onStop: (
         <SignalMark signal="working" />
       </button>
       {shown && (
-        <div className="folder-menu-list app-status-menu" role="group" aria-label="Status">
+        <div ref={menu} className="menu-list app-status-menu" role="group" aria-label="Status">
           <strong>{says}</strong>
           {rest && <span>{rest}</span>}
           <button

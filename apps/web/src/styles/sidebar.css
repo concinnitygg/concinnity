@@ -432,11 +432,11 @@
   }
 
   /* A menu as wide as the screen, wherever its button is. */
-  .topbar .folder-menu {
+  .topbar .menu-box {
     position: static;
   }
 
-  .topbar .folder-menu-list {
+  .topbar .menu-list {
     top: 50px;
     left: 12px;
   }
