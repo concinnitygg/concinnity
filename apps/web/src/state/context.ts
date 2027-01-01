@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import type { Link } from "../api/events";
-import type { RunView } from "./agent";
 import { EMPTY, type FeedState, type Patch } from "./feed";
+import type { RunView } from "./runs";
 
 // What `server/info` says of the server.
 export interface ServerInfo {

@@ -2,7 +2,7 @@
 // and a line for another.
 
 import { useState, type Ref } from "react";
-import { runningTasks, type RunView, type TaskView } from "../state/agent";
+import { runningTasks, type RunView, type TaskView } from "../state/runs";
 
 export function AskPanel({
   ref,

@@ -1,7 +1,7 @@
 // A run's agents as the page draws them: a card for each at work, the tasks
 // that wait, those that are over, and what is said of them all.
 
-import { isLive, spendText, stateLabel, type RunView, type TaskView } from "./agent";
+import { isLive, spendText, stateLabel, type RunView, type TaskView } from "./runs";
 
 export interface Crew {
   // The agent that reads the prompt or plans its tasks, while one does.

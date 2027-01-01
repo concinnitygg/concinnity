@@ -5,9 +5,9 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "../router";
-import { isLive } from "../state/agent";
 import { useFeed } from "../state/context";
 import { appPath } from "../state/routes";
+import { isLive } from "../state/runs";
 import { keepInTab, readTab } from "../state/tab";
 
 const KEPT = "concinnity.sent";

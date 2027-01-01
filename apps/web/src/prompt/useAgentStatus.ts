@@ -9,8 +9,9 @@
 import { useEffect, useState } from "react";
 import { rpc } from "../api/client";
 import { readUntilDone } from "../api/retry";
-import { pathsKey, type AgentStatus, type ProgramSettings, type RunView } from "../state/agent";
+import { pathsKey, type AgentStatus, type ProgramSettings } from "../state/agent";
 import { useFeed } from "../state/context";
+import type { RunView } from "../state/runs";
 import { why } from "../utils";
 
 // What `agent/status` answers for a folder.

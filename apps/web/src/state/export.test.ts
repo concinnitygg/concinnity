@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { RunView } from "./agent";
 import {
   exportBlocked,
   exportLine,
@@ -11,6 +10,7 @@ import {
   WAIT_FOR_EXPORT,
   type ExportView,
 } from "./export";
+import type { RunView } from "./runs";
 import type { StatusLine } from "./status";
 
 const RUNNING: ExportView = {

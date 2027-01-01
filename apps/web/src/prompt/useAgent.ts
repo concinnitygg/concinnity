@@ -6,20 +6,17 @@ import { useEffect, useState } from "react";
 import { rpc, setSettings } from "../api/client";
 import {
   blocked,
-  isLive,
   namedAgent,
   pickedProvider,
-  runsOf,
   withSetting,
   type AgentSettings,
   type ProgramSettings,
   type Provider,
-  type RunView,
-  type TaskView,
 } from "../state/agent";
 import { useAction } from "../shared/useAction";
 import { useFeed } from "../state/context";
 import { choiceOf, type Choice } from "../state/models";
+import { isLive, runsOf, type RunView, type TaskView } from "../state/runs";
 import { why } from "../utils";
 import type { AgentRead } from "./useAgentStatus";
 

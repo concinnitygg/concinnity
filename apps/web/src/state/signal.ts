@@ -2,9 +2,9 @@
 // about it: that its agents work, that one asks something, or that something is
 // wrong.
 
-import { askingAgent, isLive, ownRunOf, type RunView } from "./agent";
 import type { App } from "./apps";
 import { crewOf, headline, plural } from "./crew";
+import { askingAgent, isLive, ownRunOf, type RunView } from "./runs";
 
 // `issue` is a question that says the request will not be built as asked.
 export type Signal = "working" | "question" | "issue" | "failed";

@@ -5,7 +5,7 @@
 import { EarlierRuns } from "../run/EarlierRuns";
 import { Reply } from "../run/Reply";
 import { CloseButton } from "../shared/CloseButton";
-import type { RunView } from "../state/agent";
+import type { RunView } from "../state/runs";
 
 export function Chat({
   run,

@@ -8,8 +8,8 @@
 import { useRef, useState, type ReactNode, type Ref } from "react";
 import type { PromptOn } from "../prompt/useAgent";
 import type { Prompt } from "../prompt/usePrompt";
-import { askingAgent, isLive, onlyAnswered, type RunView } from "../state/agent";
 import { crewOf } from "../state/crew";
+import { askingAgent, isLive, onlyAnswered, type RunView } from "../state/runs";
 import { waitFor } from "../state/upload";
 import { AskPanel } from "./AskPanel";
 import { CrewView } from "./CrewView";

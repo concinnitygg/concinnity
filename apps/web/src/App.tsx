@@ -8,9 +8,8 @@
 // under it; the settings open in a dialog over whichever page was open, which
 // Back returns to.
 
-import logo from "../../../assets/logo-small.svg";
 import { useCallback, useRef, useState } from "react";
-import { codeRefused, pageToken } from "./api/token";
+import { pageToken } from "./api/token";
 import { RouterProvider, useRouter } from "./router";
 import { AppView } from "./apps/AppView";
 import { HomeView } from "./apps/HomeView";
@@ -30,21 +29,18 @@ import { SetupDialog } from "./setup/SetupDialog";
 import { useSetup } from "./setup/useSetup";
 import { useBack } from "./shared/useBack";
 import { useTheme } from "./shared/useTheme";
-import { AppPicker } from "./shell/AppPicker";
-import { AppStatus } from "./shell/AppStatus";
-import { FolderMenu } from "./shell/FolderMenu";
-import { HostMenu } from "./shell/HostMenu";
+import { Locked } from "./shell/Locked";
 import { pointAt } from "./shell/point";
 import { SearchModal } from "./shell/SearchModal";
 import { SIDEBAR_BUTTON_ID, SIDEBAR_ID, Sidebar } from "./shell/Sidebar";
 import { StatusBar } from "./shell/StatusBar";
+import { Topbar } from "./shell/Topbar";
 import { useAssets } from "./shell/useAssets";
 import { useExpanded } from "./shell/useExpanded";
 import { useScroll } from "./shell/useScroll";
 import { useSearchKey } from "./shell/useSearchKey";
 import { useSeenFailures } from "./shell/useSeenFailures";
 import { useSidebar } from "./shell/useSidebar";
-import { earlierRuns, earlierUnmade, isLive } from "./state/agent";
 import { answerWait, onOf, phaseOf, placesKey } from "./state/apps";
 import type { Asset } from "./state/assets";
 import { useFeed } from "./state/context";
@@ -56,6 +52,7 @@ import { useFolders } from "./state/folderContext";
 import { FolderProvider } from "./state/FolderProvider";
 import { pageOf } from "./state/page";
 import { SETTINGS, appPath, folderOf, folderRoute, homePath, newPath, settingsPath, settingsTab, within } from "./state/routes";
+import { earlierRuns, earlierUnmade, isLive } from "./state/runs";
 import { appsFolder } from "./state/setup";
 import { signalOf, signalsOf } from "./state/signal";
 import { starterOf, typed } from "./state/starters";
@@ -242,47 +239,25 @@ function Shell() {
       />
       <div className="app-rest" inert={sidebar.drawer}>
         <div className="page">
-          <header className={`topbar${sidebar.docked ? "" : " is-alone"}`}>
-            <nav className="crumbs" aria-label="Breadcrumb">
-              <FolderMenu />
-              {folder && crumb && (
-                <>
-                  <span className="crumbs-sep" aria-hidden="true">
-                    /
-                  </span>
-                  {own && (
-                    <AppStatus
-                      run={own}
-                      seen={seen}
-                      busy={prompt.agent.busy}
-                      onStop={(byKeyboard) => stop?.(byKeyboard)}
-                      onPoint={() => {
-                        pointAt(pointed.current);
-                        if (own.state === "failed") see(own.id);
-                      }}
-                    />
-                  )}
-                  {sidebar.docked ? (
-                    title !== null && (
-                      <span className="crumbs-name" title={app?.file}>
-                        {title}
-                      </span>
-                    )
-                  ) : (
-                    <AppPicker
-                      folder={folder}
-                      apps={listed.apps}
-                      pictures={pictures}
-                      open={app}
-                      name={title}
-                      onNew={askNew}
-                    />
-                  )}
-                </>
-              )}
-            </nav>
-            <HostMenu machine={machine} />
-          </header>
+          <Topbar
+            docked={sidebar.docked}
+            folder={folder}
+            crumb={crumb}
+            run={own}
+            seen={seen}
+            busy={prompt.agent.busy}
+            onStop={(byKeyboard) => stop?.(byKeyboard)}
+            onPoint={() => {
+              pointAt(pointed.current);
+              if (own?.state === "failed") see(own.id);
+            }}
+            apps={listed.apps}
+            pictures={pictures}
+            app={app}
+            title={title}
+            onNew={askNew}
+            machine={machine}
+          />
           <main className="view" ref={view}>
             {/* Above every view, as the page shows another once its last app is gone. */}
             {listed.savesKept && (
@@ -395,23 +370,6 @@ function Shell() {
           onClose={setup.close}
         />
       )}
-    </div>
-  );
-}
-
-// A page without the server's token, or with one from an earlier start.
-function Locked() {
-  return (
-    <div className="locked">
-      <img src={logo} alt="" width={40} height={40} />
-      <h1>Concinnity</h1>
-      {codeRefused() && (
-        <p>The link this page was opened with was already used or has expired.</p>
-      )}
-      <p>
-        Concinnity has to open this page itself. Run <code>cn</code> in your project folder and it opens
-        here, or open the address it prints.
-      </p>
     </div>
   );
 }

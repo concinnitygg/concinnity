@@ -11,12 +11,12 @@
 
 import type { Prompt } from "../prompt/usePrompt";
 import { RunSection } from "../run/RunSection";
-import type { RunView } from "../state/agent";
 import type { App } from "../state/apps";
 import { useFeed } from "../state/context";
 import type { Folder } from "../state/folders";
 import type { Page } from "../state/page";
 import { homePath } from "../state/routes";
+import type { RunView } from "../state/runs";
 import type { Step } from "../state/setup";
 import { baseName } from "../utils";
 import { AppCards } from "./AppCards";
