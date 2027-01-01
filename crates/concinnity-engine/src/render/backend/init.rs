@@ -550,7 +550,7 @@ fn minimal_graphics() -> ResolvedGraphics {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::{AaMode, WaterSurface};
+    use crate::components::{AaMode, IndirectTechnique, WaterSurface};
 
     fn empty_scene() -> SceneData<'static> {
         SceneData {
@@ -700,6 +700,7 @@ mod tests {
         let mut init = BackendInit::minimal(Platform::Metal, &window, Vec::new());
         let mut graphics = ResolvedGraphics::default();
         graphics.anti_aliasing.upscaling = true;
+        graphics.indirect_lighting.technique = IndirectTechnique::Ssgi;
         graphics.exposure.auto = true;
         init.hdr_samples = graphics.hdr_samples();
         init.graphics = graphics;

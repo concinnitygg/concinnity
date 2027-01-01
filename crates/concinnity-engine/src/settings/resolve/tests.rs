@@ -2,9 +2,9 @@ use super::*;
 use crate::components::{
     AaMode, AmbientOcclusion, AmbientOcclusionOverrides, AntiAliasing, AntiAliasingOverrides,
     Bloom, Culling, Display, DisplayOverrides, Exposure, FramePacing, FramePacingOverrides,
-    IndirectLighting, IndirectTechnique, PassResolution, Reflections, ReflectionsOverrides,
-    RelevanceOverrides, ShadowUpdate, Shadows, ShadowsOverrides, TextureFiltering,
-    TextureFilteringOverrides, UpscaleQuality, Vignette,
+    IndirectLighting, IndirectLightingOverrides, IndirectTechnique, PassResolution, Reflections,
+    ReflectionsOverrides, RelevanceOverrides, ShadowUpdate, Shadows, ShadowsOverrides,
+    TextureFiltering, TextureFilteringOverrides, UpscaleQuality, Vignette,
 };
 use crate::ecs::World;
 use crate::ecs::asset_fields::ApplyClass;
@@ -36,7 +36,6 @@ fn the_low_ceiling_clamps_the_schema_defaults_off() {
     assert!(!cfg.ambient_occlusion.enabled);
     assert!(!cfg.reflections.screen_space);
     assert!(!cfg.reflections.ray_traced);
-    assert_eq!(cfg.indirect_lighting.technique, IndirectTechnique::Ibl);
     assert_eq!(cfg.anti_aliasing.mode, AaMode::Fxaa);
 }
 
@@ -51,7 +50,7 @@ fn the_top_ceiling_leaves_the_schema_defaults_alone() {
     assert!(cfg.ambient_occlusion.enabled);
     assert!(cfg.reflections.screen_space);
     assert!(cfg.reflections.ray_traced);
-    assert_eq!(cfg.indirect_lighting.technique, IndirectTechnique::Ssgi);
+    assert_eq!(cfg.indirect_lighting.technique, IndirectTechnique::Ibl);
     assert_eq!(cfg.anti_aliasing.mode, AaMode::Taa);
 }
 
@@ -600,6 +599,13 @@ fn an_unset_world_resolves_to_the_tier_capped_defaults() {
         (GpuTier::MidDiscrete, QualityCeiling::HIGH),
         (GpuTier::HighDiscrete, QualityCeiling::ULTRA),
     ];
+    let ssgi_world = authored(&GraphicsConfig {
+        indirect_lighting: IndirectLightingOverrides {
+            technique: Some(IndirectTechnique::Ssgi),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     for (tier, cap) in tiers {
         assert_eq!(ceiling_for(QualityPreset::Auto, tier), cap);
         let r = resolve_settings(&WorldSettings::default(), &none, &cap, false);
@@ -628,12 +634,11 @@ fn an_unset_world_resolves_to_the_tier_capped_defaults() {
             fx.reflections.blur_resolution,
             PassResolution::Full.max(cap.reflection_blur_resolution)
         );
-        let technique = if cap.ssgi {
-            IndirectTechnique::Ssgi
-        } else {
-            IndirectTechnique::Ibl
-        };
-        assert_eq!(fx.indirect_lighting.technique, technique);
+        // No tier turns SSGI on; a world that does keeps it where the tier
+        // allows.
+        assert_eq!(fx.indirect_lighting.technique, IndirectTechnique::Ibl);
+        let opted_in = resolve_settings(&ssgi_world, &none, &cap, false).graphics;
+        assert_eq!(opted_in.ssgi().is_some(), cap.ssgi);
         assert_eq!(
             fx.indirect_lighting.ssgi_resolution,
             PassResolution::Full.max(cap.ssgi_resolution)
@@ -666,7 +671,8 @@ fn an_unset_world_resolves_to_the_tier_capped_defaults() {
 }
 
 // A ceiling only reduces, so an unset world reaches every Ultra cap only if the
-// section defaults are at least as fine as Ultra.
+// section defaults are at least as fine as Ultra. SSGI is the exception: a world
+// opts into it.
 #[test]
 fn an_unset_world_reaches_every_ultra_cap() {
     let cap = QualityCeiling::ULTRA;
@@ -687,7 +693,7 @@ fn an_unset_world_reaches_every_ultra_cap() {
         g.reflections.blur_resolution,
         cap.reflection_blur_resolution
     );
-    assert_eq!(g.indirect_lighting.technique, IndirectTechnique::Ssgi);
+    assert_eq!(g.indirect_lighting.technique, IndirectTechnique::Ibl);
     assert_eq!(g.indirect_lighting.ssgi_resolution, cap.ssgi_resolution);
     assert_eq!(g.indirect_lighting.ssgi_rays, cap.ssgi_rays);
     assert!(g.ambient_occlusion.enabled);

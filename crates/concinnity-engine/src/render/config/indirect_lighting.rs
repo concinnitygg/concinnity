@@ -31,9 +31,9 @@ pub const DEFAULT_SSGI_RAYS: u32 = 2;
 /// [`GraphicsConfig`](#graphicsconfig); a field left unset takes the default
 /// below.
 ///
-/// The screen-space bounce is on by default, which is the look on capable
-/// hardware: the `Auto` graphics quality preset clamps it back to `ibl` below
-/// the high tier.
+/// The screen-space bounce is off by default; a world turns it on by setting
+/// `technique` to `ssgi`. The graphics quality preset never turns it on, and
+/// clamps it back to `ibl` below the high tier.
 ///
 /// ```rust
 /// # use concinnity_engine::components::{GraphicsConfig, IndirectLightingOverrides};
@@ -56,13 +56,13 @@ pub const DEFAULT_SSGI_RAYS: u32 = 2;
 #[asset(section)]
 #[serde(default)]
 pub struct IndirectLighting {
-    /// Indirect-diffuse lighting source. `ibl` uses the environment map's
-    /// ambient alone. `ssgi` (default) adds light bounced off nearby surfaces
-    /// on screen, tinted by the surface it lands on, so lit surfaces bleed
+    /// Indirect-diffuse lighting source. `ibl` (default) uses the environment
+    /// map's ambient alone. `ssgi` adds light bounced off nearby surfaces on
+    /// screen, tinted by the surface it lands on, so lit surfaces bleed
     /// color onto one another; where the bounce finds a surface in the way, the
     /// environment ambient from that direction is held back, and off-screen
     /// and open-sky directions keep it.
-    #[asset(default = IndirectTechnique::Ssgi, apply = rebuild)]
+    #[asset(default = IndirectTechnique::Ibl, apply = rebuild)]
     pub technique: IndirectTechnique,
     /// Multiplier on the indirect (ambient / IBL) lighting term. 1.0 (default)
     /// leaves the environment-derived ambient at its physical level. Raising it

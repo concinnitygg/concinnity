@@ -157,12 +157,12 @@ mod tests {
 
     #[test]
     fn from_config_follows_indirect_lighting() {
-        assert!(SsgiSettings::from_config(&IndirectLighting::default()).is_some());
-        let ibl = IndirectLighting {
-            technique: IndirectTechnique::Ibl,
+        assert!(SsgiSettings::from_config(&IndirectLighting::default()).is_none());
+        let ssgi = IndirectLighting {
+            technique: IndirectTechnique::Ssgi,
             ..Default::default()
         };
-        assert!(SsgiSettings::from_config(&ibl).is_none());
+        assert!(SsgiSettings::from_config(&ssgi).is_some());
     }
 
     #[test]

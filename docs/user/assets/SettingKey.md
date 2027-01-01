@@ -289,7 +289,7 @@ Sun shadows inside ray-traced reflections.
 Screen-space global illumination.
 
 - **Options:** Off, On
-- **Overrides:** [`IndirectLighting.technique`](IndirectLighting.md). A string (see [IndirectTechnique](IndirectTechnique.md)). Indirect-diffuse lighting source. `ibl` uses the environment map's ambient alone. `ssgi` (default) adds light bounced off nearby surfaces on screen, tinted by the surface it lands on, so lit surfaces bleed color onto one another; where the bounce finds a surface in the way, the environment ambient from that direction is held back, and off-screen and open-sky directions keep it. Applies live, rebuilding the passes it gates.
+- **Overrides:** [`IndirectLighting.technique`](IndirectLighting.md). A string (see [IndirectTechnique](IndirectTechnique.md)). Indirect-diffuse lighting source. `ibl` (default) uses the environment map's ambient alone. `ssgi` adds light bounced off nearby surfaces on screen, tinted by the surface it lands on, so lit surfaces bleed color onto one another; where the bounce finds a surface in the way, the environment ambient from that direction is held back, and off-screen and open-sky directions keep it. Applies live, rebuilding the passes it gates.
 - **Preset caps:** Low Off, Medium Off, High On, Ultra On
 
 ### `auto_exposure`

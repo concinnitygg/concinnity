@@ -6,8 +6,9 @@
 //! cannot honor them. A ceiling never turns a feature on, it only reduces, so a
 //! world authored conservatively is never upgraded, and an explicit per-row
 //! user override always wins over it. The component defaults author the
-//! top-tier look, so under `Auto` the ceiling is what picks a world's quality:
-//! every tier below Ultra is reached by clamping, not by opting in.
+//! top-tier look, except SSGI, which a world opts into, so under `Auto` the
+//! ceiling is what picks a world's quality: every tier below Ultra is reached
+//! by clamping, not by opting in.
 //!
 //! The preset is the only setting that moves others. A per-row change opts the
 //! preset out to `Custom`, which keeps the ceiling of the preset it left
