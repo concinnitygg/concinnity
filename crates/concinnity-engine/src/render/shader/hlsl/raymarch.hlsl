@@ -24,6 +24,8 @@
 
 {RAYMARCH_TYPES}
 {DEPTH_CONVENTION}
+{PROBE_TYPES}
+{CLUSTER_TYPES}
 
 // The cascade index is a push constant on Vulkan, root constants on the shadow
 // family's D3D signature, and a plain buffer on Metal.
@@ -165,6 +167,28 @@ float far_shadow_cmp(float2 uv, float ref)
                              dot(VIEW.sky_rot[1].xyz, (d)), \
                              dot(VIEW.sky_rot[2].xyz, (d)))
 
+// The reflection probes and the main camera's cluster grid that bins them, read
+// by the surface family alone. On Vulkan they are the forward global set's own
+// bindings, bound as set 2. The probe cubes take the cubes' sampler.
+#ifdef RAYMARCH_SURFACE
+[[vk::binding(7, 2)]] ConstantBuffer<ProbeSet> probe_set : register(b5);
+[[vk::binding(10, 2)]] ConstantBuffer<ClusterParams> cluster : register(b6);
+[[vk::binding(8, 2)]] TextureCubeArray<float4> probe_cubes : register(t6);
+[[vk::binding(17, 2)]] StructuredBuffer<ProbeUniforms> probe_records : register(t7);
+[[vk::binding(11, 2)]] StructuredBuffer<uint> cluster_list : register(t8);
+#define probe_cube_sampler cube_samp
+#define PROBE_SET probe_set
+#define PROBE_RECORDS probe_records
+#define CLUSTER cluster
+#define CLUSTER_LIST cluster_list
+
+float3 prefilter_level(float3 dir, float lod) { return prefilter_sample_lod(RM_SKY_DIR(dir), lod); }
+
+{PROBE_COMMON}
+
+{ENV_ALONG}
+#endif
+
 {RAYMARCH_COMMON}
 
 // The world's own distance field.
@@ -249,7 +273,7 @@ void raymarch_surface(RaymarchVertexOut input, out float4 color, out float depth
     float4 hit_clip = mul(VIEW.vp, float4(hit_pos, 1.0));
 
     float3 view_dir = -ray_dir;
-    float3 lit = shadeAmbientIbl(surf, normal, view_dir);
+    float3 lit = shadeAmbientIbl(surf, hit_pos, normal, view_dir, frag_uv);
     if (LIGHTS.num_dir > 0)
     {
         float shadow_factor = 1.0;

@@ -283,7 +283,7 @@ mod tests {
                 pre_exposure: 1.0,
             },
         );
-        RaymarchView::new(&camera)
+        RaymarchView::new(&camera, crate::gfx::render_types::ReflectionScopeGpu::NONE)
     }
 
     #[test]

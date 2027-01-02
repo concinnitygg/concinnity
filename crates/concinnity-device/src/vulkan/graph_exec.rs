@@ -895,6 +895,7 @@ impl VkContext {
                     params.plan.camera.vp,
                     params.plan.cam_pos,
                     narrow_f32(params.frame.elapsed),
+                    params.plan.view.reflection_scope,
                 );
                 self.encode_raymarch(rec, params.frame_idx, &view, &params.plan.camera.frustum)?;
             }

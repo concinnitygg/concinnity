@@ -6,10 +6,11 @@
 //! copies apiece, kept in step by hand.
 
 use super::{GBufferView, PassCamera};
+use crate::gfx::render_types::ReflectionScopeGpu;
 use crate::render::sdf::volume::{SDF_PARAMS_LEN, SdfVolume};
 use concinnity_core::math::SaturatingFrom;
 
-/// Per-frame view inputs, 416 bytes. Every field after `inv_vp` is a `float4`
+/// Per-frame view inputs, 448 bytes. Every field after `inv_vp` is a `float4`
 /// lane or smaller, which is what keeps the three targets agreeing: a `float3`
 /// occupies 16 bytes in a Metal constant buffer and 12 on SPIR-V and DXIL.
 #[derive(Copy, Clone, bytemuck::NoUninit)]
@@ -48,12 +49,16 @@ pub struct RaymarchView {
     pub pre_exposure: f32,
     /// Padding completing the lane `irradiance` opens.
     pub _pad: [f32; 2],
+    /// The share of each pixel's sharp reflection a resolve owns this frame,
+    /// which a surface leaves to it.
+    pub reflection_scope: ReflectionScopeGpu,
 }
 
 impl RaymarchView {
-    /// The view block for `camera`, with no motion: both reprojection matrices
+    /// The view block for `camera`, whose surfaces leave `reflection_scope` to
+    /// the frame's reflection resolve, with no motion: both reprojection matrices
     /// are `camera.vp`.
-    pub fn new(camera: &PassCamera) -> Self {
+    pub fn new(camera: &PassCamera, reflection_scope: ReflectionScopeGpu) -> Self {
         let c = camera.cam_pos;
         Self {
             vp: camera.vp,
@@ -69,6 +74,7 @@ impl RaymarchView {
             irradiance: camera.irradiance,
             pre_exposure: camera.pre_exposure,
             _pad: [0.0; 2],
+            reflection_scope,
         }
     }
 
@@ -81,7 +87,7 @@ impl RaymarchView {
             cur_vp: gbuffer.cur_vp,
             prev_vp: gbuffer.prev_vp,
             view_mat: gbuffer.view,
-            ..Self::new(camera)
+            ..Self::new(camera, ReflectionScopeGpu::NONE)
         }
     }
 }
@@ -156,7 +162,7 @@ mod tests {
     // spelling that lays out differently on one target than on the others.
     #[test]
     fn the_blocks_are_the_sizes_the_hosts_bind() {
-        assert_eq!(size_of::<RaymarchView>(), 416);
+        assert_eq!(size_of::<RaymarchView>(), 448);
         assert_eq!(size_of::<RaymarchVolumeUniforms>(), 176);
         assert_eq!(size_of::<RaymarchShadowCascade>(), 16);
     }
@@ -185,7 +191,7 @@ mod tests {
     #[test]
     fn the_view_block_carries_the_camera_with_a_zero_w() {
         let camera = super::super::view::test_camera();
-        let view = RaymarchView::new(&camera);
+        let view = RaymarchView::new(&camera, ReflectionScopeGpu::FULL);
         assert_eq!(view.vp, camera.vp);
         assert_eq!(view.inv_vp, camera.inv_vp);
         assert_eq!(view.cam_pos, [3.0, 4.0, 5.0, 0.0]);
@@ -198,6 +204,7 @@ mod tests {
         assert_eq!(view.view_mat, IDENTITY);
         assert_eq!(view.irradiance, camera.irradiance);
         assert_eq!(view.pre_exposure, camera.pre_exposure);
+        assert_eq!(view.reflection_scope, ReflectionScopeGpu::FULL);
     }
 
     #[test]

@@ -870,7 +870,8 @@ void rt_trace_listed(uint2 p, float2 size)
             {
                 reach = REFLECTION_HIT_ESCAPED;
                 float sky_share;
-                reflected = env_probes(s.uv, s.pw, s.mirror_w, 0.0, s.roughness, sky_share);
+                reflected = env_probes(probe_mask_at(s.uv, s.pw), s.pw, s.mirror_w, 0.0, s.roughness,
+                                       sky_share);
                 // A ray that meets a level surface past where it was traced
                 // looks down at it, so its sky is the ground the prefiltered
                 // cube draws under the horizon; only a ray that rises clear of

@@ -422,6 +422,7 @@ pub(super) fn build_world_effects(
             linear_sampler: scene.linear_sampler.handle(),
             light_ubos: &uniforms.light_ubo_buffers,
             shadow_ubos: &shadow.ubos,
+            global_set_layout: descriptors.global_set_layout.handle(),
         },
         &fx.sdf_volumes,
         hot_reload,

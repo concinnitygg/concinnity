@@ -253,9 +253,11 @@ sides of a thin wall on the rooms they face: the weight is whole where that
 point is inside and fades to nothing one margin past the box. Going into the box
 that weight blends to whole, which it reaches a tenth of a margin in. The sky's
 soft light fills what the probes leave. Ambient occlusion and
-`ambient_intensity` apply to the probes' light as to the sky's. Ray-traced
-reflections, grass and raymarched surfaces take the sky's alone, and so does a
-custom shader's `irradiance_sample`.
+`ambient_intensity` apply to the probes' light as to the sky's. Grass and
+raymarched surfaces take the probes' light too, and so does what a traced ray
+hits, which weighs every probe, since a point off screen has no cluster. What a
+traced ray hits and a raymarched surface also reflect the probes. A custom
+shader's `irradiance_sample` reads the sky's alone.
 
 **Planar reflections.** Each distinct reflector plane (up to 4, budgeted by
 tier) re-renders the scene from the mirrored camera with an oblique projection,
