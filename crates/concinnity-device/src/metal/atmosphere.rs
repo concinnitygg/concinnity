@@ -64,8 +64,10 @@ type Kernel = Retained<ProtocolObject<dyn MTLComputePipelineState>>;
 // The atmosphere of a world that declares one.
 pub(super) struct AtmosphereState {
     pub(super) settings: AtmosphereSettings,
-    // This frame's constants, `None` until a frame carries the atmosphere's
-    // inputs; the passes are left out of the graph until then.
+    // This frame's inputs, set before the frame is planned. The passes are left
+    // out of the graph of a frame without them.
+    pub(super) frame: Option<AtmosphereFrame>,
+    // This frame's constants, `None` on a frame without inputs.
     pub(super) params: Option<AtmosphereParams>,
     transmittance: Texture,
     multiscatter: Texture,
@@ -255,6 +257,7 @@ impl AtmosphereState {
             .transpose()?;
         let state = Self {
             settings: *settings,
+            frame: None,
             params: None,
             transmittance,
             multiscatter,
@@ -468,21 +471,25 @@ impl MtlContext {
 
 impl MtlContext {
     // This frame's atmosphere constants, from the frame's inputs and the view
-    // the scene is drawn from. A frame without inputs leaves the passes out.
+    // the scene is drawn from. `runs` is whether the frame runs the atmosphere's
+    // pass.
     pub(super) fn prepare_atmosphere(
         &mut self,
-        frame: Option<&AtmosphereFrame>,
         view: AtmosphereView,
+        runs: bool,
     ) -> RenderResult<()> {
         if let Some(atmo) = self.atmosphere.as_mut() {
-            if let Some(clouds) = atmo.clouds.as_mut() {
+            let frame = atmo.frame.as_ref();
+            // A frame that skips the pass draws no clouds, so it leaves their
+            // history as the last drawn frame left it.
+            if runs && let Some(clouds) = atmo.clouds.as_mut() {
                 clouds.prepare(&self.hw.device, &atmo.settings, frame, &view)?;
             }
             atmo.params = frame.map(|f| AtmosphereParams::new(&atmo.settings, f, &view));
             atmo.sky_cube.redraw = frame.is_some_and(|f| {
                 atmo.sky_cube
                     .schedule
-                    .plan(SkyCubeKey::new(&atmo.settings, f, &view.sky_rot))
+                    .plan(SkyCubeKey::new(&atmo.settings, f, &view.sky_rot), runs)
             });
         }
         Ok(())

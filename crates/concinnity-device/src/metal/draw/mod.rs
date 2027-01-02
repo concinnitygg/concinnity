@@ -110,6 +110,9 @@ impl FrameDevice for MtlContext {
 
     fn prepare(&mut self, params: &FrameParams<'_>) -> error::RenderResult<()> {
         self.frame_capture.arm(params.capture);
+        if let Some(atmo) = self.atmosphere.as_mut() {
+            atmo.frame = params.atmosphere;
+        }
         self.apply_shader_reload()
     }
 
@@ -298,7 +301,10 @@ impl FrameDevice for MtlContext {
             scene_color,
         } = self.scene_textures()?;
 
-        self.prepare_atmosphere(frame_params.atmosphere.as_ref(), plan.atmosphere)?;
+        self.prepare_atmosphere(
+            plan.atmosphere,
+            plan.passes.get(render_graph::PassId::Atmosphere).runs,
+        )?;
         self.prepare_water_wake(
             cam_pos,
             water_time,

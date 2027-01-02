@@ -570,7 +570,8 @@ impl CloudState {
         }
     }
 
-    // Whether this frame has the clouds' constants.
+    // Whether the clouds have constants: this frame's wherever the atmosphere's
+    // pass runs, and otherwise the last drawn frame's, which nothing reads.
     pub(in crate::vulkan) fn live(&self) -> bool {
         self.params.is_some()
     }

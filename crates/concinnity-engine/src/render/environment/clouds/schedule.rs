@@ -67,10 +67,17 @@ impl CloudSchedule {
 
     /// Keep the targets sized for a scene `scene` pixels across and down,
     /// returning the new target size when it changed and the backend has to
-    /// rebuild its targets.
+    /// rebuild its targets. The previous frame is forgotten with its target,
+    /// so a size changed and changed back between frames reprojects nothing.
     pub fn resize(&self, scene: [u32; 2]) -> Option<[u32; 2]> {
         let size = cloud_target_size(scene[0], scene[1]);
-        (size != self.target_size.replace(size)).then_some(size)
+        if size == self.target_size.replace(size) {
+            return None;
+        }
+        let mut history = self.history.get();
+        history.forget_target();
+        self.history.set(history);
+        Some(size)
     }
 
     /// Step to the next frame: swap the targets and compute its constants for
@@ -130,6 +137,7 @@ impl CloudSchedule {
 
 #[cfg(test)]
 mod tests {
+    use super::super::CloudProjection;
     use super::*;
     use crate::components::Atmosphere;
 
@@ -190,6 +198,23 @@ mod tests {
         assert_eq!(smaller, cloud_target_size(1280, 720));
         assert_eq!(schedule.target_size(), smaller);
         assert_eq!(schedule.resize([1280, 720]), None);
+    }
+
+    // The targets are made again on the way there and on the way back.
+    #[test]
+    fn a_size_changed_and_changed_back_forgets_the_previous_frame() {
+        let schedule = CloudSchedule::new([1920, 1080]);
+        let size = schedule.target_size();
+        let drawn = CloudProjection {
+            view: crate::transform::IDENTITY,
+            camera_km: [0.0; 3],
+        };
+        let mut history = schedule.history.get();
+        history.advance(drawn, size);
+        schedule.history.set(history);
+        schedule.resize([1280, 720]);
+        schedule.resize([1920, 1080]);
+        assert_eq!(schedule.history.get().advance(drawn, size), None);
     }
 
     // The march covers one texel of each 2x2 block, the reconstruction every

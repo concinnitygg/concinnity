@@ -578,8 +578,13 @@ impl AtmosphereState {
 
 impl DxContext {
     // This frame's atmosphere constants for `view`, written into the frame
-    // slot's ring.
-    pub(in crate::directx) fn prepare_atmosphere(&self, frame_idx: usize, view: AtmosphereView) {
+    // slot's ring. `runs` is whether the frame runs the atmosphere's pass.
+    pub(in crate::directx) fn prepare_atmosphere(
+        &self,
+        frame_idx: usize,
+        view: AtmosphereView,
+        runs: bool,
+    ) {
         let Some(atmo) = self.atmosphere.as_ref() else {
             return;
         };
@@ -590,7 +595,7 @@ impl DxContext {
         if let Some(cube) = &atmo.sky_cube {
             let mut schedule = cube.schedule.get();
             cube.redraw.set(atmo.frame.is_some_and(|f| {
-                schedule.plan(SkyCubeKey::new(&atmo.settings, &f, &view.sky_rot))
+                schedule.plan(SkyCubeKey::new(&atmo.settings, &f, &view.sky_rot), runs)
             }));
             cube.schedule.set(schedule);
         }
@@ -605,7 +610,9 @@ impl DxContext {
                 );
             }
         }
-        if let Some(clouds) = &atmo.clouds {
+        // A frame that skips the pass draws no clouds, so it leaves their
+        // history as the last drawn frame left it.
+        if runs && let Some(clouds) = &atmo.clouds {
             clouds.prepare(&atmo.settings, atmo.frame.as_ref(), &view, frame_idx);
         }
     }

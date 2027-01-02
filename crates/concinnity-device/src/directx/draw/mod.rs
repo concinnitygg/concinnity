@@ -233,7 +233,11 @@ impl DxContext {
         }
 
         // The plan's blocks into this frame's ring slots.
-        self.prepare_atmosphere(frame_idx, plan.atmosphere);
+        self.prepare_atmosphere(
+            frame_idx,
+            plan.atmosphere,
+            plan.passes.get(PassId::Atmosphere).runs,
+        );
         self.write_cluster_params(frame_idx, &plan.cluster);
         // SAFETY: the destination is the persistent mapping of an UPLOAD-heap constant buffer that
         // init sized for this payload, and the source is a separate live value, so the ranges

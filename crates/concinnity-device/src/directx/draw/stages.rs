@@ -496,8 +496,9 @@ impl DxContext {
             clouds: self
                 .atmosphere
                 .as_ref()
-                .and_then(|a| a.clouds.as_ref())
-                .is_some_and(super::super::clouds::CloudState::live),
+                .filter(|a| a.clouds.is_some())
+                .and_then(|a| a.frame.as_ref())
+                .is_some_and(|f| f.clouds.is_some()),
             water_sim: self.water_sim_wave(),
             grass: self.grass.as_ref().map(|g| g.field.reach()),
             ssgi_motion: self.ssgi.as_ref().is_some_and(|s| s.settings.contributes()),
