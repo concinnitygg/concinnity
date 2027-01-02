@@ -6,7 +6,7 @@
     <title>Concinnity: a 3D engine where AI agents build what you describe</title>
     <meta
       name="description"
-      content="Describe a 3D app and play it. AI agents build it on an open-source engine, from one page in your browser, with your own Claude Code or Codex account."
+      content="Describe a 3D app and play it. AI agents build it on an open-source engine. Bring your own coding agents."
     />
     <meta name="theme-color" content="#08090a" />
     <meta property="og:type" content="website" />
@@ -14,7 +14,7 @@
     <meta property="og:title" content="Concinnity: a 3D engine where AI agents build what you describe" />
     <meta
       property="og:description"
-      content="Describe a 3D app and play it. Make, play and change it from one page in your browser, with your own Claude Code or Codex account."
+      content="Describe a 3D app and play it. Make, play, change and export it from one place. Bring your own coding agents."
     />
     <meta property="og:image" content="https://concinnity.gg/og.jpg" />
     <meta property="og:image:width" content="1200" />
@@ -35,11 +35,10 @@
     <main>
       <section class="hero home">
         <div class="wrap hero-inner">
-          <h1>Describe it.<br /><span class="grad">Then play it.</span></h1>
+          <h1>Say it.<br /><span class="grad">Play it.</span></h1>
           <p class="lede">
-            Concinnity is a 3D engine where AI agents build what you describe. Make, play and
-            change your app from one page in your browser, with the Claude Code or Codex account
-            you already have.
+            Concinnity is a 3D engine where AI agents build what you describe. Make, play,
+            change and export your app from one place. Bring your own coding agents.
           </p>
           <div class="hero-actions">
             <a class="button primary" href="/download/">Download</a>
@@ -49,54 +48,14 @@
             </a>
           </div>
           <picture class="hero-shot">
-            <source media="(max-width: 720px)" srcset="/src/media/app-narrow.webp" width="1200" height="599" />
+            <source media="(max-width: 720px)" srcset="/src/media/app-narrow.webp" width="1200" height="1466" />
             <img
               src="/src/media/app.webp"
               width="2240"
-              height="773"
-              alt="A finished app in Concinnity: a marble on a stone track beside a tiled water channel in a walled garden, with a Play button and the prompt that made it."
+              height="1674"
+              alt="A finished app in Concinnity: a first-person view of a flooded stone temple at sunset, with a lantern in front and a burning brazier, beside a Play button and the prompts that made it."
             />
           </picture>
-        </div>
-      </section>
-
-      <section class="section tint" id="agents">
-        <div class="wrap split flip">
-          <div class="split-copy">
-            <h2>Watch it come together.</h2>
-            <p class="section-lede">
-              Put a whole team of agents on your idea, and choose how many work at once. Follow
-              along as your app takes shape.
-            </p>
-          </div>
-          <img
-            class="shot"
-            src="/src/media/agents.webp"
-            width="1500"
-            height="1199"
-            loading="lazy"
-            alt="Four agents at work on the walled garden: the track, marble and camera; the water; the light and sky; and the planting. A fifth task, the brick walls, is done."
-          />
-        </div>
-      </section>
-
-      <section class="section" id="change">
-        <div class="wrap split">
-          <div class="split-copy">
-            <h2>Change anything. Just ask.</h2>
-            <p class="section-lede">
-              Say what should be different in plain words, and the agents pick up where they left
-              off. If you don't like the result, undo it.
-            </p>
-          </div>
-          <img
-            class="shot fade"
-            src="/src/media/change.webp"
-            width="1500"
-            height="420"
-            loading="lazy"
-            alt="The end of a finished prompt, with an Undo button, above a box to ask something or describe a change."
-          />
         </div>
       </section>
 
@@ -120,8 +79,8 @@
               <p>Brick, stone, concrete, tile and more, made with wear and relief you can see.</p>
             </article>
             <article class="card">
-              <h3>People</h3>
-              <p>A human character is included, with sliders for the body, head and face.</p>
+              <h3>Gameplay</h3>
+              <p>Scores, timers, triggers and saved progress, in rules your agents can change.</p>
             </article>
             <article class="card">
               <h3>Physics and sound</h3>
@@ -149,8 +108,8 @@
               </p>
             </li>
             <li>
-              <h3>On the web</h3>
-              <p>Export a folder that any web host can serve, and play it in a browser.</p>
+              <h3>Your name on it</h3>
+              <p>The games you export open under your title, not ours.</p>
             </li>
             <li>
               <h3>With no strings</h3>
@@ -160,7 +119,35 @@
         </div>
       </section>
 
-      <section class="section tint" id="terminal">
+      <section class="section tint" id="files">
+        <div class="wrap split">
+          <div>
+            <h2>Your app is plain text.</h2>
+            <p class="section-lede">
+              Behind every app is a list of assets, one to a line. You can edit it by
+              hand, manage it from the command line, or split it across .jsonl files.
+            </p>
+          </div>
+          <figure class="window">
+            <figcaption class="window-bar">
+              <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="window-title">rainy-street.jsonl</span>
+            </figcaption>
+            <pre class="code"><code><span class="line">[<span class="t">"AppConfig"</span>,<wbr>{<span class="k">"name"</span>:<span class="s">"Rainy Street"</span>}]</span>
+<span class="line">[<span class="t">"Include"</span>,<wbr>{<span class="k">"path"</span>:<span class="s">"assets/street-lamps.jsonl"</span>}]</span>
+<span class="line">[<span class="t">"Camera3D"</span>,<wbr>{<span class="k">"position"</span>:[<span class="n">0</span>,<wbr><span class="n">1.6</span>,<wbr><span class="n">8</span>]}]</span>
+<span class="line">[<span class="t">"PointLight"</span>,<wbr>{<span class="k">"position"</span>:[<span class="n">3</span>,<wbr><span class="n">5</span>,<wbr><span class="n">0</span>],<wbr><span class="k">"color"</span>:[<span class="n">1.0</span>,<wbr><span class="n">0.7</span>,<wbr><span class="n">0.4</span>],<wbr><span class="k">"range"</span>:<span class="n">20.0</span>}]</span>
+<span class="line">[<span class="t">"Surface"</span>,<wbr>{<span class="k">"$id"</span>:<span class="s">"asphalt"</span>,<wbr><span class="k">"look"</span>:<span class="s">"concrete"</span>,<wbr><span class="k">"wear"</span>:<span class="n">0.8</span>}]</span>
+<span class="line">[<span class="t">"ProceduralMesh"</span>,<wbr>{<span class="k">"$id"</span>:<span class="s">"road"</span>,<wbr><span class="k">"generator"</span>:<span class="s">"box"</span>,<wbr><span class="k">"half_extents"</span>:[<span class="n">6</span>,<wbr><span class="n">0.1</span>,<wbr><span class="n">9</span>]}]</span>
+<span class="line">[<span class="t">"Prop"</span>,<wbr>{<span class="k">"mesh"</span>:<span class="s">"road"</span>,<wbr><span class="k">"material"</span>:<span class="s">"asphalt"</span>,<wbr><span class="k">"position"</span>:[<span class="n">0</span>,<wbr><span class="n">-0.1</span>,<wbr><span class="n">0</span>]}]</span>
+<span class="line">[<span class="t">"SceneImport"</span>,<wbr>{<span class="k">"$id"</span>:<span class="s">"car"</span>,<wbr><span class="k">"source"</span>:<span class="s">"assets/car.glb"</span>}]</span>
+<span class="line">[<span class="t">"AudioClip"</span>,<wbr>{<span class="k">"$id"</span>:<span class="s">"rain"</span>,<wbr><span class="k">"source"</span>:<span class="s">"assets/rain.wav"</span>}]</span>
+<span class="line">[<span class="t">"AudioEmitter"</span>,<wbr>{<span class="k">"clip"</span>:<span class="s">"rain"</span>,<wbr><span class="k">"volume"</span>:<span class="n">0.6</span>}]</span></code></pre>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section" id="terminal">
         <div class="wrap">
           <h2>Prefer the terminal?</h2>
           <p class="section-lede">
@@ -170,7 +157,7 @@
             <li>
               <h3>Teach your agent</h3>
               <p>
-                <code>cn install-skill</code> adds a skill to Claude Code or Codex, so it can
+                <code>cn install-skill</code> adds a skill to your coding agent, so it can
                 build an app from your own session.
               </p>
             </li>
@@ -189,33 +176,6 @@
               </p>
             </li>
           </ul>
-        </div>
-      </section>
-
-      <section class="section" id="files">
-        <div class="wrap split wide-demo">
-          <div class="split-copy">
-            <h2>Your app is plain text.</h2>
-            <p class="section-lede">
-              Behind every app is a list of assets, one to a line. Edit it by hand, bring in your
-              own .fbx and .glb models, and keep it all in git.
-            </p>
-          </div>
-          <figure class="window">
-            <figcaption class="window-bar">
-              <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="window-title">rainy-street.jsonl</span>
-            </figcaption>
-            <pre class="code"><code><span class="line">[<span class="t">"AppConfig"</span>,<wbr>{<span class="k">"name"</span>:<span class="s">"Rainy Street"</span>}]</span>
-<span class="line">[<span class="t">"Camera3D"</span>,<wbr>{<span class="k">"position"</span>:[<span class="n">0</span>,<wbr><span class="n">1.6</span>,<wbr><span class="n">8</span>]}]</span>
-<span class="line">[<span class="t">"PointLight"</span>,<wbr>{<span class="k">"position"</span>:[<span class="n">3</span>,<wbr><span class="n">5</span>,<wbr><span class="n">0</span>],<wbr><span class="k">"color"</span>:[<span class="n">1.0</span>,<wbr><span class="n">0.7</span>,<wbr><span class="n">0.4</span>],<wbr><span class="k">"range"</span>:<span class="n">20.0</span>}]</span>
-<span class="line">[<span class="t">"Surface"</span>,<wbr>{<span class="k">"$id"</span>:<span class="s">"asphalt"</span>,<wbr><span class="k">"look"</span>:<span class="s">"concrete"</span>,<wbr><span class="k">"wear"</span>:<span class="n">0.8</span>}]</span>
-<span class="line">[<span class="t">"ProceduralMesh"</span>,<wbr>{<span class="k">"$id"</span>:<span class="s">"road"</span>,<wbr><span class="k">"generator"</span>:<span class="s">"box"</span>,<wbr><span class="k">"half_extents"</span>:[<span class="n">6</span>,<wbr><span class="n">0.1</span>,<wbr><span class="n">9</span>]}]</span>
-<span class="line">[<span class="t">"Prop"</span>,<wbr>{<span class="k">"mesh"</span>:<span class="s">"road"</span>,<wbr><span class="k">"material"</span>:<span class="s">"asphalt"</span>,<wbr><span class="k">"position"</span>:[<span class="n">0</span>,<wbr><span class="n">-0.1</span>,<wbr><span class="n">0</span>]}]</span>
-<span class="line">[<span class="t">"SceneImport"</span>,<wbr>{<span class="k">"$id"</span>:<span class="s">"car"</span>,<wbr><span class="k">"source"</span>:<span class="s">"assets/car.glb"</span>}]</span>
-<span class="line">[<span class="t">"AudioClip"</span>,<wbr>{<span class="k">"$id"</span>:<span class="s">"rain"</span>,<wbr><span class="k">"source"</span>:<span class="s">"assets/rain.wav"</span>}]</span>
-<span class="line">[<span class="t">"AudioEmitter"</span>,<wbr>{<span class="k">"clip"</span>:<span class="s">"rain"</span>,<wbr><span class="k">"volume"</span>:<span class="n">0.6</span>}]</span></code></pre>
-          </figure>
         </div>
       </section>
 

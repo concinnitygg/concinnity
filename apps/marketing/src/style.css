@@ -473,16 +473,18 @@ body:has(#os-windows:checked) [data-os="unix"] {
   clip-path: polygon(38% 0, 100% 46%, 62% 100%, 0 54%);
 }
 
-/* The app under the headline, running off into the section below. */
+/* The app in its window, under the headline. */
 .hero.home {
   padding-top: calc(52px + var(--topbar-height));
-  padding-bottom: 0;
+}
+
+.hero.home .lede {
+  text-wrap: balance;
 }
 
 .hero-shot {
   width: 100%;
   margin-top: 48px;
-  mask-image: linear-gradient(#000 78%, transparent);
 }
 
 .hero-shot img {
@@ -490,22 +492,8 @@ body:has(#os-windows:checked) [data-os="unix"] {
   width: 100%;
   height: auto;
   border: 1px solid var(--border-strong);
-  border-bottom: 0;
-  border-radius: var(--radius) var(--radius) 0 0;
-}
-
-.shot {
-  display: block;
-  width: 100%;
-  height: auto;
-  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-}
-
-/* Cut from the middle of a page, so its top fades in. */
-.shot.fade {
-  border-top: 0;
-  mask-image: linear-gradient(transparent, #000 16%);
+  box-shadow: 0 40px 90px -40px rgba(0, 0, 0, 0.9);
 }
 
 /* Sections */
@@ -543,27 +531,12 @@ h2 {
   text-wrap: pretty;
 }
 
+/* The second column is wide enough for one line of a file to a row. */
 .split {
   display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  align-items: center;
-  gap: 72px;
-}
-
-/* The demo leads and takes the wider column. */
-.split.flip {
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr);
-  gap: 56px;
-}
-
-/* Wide enough for one line of a file to a row. */
-.split.wide-demo {
   grid-template-columns: minmax(0, 0.55fr) minmax(0, 1fr);
+  align-items: center;
   gap: 48px;
-}
-
-.split.flip .split-copy {
-  order: 1;
 }
 
 .fine {
@@ -928,15 +901,9 @@ h3 {
 }
 
 @media (max-width: 900px) {
-  .split,
-  .split.flip,
-  .split.wide-demo {
+  .split {
     grid-template-columns: minmax(0, 1fr);
     gap: 52px;
-  }
-
-  .split.flip .split-copy {
-    order: 0;
   }
 
   .points.columns {
