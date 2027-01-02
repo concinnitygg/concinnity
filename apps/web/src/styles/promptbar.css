@@ -32,9 +32,9 @@
   gap: 4px 6px;
   padding: 7px;
   overflow: hidden;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--bar-border);
   border-radius: 26px;
-  background: var(--glass);
+  background: var(--bar-glass);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   box-shadow: 0 12px 32px -16px var(--shadow);
@@ -47,7 +47,7 @@
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .promptbar {
-    background: var(--glass-solid);
+    background: var(--panel);
   }
 }
 
@@ -321,7 +321,7 @@
 }
 
 /* Lines by the prompt bar, such as the files on their way into the project.
-   Each is a strip of the bar's glass. */
+   Each is a strip of glass. */
 
 .strip {
   display: flex;
