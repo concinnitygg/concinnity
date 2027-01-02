@@ -1701,14 +1701,17 @@ float4 grass_radiance(GrassVertexOut p)
     // to the surfaces the panel faces.
     uint cluster_base = 0u;
     int local_count;
+    ProbeMask probes;
     if (CLUSTER.use_clusters != 0u)
     {
         uint cid = cluster_at(screen_xy / float2(CLUSTER.screen_w, CLUSTER.screen_h), view_depth);
         cluster_base = cid * CLUSTER_LIGHT_LIST_STRIDE;
         local_count = int(CLUSTER_LIST[cluster_base]);
+        probes = probe_cluster_mask(cid);
     }
     else
     {
+        probes = probe_mask_all();
         local_count = LIGHTS.num_local_lights;
     }
     for (int jj = 0; jj < local_count; jj++)
@@ -1736,10 +1739,13 @@ float4 grass_radiance(GrassVertexOut p)
     float3 ambient = VIEW.irradiance > 0.5
                    ? albedo * irradiance_sample(N) / PI
                    : (float3)(0.03) * albedo;
+    float soft_sky_share;
+    float3 soft_light = view_soft_light(probes, p.world_pos, N, soft_sky_share);
+    ambient = ambient * soft_sky_share + albedo * soft_light;
     ScreenIndirect indirect = screen_indirect_at(screen_xy);
     indirect.visibility *= sky_occluder_visibility(p.world_pos, N);
     ambient = ambient * indirect.visibility + albedo * indirect.bounce;
-    ambient *= LIGHTS.ambient_intensity * occlusion;
+    ambient *= indirect_scale() * occlusion;
     return float4(ambient + Lo * occlusion, 1.0);
 }
 

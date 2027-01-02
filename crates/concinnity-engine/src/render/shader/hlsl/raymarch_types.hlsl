@@ -2,7 +2,7 @@
 // RAYMARCH_TYPES marker. The first half of the raymarch splice: this declares
 // what a binding names, `raymarch_common.hlsl` the body that reads it.
 //
-// Layouts must match `render/uniforms/`: RaymarchView (416 B),
+// Layouts must match `render/uniforms/`: RaymarchView (448 B),
 // RaymarchVolumeUniforms (176 B), RaymarchShadowCascade (16 B). The light and
 // cascade blocks come from `light_types.hlsl` because the encoders bind the
 // same two buffers the forward main pass does.
@@ -42,6 +42,13 @@ struct RaymarchView
     float pre_exposure;
     float _pad_view1;
     float _pad_view2;
+    // The share of each pixel's sharp reflection an SSR / RT reflection
+    // composite owns this frame (`reflection_share`), which a surface leaves
+    // to it.
+    float4 reflection_rect;
+    float reflection_whole;
+    float reflection_prop;
+    float2 reflection_ramp;
 };
 
 // The authored parameter block, 32 floats the volume carries and the SDF

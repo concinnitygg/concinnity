@@ -442,7 +442,10 @@ impl MtlContext {
     // The per-frame `RaymarchView`, shared by `Raymarch` and the SDF shadow
     // casters so both bind the same view.
     fn build_raymarch_view(&self, params: &GraphFrameParams<'_>) -> super::raymarch::RaymarchView {
-        super::raymarch::RaymarchView::new(&self.pass_camera(params))
+        super::raymarch::RaymarchView::new(
+            &self.pass_camera(params),
+            params.plan.view.reflection_scope,
+        )
     }
 
     // The camera the raymarch and transparent passes reconstruct from: the

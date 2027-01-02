@@ -158,13 +158,14 @@ float3 shadePbrSun(SdfSurface s, float3 normal, float3 viewDir, DirLight sun, fl
     return (diff + spec) * light * NdotL;
 }
 
-// Hemispheric ambient fallback, used when no EnvironmentMap is bound.
-float3 shadeAmbient(SdfSurface s, float3 normal)
+// The hemispheric soft light (irradiance over pi) a surface takes when no
+// EnvironmentMap is bound.
+float3 raymarchHemisphere(float3 normal)
 {
     float3 sky = float3(0.45, 0.52, 0.62);
     float3 ground = float3(0.07, 0.06, 0.05);
     float t = clamp(0.5 + 0.5 * normal.y, 0.0, 1.0);
-    return s.albedo * lerp(ground, sky, t) * 0.35 + s.emissive;
+    return lerp(ground, sky, t) * 0.35;
 }
 
 {DEPTH_CONVENTION}
@@ -187,34 +188,42 @@ float3 raymarchFresnelSchlick(float cosTheta, float3 F0)
     return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
 
-// Image-based ambient, mirroring the main pass's ambient term: the irradiance
-// cube for diffuse and the prefilter cube at a roughness-selected mip for
-// specular, combined through the Karis split-sum. Falls back to the hemispheric
-// fill when the irradiance cube holds no light, and drops the specular term
-// when no EnvironmentMap is bound.
-float3 shadeAmbientIbl(SdfSurface s, float3 normal, float3 view_dir)
+#ifdef RAYMARCH_SURFACE
+
+{REFLECTION_CUT}
+
+// Image-based ambient at `pos`, mirroring the main pass's ambient term:
+// `probes` over the irradiance cube for diffuse and over the prefilter cube at
+// a roughness-selected mip for specular, combined through the Karis split-sum.
+// Where the irradiance cube holds no light the hemispheric fill stands in for
+// it, and where no EnvironmentMap is bound nothing does for the specular. What
+// a reflection resolve adds at screen `uv` is left out of the specular.
+float3 shadeAmbientIbl(SdfSurface s, float3 pos, float3 normal, float3 view_dir, float2 uv)
 {
-    if (VIEW.irradiance <= 0.5)
-    {
-        return shadeAmbient(s, normal);
-    }
+    ProbeMask probes = probe_mask_at(uv, pos);
+    bool ibl = VIEW.irradiance > 0.5;
     float NdV = max(dot(normal, view_dir), 0.0);
     float3 F0 = lerp((float3)(0.04), s.albedo, s.metallic);
     float3 F_ibl = raymarchFresnelSchlick(NdV, F0);
     float3 kd_ibl = (1.0 - F_ibl) * (1.0 - s.metallic);
 
-    float3 irradiance = irradiance_sample(RM_SKY_DIR(normal));
-    float3 diffuse_ibl = kd_ibl * s.albedo * irradiance / 3.14159265;
+    float3 diffuse_albedo = kd_ibl * s.albedo;
+    float3 sky = ibl ? diffuse_albedo * irradiance_sample(RM_SKY_DIR(normal)) / 3.14159265
+                     : s.albedo * raymarchHemisphere(normal);
+    float sky_share;
+    float3 soft = probe_mask_soft_light(probes, pos, normal, sky_share);
+    float3 diffuse_ibl = sky * sky_share + diffuse_albedo * soft;
 
-    float3 specular_ibl = (float3)(0.0);
-    if (VIEW.prefilter_mip_count > 0.5)
-    {
-        float3 R = reflect(-view_dir, normal);
-        float lod = s.roughness * (VIEW.prefilter_mip_count - 1.0);
-        float3 prefiltered = prefilter_sample_lod(RM_SKY_DIR(R), lod);
-        float2 ab = raymarchEnvBrdfApprox(NdV, s.roughness);
-        specular_ibl = prefiltered * (F0 * ab.x + ab.y);
-    }
+    float3 R = reflect(-view_dir, normal);
+    float3 prefiltered = env_along(probes, pos, R, 0.0, s.roughness, VIEW.prefilter_mip_count,
+                                   (float3)(0.0));
+    float2 ab = raymarchEnvBrdfApprox(NdV, s.roughness);
+    float handed = reflection_share(VIEW.reflection_rect, VIEW.reflection_whole,
+                                    VIEW.reflection_prop, VIEW.reflection_ramp, uv)
+        * saturate((REFLECTION_ROUGHNESS_CUT - s.roughness) / REFLECTION_ROUGHNESS_CUT);
+    float3 specular_ibl = prefiltered * (F0 * ab.x + ab.y) * (1.0 - handed);
 
     return diffuse_ibl + specular_ibl + s.emissive;
 }
+
+#endif

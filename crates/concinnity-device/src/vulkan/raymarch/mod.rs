@@ -25,7 +25,7 @@ use concinnity_core::platform::Platform;
 use concinnity_engine::geometry::proxy_cube::{CUBE_INDICES, cube_corners};
 use concinnity_engine::gfx::frustum::Frustum;
 use concinnity_engine::gfx::mesh_payload::Vertex;
-use concinnity_engine::gfx::render_types::{LightUniforms, ShadowUniforms};
+use concinnity_engine::gfx::render_types::{LightUniforms, ReflectionScopeGpu, ShadowUniforms};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::backend::init::SdfVolumeSource;
 use concinnity_engine::render::sdf::programs::SdfPrograms;
@@ -727,6 +727,9 @@ pub(in crate::vulkan) struct RaymarchSharedBindings<'a> {
     pub(in crate::vulkan) light_ubos: &'a [PooledBuffer],
     // Per-frame-in-flight ShadowUniforms ring, indexed by frame slot.
     pub(in crate::vulkan) shadow_ubos: &'a [PooledBuffer],
+    // The forward global set's layout, bound as set 2 for its reflection probes
+    // and cluster grid.
+    pub(in crate::vulkan) global_set_layout: vk::DescriptorSetLayout,
 }
 
 impl RaymarchResources {
@@ -775,6 +778,7 @@ impl RaymarchResources {
             linear_sampler,
             light_ubos,
             shadow_ubos,
+            global_set_layout,
         } = bindings;
         if sdf_volumes.is_empty() {
             return Ok(None);
@@ -782,7 +786,11 @@ impl RaymarchResources {
 
         let view_set_layout = create_descriptor_set_layout(device, &view_set_bindings())?;
         let volume_set_layout = create_descriptor_set_layout(device, &volume_set_bindings())?;
-        let set_layouts = [view_set_layout.handle(), volume_set_layout.handle()];
+        let set_layouts = [
+            view_set_layout.handle(),
+            volume_set_layout.handle(),
+            global_set_layout,
+        ];
         let pipeline_layout = {
             let info = vk::PipelineLayoutCreateInfo::default().set_layouts(&set_layouts);
             device
@@ -1053,8 +1061,9 @@ impl VkContext {
         vp: [[f32; 4]; 4],
         cam_pos: [f32; 3],
         time: f32,
+        reflection_scope: ReflectionScopeGpu,
     ) -> RaymarchView {
-        RaymarchView::new(&self.pass_camera(vp, cam_pos, time))
+        RaymarchView::new(&self.pass_camera(vp, cam_pos, time), reflection_scope)
     }
 
     // The camera a screen-space pass reconstructs from: `vp` at the render
@@ -1115,6 +1124,7 @@ impl VkContext {
             irradiance: 0.0,
             pre_exposure: 1.0,
             _pad: [0.0; 2],
+            reflection_scope: ReflectionScopeGpu::NONE,
         };
         ubo.write_val(0, &view);
     }
@@ -1284,6 +1294,13 @@ impl VkContext {
             layout,
             0,
             [&rm.view_sets[frame_idx]],
+            &[],
+        );
+        rec.bind_descriptor_sets(
+            vk::PipelineBindPoint::GRAPHICS,
+            layout,
+            2,
+            [&self.descriptors.global_sets[frame_idx]],
             &[],
         );
         for vol in &rm.volumes {

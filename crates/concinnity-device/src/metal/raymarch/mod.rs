@@ -595,6 +595,17 @@ impl MtlContext {
             self.scene.env_map.prefilter.as_ref(),
             slots::PREFILTER_CUBE.index,
         );
+        // The probes a surface takes its soft light and reflections from, binned
+        // by the main camera's cluster grid.
+        self.probe_bindings().bind(
+            &enc,
+            super::probe_set::ProbeSlots {
+                set: slots::PROBE_SET.index,
+                records: slots::PROBE_RECORDS.index,
+                cubes: Some(slots::PROBE_CUBES.index),
+                cluster: Some((slots::CLUSTER.index, slots::CLUSTER_LIST.index)),
+            },
+        );
         // Always bound, even when the snapshot was skipped, so the PSO needs no
         // refraction variant.
         enc.set_fragment_texture(

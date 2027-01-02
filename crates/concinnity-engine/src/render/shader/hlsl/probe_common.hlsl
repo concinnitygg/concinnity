@@ -43,6 +43,19 @@ float4 probe_cube_sample(uint i, float3 dir, float lod)
     return float4(c.rgb * (1.0 / PROBE_STORAGE_SCALE), c.a);
 }
 
+// Probe `i`'s record, or nothing past the live ones. No caller passes an index
+// past them; llvmpipe, Mesa's software renderer, crashes on an unguarded read
+// in a loop over the set.
+ProbeUniforms probe_record(uint i)
+{
+    ProbeUniforms probe = (ProbeUniforms)0;
+    if (i < PROBE_SET.count)
+    {
+        probe = PROBE_RECORDS[i];
+    }
+    return probe;
+}
+
 // The probes a lookup may read: a cluster's two masks at CLUSTER_LIST[`base`],
 // or with `base` at PROBE_MASK_ALL every probe of the set.
 struct ProbeMask
@@ -175,9 +188,10 @@ float4 sample_probe_radiance(uint i, ProbeUniforms probe, float3 world_pos, floa
 // on the surface, 0 its per-axis blend margin outside.
 float probe_weight(uint i, float3 world_pos)
 {
-    float3 c = 0.5 * (PROBE_RECORDS[i].box_min.xyz + PROBE_RECORDS[i].box_max.xyz);
-    float3 he = 0.5 * (PROBE_RECORDS[i].box_max.xyz - PROBE_RECORDS[i].box_min.xyz);
-    float3 margin = PROBE_RECORDS[i].blend_margin.xyz;
+    ProbeUniforms probe = probe_record(i);
+    float3 c = 0.5 * (probe.box_min.xyz + probe.box_max.xyz);
+    float3 he = 0.5 * (probe.box_max.xyz - probe.box_min.xyz);
+    float3 margin = probe.blend_margin.xyz;
     // Signed distance to the box surface in margins: positive inside, negative out.
     float3 q = (abs(world_pos - c) - he) / margin;
     float sd = -(length(max(q, (float3)(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0));
@@ -204,7 +218,7 @@ bool probe_mask_blend(ProbeMask probes, float3 world_pos, float3 R, float level,
             float wt = probe_weight(i, world_pos);
             if (wt > 0.0)
             {
-                acc += wt * sample_probe_radiance(i, PROBE_RECORDS[i], world_pos, R, level);
+                acc += wt * sample_probe_radiance(i, probe_record(i), world_pos, R, level);
                 wsum += wt;
             }
         }
@@ -259,7 +273,7 @@ float3 probe_mask_soft_light(ProbeMask probes, float3 world_pos, float3 N, out f
         {
             uint i = w * 32u + firstbitlow(bits);
             bits &= bits - 1u;
-            ProbeUniforms probe = PROBE_RECORDS[i];
+            ProbeUniforms probe = probe_record(i);
             if (probe.box_min.w <= 1.5)
             {
                 continue;
@@ -300,7 +314,7 @@ float probe_mask_subject_share(ProbeMask probes, float3 world_pos)
             uint i = w * 32u + firstbitlow(bits);
             bits &= bits - 1u;
             float wt = probe_weight(i, world_pos);
-            own += wt * PROBE_RECORDS[i].blend_margin.w;
+            own += wt * probe_record(i).blend_margin.w;
             wsum += wt;
         }
     }
@@ -353,7 +367,7 @@ float3 probe_mask_specular_at(ProbeMask probes, float3 world_pos, float3 R, floa
         {
             uint i = v * 32u + firstbitlow(bits);
             bits &= bits - 1u;
-            float d = distance(world_pos, PROBE_RECORDS[i].probe_pos.xyz);
+            float d = distance(world_pos, probe_record(i).probe_pos.xyz);
             if (d < near_d)
             {
                 near_d = d;
@@ -361,13 +375,13 @@ float3 probe_mask_specular_at(ProbeMask probes, float3 world_pos, float3 R, floa
             }
         }
     }
-    float far = probe_sky_share(PROBE_RECORDS[near_i], world_pos);
+    float far = probe_sky_share(probe_record(near_i), world_pos);
     if (far >= 1.0)
     {
         sky_share = 1.0;
         return (float3)(0.0);
     }
-    float4 nearest = sample_probe_radiance(near_i, PROBE_RECORDS[near_i], world_pos, R, level);
+    float4 nearest = sample_probe_radiance(near_i, probe_record(near_i), world_pos, R, level);
     sky_share = far + (1.0 - far) * (1.0 - nearest.a);
     return nearest.rgb * (1.0 - far);
 }

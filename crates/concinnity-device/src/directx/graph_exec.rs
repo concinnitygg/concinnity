@@ -858,7 +858,10 @@ impl DxContext {
     // pass rasterizes with (`plan.camera.vp`), so raymarched surfaces share their NDC
     // depth space with rasterized geometry and take the same TAA jitter.
     fn build_raymarch_view(&self, params: &GraphFrameParams<'_>) -> super::raymarch::RaymarchView {
-        super::raymarch::RaymarchView::new(&self.pass_camera(params, params.plan.camera.vp))
+        super::raymarch::RaymarchView::new(
+            &self.pass_camera(params, params.plan.camera.vp),
+            params.plan.view.reflection_scope,
+        )
     }
 
     // The per-frame `TransparentView` payload. Its VP is the jittered one

@@ -29,6 +29,12 @@ pub(in crate::shader_layout) fn surface() -> Vec<Case> {
             irradiance,
             pre_exposure,
             [_pad] => ["_pad_view1", "_pad_view2"],
+            [reflection_scope] => [
+                "reflection_rect",
+                "reflection_whole",
+                "reflection_prop",
+                "reflection_ramp"
+            ],
         })),
         // The two float4 lanes carry an xyz and a pad each; the Rust side keeps
         // them spelled as the three-component value plus the pad it uploads.

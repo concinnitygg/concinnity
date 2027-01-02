@@ -15,6 +15,10 @@ pub mod dx {
     pub const SHADOW: Register<Cbv> = Register::new("shadow_cb", 3);
     /// The cascade a shadow draw renders, as root constants.
     pub const CASCADE: Register<Cbv> = Register::new("cascade_cb", 4);
+    /// The live probe count.
+    pub const PROBE_SET: Register<Cbv> = Register::new("probe_set", 5);
+    /// The main camera's cluster grid parameters.
+    pub const CLUSTER: Register<Cbv> = Register::new("cluster", 6);
     /// The cascaded shadow map array, with the irradiance, prefilter and scene
     /// color in the registers after.
     pub const SHADOW_MAP: Register<Srv> = Register::new("shadow_map", 0);
@@ -26,6 +30,12 @@ pub mod dx {
     pub const SCENE_COLOR: Register<Srv> = Register::new("scene_color", 3);
     /// The far shadow map past the cascades.
     pub const FAR_SHADOW_MAP: Register<Srv> = Register::new("far_shadow_map", 4);
+    /// The reflection-probe cube array.
+    pub const PROBE_CUBES: Register<Srv> = Register::new("probe_cubes", 6);
+    /// The reflection-probe records.
+    pub const PROBE_RECORDS: Register<Srv> = Register::new("probe_records", 7);
+    /// The per-cluster lists.
+    pub const CLUSTER_LIST: Register<Srv> = Register::new("cluster_list", 8);
     /// The shadow comparison sampler, with the cube and scene samplers in the registers after.
     pub const SHADOW_SAMPLER: Register<Sampler> = Register::new("shadow_samp", 0);
     /// The cubes' sampler.
@@ -48,6 +58,14 @@ pub mod metal {
     pub const SHADOW: Slot<Buffer> = Slot::new("shadow_cb", 3);
     /// The cascade a shadow draw renders.
     pub const CASCADE: Slot<Buffer> = Slot::new("cascade_cb", 4);
+    /// The live probe count.
+    pub const PROBE_SET: Slot<Buffer> = Slot::new("probe_set", 5);
+    /// The main camera's cluster grid parameters.
+    pub const CLUSTER: Slot<Buffer> = Slot::new("cluster", 6);
+    /// The reflection-probe records.
+    pub const PROBE_RECORDS: Slot<Buffer> = Slot::new("probe_records", 7);
+    /// The per-cluster lists.
+    pub const CLUSTER_LIST: Slot<Buffer> = Slot::new("cluster_list", 8);
     /// The main pass's depth.
     pub const MAIN_DEPTH: Slot<Texture> = Slot::new("main_depth", 0);
     /// The cascaded shadow map array.
@@ -60,6 +78,8 @@ pub mod metal {
     pub const SCENE_COLOR: Slot<Texture> = Slot::new("scene_color", 4);
     /// The far shadow map past the cascades.
     pub const FAR_SHADOW_MAP: Slot<Texture> = Slot::new("far_shadow_map", 5);
+    /// The reflection-probe cube array.
+    pub const PROBE_CUBES: Slot<Texture> = Slot::new("probe_cubes", 6);
     /// The shadow comparison sampler.
     pub const SHADOW_SAMPLER: Slot<Sampler> = Slot::new("shadow_samp", 0);
     /// The cubes' sampler.

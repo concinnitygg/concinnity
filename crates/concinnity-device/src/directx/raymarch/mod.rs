@@ -223,10 +223,14 @@ pub(in crate::directx) struct RaymarchResources {
     pub(in crate::directx) volumes: Vec<RaymarchVolumeRecord>,
 }
 
+// The first of the probe set's five root parameters in the raymarch signature.
+const RAYMARCH_PROBES_ROOT: u32 = 6;
+
 // Root signature shared by every per-volume raymarch PSO:
 //   [0] CBV RaymarchView, [1] CBV SdfVolumeUniforms, [2] CBV RaymarchLights,
 //   [3] CBV RaymarchShadowUniforms, [4] SRV table (shadow / IBL / scene),
-//   [5] sampler table (shadow / cube / scene).
+//   [5] sampler table (shadow / cube / scene), [6..=10] the probe set, in the
+//   order `PostProbes::bind` takes it.
 fn create_raymarch_root_signature(device: &ID3D12Device) -> RenderResult<ID3D12RootSignature> {
     use Visibility::{All, Pixel};
     use concinnity_engine::render::shader::programs::abi::raymarch::dx as raymarch;
@@ -238,6 +242,11 @@ fn create_raymarch_root_signature(device: &ID3D12Device) -> RenderResult<ID3D12R
         // shadow_map, irradiance, prefilter, scene_color, far_shadow_map
         .srv_table(raymarch::SHADOW_MAP, 5, Pixel)
         .sampler_table(raymarch::SHADOW_SAMPLER, 3, Pixel)
+        .srv_table(raymarch::PROBE_CUBES, 1, Pixel)
+        .cbv(raymarch::PROBE_SET, Pixel)
+        .srv(raymarch::PROBE_RECORDS, Pixel)
+        .cbv(raymarch::CLUSTER, Pixel)
+        .srv(raymarch::CLUSTER_LIST, Pixel)
         .input_layout()
         .build(device, "raymarch root sig")
 }
@@ -1128,6 +1137,8 @@ impl DxContext {
         unsafe { cmd.set_graphics_srv_table(4, rm.srv_table_gpu) };
         // SAFETY: the sampler heap is set above, and the raymarch sampler table is live.
         unsafe { cmd.set_graphics_sampler_table(5, rm.sampler_table_gpu) };
+        self.probe_bindings(frame_idx)
+            .bind(cmd, RAYMARCH_PROBES_ROOT);
 
         for vol in &rm.volumes {
             if !vol.drawn(frustum) {

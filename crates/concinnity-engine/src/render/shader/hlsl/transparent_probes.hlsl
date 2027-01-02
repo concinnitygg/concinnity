@@ -51,6 +51,6 @@ float2 transparent_screen_uv(float3 p)
 // `env_along`), else `bare`.
 float3 transparent_environment(float3 world_pos, float3 r, float sweep, float roughness, float3 bare)
 {
-    return env_along(transparent_screen_uv(world_pos), world_pos, r, sweep, roughness,
-                     view.prefilter_mip_count, bare);
+    return env_along(probe_mask_at(transparent_screen_uv(world_pos), world_pos), world_pos, r, sweep,
+                     roughness, view.prefilter_mip_count, bare);
 }

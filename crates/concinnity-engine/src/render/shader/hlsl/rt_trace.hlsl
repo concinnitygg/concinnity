@@ -11,6 +11,7 @@
 //   verts / sverts                  - the static / deformed vertex stream
 //   indices / sidx                  - the static / skinned index buffer
 //   prefilter_level(dir, lod)       - the IBL prefilter cube at an explicit mip
+//   PROBE_COMMON and ENV_ALONG      - the reflection probes, over that cube
 //   tex_pool / pool_sampler         - the bindless pool (RT_TEXTURED)
 //   LEVEL_WAVE_SLOPES / _SAMPLER    - the waves' slope cascades, when the pass
 //                                     binds them; without, a shell is drawn
@@ -144,27 +145,49 @@ float rt_shadow(float3 hp, float3 n, bool shadowed)
     return rt_occluded(scene_tlas, origin, dir, 0.001, rt_params.max_distance) ? 0.0 : 1.0;
 }
 
-// Metallic/roughness hit shading: split IBL -- diffuse irradiance along N, and
-// a specular tap along the onward reflection at a roughness-selected prefilter
-// mip, tinted by F0 -- with the material's self-emission on top, so glowing
-// surfaces light up in reflections; and in `sun` the sun's diffuse term
-// (dielectric only), unshadowed. Metals drop the diffuse terms and tint the
-// reflected environment by their albedo. With no EnvironmentMap bound the IBL
-// pair degrades to a small constant ambient.
-float3 rt_shade_hit(float3 n, float3 albedo, float hit_rough, float metallic, float3 emissive,
-                    float3 dir, bool ibl, float max_mip, out float3 sun)
+// The soft light (irradiance over pi) a hit at `p` facing `n` takes: the
+// reflection probes', the sky's past them, and a small constant where no
+// EnvironmentMap is bound. A hit may lie off screen, where no cluster holds its
+// probes, so it looks through all of them.
+float3 rt_soft_light(float3 p, float3 n, bool ibl, float max_mip)
+{
+    float3 sky = ibl ? prefilter_level(n, max_mip) : (float3)(0.03);
+    float sky_share;
+    float3 soft = probe_mask_soft_light(probe_mask_all(), p, n, sky_share);
+    return soft + sky * sky_share;
+}
+
+// What a hit at `p` of `roughness` reflects along `dir`, from the same sources.
+float3 rt_environment(float3 p, float3 dir, float roughness, bool ibl, float max_mip)
+{
+    return env_along(probe_mask_all(), p, dir, 0.0, roughness, ibl ? max_mip + 1.0 : 0.0,
+                     (float3)(0.03));
+}
+
+// A hit rougher than this that reflects less than RT_SOFT_SPECULAR_F0 mirrors
+// the soft light it already took rather than look through the probes again for a
+// faint blur of the same room.
+static const float RT_SOFT_SPECULAR_ROUGHNESS = 0.5;
+static const float RT_SOFT_SPECULAR_F0 = 0.1;
+
+// Metallic/roughness shading of a hit at `p`: split IBL -- the soft light along
+// N, and the environment along the onward reflection, tinted by F0 -- with the
+// material's self-emission on top, so glowing surfaces light up in reflections;
+// and in `sun` the sun's diffuse term (dielectric only), unshadowed. Metals drop
+// the diffuse terms and tint the reflected environment by their albedo.
+float3 rt_shade_hit(float3 p, float3 n, float3 albedo, float hit_rough, float metallic,
+                    float3 emissive, float3 dir, bool ibl, float max_mip, out float3 sun)
 {
     float3 f0 = lerp((float3)(RT_F0), albedo, metallic);
     float3 diff_a = albedo * (1.0 - metallic);
     float ndl = saturate(dot(n, rt_params.sun_dir.xyz));
     sun = diff_a * RT_INV_PI * rt_params.sun_color.xyz * ndl;
-    if (!ibl)
-    {
-        return (diff_a + f0) * 0.03 + emissive;
-    }
-    float3 spec = prefilter_level(reflect(dir, n), hit_rough * max_mip);
-    float3 diff = prefilter_level(n, max_mip) * diff_a;
-    return diff + spec * f0 + emissive;
+    float3 soft = rt_soft_light(p, n, ibl, max_mip);
+    bool faint = max(f0.x, max(f0.y, f0.z)) < RT_SOFT_SPECULAR_F0;
+    float3 spec = faint && hit_rough > RT_SOFT_SPECULAR_ROUGHNESS
+        ? soft
+        : rt_environment(p, reflect(dir, n), hit_rough, ibl, max_mip);
+    return soft * diff_a + spec * f0 + emissive;
 }
 
 // A reflection ray's footprint: how wide it is where it leaves the surface,
@@ -259,11 +282,12 @@ float3 rt_layer_waves(LevelWaves waves, float3 p, float3 up, float3 dir, float w
 #endif
 
 #ifdef RT_CANOPY
-// A hit on ground growing grass, shaded as the main pass shades the far field:
-// the sky through the open canopy and the ground's share lit by the sky that
+// A hit at `p` on ground growing grass, shaded as the main pass shades the far
+// field: the sky through the open canopy and the ground's share lit by the sky that
 // reaches it under the grass; and in `sun` the sun on the blades through the
 // leaf above them and on the ground under them, unshadowed.
-float3 rt_shade_canopy(CanopyShade c, float3 n, float3 dir, bool ibl, float max_mip, out float3 sun)
+float3 rt_shade_canopy(CanopyShade c, float3 p, float3 n, float3 dir, bool ibl, float max_mip,
+                       out float3 sun)
 {
     float3 L = normalize(rt_params.sun_dir.xyz);
     float3 light = rt_params.sun_color.xyz;
@@ -271,8 +295,8 @@ float3 rt_shade_canopy(CanopyShade c, float3 n, float3 dir, bool ibl, float max_
     canopy_add_light(lit, -dir, L, light, rt_params.pre_exposure);
     float3 under = light * RT_INV_PI * saturate(dot(n, L)) * canopy_transmit(c, L);
     sun = lit.light - c.light + c.ground * (c.ground_albedo * under);
-    float3 sky = ibl ? prefilter_level(c.along, max_mip) : (float3)(0.03);
-    float3 ground_sky = ibl ? prefilter_level(n, max_mip) : (float3)(0.03);
+    float3 sky = rt_soft_light(p, c.along, ibl, max_mip);
+    float3 ground_sky = rt_soft_light(p, n, ibl, max_mip);
     return canopy_radiance(c, sky, c.ground_albedo * ground_sky * c.ground_sky);
 }
 #endif
@@ -399,7 +423,7 @@ float3 rt_shade_instance(RtHit hit, float3 origin, float3 dir, bool ibl, float m
         }
         CanopyShade canopy = canopy_at(e.far_canopy, place, hit_p, hit_n, hcolor, albedo, -dir,
                                        footprint, (float2)(0.0), RT_CANOPY_PAST_BLADES, true);
-        float3 shaded = rt_shade_canopy(canopy, hit_n, dir, ibl, max_mip, sun) + emissive;
+        float3 shaded = rt_shade_canopy(canopy, hit_p, hit_n, dir, ibl, max_mip, sun) + emissive;
         sun *= shadow;
         return shaded;
     }
@@ -408,8 +432,8 @@ float3 rt_shade_instance(RtHit hit, float3 origin, float3 dir, bool ibl, float m
     float3 n = hit_n;
     float3 albedo = tint;
 #endif
-    float3 shaded = rt_shade_hit(n, albedo, roughness_metallic.x, roughness_metallic.y, emissive, dir, ibl,
-                                 max_mip, sun);
+    float3 shaded = rt_shade_hit(hit_p, n, albedo, roughness_metallic.x, roughness_metallic.y,
+                                 emissive, dir, ibl, max_mip, sun);
     sun *= shadow;
     return shaded;
 }
@@ -468,23 +492,21 @@ bool rt_column_floor(LevelLayer layer, float3 p, float3 n, float3 up, float3 dir
 #endif
 }
 
-// A hit on `layer` with normal `n` and GGX `alpha`, seen along `dir`: the
+// A hit at `p` on `layer` with normal `n` and GGX `alpha`, seen along `dir`: the
 // environment mirrored off it by its Fresnel share, and under it the water
 // lit by the sky over the floor's light `seen` by `depth_share`
 // (`level_layer_column`); and in `sun` the same water lit by the sun over the
 // floor's sun share `seen_sun`, and the sun's glint off its roughness,
 // unshadowed.
-float3 rt_shade_layer(LevelLayer layer, float3 n, float alpha, float3 dir, bool ibl, float max_mip,
-                      float depth_share, float3 seen, float3 seen_sun, out float3 sun)
+float3 rt_shade_layer(LevelLayer layer, float3 p, float3 n, float alpha, float3 dir, bool ibl,
+                      float max_mip, float depth_share, float3 seen, float3 seen_sun, out float3 sun)
 {
     float3 v = -dir;
     float3 L = normalize(rt_params.sun_dir.xyz);
     float3 light = rt_params.sun_color.xyz;
     float fresnel = level_layer_fresnel(saturate(dot(n, v)), layer.body.w);
-    float3 reflected = ibl
-        ? prefilter_level(reflect(dir, n), sqrt(alpha) * max_mip)
-        : (float3)(0.03);
-    float3 sky = ibl ? prefilter_level(n, max_mip) : (float3)(0.03);
+    float3 reflected = rt_environment(p, reflect(dir, n), sqrt(alpha), ibl, max_mip);
+    float3 sky = rt_soft_light(p, n, ibl, max_mip);
     float3 shallow = layer.column.rgb;
     float3 body = layer.body.rgb;
     float3 sun_lit = light * (saturate(dot(n, L)) * RT_INV_PI);
@@ -595,7 +617,8 @@ float rt_trace_span(float3 origin, float3 dir, RtCone cone, float from, float to
     }
     float share = meets ? lerp(1.0, level_layer_depth_share(hit.t, layer.column.w), fade) : 1.0;
     float3 sun;
-    shaded = rt_shade_layer(layer, layer_n, alpha, dir, ibl, max_mip, share, seen, seen_sun, sun);
+    shaded = rt_shade_layer(layer, layer_p, layer_n, alpha, dir, ibl, max_mip, share, seen, seen_sun,
+                            sun);
     rt_add_sun(sun * shadow, split, shaded, sunlit);
     return layer_t;
 }
