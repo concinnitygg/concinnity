@@ -34,12 +34,21 @@ export interface ThemeColors {
   backdrop: string;
   // The light that runs along the prompt bar.
   glint: string;
-  // The glass the prompt bar and the strips over it are made of.
+  // The glass the prompt bar is made of, as dark as a panel, and its outline
+  // until it is typed in.
+  barGlass: string;
+  barBorder: string;
+  // The glass the strips by the prompt bar are made of.
   glass: string;
   glassSolid: string;
   glassBorder: string;
   // The line between the sidebar and the page.
   sideBorder: string;
+  // What a prompt's message, and an application open in the sidebar, lie on.
+  panel: string;
+  // What a row of the sidebar is filled with, on the sidebar or on a panel.
+  sideHover: string;
+  sideCurrent: string;
   // The tinted glass the machine's button and panel are made of, the light
   // behind it, and the faint one its edge catches.
   tintGlass: string;
@@ -90,10 +99,15 @@ const DARK: Theme = {
     shadow: "rgba(0, 0, 0, 0.7)",
     backdrop: "rgba(0, 0, 0, 0.6)",
     glint: "#ffffff",
+    barGlass: "rgba(11, 15, 12, 0.88)",
+    barBorder: "rgba(255, 255, 255, 0.06)",
     glass: "rgba(29, 30, 31, 0.82)",
     glassSolid: "#1f2021",
     glassBorder: "rgba(255, 255, 255, 0.07)",
     sideBorder: "#171c19",
+    panel: "#0a0d0b",
+    sideHover: "rgba(200, 230, 212, 0.045)",
+    sideCurrent: "rgba(200, 230, 212, 0.075)",
     tintGlass: "rgba(11, 25, 17, 0.88)",
     tintSolid: "#0e1f16",
     tintGlow: "radial-gradient(120% 80% at 100% 0%, rgba(46, 150, 90, 0.3), transparent 75%)",
@@ -134,10 +148,15 @@ const LIGHT: Theme = {
     shadow: "rgba(10, 30, 18, 0.22)",
     backdrop: "rgba(10, 30, 18, 0.35)",
     glint: "#17803d",
+    barGlass: "rgba(255, 255, 255, 0.9)",
+    barBorder: "rgba(10, 30, 18, 0.13)",
     glass: "rgba(255, 255, 255, 0.9)",
     glassSolid: "#ffffff",
     glassBorder: "rgba(10, 30, 18, 0.1)",
     sideBorder: "#c6dccf",
+    panel: "#ffffff",
+    sideHover: "rgba(10, 30, 18, 0.06)",
+    sideCurrent: "rgba(10, 30, 18, 0.06)",
     tintGlass: "rgba(232, 244, 237, 0.96)",
     tintSolid: "#e8f4ed",
     tintGlow: "radial-gradient(120% 80% at 100% 0%, rgba(23, 128, 61, 0.14), transparent 75%)",

@@ -106,14 +106,14 @@
 }
 
 .sidebar-link:hover:not(:disabled) {
-  background: var(--fill);
+  background: var(--side-hover);
   color: var(--text);
   text-decoration: none;
 }
 
 .sidebar-link[aria-current="page"],
 .sidebar-link[aria-current="page"]:hover:not(:disabled) {
-  background: var(--fill);
+  background: var(--side-current);
   color: var(--text);
 }
 
@@ -127,13 +127,13 @@
 }
 
 .sidebar-item:hover {
-  background: var(--fill);
+  background: var(--side-hover);
   color: var(--text);
   text-decoration: none;
 }
 
 .sidebar-item[aria-current="page"] {
-  background: var(--fill);
+  background: var(--side-current);
   color: var(--text);
 }
 
@@ -218,11 +218,11 @@
 }
 
 .applist-app.is-expanded {
-  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
 }
 
 .applist-app.is-open {
-  background: var(--surface);
+  background: var(--panel);
 }
 
 .applist-row {
@@ -233,7 +233,7 @@
 }
 
 .applist-row:hover {
-  background: var(--fill);
+  background: var(--side-hover);
   color: var(--text);
 }
 
