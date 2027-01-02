@@ -876,8 +876,13 @@ impl AtmosphereState {
 
 impl VkContext {
     // This frame's atmosphere constants for `view`, written into the frame
-    // slot's ring.
-    pub(in crate::vulkan) fn prepare_atmosphere(&mut self, frame_idx: usize, view: AtmosphereView) {
+    // slot's ring. `runs` is whether the frame runs the atmosphere's pass.
+    pub(in crate::vulkan) fn prepare_atmosphere(
+        &mut self,
+        frame_idx: usize,
+        view: AtmosphereView,
+        runs: bool,
+    ) {
         if let Some(atmo) = self.atmosphere.as_mut() {
             atmo.params = atmo
                 .frame
@@ -885,12 +890,14 @@ impl VkContext {
             atmo.sky_cube.redraw = atmo.frame.is_some_and(|f| {
                 atmo.sky_cube
                     .schedule
-                    .plan(SkyCubeKey::new(&atmo.settings, &f, &view.sky_rot))
+                    .plan(SkyCubeKey::new(&atmo.settings, &f, &view.sky_rot), runs)
             });
             if let (Some(params), Some(ubo)) = (atmo.params, atmo.params_ubos.get(frame_idx)) {
                 ubo.write_val(0, &params);
             }
-            if let Some(clouds) = atmo.clouds.as_mut() {
+            // A frame that skips the pass draws no clouds, so it leaves their
+            // history as the last drawn frame left it.
+            if runs && let Some(clouds) = atmo.clouds.as_mut() {
                 clouds.prepare(&atmo.settings, atmo.frame.as_ref(), &view, frame_idx);
             }
         }

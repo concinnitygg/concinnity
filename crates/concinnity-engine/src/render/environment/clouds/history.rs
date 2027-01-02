@@ -120,6 +120,12 @@ impl CloudHistory {
         self.panorama.reset();
     }
 
+    /// Forget the previous frame alone, as when its target is made again. The
+    /// panorama keeps its size, so it stays filled.
+    pub(super) fn forget_target(&mut self) {
+        self.last = None;
+    }
+
     /// Frame `index`'s block for the clouds of `settings` in `frame`, seen
     /// from `view`, reprojecting through the previous frame's projection;
     /// `None`, and the previous frame forgotten, when the frame draws none.

@@ -132,9 +132,11 @@ pub struct SkyCubeSchedule {
 
 impl SkyCubeSchedule {
     /// Whether this frame redraws the whole cube for a sky with `key`: the
-    /// first time, and once `key` has moved from the last drawn.
-    pub fn plan(&mut self, key: SkyCubeKey) -> bool {
-        let redraw = self.drawn.is_none_or(|last| key.moved_from(&last));
+    /// first time, and once `key` has moved from the last drawn. The cube is
+    /// drawn in the atmosphere's pass, so a frame where that pass does not run,
+    /// `runs` false, redraws nothing and leaves the cube owed.
+    pub fn plan(&mut self, key: SkyCubeKey, runs: bool) -> bool {
+        let redraw = runs && self.drawn.is_none_or(|last| key.moved_from(&last));
         if redraw {
             self.drawn = Some(key);
         }
@@ -179,10 +181,20 @@ mod tests {
     fn the_first_frame_draws_and_a_still_sky_is_left() {
         let mut s = SkyCubeSchedule::default();
         let k = key(sun_at(30.0), GROUND, SkyOrientation::IDENTITY_ROWS);
-        assert!(s.plan(k));
+        assert!(s.plan(k, true));
         for _ in 0..10 {
-            assert!(!s.plan(k));
+            assert!(!s.plan(k, true));
         }
+    }
+
+    // A frame that skips the atmosphere's pass leaves the cube owed to the
+    // next one that runs it.
+    #[test]
+    fn a_frame_without_the_pass_leaves_the_cube_owed() {
+        let mut s = SkyCubeSchedule::default();
+        let k = key(sun_at(30.0), GROUND, SkyOrientation::IDENTITY_ROWS);
+        assert!(!s.plan(k, false));
+        assert!(s.plan(k, true));
     }
 
     // A sun past the threshold is redrawn at once, and a sun short of it is
@@ -190,23 +202,31 @@ mod tests {
     #[test]
     fn a_moved_sun_is_redrawn_from_the_last_draw() {
         let mut s = SkyCubeSchedule::default();
-        s.plan(key(sun_at(30.0), GROUND, SkyOrientation::IDENTITY_ROWS));
+        s.plan(
+            key(sun_at(30.0), GROUND, SkyOrientation::IDENTITY_ROWS),
+            true,
+        );
         let step = SKY_CUBE_TURN_DEG * 0.6;
-        assert!(!s.plan(key(
-            sun_at(30.0 + step),
-            GROUND,
-            SkyOrientation::IDENTITY_ROWS
-        )));
-        assert!(s.plan(key(
-            sun_at(30.0 + 2.0 * step),
-            GROUND,
-            SkyOrientation::IDENTITY_ROWS
-        )));
-        assert!(!s.plan(key(
-            sun_at(30.0 + 2.0 * step),
-            GROUND,
-            SkyOrientation::IDENTITY_ROWS
-        )));
+        assert!(!s.plan(
+            key(sun_at(30.0 + step), GROUND, SkyOrientation::IDENTITY_ROWS),
+            true
+        ));
+        assert!(s.plan(
+            key(
+                sun_at(30.0 + 2.0 * step),
+                GROUND,
+                SkyOrientation::IDENTITY_ROWS
+            ),
+            true
+        ));
+        assert!(!s.plan(
+            key(
+                sun_at(30.0 + 2.0 * step),
+                GROUND,
+                SkyOrientation::IDENTITY_ROWS
+            ),
+            true
+        ));
     }
 
     // A low sun rising at a twentieth of a degree a frame, as from a fast flight
@@ -216,7 +236,7 @@ mod tests {
         let mut s = SkyCubeSchedule::default();
         for frame in 0..20 {
             let sun = sun_at(-2.0 + 0.05 * frame as f32);
-            assert!(s.plan(key(sun, GROUND, SkyOrientation::IDENTITY_ROWS)));
+            assert!(s.plan(key(sun, GROUND, SkyOrientation::IDENTITY_ROWS), true));
         }
     }
 
@@ -306,9 +326,9 @@ mod tests {
     fn a_reset_redraws() {
         let mut s = SkyCubeSchedule::default();
         let k = key(sun_at(30.0), GROUND, SkyOrientation::IDENTITY_ROWS);
-        s.plan(k);
+        s.plan(k, true);
         s.reset();
-        assert!(s.plan(k));
+        assert!(s.plan(k, true));
     }
 
     #[test]

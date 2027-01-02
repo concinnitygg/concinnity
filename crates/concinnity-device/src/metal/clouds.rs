@@ -197,11 +197,6 @@ impl CloudState {
         &self.targets[self.schedule.write()]
     }
 
-    // Whether this frame has the clouds' constants.
-    pub(super) fn live(&self) -> bool {
-        self.params.is_some()
-    }
-
     // Write this frame's shadow map and panorama in the atmosphere's encoder,
     // building the noise and weather on the first frame.
     pub(super) fn encode_maps(
