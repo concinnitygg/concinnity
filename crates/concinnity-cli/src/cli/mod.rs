@@ -15,7 +15,8 @@ use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::path::Path;
 
-use clap::{Command, CommandFactory, FromArgMatches, Parser};
+use clap::error::ErrorKind;
+use clap::{ArgMatches, Command, CommandFactory, FromArgMatches, Parser};
 
 pub(crate) use commands::Commands;
 pub use reference::reference_pages;
@@ -44,6 +45,7 @@ pub struct Invocation {
 impl Invocation {
     /// Parse this process's arguments, exiting the process on a parse error or
     /// a `--help` / `--version` request the way a command line is expected to.
+    /// A command given none of the arguments it requires prints its help.
     /// A bare `cn` on a terminal is `cn serve` that opens the
     /// page in a browser. A command that hosts sessions, or runs or exports
     /// an app, reads the tool's settings here and exits the process when they
@@ -66,9 +68,7 @@ impl Invocation {
         let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
         let (argv, bare) = with_default_command(std::env::args_os().collect(), terminal);
         let mut command = terminal_help(Cli::command());
-        let mut matches = command
-            .try_get_matches_from_mut(argv)
-            .unwrap_or_else(|e| e.exit());
+        let mut matches = matches_or_help(&mut command, argv).unwrap_or_else(|e| e.exit());
         let mut cli = Cli::from_arg_matches_mut(&mut matches)
             .unwrap_or_else(|e| e.format(&mut command).exit());
         // An update replaces the release it runs, so it holds none.
@@ -203,15 +203,37 @@ pub(crate) struct Cli {
 }
 
 // The tree as a terminal shows it: each command's example blocks, which are
-// Markdown fences in its rustdoc, as indented lines.
+// Markdown fences in its rustdoc, as indented lines, and a command that
+// requires an argument asking for help when it is given none.
 fn terminal_help(command: Command) -> Command {
-    command.mut_subcommands(|sub| match sub.get_long_about() {
-        Some(about) => {
-            let about = unfenced(&about.to_string());
-            sub.long_about(about)
+    command.mut_subcommands(|sub| {
+        let requires = sub.get_arguments().any(clap::Arg::is_required_set);
+        let sub = sub.arg_required_else_help(requires);
+        match sub.get_long_about() {
+            Some(about) => {
+                let about = unfenced(&about.to_string());
+                sub.long_about(about)
+            }
+            None => sub,
         }
-        None => sub,
     })
+}
+
+// Parse `argv`, reading a command given none of what it requires as a request
+// for its `--help`. clap's own answer is the short help, as a failure.
+fn matches_or_help(
+    command: &mut Command,
+    mut argv: Vec<OsString>,
+) -> Result<ArgMatches, clap::Error> {
+    match command.try_get_matches_from_mut(&argv) {
+        Err(e) if e.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            // After a `--`, the flag would read as an argument.
+            argv.pop_if(|last| last == "--");
+            argv.push("--help".into());
+            command.try_get_matches_from_mut(argv)
+        }
+        parsed => parsed,
+    }
 }
 
 // `text` with each fenced block's fence lines dropped and its lines indented.
@@ -260,7 +282,7 @@ mod tests {
         let err = Cli::try_parse_from(argv).unwrap_err();
         assert_eq!(
             err.kind(),
-            clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+            ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
         );
         let (named, opens) = with_default_command(vec!["cn".into(), "cook".into()], true);
         assert_eq!(named, ["cn", "cook"]);
@@ -270,7 +292,7 @@ mod tests {
     #[test]
     fn the_version_is_upper_case_v_only() {
         let err = Cli::try_parse_from(["cn", "-V"]).unwrap_err();
-        assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
+        assert_eq!(err.kind(), ErrorKind::DisplayVersion);
         assert!(Cli::try_parse_from(["cn", "-v"]).is_err());
         let cli = Cli::try_parse_from(["cn", "version"]).unwrap();
         assert!(matches!(cli.command, Commands::Version));
@@ -287,6 +309,28 @@ mod tests {
         let help = run.render_long_help().to_string();
         assert!(help.contains("\n  cn run\n"), "{help}");
         assert!(!help.contains("```"), "{help}");
+    }
+
+    #[test]
+    fn a_command_given_none_of_what_it_requires_prints_its_help() {
+        let parse = |args: &[&str]| {
+            let argv = args.iter().map(OsString::from).collect();
+            matches_or_help(&mut terminal_help(Cli::command()), argv)
+        };
+        for name in ["add", "rm", "explain", "install-skill"] {
+            let bare = parse(&["cn", name]).unwrap_err();
+            assert_eq!(bare.kind(), ErrorKind::DisplayHelp, "{name}");
+            let asked = parse(&["cn", name, "--help"]).unwrap_err();
+            assert_eq!(bare.to_string(), asked.to_string());
+            let dashes = parse(&["cn", name, "--"]).unwrap_err();
+            assert_eq!(dashes.to_string(), asked.to_string());
+        }
+        assert!(parse(&["cn", "list"]).is_ok());
+
+        let partial = parse(&["cn", "rm", "-f", "app.jsonl"]).unwrap_err();
+        assert_eq!(partial.kind(), ErrorKind::MissingRequiredArgument);
+        let unknown = parse(&["cn", "install-skill", "copilot"]).unwrap_err();
+        assert_eq!(unknown.kind(), ErrorKind::InvalidValue);
     }
 
     #[test]

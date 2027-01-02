@@ -212,7 +212,8 @@ fn an_unknown_subcommand_is_a_usage_error() {
 #[test]
 fn a_bare_invocation_prints_the_help() {
     let out = run(&[]);
-    let help = stderr(&out);
+    expect_ok(&out, "cn");
+    let help = stdout(&out);
     // The usage line carries the binary name, which Windows spells with its
     // `.exe` suffix.
     assert!(help.contains("Usage: cn"), "{help}");
