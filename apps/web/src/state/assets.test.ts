@@ -31,8 +31,8 @@ describe("groupsOf", () => {
   it("calls one with no name by what it shows, its type when alone, or its label", () => {
     const shown = { ...asset("Prop", "Prop#0", "car"), shows: "car.body" };
     expect(labels([shown, asset("AppConfig", "AppConfig#0")])).toEqual([
-      ["Props", "body"],
       ["App settings", "AppConfig"],
+      ["Props", "body"],
     ]);
     expect(labels([asset("Behavior", "Behavior#0"), asset("Behavior", "Behavior#1")])).toEqual([
       ["Behaviors", "Behavior#0", "Behavior#1"],

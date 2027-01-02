@@ -43,6 +43,7 @@ const OTHER = "Other";
 // The groups, in the order they are listed, and the asset types in each. A type
 // in none is listed under `OTHER`.
 const GROUPS: [string, string[]][] = [
+  ["App settings", ["AppConfig", "BenchmarkConfig", "EngineDefaults", "GraphicsConfig", "StreamingConfig", "Window"]],
   ["Scenes", ["Scene", "Screenshot"]],
   ["Cameras", ["Camera3D", "CameraShot", "CameraTrack"]],
   ["Lights", ["DirectionalLight", "LightRig", "PointLight", "RectAreaLight", "SpotLight"]],
@@ -70,12 +71,12 @@ const GROUPS: [string, string[]][] = [
   ["Props", ["InstancedProp", "Prefab", "Prop", "Spawner"]],
   ["Characters", ["CharacterModel", "CharacterSchema", "CharacterShape", "SkinnedMesh"]],
   ["Animations", ["Animation", "AnimationGraph"]],
+  ["Effects", ["Decal", "GlassPanel", "ParticleEmitter"]],
   ["Models", ["Model", "SceneImport"]],
   ["Meshes", ["Mesh", "ProceduralMesh"]],
   ["Materials", ["Material", "MaterialPalette", "Surface"]],
   ["Textures", ["ColorLut", "CubemapTexture", "Texture"]],
   ["Shaders", ["SdfVolume", "Shader"]],
-  ["Effects", ["Decal", "GlassPanel", "ParticleEmitter"]],
   ["Physics", ["PhysicsConfig", "PhysicsJoint", "PropBody", "RigidBody", "RollingDrive", "TriggerVolume"]],
   ["Sounds", ["AudioClip", "AudioCue", "AudioEmitter"]],
   ["Behaviors", ["Behavior"]],
@@ -115,7 +116,6 @@ const GROUPS: [string, string[]][] = [
   ],
   ["Fonts", ["Font"]],
   ["Files", ["File"]],
-  ["App settings", ["AppConfig", "BenchmarkConfig", "EngineDefaults", "GraphicsConfig", "StreamingConfig", "Window"]],
 ];
 
 const GROUP_OF = new Map(GROUPS.flatMap(([name, types]) => types.map((type) => [type, name] as const)));
